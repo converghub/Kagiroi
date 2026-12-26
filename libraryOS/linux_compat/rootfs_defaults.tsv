@@ -1,0 +1,20 @@
+# LinuxCompat boot fallback catalogue (static data, in application order).
+# kind<TAB>mode (octal)<TAB>absolute path<TAB>JSON-escaped text
+# Only absent names are materialized, as Inline nodes. Existing archive
+# and fw_cfg nodes win. These are not CPIO entries or an access policy.
+# The normal image builder may provide its own nodes and modes (e.g. the
+# OpenSSL configuration is 0644 in the image and 0444 only as a fallback).
+symlink	0777	/lib/aarch64-linux-gnu	"/usr/lib/aarch64-linux-gnu"
+symlink	0777	/lib/aarch64-linux-gnu/tls	"/usr/lib/aarch64-linux-gnu"
+symlink	0777	/usr/lib/aarch64-linux-gnu/tls	"/usr/lib/aarch64-linux-gnu"
+directory	0555	/proc	""
+directory	0555	/proc/self	""
+file	0444	/proc/filesystems	"nodev\tproc\nnodev\ttmpfs\n"
+file	0444	/proc/self/cgroup	"0::/\n"
+file	0444	/proc/mounts	"rootfs / rootfs rw 0 0\n"
+directory	0755	/etc	""
+symlink	0777	/etc/mtab	"/proc/mounts"
+directory	0755	/usr	""
+directory	0755	/usr/local	""
+directory	0755	/usr/local/ssl	""
+file	0444	/usr/local/ssl/openssl.cnf	"openssl_conf = openssl_init\n\n[openssl_init]\n"

@@ -1,0 +1,113 @@
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/mtl_state_cache.mm b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/mtl_state_cache.mm
+index 7b2e9926..209e4aa4 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/mtl_state_cache.mm
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/mtl_state_cache.mm
+@@ -255,20 +255,20 @@ void StencilDesc::reset()
+ // DepthStencilDesc implementation
+ DepthStencilDesc::DepthStencilDesc()
+ {
+-    memset(this, 0, sizeof(*this));
++    memset(static_cast<void *>(this), 0, sizeof(*this));
+ }
+ DepthStencilDesc::DepthStencilDesc(const DepthStencilDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ DepthStencilDesc::DepthStencilDesc(DepthStencilDesc &&src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ 
+ DepthStencilDesc &DepthStencilDesc::operator=(const DepthStencilDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+     return *this;
+ }
+ 
+@@ -412,15 +412,15 @@ size_t DepthStencilDesc::hash() const
+ // SamplerDesc implementation
+ SamplerDesc::SamplerDesc()
+ {
+-    memset(this, 0, sizeof(*this));
++    memset(static_cast<void *>(this), 0, sizeof(*this));
+ }
+ SamplerDesc::SamplerDesc(const SamplerDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ SamplerDesc::SamplerDesc(SamplerDesc &&src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ 
+ SamplerDesc::SamplerDesc(const gl::SamplerState &glState) : SamplerDesc()
+@@ -440,7 +440,7 @@ SamplerDesc::SamplerDesc(const gl::SamplerState &glState) : SamplerDesc()
+ 
+ SamplerDesc &SamplerDesc::operator=(const SamplerDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+     return *this;
+ }
+ 
+@@ -617,24 +617,24 @@ void RenderPipelineOutputDesc::updateEnabledDrawBuffers(gl::DrawBufferMask enabl
+ // RenderPipelineDesc implementation
+ RenderPipelineDesc::RenderPipelineDesc()
+ {
+-    memset(this, 0, sizeof(*this));
++    memset(static_cast<void *>(this), 0, sizeof(*this));
+     outputDescriptor.sampleCount = 1;
+     rasterizationType            = RenderPipelineRasterization::Enabled;
+ }
+ 
+ RenderPipelineDesc::RenderPipelineDesc(const RenderPipelineDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ 
+ RenderPipelineDesc::RenderPipelineDesc(RenderPipelineDesc &&src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ 
+ RenderPipelineDesc &RenderPipelineDesc::operator=(const RenderPipelineDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+     return *this;
+ }
+ 
+@@ -899,22 +899,22 @@ void RenderPassDesc::convertToMetalDesc(MTLRenderPassDescriptor *objCDesc,
+ // ProvokingVertexPipelineDesc
+ ProvokingVertexComputePipelineDesc::ProvokingVertexComputePipelineDesc()
+ {
+-    memset(this, 0, sizeof(*this));
++    memset(static_cast<void *>(this), 0, sizeof(*this));
+ }
+ ProvokingVertexComputePipelineDesc::ProvokingVertexComputePipelineDesc(
+     const ProvokingVertexComputePipelineDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ ProvokingVertexComputePipelineDesc::ProvokingVertexComputePipelineDesc(
+     ProvokingVertexComputePipelineDesc &&src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+ }
+ ProvokingVertexComputePipelineDesc &ProvokingVertexComputePipelineDesc::operator=(
+     const ProvokingVertexComputePipelineDesc &src)
+ {
+-    memcpy(this, &src, sizeof(*this));
++    memcpy(static_cast<void *>(this), &src, sizeof(*this));
+     return *this;
+ }
+ bool ProvokingVertexComputePipelineDesc::operator==(

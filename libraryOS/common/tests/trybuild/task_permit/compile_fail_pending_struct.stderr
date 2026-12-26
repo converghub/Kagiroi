@@ -1,0 +1,11 @@
+error[E0451]: fields `ws`, `timeout_ms` and `_priv` of struct `libos_common::task_permit::Pending` are private
+ --> tests/trybuild/task_permit/compile_fail_pending_struct.rs:6:9
+  |
+5 |     let _p = Pending {
+  |              ------- in this type
+6 |         ws: WaitSet::TIMER0,
+  |         ^^ private field
+7 |         timeout_ms: None,
+  |         ^^^^^^^^^^ private field
+8 |         _priv: (),
+  |         ^^^^^ private field

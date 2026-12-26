@@ -1,0 +1,494 @@
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -24,8 +24,23 @@
+ 
+ #define VIRGL_RENDERER_UNSTABLE_APIS
+ #include <virglrenderer.h>
++#include <virgl_native_observation.h>
++#include "qapi/qapi-commands-ui.h"
+ 
+ #define NATIVE_HANDLE_SUPPORT_VERSION (1)
++static QemuConsole *native_observed_console;
++
++static int virgl_native_capture(void *opaque, void *actual,
++                                struct virgl_native_identity_v1 *out)
++{
++    VirtIOGPU *g = opaque;
++    QemuConsole *con = g->parent_obj.scanout[0].con;
++    DisplayGLCtx *ctx = qemu_console_get_display_gl_ctx(con);
++    if (!ctx || !ctx->ops->dpy_gl_ctx_native_identity)
++        return ENOTSUP;
++    return ctx->ops->dpy_gl_ctx_native_identity(ctx, actual, out);
++}
++
+ 
+ /*
+  * VIRGL_CHECK_VERSION available since libvirglrenderer 1.0.1 and was fixed
+@@ -747,7 +762,22 @@
+         g->stats.bytes_3d += cs.size;
+     }
+ 
+-    virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);
++    /* Hash actual iov bytes, not the endian-converted/packed cs struct.
++     * Only the fixed single DRAW_VBO packet is retained by the renderer. */
++    uint8_t raw[128], digest[32] = {0};
++    uint32_t raw_len = sizeof(cs) + cs.size;
++    bool raw_exact = raw_len <= sizeof(raw) &&
++        iov_to_buf(cmd->elem.out_sg, cmd->elem.out_num, 0, raw, raw_len) == raw_len;
++    if (raw_exact) {
++        GChecksum *hash = g_checksum_new(G_CHECKSUM_SHA256);
++        g_checksum_update(hash, raw, raw_len);
++        gsize size = sizeof(digest);
++        g_checksum_get_digest(hash, digest, &size);
++        g_checksum_free(hash);
++    }
++    virgl_renderer_submit_cmd_native_observed(
++        buf, cs.hdr.ctx_id, cs.size / 4,
++        raw_exact ? raw : NULL, raw_exact ? raw_len : 0, digest);
+ 
+ out:
+     g_free(buf);
+@@ -1404,6 +1434,8 @@
+         }
+         trace_virtio_gpu_fence_resp(cmd->cmd_hdr.fence_id);
+         virtio_gpu_ctrl_response_nodata(g, cmd, VIRTIO_GPU_RESP_OK_NODATA);
++        virgl_renderer_native_observation_retired(cmd->cmd_hdr.ctx_id,
++                                                   cmd->cmd_hdr.fence_id);
+         QTAILQ_REMOVE(&g->fenceq, cmd, next);
+         g_free(cmd);
+         g->inflight--;
+@@ -1717,6 +1749,12 @@
+ #endif
+ 
+     ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);
++    if (!ret) {
++        char *path = object_get_canonical_path(OBJECT(g));
++        if (path && !virgl_renderer_native_observation_init(virgl_native_capture, g, path))
++            native_observed_console = g->parent_obj.scanout[0].con;
++        g_free(path);
++    }
+     if (ret != 0) {
+         error_report("virgl could not be initialized: %d", ret);
+         return ret;
+@@ -1791,3 +1829,68 @@
+ 
+     return capset_ids;
+ }
++
++
++VirglNativeBackend *qmp_query_virgl_native_backend(const char *device, int64_t head,
++                                                 Error **errp)
++{
++    struct virgl_native_snapshot_v1 s;
++    QemuConsole *con = qemu_console_lookup_by_device_name(device, head, errp);
++    if (!con)
++        return NULL;
++    if (con != native_observed_console ||
++        virgl_renderer_native_observation_snapshot(&s) ||
++        s.version != VIRGL_NATIVE_OBSERVATION_VERSION ||
++        s.record_count > VIRGL_NATIVE_OBSERVATION_DRAWS) {
++        error_setg(errp, "actual VirGL native observation unavailable");
++        return NULL;
++    }
++    VirglNativeBackend *out = g_new0(VirglNativeBackend, 1);
++    out->version = s.version;
++    out->initialized = s.initialized;
++    out->record_count = s.record_count;
++    out->overflow = s.overflow;
++    out->loss = s.loss;
++    out->invalid = s.invalid;
++    out->device_path = g_strdup(s.device_id);
++    VirglNativeDrawList **tail = &out->draws;
++    for (uint32_t i = 0; i < s.record_count; ++i) {
++        const struct virgl_native_draw_v1 *p = &s.draws[i];
++        VirglNativeDraw *d = g_new0(VirglNativeDraw, 1);
++        VirglNativeIdentity *n = g_new0(VirglNativeIdentity, 1);
++        d->version = p->version;
++        d->status = p->status;
++        d->sequence = p->sequence;
++        d->guest_context_id = p->guest_context_id;
++        d->fence_id = p->fence_id;
++        d->request_bytes = p->request_bytes;
++        d->request_sha256 = g_malloc0(65);
++        for (int b = 0; b < 32; ++b)
++            snprintf(d->request_sha256 + b * 2, 3, "%02x", p->request_sha256[b]);
++        d->submit_result = p->submit_result;
++        d->draw_probe_result = p->draw_probe_result;
++        d->fence_probe_result = p->fence_probe_result;
++        d->draw_observed = p->draw_observed;
++        d->submit_observed = p->submit_observed;
++        d->fence_created = p->fence_created;
++        d->wait_kind = p->wait_kind;
++        d->wait_observed = p->wait_observed;
++        d->wait_raw = p->wait_raw;
++        d->retired_observed = p->retired_observed;
++        n->version = p->identity.version;
++        n->observed_mask = p->identity.observed_mask;
++        n->context_cookie = p->identity.context_cookie;
++        n->display_cookie = p->identity.display_cookie;
++        n->metal_registry_id = p->identity.metal_registry_id;
++        n->metal_device_name = g_strdup(p->identity.metal_device_name);
++        n->gl_vendor = g_strdup(p->identity.gl_vendor);
++        n->gl_renderer = g_strdup(p->identity.gl_renderer);
++        n->gl_version = g_strdup(p->identity.gl_version);
++        n->egl_vendor = g_strdup(p->identity.egl_vendor);
++        d->identity = n;
++        *tail = g_new0(VirglNativeDrawList, 1);
++        (*tail)->value = d;
++        tail = &(*tail)->next;
++    }
++    return out;
++}
+diff --git a/include/ui/console.h b/include/ui/console.h
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -297,7 +297,12 @@
+     QLIST_ENTRY(DisplayChangeListener) next;
+ };
+ 
++struct virgl_native_identity_v1;
++
+ typedef struct DisplayGLCtxOps {
++    int (*dpy_gl_ctx_native_identity)(DisplayGLCtx *dgc,
++                                      QEMUGLContext actual_context,
++                                      struct virgl_native_identity_v1 *out);
+     /* Owned snapshot of this console's actual GL scanout; never a mirror. */
+     DisplaySurface *(*dpy_gl_ctx_readback)(DisplayGLCtx *dgc,
+                                          const ScanoutTexture *texture,
+@@ -416,6 +421,7 @@
+ void qemu_console_early_init(void);
+ 
+ void qemu_console_set_display_gl_ctx(QemuConsole *con, DisplayGLCtx *ctx);
++DisplayGLCtx *qemu_console_get_display_gl_ctx(QemuConsole *con);
+ 
+ QemuConsole *qemu_console_lookup_default(void);
+ QemuConsole *qemu_console_lookup_by_index(unsigned int index);
+diff --git a/qapi/ui.json b/qapi/ui.json
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1716,3 +1716,71 @@
+ { 'command': 'client_migrate_info',
+   'data': { 'protocol': 'str', 'hostname': 'str', '*port': 'int',
+             '*tls-port': 'int', '*cert-subject': 'str' } }
++
++
++##
++# @VirglNativeIdentity:
++#
++# Actual already-current renderer-context identity.  No device or GPU work is
++# created by observation.  Strings are descriptive; the Metal device comes
++# from EGL_DEVICE_EXT / EGL_METAL_DEVICE_ANGLE.  Each string is bounded to 255
++# UTF-8 bytes.  Private pointers are never exported.
++#
++# Since: 10.0
++##
++{ 'struct': 'VirglNativeIdentity',
++  'data': { 'version': 'uint32', 'observed-mask': 'uint32',
++            'context-cookie': 'uint64', 'display-cookie': 'uint64',
++            'metal-registry-id': 'uint64', 'metal-device-name': 'str',
++            'gl-vendor': 'str', 'gl-renderer': 'str', 'gl-version': 'str',
++            'egl-vendor': 'str' },
++  'if': 'CONFIG_VIRGL' }
++
++##
++# @VirglNativeDraw:
++#
++# One actual single DRAW_VBO packet, successful decoder dispatch, real sync
++# creation, raw wait and original fence callback.  Status 2 is complete only
++# for GL_ALREADY_SIGNALED or GL_CONDITION_SATISFIED; EGLSync is unsupported in
++# schema v1.  A larger fence/callback cannot fill a missing raw result.
++#
++# Since: 10.0
++##
++{ 'struct': 'VirglNativeDraw',
++  'data': { 'version': 'uint32', 'status': 'uint32', 'sequence': 'uint32',
++            'guest-context-id': 'uint32', 'fence-id': 'uint64',
++            'request-bytes': 'uint32', 'request-sha256': 'str',
++            'submit-result': 'int', 'draw-probe-result': 'int',
++            'fence-probe-result': 'int', 'draw-observed': 'bool',
++            'submit-observed': 'bool', 'fence-created': 'bool',
++            'wait-kind': 'uint32', 'wait-observed': 'bool',
++            'wait-raw': 'uint32', 'retired-observed': 'bool',
++            'identity': 'VirglNativeIdentity' },
++  'if': 'CONFIG_VIRGL' }
++
++##
++# @VirglNativeBackend:
++#
++# Non-consuming snapshot, at most six draw records.  Missing records,
++# unsupported kind/device, overflow/loss/invalid never imply execution success.
++#
++# Since: 10.0
++##
++{ 'struct': 'VirglNativeBackend',
++  'data': { 'version': 'uint32', 'initialized': 'bool', 'record-count': 'uint32',
++            'overflow': 'bool', 'loss': 'bool', 'invalid': 'bool',
++            'device-path': 'str', 'draws': ['VirglNativeDraw'] },
++  'if': 'CONFIG_VIRGL' }
++
++##
++# @query-virgl-native-backend:
++#
++# Read retained observations for this existing console.  It never binds a GL
++# context, creates a device/sync/commandbuffer, or waits.  Only the original
++# fixed owner selects video0/head0; this adds no CLI option or execution class.
++#
++# Since: 10.0
++##
++{ 'command': 'query-virgl-native-backend',
++  'data': { 'device': 'str', 'head': 'int' },
++  'returns': 'VirglNativeBackend', 'if': 'CONFIG_VIRGL' }
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -34,6 +34,9 @@
+ #include "qemu-main.h"
+ #include "ui/clipboard.h"
+ #include "ui/console.h"
++#ifdef CONFIG_VIRGL
++#include <virgl_native_observation.h>
++#endif
+ #include "ui/input.h"
+ #include "ui/kbd-state.h"
+ #include "system/system.h"
+@@ -142,6 +145,179 @@
+ static bool cocoa_gl_is_compatible_dcl(DisplayGLCtx *dgc,
+                                        DisplayChangeListener *dcl);
+ 
++
++#ifdef CONFIG_VIRGL
++/* Bounded creator ledger; native handles remain private. Querying a different
++ * context or reusing a destroyed handle cannot mint an old cookie. */
++#define COCOA_NATIVE_CONTEXTS 16
++static gsize cocoa_native_once;
++static QemuMutex cocoa_native_lock;
++static struct {
++    QEMUGLContext handle;
++    EGLDisplay display;
++    uint64_t cookie;
++    bool live;
++} cocoa_native_contexts[COCOA_NATIVE_CONTEXTS];
++static uint64_t cocoa_native_cookie;
++static EGLDisplay cocoa_native_display = EGL_NO_DISPLAY;
++static bool cocoa_native_invalid;
++
++static void cocoa_native_init_lock(void)
++{
++    if (g_once_init_enter(&cocoa_native_once)) {
++        qemu_mutex_init(&cocoa_native_lock);
++        g_once_init_leave(&cocoa_native_once, 1);
++    }
++}
++static void cocoa_native_register(QEMUGLContext ctx, EGLDisplay display)
++{
++    cocoa_native_init_lock();
++    qemu_mutex_lock(&cocoa_native_lock);
++    if (!ctx || display == EGL_NO_DISPLAY ||
++        cocoa_native_cookie == UINT64_MAX) {
++        cocoa_native_invalid = true;
++        goto end;
++    }
++    if (cocoa_native_display == EGL_NO_DISPLAY)
++        cocoa_native_display = display;
++    if (cocoa_native_display != display) {
++        cocoa_native_invalid = true; /* A display-generation change is unknown. */
++        goto end;
++    }
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
++        if (cocoa_native_contexts[i].live && cocoa_native_contexts[i].handle == ctx) {
++            cocoa_native_invalid = true;
++            goto end;
++        }
++    }
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
++        if (!cocoa_native_contexts[i].live) {
++            cocoa_native_contexts[i].handle = ctx;
++            cocoa_native_contexts[i].display = display;
++            cocoa_native_contexts[i].cookie = ++cocoa_native_cookie;
++            cocoa_native_contexts[i].live = true;
++            goto end;
++        }
++    }
++    cocoa_native_invalid = true; /* No silent eviction on overflow. */
++end:
++    qemu_mutex_unlock(&cocoa_native_lock);
++}
++static void cocoa_native_retire(QEMUGLContext ctx)
++{
++    cocoa_native_init_lock();
++    qemu_mutex_lock(&cocoa_native_lock);
++    bool found = false;
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i)
++        if (cocoa_native_contexts[i].live && cocoa_native_contexts[i].handle == ctx) {
++            cocoa_native_contexts[i].live = false;
++            found = true;
++            break;
++        }
++    if (!found)
++        cocoa_native_invalid = true;
++    qemu_mutex_unlock(&cocoa_native_lock);
++}
++static uint64_t cocoa_native_lookup(QEMUGLContext ctx, EGLDisplay display)
++{
++    uint64_t cookie = 0;
++    cocoa_native_init_lock();
++    qemu_mutex_lock(&cocoa_native_lock);
++    if (!cocoa_native_invalid)
++        for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i)
++            if (cocoa_native_contexts[i].live &&
++                cocoa_native_contexts[i].handle == ctx &&
++                cocoa_native_contexts[i].display == display) {
++                cookie = cocoa_native_contexts[i].cookie;
++                break;
++            }
++    qemu_mutex_unlock(&cocoa_native_lock);
++    return cookie;
++}
++static bool cocoa_native_text(char *out, const char *value)
++{
++    if (!value || !value[0] ||
++        strnlen(value, VIRGL_NATIVE_OBSERVATION_TEXT) == VIRGL_NATIVE_OBSERVATION_TEXT)
++        return false;
++    pstrcpy(out, VIRGL_NATIVE_OBSERVATION_TEXT, value);
++    return true;
++}
++static int cocoa_gl_native_identity(DisplayGLCtx *dgc, QEMUGLContext actual,
++                                    struct virgl_native_identity_v1 *out)
++{
++    (void)dgc;
++    (void)actual;
++    memset(out, 0, sizeof(*out));
++    out->version = VIRGL_NATIVE_OBSERVATION_VERSION;
++#if defined(CONFIG_EGL) && defined(USE_METAL)
++    @autoreleasepool {
++        /* Observe the already-current render context; NEVER bind gl_view_ctx. */
++        EGLDisplay display = eglGetCurrentDisplay();
++        if (!actual || eglGetCurrentContext() != actual ||
++            display == EGL_NO_DISPLAY || display != qemu_egl_display)
++            return ENOTSUP;
++        uint64_t cookie = cocoa_native_lookup(actual, display);
++        if (!cookie)
++            return ENOTSUP;
++        out->observed_mask |= 1 | 2 | 128;
++        out->context_cookie = cookie;
++        out->display_cookie = 1; /* Creator ledger accepts one exact live display. */
++        if (!epoxy_has_egl_extension(display, "EGL_EXT_device_query"))
++            return ENOTSUP;
++        EGLDeviceEXT device = NULL;
++        if (!eglQueryDisplayAttribEXT(display, EGL_DEVICE_EXT, (EGLAttrib *)&device) ||
++            !device)
++            return ENOTSUP;
++        out->observed_mask |= 4;
++        const char *extensions = eglQueryDeviceStringEXT(device, EGL_EXTENSIONS);
++        if (!extensions || strnlen(extensions, 4096) == 4096)
++            return ENOTSUP;
++        /* Match the extension token exactly, not a renderer/vendor substring. */
++        const char *token = "EGL_ANGLE_device_metal";
++        const char *at = extensions;
++        bool has_metal = false;
++        while ((at = strstr(at, token))) {
++            if ((at == extensions || at[-1] == ' ') &&
++                (at[strlen(token)] == 0 || at[strlen(token)] == ' ')) {
++                has_metal = true;
++                break;
++            }
++            ++at;
++        }
++        if (!has_metal)
++            return ENOTSUP;
++        EGLAttrib pointer = 0;
++        if (!eglQueryDeviceAttribEXT(device, EGL_METAL_DEVICE_ANGLE, &pointer) || !pointer)
++            return ENOTSUP;
++        out->observed_mask |= 8;
++        id object = (id)(uintptr_t)pointer; /* Borrowed from this actual EGLDevice. */
++        if (![object conformsToProtocol:@protocol(MTLDevice)] ||
++            ![object respondsToSelector:@selector(registryID)])
++            return ENOTSUP;
++        out->observed_mask |= 16;
++        id<MTLDevice> metal = (id<MTLDevice>)object;
++        out->metal_registry_id = [metal registryID];
++        if (!out->metal_registry_id)
++            return ENOTSUP;
++        out->observed_mask |= 32;
++        if (!cocoa_native_text(out->metal_device_name, [[metal name] UTF8String]) ||
++            !cocoa_native_text(out->gl_vendor, (const char *)glGetString(GL_VENDOR)) ||
++            !cocoa_native_text(out->gl_renderer, (const char *)glGetString(GL_RENDERER)) ||
++            !cocoa_native_text(out->gl_version, (const char *)glGetString(GL_VERSION)) ||
++            !cocoa_native_text(out->egl_vendor, eglQueryString(display, EGL_VENDOR)))
++            return ENOTSUP;
++        out->observed_mask |= 64;
++        if (eglGetCurrentContext() != actual || eglGetCurrentDisplay() != display ||
++            cocoa_native_lookup(actual, display) != cookie)
++            return ENOTSUP;
++        return 0;
++    }
++#else
++    return ENOTSUP; /* CGL/view/other backend is never substituted. */
++#endif
++}
++#endif /* CONFIG_VIRGL */
++
+ static QEMUGLContext cocoa_gl_create_context(DisplayGLCtx *dgc,
+                                              QEMUGLParams *params);
+ 
+@@ -152,6 +328,9 @@
+ static const DisplayGLCtxOps dgc_ops = {
+     .dpy_gl_ctx_readback          = cocoa_gl_readback,
+     .dpy_gl_ctx_is_compatible_dcl = cocoa_gl_is_compatible_dcl,
++#ifdef CONFIG_VIRGL
++    .dpy_gl_ctx_native_identity   = cocoa_gl_native_identity,
++#endif
+     .dpy_gl_ctx_create            = cocoa_gl_create_context,
+     .dpy_gl_ctx_destroy           = cocoa_gl_destroy_context,
+     .dpy_gl_ctx_make_current      = cocoa_gl_make_context_current,
+@@ -2559,7 +2738,11 @@
+     if (egl_surface) {
+         eglMakeCurrent(qemu_egl_display, egl_surface,
+                        egl_surface, gl_view_ctx);
+-        return qemu_egl_create_context(dgc, params);
++        QEMUGLContext actual = qemu_egl_create_context(dgc, params);
++#ifdef CONFIG_VIRGL
++        cocoa_native_register(actual, qemu_egl_display);
++#endif
++        return actual;
+     }
+ #endif
+ 
+@@ -2575,6 +2758,9 @@
+ {
+ #ifdef CONFIG_EGL
+     if (egl_surface) {
++#ifdef CONFIG_VIRGL
++        cocoa_native_retire(ctx);
++#endif
+         eglDestroyContext(qemu_egl_display, ctx);
+         return;
+     }
+diff --git a/ui/console.c b/ui/console.c
+--- a/ui/console.c
++++ b/ui/console.c
+@@ -1680,3 +1680,10 @@
+            "For a short list of the suboptions for each display, see the "
+            "top-level -help output; more detail is in the documentation.\n");
+ }
++
++
++/* The caller borrows only this existing console's display context. */
++DisplayGLCtx *qemu_console_get_display_gl_ctx(QemuConsole *con)
++{
++    return con ? con->gl : NULL;
++}
+diff --git a/ui/meson.build b/ui/meson.build
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -30,6 +30,9 @@
+   system_ss.add(files('input-linux.c', 'udmabuf.c'))
+ endif
+ system_ss.add(when: cocoa, if_true: files('cocoa.m'))
++if cocoa.found() and virgl.found()
++  system_ss.add(virgl) # Installed observer header; no new dependency.
++endif
+ 
+ vnc_ss = ss.source_set()
+ vnc_ss.add(files(

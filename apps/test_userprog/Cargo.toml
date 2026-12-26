@@ -1,0 +1,22 @@
+[package]
+name = "test_userprog"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+abi = { path = "../../abi" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+linked_list_allocator.workspace = true
+linux_compat = { path = "../../libraryOS/linux_compat" }
+
+[[bin]]
+name = "test_userprog"
+path = "src/main.rs"
+bench = false

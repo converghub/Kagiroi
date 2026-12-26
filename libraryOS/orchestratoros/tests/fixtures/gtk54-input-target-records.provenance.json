@@ -1,0 +1,22 @@
+{
+  "schema": "kagiroi.native_fixture.gtk54_records.v1",
+  "role": "native_regression_fixture",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "source": "out/review/gtk-resume54-session/run/initial-export-input-target-capture-failure.json",
+  "source_sha256": "99ecd203312034aba10f62ec6f5949f1b7f7ef76985c948af34c76e4da96d641",
+  "fixture_sha256": "ad7f4519fbc33a1195ae1a2f122cd36ef4a9be04c0cabdc5a8d1727a94632bd7",
+  "record_digests": [
+    "98ea02da91239a0131942ee9c60e7a3c07da80281f803ac40d11e61916748ac8",
+    "0068e044fb56c8cdb6574ada763eb62fdf197c0cb4d393a315df8e89f1c4f6e7",
+    "8904d071d76b39599f83ec142bd3b6f011be3c90a600c5e0556e28c2ce65e148",
+    "58e5d4ccb21e9bd3cd0a1f73b74131befdffc13eb50efba8f52595d62facfe71",
+    "17dda289d316146a903d7bc8cf50580f226d00df486b694db5bb958172c95426",
+    "741ed595f2901e5de742a6d0980436cae2b469cd8a15f5dfd77ab4464e0df4ab",
+    "51437b8d3a1cf0dd8144562dbd0fca834eaa74cac7ae03710dd9667a6b44505d",
+    "b326633e0387205f29825120bf0ad98cc0c48d9dc3d7ea85d2751e4fe2b6b668"
+  ],
+  "schema_bytes": "u32 encodedlen then canonical w::Record::encode bytes for each actual record1..8",
+  "live_evidence_reuse_forbidden": true
+}

@@ -1,0 +1,16 @@
+[package]
+name = "kagiroi_contract_checks"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Source- and JSON-only contract checks (Issue #195 D2a). The package has test
+# targets only, so running them builds neither xtask nor its dependency graph.
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = "1.0"

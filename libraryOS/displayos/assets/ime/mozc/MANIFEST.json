@@ -1,0 +1,361 @@
+{
+ "schema": "kagiroi.ime_mozc_manifest.v1",
+ "source": {
+  "repository": "https://github.com/google/mozc",
+  "path": "src/data/dictionary_oss",
+  "commit": "022575cac15d137e593cda8899f9aeeaecde8c90",
+  "files": [
+   {
+    "name": "README.txt",
+    "git_blob": "3e6b1d878d2538388d6a201b742f46f3c7f93adb",
+    "sha256": "6b1de66bc6fa30e0b45dc45b8c8f6c57bd78aff923c261a3efffac8eb86f7bac",
+    "size": 5750
+   },
+   {
+    "name": "id.def",
+    "git_blob": "65e2e57dd658fa7bae3aa4ee177476fecc66fdab",
+    "sha256": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
+    "size": 151747
+   },
+   {
+    "name": "dictionary00.txt",
+    "git_blob": "e69a8266573a37f9f2e9be4d5bd7c02dcdb2f2fe",
+    "sha256": "039b20a4b438ab7093b5ac4cef156dac0b14b1a9085eaa8e2f1fb22be7c25e69",
+    "size": 7117042
+   },
+   {
+    "name": "dictionary01.txt",
+    "git_blob": "cefbd5c6e6ab3711281cc522778a5bf00ff052a4",
+    "sha256": "520eff6061e4c5e353c9be3e5c1a15045073cf9f0a923dddac49a9ad326c1271",
+    "size": 6379481
+   },
+   {
+    "name": "dictionary02.txt",
+    "git_blob": "f7ba31c798973d1b47303726974e607d15b8e418",
+    "sha256": "179724de6225d211ccaff4b9cffc77bb3c0efdb741b8048d732cc21f5732c2f1",
+    "size": 6494703
+   },
+   {
+    "name": "dictionary03.txt",
+    "git_blob": "f226da6bdf7972813dc4e53a5e0849cfd9fe90c9",
+    "sha256": "ce17e3b0bcc99e93f62bfffce2a90b949cbddd1888ae39f8eed5ce1e39db8886",
+    "size": 7372167
+   },
+   {
+    "name": "dictionary04.txt",
+    "git_blob": "ed1a94241599871676dd17c39729c393684b6b1c",
+    "sha256": "344ffdeb3e47da57bd61f205d44c7e603a3133c650efbe6fb2ebf1ba1d2cb85e",
+    "size": 5353565
+   },
+   {
+    "name": "dictionary05.txt",
+    "git_blob": "af83effe89a8597420f712c430ea385be9dc50c7",
+    "sha256": "9b19fc5846dd7cb99ce8c042b4323221c612fe7a4ad74dae76d8709b3f3a188f",
+    "size": 5285802
+   },
+   {
+    "name": "dictionary06.txt",
+    "git_blob": "3706b3bc7537304f856f00ad6dcecdc90ae2d03c",
+    "sha256": "81fdbd1c2c43be71c9fb29008be4816f2b67077a19c3ce9360c6f7a9b0de983b",
+    "size": 5342742
+   },
+   {
+    "name": "dictionary07.txt",
+    "git_blob": "43f6cdd4d2e7d17d23960c35359920016c4e19a1",
+    "sha256": "22313f1e26bf6c79ae01e1097f64a610014025e3ae3de3ff9f0687084ec7f835",
+    "size": 5296664
+   },
+   {
+    "name": "dictionary08.txt",
+    "git_blob": "ccf7593d5cb8c8a0cd9db009df93ade56ba024da",
+    "sha256": "65bb3f78f21dbe07597dbf484cdbf36a3d8a287c7eb02e32bdbb0523679d21bb",
+    "size": 4859410
+   },
+   {
+    "name": "dictionary09.txt",
+    "git_blob": "97616beda3428cf28dfafa433b0ca4a15d8e564a",
+    "sha256": "4de999526072040953294b2b326db4a0064a2e896213246f6eb0969caf7cf5ce",
+    "size": 6656910
+   }
+  ]
+ },
+ "inputs_of_this_project": {
+  "libraryOS/displayos/assets/fonts/dawn-jp-16.bin": "3c5fd7c371a872104284ac7678b9729b64d0e41c6d31deed133765e980795420",
+  "tools/ime_mozc/sentences.txt": "77916d4c267a30b9e028f76c141e44f02c2480a9dc8633aa7c6e8af9314bab6f",
+  "tools/ime_mozc/terms.txt": "d60467cd40094cb563f02d2fa7bb6873f298dcf5ec9494ed64828b8293e263a4",
+  "tools/ime_mozc/reviewed.tsv": "44ebda318480badfeeaf243286d15e93e799a47ff646474053a8750093f11f97",
+  "tools/ime_mozc/classes.tsv": "c22d0281c59bd7850d0a7b8c4add970f47a2b8bdeabba65fc10520925dad5ae3",
+  "tools/ime_mozc/connections.tsv": "40ef6ffa81287fbea6b45adb204861aaa81bf7e3da9ac82d2b74297b59978438",
+  "tools/ime_mozc/everyday.tsv": "df2641743b26895f958ece5d4775ac0b69ff9e4bf198822103e94b824c55353b"
+ },
+ "parameters": {
+  "limits": [
+   {
+    "left": "NH",
+    "id_name_has": "姓",
+    "sure_up_to": 5550,
+    "if_needed_up_to": 5550
+   },
+   {
+    "left": "NH",
+    "id_name_has": "名",
+    "sure_up_to": 5350,
+    "if_needed_up_to": 5350
+   },
+   {
+    "left": "NH",
+    "id_name_has": "一般",
+    "sure_up_to": 5300,
+    "if_needed_up_to": 5300
+   },
+   {
+    "left": "NP",
+    "id_name_has": "国",
+    "sure_up_to": 7500,
+    "if_needed_up_to": 7500
+   },
+   {
+    "left": "NP",
+    "id_name_has": "地域",
+    "sure_up_to": 5450,
+    "if_needed_up_to": 5850
+   },
+   {
+    "left": "NP",
+    "id_name_has": "組織",
+    "sure_up_to": 4700,
+    "if_needed_up_to": 5200
+   },
+   {
+    "left": "NP",
+    "id_name_has": "一般",
+    "sure_up_to": 4700,
+    "if_needed_up_to": 5300
+   },
+   {
+    "left": "N",
+    "id_name_has": "",
+    "sure_up_to": 5750,
+    "if_needed_up_to": 6800
+   },
+   {
+    "left": "NS",
+    "id_name_has": "",
+    "sure_up_to": 5850,
+    "if_needed_up_to": 6950
+   },
+   {
+    "left": "NA",
+    "id_name_has": "",
+    "sure_up_to": 6500,
+    "if_needed_up_to": 7200
+   },
+   {
+    "left": "NT",
+    "id_name_has": "",
+    "sure_up_to": 7500,
+    "if_needed_up_to": 7500
+   },
+   {
+    "left": "ADV",
+    "id_name_has": "",
+    "sure_up_to": 6400,
+    "if_needed_up_to": 7200
+   },
+   {
+    "left": "PRON",
+    "id_name_has": "",
+    "sure_up_to": 7500,
+    "if_needed_up_to": 8500
+   },
+   {
+    "left": "ADN",
+    "id_name_has": "",
+    "sure_up_to": 7500,
+    "if_needed_up_to": 8500
+   },
+   {
+    "left": "CONJ",
+    "id_name_has": "",
+    "sure_up_to": 7500,
+    "if_needed_up_to": 8500
+   },
+   {
+    "left": "INT",
+    "id_name_has": "",
+    "sure_up_to": 6500,
+    "if_needed_up_to": 7500
+   },
+   {
+    "left": "V",
+    "id_name_has": "",
+    "sure_up_to": 6100,
+    "if_needed_up_to": 6100
+   },
+   {
+    "left": "A",
+    "id_name_has": "",
+    "sure_up_to": 6400,
+    "if_needed_up_to": 6400
+   },
+   {
+    "left": "PRE",
+    "id_name_has": "",
+    "sure_up_to": 8000,
+    "if_needed_up_to": 8000
+   },
+   {
+    "left": "SUF",
+    "id_name_has": "",
+    "sure_up_to": 7000,
+    "if_needed_up_to": 7500
+   },
+   {
+    "left": "CTR",
+    "id_name_has": "",
+    "sure_up_to": 7000,
+    "if_needed_up_to": 7500
+   }
+  ],
+  "ending_limit": 9000,
+  "compound_limits": {
+   "other": [
+    2500,
+    5800
+   ],
+   "phrases": [
+    2500,
+    3600
+   ],
+   "NH": [
+    4600,
+    4600
+   ],
+   "NUM": [
+    2500,
+    4300
+   ],
+   "PRE": [
+    2500,
+    4600
+   ],
+   "NT": [
+    2500,
+    4600
+   ],
+   "ADV": [
+    2500,
+    3400
+   ],
+   "V": [
+    2500,
+    4000
+   ],
+   "A": [
+    2500,
+    4000
+   ],
+   "ADN": [
+    2500,
+    4000
+   ]
+  },
+  "form_limits": {
+   "VX": 7800,
+   "VB": 8800,
+   "AB": 8800,
+   "ADN": 6200,
+   "AD": 7600,
+   "VMS": 8000
+  },
+  "hiragana": 300,
+  "hiragana_letter": 900,
+  "scale_percent": 80,
+  "reviewed_behind": {
+   "raise": 1000,
+   "behind": 900,
+   "everyday_within": 2000
+  },
+  "reading_limit": 24,
+  "surface_limit": 24
+ },
+ "counts": {
+  "source_rows": 1281974,
+  "source_rows_left_out": {
+   "a character has no bitmap": 3145,
+   "a compound that starts or ends with an ending": 14483,
+   "a correction of a misspelling": 60,
+   "a form or a class that is not used": 76691,
+   "the reading is not kana": 595,
+   "too long": 343
+  },
+  "words_in_the_classes": 1211505,
+  "words_dropped": {
+   "a misspelling": 681,
+   "a name in hiragana": 2190,
+   "a name of one letter": 4034,
+   "an ending in kanji": 70,
+   "an unusual form": 25696,
+   "its parts give it too": 22044,
+   "reviewed": 42,
+   "signs only": 1,
+   "too rare": 979505
+  },
+  "words_kept_because_needed": 40033,
+  "entries": 171240,
+  "readings": 98496,
+  "entries_by_left_class": {
+   "A": 12392,
+   "ADN": 222,
+   "ADV": 3102,
+   "CONJ": 234,
+   "COP": 9,
+   "CTR": 960,
+   "INT": 543,
+   "N": 34312,
+   "NA": 3480,
+   "NAA": 1,
+   "NH": 15889,
+   "NP": 16264,
+   "NS": 12561,
+   "NT": 1072,
+   "NUM": 300,
+   "PC": 26,
+   "PCG": 1,
+   "PCO": 1,
+   "PE": 78,
+   "PJ": 25,
+   "PNO": 3,
+   "PRE": 3493,
+   "PRON": 233,
+   "PT": 2,
+   "PX": 41,
+   "SUF": 1202,
+   "V": 62300,
+   "VI": 1399,
+   "XB": 1,
+   "XD": 59,
+   "XF": 24,
+   "XM": 509,
+   "XN": 17,
+   "XR1": 14,
+   "XR5": 28,
+   "XS": 15,
+   "XSU": 62,
+   "XSUP": 291,
+   "XT": 75
+  },
+  "kanji": 3836
+ },
+ "output": {
+  "words.tsv": {
+   "sha256": "3c5f59c0e9aa3d15f7f5aac2e8951e10b6edcc76218ad0ed660b79db2418480f",
+   "size": 6081985
+  },
+  "words.tsv.xz": {
+   "sha256": "05fb627e7547ab2744fb660db87717dff64bb2dbca898cf06eb2049d914dd3c4",
+   "size": 1305480
+  },
+  "size_in_the_dictionary_block": 3313902
+ }
+}

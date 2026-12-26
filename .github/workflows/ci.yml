@@ -1,0 +1,80 @@
+name: ci
+
+# 変更のたびに動かす検査。どの手順も、同じコマンドを手元で実行して確かめられる。
+# 文書の検査は、どの OS でも結果が同じなので、macOS でだけ動かす。
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ pull request に新しい変更が届いたら、古い検査を止める。
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  host:
+    env:
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: macos-arm64
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Run the first test without Rust
+        run: npm test
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Check the commands in documents and workflows
+        run: out/broker/bin/kagiroi-broker --check-instructions
+
+      - name: Check the format
+        run: out/broker/bin/kagiroi-broker --scope ci-format --execution-class authority-free-local-diagnostic --timeout-secs 600 -- cargo fmt --all -- --check
+
+      - name: Test the package format, storage and CLI
+        run: out/broker/bin/kagiroi-broker --scope ci-pkg-host --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo test --locked --package kagiroi_pkg_format --package kagiroi_pkg_tool --no-fail-fast -- --include-ignored
+
+      - name: Build and test the Web version of Dawn
+        run: npm run test:web
+
+      - name: Test the setup scripts
+        run: out/broker/bin/kagiroi-broker --scope ci-host-bootstrap --execution-class authority-free-local-diagnostic --timeout-secs 300 -- python3 -B scripts/tests/host_bootstrap_contract_test.py
+
+      - name: Test Linux descriptors and compatibility contracts
+        if: runner.os == 'Linux'
+        run: out/broker/bin/kagiroi-broker --scope ci-linux-compat --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo test --locked --package linux_compat --features linux-compat-server --test event_substrate_contract --test compat_l0_contract --test compat_l1_contract -- --test-threads=1
+
+      - name: Check the documents
+        if: runner.os == 'macOS'
+        run: out/broker/bin/kagiroi-broker --scope ci-doc-lint --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo run --locked --package xtask -- check doc-lint
+
+      - name: Check that the ABI reference matches the code
+        if: runner.os == 'macOS'
+        run: out/broker/bin/kagiroi-broker --scope ci-abi-docs --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo run --locked --package xtask -- check abi-docs

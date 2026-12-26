@@ -1,0 +1,31 @@
+[package]
+name = "kagiroi_host_admission"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[features]
+bootstrap = ["dep:sha2"]
+process-observation = ["dep:sha2"]
+
+[[bin]]
+name = "kagiroi-admission-bootstrap"
+path = "src/bin/kagiroi-admission-bootstrap.rs"
+required-features = ["bootstrap"]
+
+[lints]
+workspace = true
+
+# The host admission ledger's core (#195). It reads no Task record and links
+# no Task runtime: whoever needs the ledger depends on this crate only.
+[dependencies]
+serde.workspace = true
+serde_json = "1.0"
+libc = "0.2"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+sha2 = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3.10"

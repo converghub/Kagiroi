@@ -1,0 +1,13 @@
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/GLES1Renderer.cpp b/Source/ThirdParty/ANGLE/src/libANGLE/GLES1Renderer.cpp
+index 6514bb72..5b73adf3 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/GLES1Renderer.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/GLES1Renderer.cpp
+@@ -46,7 +46,7 @@ GLES1ShaderState::GLES1ShaderState()  = default;
+ GLES1ShaderState::~GLES1ShaderState() = default;
+ GLES1ShaderState::GLES1ShaderState(const GLES1ShaderState &other)
+ {
+-    memcpy(this, &other, sizeof(GLES1ShaderState));
++    memcpy(static_cast<void *>(this), &other, sizeof(GLES1ShaderState));
+ }
+ 
+ bool operator==(const GLES1ShaderState &a, const GLES1ShaderState &b)

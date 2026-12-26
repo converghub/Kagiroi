@@ -1,0 +1,95 @@
+[package]
+name = "kagiroi_kernel"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+
+[lib]
+name = "kagiroi_mapping_lease_core"
+path = "src/mapping_lease_core_lib.rs"
+test = true
+bench = false
+
+[[bin]]
+name = "kagiroi_kernel"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["kernel-build"]
+
+[dependencies]
+abi = { path = "../abi" }
+spin = "0.9.8"
+lazy_static = { version = "1.4.0", features = ["spin_no_std"] }
+noto-sans-mono-bitmap = "0.2.0"
+linked_list_allocator = "0.10.5"
+hmac = { version = "0.12.1", default-features = false }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+subtle = { version = "2.6.1", default-features = false }
+bitflags = { version = "2.7.0", default-features = false }
+heapless = { version = "0.8.0", default-features = false }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+bootloader_api = { version = "0.11.10", default-features = false }
+x86_64 = { workspace = true }
+x86 = "0.52"
+pic8259 = "0.10.4"
+uart_16550 = "0.3.0"
+acpi = { version = "5.2.0", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+rlsf = { version = "=0.2.3", default-features = false, features = ["unstable"] }
+rfc6979 = { version = "=0.4.0", default-features = false }
+ed25519-dalek = { workspace = true, optional = true }
+
+[package.metadata.bootloader]
+minimum-framebuffer-width = 1280
+minimum-framebuffer-height = 720
+map-physical-memory = true
+
+[features]
+default = []
+kernel-build = []
+# Only a build-script process running in an enrolled Kagiroi Linux workspace
+# can obtain the bound disk input for the guest image.
+guest-native-input = ["kernel-build"]
+host-registered-wait-contract = []
+image-fill-diagnostic = ["kernel-build"]
+net-control-timing = ["kernel-build"]
+# Diagnostic only: a witness-lock wait beyond KAGIROI_LOCK_WAIT_BOUND_TICKS
+# (explicit build argv, never a source constant) becomes a LockWaitBound stop.
+lock-wait-bound-diagnostic = ["kernel-build"]
+aarch64-run-displayos = []
+aarch64-run-orchestrator = []
+aarch64-gicv2 = []
+aarch64-use-virtual-timer = []
+aarch64-heap-160m = []
+# Simultaneous verified executable snapshot, staged pages, and a live desktop.
+aarch64-large-user-images = ["aarch64-heap-160m"]
+aarch64-wide-private-mmap = ["abi/aarch64-wide-private-mmap"]
+aarch64-skip-timer = []
+# Newer code goes into the running Kernel (`abi::kernel_code`): development
+# desktops only, and only with the signature of the run that started it.
+aarch64-live-kernel = ["kernel-build", "dep:ed25519-dalek"]
+# Local EL1 handoff diagnostic. No EL0 request or external code address.
+aarch64-live-entry-trial = ["kernel-build"]
+aarch64-live-entry-cycle = ["aarch64-live-entry-trial", "aarch64-run-orchestrator", "aarch64-use-virtual-timer"]
+aarch64-live-entry-retire = ["aarch64-live-entry-trial"]
+include-displayos = ["kernel-build"]
+include-linux-compat = ["kernel-build"]
+force-reclaim = []
+kernel-linux-personality-disabled = []
+# Small boot images use the native services without the Linux distribution.
+omit-compat-initramfs = []
+
+[build-dependencies]
+sha2 = { version = "=0.10.8", default-features = false }
+
+[dev-dependencies]
+kagiroi_test = { path = "../kagiroi_test" }
+spin = "0.9"

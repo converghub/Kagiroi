@@ -1,0 +1,110 @@
+[package]
+name = "orchestratoros"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[package.metadata.kagiroi.hotload]
+service = "orchestratoros"
+hotloadable = true
+source_roots = ["libraryOS/orchestratoros"]
+dependency_roots = [
+    "abi",
+    "crates/kagiroi_pqc",
+    "libraryOS/common",
+    "libraryOS/ioos",
+    "libraryOS/kagiroi_compat_rt",
+    "libraryOS/kagiroi_rt",
+    "libraryOS/linux_compat",
+    "libraryOS/memoryos",
+    "libraryOS/orchestratoros",
+]
+apply_mode = "guest_receipt_bound_speed_path"
+health_contract = "orchestratoros_action_frontier_hotload_receipt_v1"
+guest_receipt_kind = "orchestratoros_action_frontier_hotload_receipt_v1"
+rollback_anchor = "orchestratoros_pre_state_digest_or_dawn_ready_baseline"
+rollback_posture = "service_local_restore_or_baseline_revert"
+hotload_safety_class = "guest_receipt_bound_dev_speed_path"
+
+[dependencies]
+spin.workspace = true
+abi = { path = "../../abi" }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+kagiroi_pqc.workspace = true
+
+# Native transport dependencies contain fixed 64-bit guest virtual addresses.
+# The browser links the ordinary OrchestratorSystem library without standalone.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+linked_list_allocator = { version = "0.10", default-features = false, features = ["use_spin"] }
+libos_common = { path = "../common" }
+kagiroi_rt = { path = "../kagiroi_rt", features = ["service-heap"] }
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+ioos = { path = "../ioos", features = ["linux-libos"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+orchestratoros_display_kex = { path = "display_kex", optional = true, features = ["embed"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+kagiroi_rt = { path = "../kagiroi_rt" }
+
+[dev-dependencies]
+# The interaction fixture compiles DisplayOS's resident scene decoder.
+miniz_oxide = { version = "0.8.9", default-features = false }
+
+[features]
+# Diagnostic only: a terminal run job may carry an output binding (stage 5a and 5b
+# guest probes; off by default, never in a product build). Removal condition: the
+# 5b acceptance tests have a decided regular launch and are replaced by acceptance
+# under the product workload (Chromium login, run kagiroi-build-hello).
+run-workspace-probe = []
+# Diagnostic only: a terminal run job's Python wrapper gets the user application's
+# NetworkOS slot, which the program it runs inherits (stage B4-1 guest probe of
+# the network connection; off by default, never in a product build). Removal
+# condition: the libOS serves the Codex CLI's and the browser leader's network
+# calls over the connection (stage B4-2) and the acceptance runs under that
+# product workload.
+run-network-probe = []
+# Dedicated VM with a Mac-local browser callback.
+codex-host-callback = []
+default = ["standalone"]
+standalone = []
+resident-images = ["standalone","libos_common/resident-images","orchestratoros_display_kex?/resident-images"]
+embed-display-kex = ["dep:orchestratoros_display_kex"]
+bignum-release-consumer = ["embed-display-kex"]
+measure-release-display = ["embed-display-kex", "orchestratoros_display_kex/release-product"]
+input-bootstrap-export = []
+gio-proxy-diagnostic = ["input-bootstrap-export"]
+mac-graphics-workload = ["input-bootstrap-export"]
+mac-graphics-interaction12 = ["mac-graphics-workload"]
+gtk-cold-search119 = ["mac-graphics-interaction12", "ioos/gtk-cold-search119"]
+hello-hotload = []
+# Isolated development image for the fixed Linux socket conformance client.
+stream-client-diagnostic = []
+stream-upload-diagnostic = ["stream-client-diagnostic"]
+stream-tls-diagnostic = ["stream-client-diagnostic"]
+dawn-browser-image = ["codex-guest-image", "ioos/dawn-browser-image"]
+codex-guest-image = ["ioos/codex-guest-image"]
+
+[[bin]]
+name = "orchestratoros"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "orchestratoros-next"
+path = "src/next.rs"
+required-features = ["resident-images"]
+test = false
+bench = false
+
+[[bin]]
+name = "orchestratoros_recovery"
+path = "src/recovery_main.rs"
+required-features = ["standalone"]
+test = false
+bench = false

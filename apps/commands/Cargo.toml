@@ -1,0 +1,19 @@
+[package]
+name = "kagiroi_commands"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+version.workspace = true
+description = "The basic commands of the desktop's terminal (ls, cp, grep, ...) in one program"
+
+[lints]
+workspace = true
+
+[features]
+# For the Linux terminal of a browser tab: the names it has nothing for say so.
+browser = []
+
+[[bin]]
+name = "commands"
+path = "src/main.rs"

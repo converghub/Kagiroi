@@ -1,0 +1,29 @@
+[package]
+name = "boot"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+[build-dependencies]
+bootloader = { version = "0.11.10", default-features = false, features = ["uefi"] }
+# Ensure the kernel artifact embeds DisplayOS by default.
+kagiroi_kernel = { path = "../kernel", artifact = "bin", target = "x86_64-unknown-none", features = ["include-displayos"] }
+
+[dependencies]
+bootloader_api = { version = "0.11.10", default-features = false }
+anyhow = { version = "1.0", default-features = false }
+
+[package.metadata.bootloader]
+map-physical-memory = true
+minimum-framebuffer-width = 1280
+minimum-framebuffer-height = 720
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.48", features = ["Win32_System_Console"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+bootloader_api = { version = "0.11.10", default-features = false } 

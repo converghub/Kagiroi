@@ -1,0 +1,31 @@
+[package]
+name = "wayland_probe_xdg_toplevel"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[dependencies]
+linux_compat = { path = "../../libraryOS/linux_compat" }
+libos_common = { path = "../../libraryOS/common" }
+
+[features]
+default = []
+seat-keymap-relay = []
+
+[[bin]]
+name = "wayland_probe_xdg_toplevel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "wayland_seat_keymap_relay"
+path = "src/keymap_relay_main.rs"
+required-features = ["seat-keymap-relay"]
+test = false
+bench = false

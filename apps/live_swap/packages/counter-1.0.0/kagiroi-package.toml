@@ -1,0 +1,22 @@
+# 動かしたまま入れ替える見本のサービス: 最初の版
+format = "kagiroi-package-v1"
+name = "live-swap-counter"
+version = "1.0.0"
+kind = "server"
+arch = "aarch64"
+runtime = "linux"
+apply = "live-swap"
+layout = "prefix"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/counter.py"
+
+# 入れ替えの決まり。パッケージの形式（kagiroi-package-v1）にはまだ無い表（docs/plans の設計の 4 章）。
+[service]
+protocol = "kagiroi.service.v1"
+healthy_checkpoints = 2
+trial_secs = 20
+progress_secs = 20

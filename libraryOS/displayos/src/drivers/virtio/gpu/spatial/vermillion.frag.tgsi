@@ -1,0 +1,583 @@
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+DCL OUT[0], COLOR
+DCL TEMP[0..19]
+DCL CONST[0..4]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 0.00001}
+IMM[1] FLT32 {0.000000000000000001, 0.02, 0.25, 0.125}
+IMM[2] FLT32 {0.5, 0.25, 0.125, 7.5}
+IMM[3] FLT32 {15.10016, 21.8624, -125.21216, 128.0}
+IMM[4] FLT32 {-1.0, 2.0, 9.0, 3.0}
+IMM[5] FLT32 {1.88679245, 0.16981132, 0.394, 0.35}
+IMM[6] FLT32 {0.183, 0.417, 0.054, 0.284}
+IMM[7] FLT32 {0.111, 0.34, 0.67, 0.048}
+IMM[8] FLT32 {1.0, 0.227, 0.169, 0.011}
+IMM[9] FLT32 {0.054, 0.051, 0.035, 0.048}
+IMM[10] FLT32 {0.54, 0.47, 0.36, 0.059}
+IMM[11] FLT32 {0.066, 0.043, 0.021, 0.034}
+IMM[12] FLT32 {0.901, 0.549, 0.217, 0.43}
+IMM[13] FLT32 {0.64, 0.57, 0.46, 0.71}
+IMM[14] FLT32 {0.215, 0.204, 0.189, 0.19}
+IMM[15] FLT32 {0.1031, 0.103, 0.0973, 33.33}
+IMM[16] FLT32 {39.0, 43.29, 113.0, 125.43}
+IMM[17] FLT32 {5.27, 5.8497, 76.9230769, 2.15384615}
+IMM[18] FLT32 {19.607843137, 1.25490196, 0.00005, 1.11}
+IMM[19] FLT32 {7.26, 19.31, 0.85, 0.205}
+IMM[20] FLT32 {0.791, 0.611, -0.611, 0.791}
+IMM[21] FLT32 {6.2831853, 0.45, 3.6, 0.016}
+IMM[22] FLT32 {0.035, 0.009, 7.0, 5.0}
+IMM[23] FLT32 {0.979, 0.884, 0.936, -0.352}
+IMM[24] FLT32 {1.016, 0.325, -0.377, -0.926}
+IMM[25] FLT32 {2.320185615, 2.320185615, 0.431, 0.431}
+IMM[26] FLT32 {1.416, 0.353, 0.824, -0.567}
+IMM[27] FLT32 {1.396, 0.391, -0.514, -0.858}
+IMM[28] FLT32 {5.4945055, 3.937007874, 0.182, 0.254}
+IMM[29] FLT32 {0.825, 0.783, 0.322, -0.947}
+IMM[30] FLT32 {1.613, 0.212, 0.422, -0.906}
+IMM[31] FLT32 {5.88235294, 7.14285714, 0.17, 0.14}
+IMM[32] FLT32 {0.948, 0.227, 0.437, 0.9}
+IMM[33] FLT32 {0.024, 0.022, 14.0, 29.0}
+IMM[34] FLT32 {0.003, 0.17, 0.015, 0.842}
+IMM[35] FLT32 {9.34, 0.058, 12.0, 0.119}
+IMM[36] FLT32 {0.043, 0.075, 8.0, 0.29}
+IMM[37] FLT32 {0.12, 0.912, 0.11, 0.39}
+IMM[38] FLT32 {0.924, 28.57142857, 0.037, 0.05}
+IMM[39] FLT32 {0.737, 0.19, 0.27, 0.68}
+IMM[40] FLT32 {0.607, 0.222, 0.682, 0.116}
+IMM[41] FLT32 {5.0, 0.233, 0.006, 0.008}
+IMM[42] FLT32 {6.0, 0.166666667, 0.032, 0.058}
+IMM[43] FLT32 {26.0, 0.65, 0.825, 0.106}
+IMM[44] FLT32 {0.19, 1.58982512, 0.61, 0.39}
+IMM[45] FLT32 {0.139, 0.048, 0.004, 0.39}
+IMM[46] FLT32 {0.619, 0.46, 0.385, 0.41}
+IMM[47] FLT32 {1.079, 0.931, 0.754, 0.57}
+IMM[48] FLT32 {0.58, 0.53, 0.46, 0.17}
+IMM[49] FLT32 {0.063, 0.05, 0.001, 4.0}
+IMM[50] FLT32 {1.0, 2.0, 3.0, 5.0}
+IMM[51] FLT32 {1.706, 1.274, 0.94, 0.85}
+IMM[52] FLT32 {0.025, 0.018, 0.035, 0.005}
+IMM[53] FLT32 {0.007, -0.006, 0.5, 0.5}
+IMM[54] FLT32 {0.102, 0.019, 0.013, 0.009}
+IMM[55] FLT32 {1.33, 1.12, 0.74, 1.0}
+IMM[56] FLT32 {0.05, 1.66, 0.384, 0.32}
+IMM[57] FLT32 {0.25, 0.417, 0.154, -0.908898}
+IMM[58] FLT32 {-0.337591, -0.099546, 0.29, 0.714}
+IMM[59] FLT32 {0.141, 0.051, 0.012, 0.84}
+IMM[60] FLT32 {0.512, 0.311, 0.068, 0.16}
+IMM[61] FLT32 {0.221, 0.065, 0.018, 0.639}
+IMM[62] FLT32 {0.639, 0.589, 0.4, 1.018}
+IMM[63] FLT32 {0.008, 1.01, 0.86, 6.59}
+IMM[64] FLT32 {0.039, 0.61, 0.84, 0.16}
+IMM[65] FLT32 {1.4, 0.004, 0.013, 0.028}
+IMM[66] FLT32 {2.1167963268, 0.546, -15.7254, 0.024}
+IMM[67] FLT32 {0.065, 24.3902439, 0.075, 0.12}
+0: DDX TEMP[0].xyz, IN[1]                                          # Projected distance from each crease, including at the doubled paper edge.
+1: DDY TEMP[1].xyz, IN[1]
+2: ABS TEMP[0].xyz, TEMP[0]
+3: ABS TEMP[1].xyz, TEMP[1]
+4: ADD TEMP[0].xyz, TEMP[0], TEMP[1]
+5: MAX TEMP[0].xyz, TEMP[0], IMM[0].wwww
+6: DIV TEMP[2].xyz, IN[1], TEMP[0]
+7: MIN TEMP[2].w, TEMP[2].xxxx, TEMP[2].yyyy
+8: MIN TEMP[2].w, TEMP[2].wwww, TEMP[2].zzzz
+9: ADD TEMP[3].w, IN[1].wwww, IMM[1].yyyy
+10: MUL TEMP[3].xyz, TEMP[3].wwww, IMM[2]
+11: FRC TEMP[3].xyz, TEMP[3]
+12: SGE TEMP[3].xyz, TEMP[3], IMM[0].zzzz
+13: SGE TEMP[3].w, TEMP[3].wwww, IMM[2].wwww
+14: DDX TEMP[0].xy, IN[0]
+15: DDY TEMP[1].xy, IN[0]
+16: ABS TEMP[0].xy, TEMP[0]
+17: ABS TEMP[1].xy, TEMP[1]
+18: ADD TEMP[0].xy, TEMP[0], TEMP[1]
+19: MAX TEMP[8].x, TEMP[0].xxxx, TEMP[0].yyyy
+20: MAX TEMP[8].x, TEMP[8].xxxx, IMM[18].zzzz
+21: MAD_SAT TEMP[8].y, -TEMP[8].xxxx, IMM[18].xxxx, IMM[18].yyyy
+22: DDX TEMP[0].xyz, IN[2]                                         # Recompute the normal after folding. The two sides use the same world light.
+23: DDY TEMP[1].xyz, IN[2]
+24: XPD TEMP[4].xyz, TEMP[0], TEMP[1]
+25: DP3 TEMP[4].w, TEMP[4], TEMP[4]
+26: MAX TEMP[4].w, TEMP[4].wwww, IMM[1].xxxx
+27: RSQ TEMP[4].w, TEMP[4].wwww
+28: MUL TEMP[4].xyz, TEMP[4], TEMP[4].wwww
+29: DP3 TEMP[5].w, IN[2], IN[2]
+30: MAX TEMP[5].w, TEMP[5].wwww, IMM[1].xxxx
+31: RSQ TEMP[5].w, TEMP[5].wwww
+32: MUL TEMP[5].xyz, -IN[2], TEMP[5].wwww
+33: DP3 TEMP[4].w, TEMP[4], TEMP[5]
+34: CMP TEMP[4].xyz, TEMP[4].wwww, -TEMP[4], TEMP[4]
+35: ABS TEMP[4].w, TEMP[4].wwww
+36: DP3 TEMP[6].x, CONST[0], IMM[3]                                # Transform the fixed sun from world space by the three camera rows.
+37: DP3 TEMP[6].y, CONST[1], IMM[3]
+38: DP3 TEMP[6].z, CONST[2], IMM[3]
+39: MUL TEMP[8].z, TEMP[4].xxxx, CONST[0].yyyy
+40: MAD TEMP[8].z, TEMP[4].yyyy, CONST[1].yyyy, TEMP[8].zzzz
+41: MAD TEMP[8].z, TEMP[4].zzzz, CONST[2].yyyy, TEMP[8].zzzz
+42: MUL TEMP[8].z, TEMP[8].zzzz, IMM[3].wwww
+43: DP3 TEMP[7].x, TEMP[4], TEMP[6]
+44: DP3 TEMP[7].y, -TEMP[5], TEMP[6]
+45: MUL TEMP[7].z, TEMP[4].wwww, TEMP[7].xxxx
+46: MAD_SAT TEMP[7].z, TEMP[7].zzzz, IMM[4].yyyy, TEMP[7].yyyy
+47: POW TEMP[7].z, TEMP[7].zzzz, IMM[4].zzzz
+48: MAX TEMP[7].y, TEMP[7].yyyy, IMM[0].xxxx
+49: MUL TEMP[7].y, TEMP[7].yyyy, TEMP[7].yyyy
+50: MAD_SAT TEMP[7].w, TEMP[7].xxxx, IMM[5].xxxx, IMM[5].yyyy
+51: MAD TEMP[0].x, -TEMP[7].wwww, IMM[4].yyyy, IMM[4].wwww
+52: MUL TEMP[7].w, TEMP[7].wwww, TEMP[7].wwww
+53: MUL TEMP[7].w, TEMP[7].wwww, TEMP[0].xxxx
+54: MAX TEMP[7].x, TEMP[7].xxxx, IMM[0].xxxx
+55: MUL TEMP[8].w, TEMP[7].xxxx, IMM[5].wwww
+56: MAD TEMP[8].w, TEMP[7].wwww, IMM[5].zzzz, TEMP[8].wwww
+57: MAD TEMP[8].w, TEMP[7].zzzz, IMM[7].yyyy, TEMP[8].wwww
+58: ABS TEMP[9].x, IN[0].xxxx                                      # Paper coordinates and the side-specific fan plates.
+59: MOV TEMP[9].y, IN[0].yyyy
+60: SLT TEMP[9].z, IN[0].xxxx, IMM[0].xxxx
+61: ROUND TEMP[9].w, IN[0].wwww
+62: MUL TEMP[0], IN[0].xyxy, IMM[16]                               # Speckle at two scales in rest coordinates. Suppress grain under minification.
+63: FLR TEMP[1].xy, TEMP[0].xyxy                                   # Filter four neighbouring pulp cells together to avoid a square grain.
+64: FRC TEMP[13].xy, TEMP[0].xyxy
+65: MAD TEMP[13].zw, -TEMP[13].xyxy, IMM[4].yyyy, IMM[4].wwww
+66: MUL TEMP[13].xy, TEMP[13], TEMP[13]
+67: MUL TEMP[13].xy, TEMP[13], TEMP[13].zwzw
+68: ADD TEMP[14], TEMP[1].xxxx, IMM[0].xyxy
+69: ADD TEMP[15], TEMP[1].yyyy, IMM[0].xxyy
+70: MUL TEMP[16], TEMP[14], IMM[15].zzzz
+71: MUL TEMP[14], TEMP[14], IMM[15].xxxx
+72: MUL TEMP[15], TEMP[15], IMM[15].yyyy
+73: FRC TEMP[14], TEMP[14]
+74: FRC TEMP[15], TEMP[15]
+75: FRC TEMP[16], TEMP[16]
+76: ADD TEMP[17], TEMP[15], IMM[15].wwww
+77: MUL TEMP[17], TEMP[14], TEMP[17]
+78: ADD TEMP[18], TEMP[16], IMM[15].wwww
+79: MAD TEMP[17], TEMP[15], TEMP[18], TEMP[17]
+80: ADD TEMP[18], TEMP[14], IMM[15].wwww
+81: MAD TEMP[17], TEMP[16], TEMP[18], TEMP[17]
+82: ADD TEMP[14], TEMP[14], TEMP[17]
+83: ADD TEMP[15], TEMP[15], TEMP[17]
+84: ADD TEMP[16], TEMP[16], TEMP[17]
+85: ADD TEMP[14], TEMP[14], TEMP[15]
+86: MUL TEMP[14], TEMP[14], TEMP[16]
+87: FRC TEMP[14], TEMP[14]
+88: LRP TEMP[18].xy, TEMP[13].xxxx, TEMP[14].ywyw, TEMP[14].xzxz
+89: LRP TEMP[10].z, TEMP[13].yyyy, TEMP[18].yyyy, TEMP[18].xxxx
+90: FLR TEMP[1].xy, TEMP[0].zwzw                                   # Filter four neighbouring pulp cells together to avoid a square grain.
+91: FRC TEMP[13].xy, TEMP[0].zwzw
+92: MAD TEMP[13].zw, -TEMP[13].xyxy, IMM[4].yyyy, IMM[4].wwww
+93: MUL TEMP[13].xy, TEMP[13], TEMP[13]
+94: MUL TEMP[13].xy, TEMP[13], TEMP[13].zwzw
+95: ADD TEMP[14], TEMP[1].xxxx, IMM[0].xyxy
+96: ADD TEMP[15], TEMP[1].yyyy, IMM[0].xxyy
+97: MUL TEMP[16], TEMP[14], IMM[15].zzzz
+98: MUL TEMP[14], TEMP[14], IMM[15].xxxx
+99: MUL TEMP[15], TEMP[15], IMM[15].yyyy
+100: FRC TEMP[14], TEMP[14]
+101: FRC TEMP[15], TEMP[15]
+102: FRC TEMP[16], TEMP[16]
+103: ADD TEMP[17], TEMP[15], IMM[15].wwww
+104: MUL TEMP[17], TEMP[14], TEMP[17]
+105: ADD TEMP[18], TEMP[16], IMM[15].wwww
+106: MAD TEMP[17], TEMP[15], TEMP[18], TEMP[17]
+107: ADD TEMP[18], TEMP[14], IMM[15].wwww
+108: MAD TEMP[17], TEMP[16], TEMP[18], TEMP[17]
+109: ADD TEMP[14], TEMP[14], TEMP[17]
+110: ADD TEMP[15], TEMP[15], TEMP[17]
+111: ADD TEMP[16], TEMP[16], TEMP[17]
+112: ADD TEMP[14], TEMP[14], TEMP[15]
+113: MUL TEMP[14], TEMP[14], TEMP[16]
+114: FRC TEMP[14], TEMP[14]
+115: LRP TEMP[18].xy, TEMP[13].xxxx, TEMP[14].ywyw, TEMP[14].xzxz
+116: LRP TEMP[10].y, TEMP[13].yyyy, TEMP[18].yyyy, TEMP[18].xxxx
+117: MAD_SAT TEMP[0].x, -TEMP[8].xxxx, IMM[17].zzzz, IMM[17].wwww
+118: SUB TEMP[10].z, TEMP[10].zzzz, IMM[0].zzzz
+119: MUL TEMP[10].z, TEMP[10].zzzz, TEMP[0].xxxx
+120: SUB TEMP[0].y, IMM[65].zzzz, TEMP[8].xxxx
+121: SUB TEMP[0].z, IMM[65].zzzz, IMM[65].yyyy
+122: DIV_SAT TEMP[0].y, TEMP[0].yyyy, TEMP[0].zzzz
+123: MUL TEMP[10].y, TEMP[10].yyyy, TEMP[0].yyyy
+124: DP2 TEMP[1].x, IN[0], IMM[20]                                 # Bent fibres inside each pulp cell, with grain fixed to the sheet.
+125: DP2 TEMP[1].y, IN[0], IMM[20].zwzw
+126: MUL TEMP[1].xy, TEMP[1], IMM[19].xxxx
+127: FLR TEMP[0].xy, TEMP[1]
+128: MUL TEMP[14].xyz, TEMP[0].xyxx, IMM[15]
+129: FRC TEMP[14].xyz, TEMP[14]
+130: ADD TEMP[15].xyz, TEMP[14].yzxy, IMM[15].wwww
+131: DP3 TEMP[14].w, TEMP[14], TEMP[15]
+132: ADD TEMP[14].xyz, TEMP[14], TEMP[14].wwww
+133: ADD TEMP[14].x, TEMP[14].xxxx, TEMP[14].yyyy
+134: MUL TEMP[14].x, TEMP[14].xxxx, TEMP[14].zzzz
+135: FRC TEMP[16].w, TEMP[14].xxxx
+136: FRC TEMP[0].xy, TEMP[1]
+137: SUB TEMP[0].xy, TEMP[0], IMM[0].zzzz
+138: MUL TEMP[1].w, TEMP[16].wwww, IMM[21].xxxx
+139: SIN TEMP[1].x, TEMP[1].wwww
+140: COS TEMP[1].y, TEMP[1].wwww
+141: DP2 TEMP[16].x, TEMP[0], TEMP[1].yxyx
+142: MUL TEMP[16].y, -TEMP[0].xxxx, TEMP[1].xxxx
+143: MAD TEMP[16].y, TEMP[0].yyyy, TEMP[1].yyyy, TEMP[16].yyyy
+144: MAD TEMP[1].z, TEMP[16].wwww, IMM[22].zzzz, IMM[22].wwww
+145: MAD TEMP[1].z, TEMP[1].zzzz, TEMP[16].xxxx, TEMP[1].wwww
+146: SIN TEMP[1].z, TEMP[1].zzzz
+147: MAD TEMP[16].y, TEMP[1].zzzz, IMM[22].xxxx, TEMP[16].yyyy
+148: ABS TEMP[16].xy, TEMP[16]
+149: MUL TEMP[1].w, TEMP[8].xxxx, IMM[19].xxxx
+150: ADD TEMP[1].z, TEMP[1].wwww, IMM[22].yyyy
+151: DIV_SAT TEMP[1].z, TEMP[16].yyyy, TEMP[1].zzzz
+152: SUB TEMP[1].z, IMM[0].yyyy, TEMP[1].zzzz
+153: DIV_SAT TEMP[1].w, IMM[21].wwww, TEMP[1].wwww
+154: SUB TEMP[16].x, IMM[21].yyyy, TEMP[16].xxxx
+155: MUL_SAT TEMP[16].x, TEMP[16].xxxx, IMM[21].zzzz
+156: MUL TEMP[16].x, TEMP[16].xxxx, TEMP[1].wwww
+157: MUL TEMP[16].x, TEMP[16].xxxx, TEMP[1].zzzz
+158: SUB TEMP[10].x, TEMP[10].yyyy, IMM[0].zzzz
+159: MUL TEMP[10].x, TEMP[10].xxxx, IMM[11].wwww
+160: MAD TEMP[10].x, TEMP[10].zzzz, IMM[10].wwww, TEMP[10].xxxx
+161: MAD TEMP[10].x, TEMP[16].xxxx, IMM[19].wwww, TEMP[10].xxxx
+162: MAD TEMP[0].x, IN[0].zzzz, IMM[6].yyyy, IMM[6].xxxx           # Vermilion, sky bounce, and a warm face toward the sun.
+163: MAD TEMP[0].x, TEMP[8].zzzz, IMM[6].zzzz, TEMP[0].xxxx
+164: MAD TEMP[0].x, TEMP[7].wwww, IMM[6].wwww, TEMP[0].xxxx
+165: MAD TEMP[0].x, TEMP[7].yyyy, IMM[7].xxxx, TEMP[0].xxxx
+166: MAD TEMP[0].x, TEMP[10].xxxx, IMM[7].zzzz, TEMP[0].xxxx
+167: MUL TEMP[11].xyz, IMM[8], TEMP[0].xxxx
+168: ADD TEMP[11].y, TEMP[11].yyyy, IMM[8].wwww
+169: ADD TEMP[11].z, TEMP[11].zzzz, IMM[7].wwww
+170: MAD TEMP[11].xyz, IMM[9], TEMP[7].wwww, TEMP[11]
+171: MAD TEMP[11].xyz, IMM[10], TEMP[10].xxxx, TEMP[11]
+172: MAD TEMP[11].xyz, IMM[11], TEMP[7].zzzz, TEMP[11]
+173: ADD TEMP[0].y, TEMP[10].zzzz, TEMP[10].yyyy
+174: SUB TEMP[0].y, TEMP[0].yyyy, IMM[12].wwww
+175: MAD TEMP[12].xyz, IMM[13], TEMP[8].wwww, IMM[12]
+176: MAD TEMP[12].xyz, IMM[14], TEMP[0].yyyy, TEMP[12]
+177: SEQ TEMP[13].x, TEMP[9].wwww, IMM[50].xxxx
+178: IF TEMP[13].xxxx
+179: LRP TEMP[14], TEMP[9].zzzz, IMM[23], IMM[24]                  # A ginkgo plate, mirrored and re-registered for the opposite wing.
+180: LRP TEMP[15].w, TEMP[9].zzzz, IMM[25].xxxx, IMM[25].yyyy
+181: SUB TEMP[15].xy, TEMP[9], TEMP[14]
+182: MUL TEMP[15].xy, TEMP[15], TEMP[15].wwww
+183: MUL TEMP[15].z, TEMP[8].xxxx, TEMP[15].wwww
+184: DP2 TEMP[16].y, TEMP[15], TEMP[14].zwzw
+185: MUL TEMP[16].x, -TEMP[15].xxxx, TEMP[14].wwww
+186: MAD TEMP[16].x, TEMP[15].yyyy, TEMP[14].zzzz, TEMP[16].xxxx
+187: DP2 TEMP[16].z, TEMP[16], TEMP[16]
+188: MAX TEMP[16].z, TEMP[16].zzzz, IMM[1].xxxx
+189: SQRT TEMP[16].z, TEMP[16].zzzz
+190: MAX TEMP[0].x, TEMP[16].yyyy, IMM[34].xxxx                    # Half-angle approximation to atan2. The wedge clips the lower half.
+191: ADD TEMP[0].x, TEMP[0].xxxx, TEMP[16].zzzz
+192: DIV TEMP[0].x, TEMP[16].xxxx, TEMP[0].xxxx
+193: ABS TEMP[0].y, TEMP[0].xxxx
+194: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[66].yyyy, IMM[66].xxxx
+195: MUL TEMP[16].w, TEMP[0].xxxx, TEMP[0].yyyy
+196: ABS TEMP[0].z, TEMP[16].wwww
+197: MUL TEMP[0].z, TEMP[0].zzzz, IMM[66].zzzz
+198: EX2 TEMP[0].z, TEMP[0].zzzz
+199: MAD TEMP[0].z, -TEMP[0].zzzz, IMM[32].yyyy, IMM[32].xxxx
+200: MUL TEMP[0].x, TEMP[16].wwww, IMM[33].zzzz
+201: SIN TEMP[0].x, TEMP[0].xxxx
+202: MAD TEMP[0].z, TEMP[0].xxxx, IMM[33].xxxx, TEMP[0].zzzz
+203: MUL TEMP[0].y, TEMP[16].wwww, IMM[33].wwww
+204: COS TEMP[0].y, TEMP[0].yyyy
+205: MAD TEMP[0].z, TEMP[0].yyyy, IMM[33].yyyy, TEMP[0].zzzz
+206: SUB TEMP[0].z, TEMP[16].zzzz, TEMP[0].zzzz
+207: ABS TEMP[0].x, TEMP[16].xxxx
+208: MUL TEMP[0].x, TEMP[0].xxxx, IMM[32].zzzz
+209: MAD TEMP[0].x, -TEMP[16].yyyy, IMM[32].wwww, TEMP[0].xxxx
+210: MAX TEMP[0].z, TEMP[0].zzzz, TEMP[0].xxxx
+211: DIV TEMP[0].z, TEMP[0].zzzz, TEMP[15].zzzz
+212: MAD_SAT TEMP[17].x, -TEMP[0].zzzz, IMM[0].zzzz, IMM[0].zzzz
+213: MUL TEMP[0].x, TEMP[16].yyyy, TEMP[16].yyyy
+214: MAD TEMP[0].x, -TEMP[0].xxxx, IMM[34].yyyy, TEMP[16].xxxx
+215: ABS TEMP[0].x, TEMP[0].xxxx
+216: SUB TEMP[0].x, TEMP[0].xxxx, IMM[34].zzzz
+217: SUB TEMP[0].y, -IMM[34].wwww, TEMP[16].yyyy
+218: MAX TEMP[0].y, TEMP[0].yyyy, TEMP[16].yyyy
+219: MAX TEMP[0].x, TEMP[0].xxxx, TEMP[0].yyyy
+220: DIV TEMP[0].x, TEMP[0].xxxx, TEMP[15].zzzz
+221: MAD_SAT TEMP[17].y, -TEMP[0].xxxx, IMM[0].zzzz, IMM[0].zzzz
+222: DIV_SAT TEMP[0].x, IMM[38].zzzz, TEMP[15].zzzz
+223: MUL TEMP[17].y, TEMP[17].yyyy, TEMP[0].xxxx
+224: MAX TEMP[0].y, IMM[38].wwww, TEMP[16].zzzz                    # Fine cut lines fade to their area average below pixel scale.
+225: DIV TEMP[0].y, TEMP[15].zzzz, TEMP[0].yyyy
+226: MUL TEMP[0].z, TEMP[16].zzzz, IMM[35].zzzz
+227: SIN TEMP[0].z, TEMP[0].zzzz
+228: MUL TEMP[0].z, TEMP[0].zzzz, IMM[35].yyyy
+229: MAD TEMP[0].z, TEMP[16].wwww, IMM[35].xxxx, TEMP[0].zzzz
+230: FRC TEMP[0].z, TEMP[0].zzzz
+231: SUB TEMP[0].z, TEMP[0].zzzz, IMM[0].zzzz
+232: ABS TEMP[0].z, TEMP[0].zzzz
+233: SUB TEMP[0].z, TEMP[0].zzzz, IMM[36].xxxx
+234: MUL TEMP[0].w, TEMP[0].yyyy, IMM[36].zzzz
+235: MIN TEMP[0].w, TEMP[0].wwww, IMM[36].wwww
+236: ADD TEMP[0].w, TEMP[0].wwww, IMM[42].zzzz
+237: DIV_SAT TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+238: SUB TEMP[0].z, IMM[0].yyyy, TEMP[0].zzzz
+239: SUB TEMP[0].y, IMM[67].xxxx, TEMP[0].yyyy
+240: MUL_SAT TEMP[0].y, TEMP[0].yyyy, IMM[67].yyyy
+241: LRP TEMP[0].y, TEMP[0].yyyy, TEMP[0].zzzz, IMM[67].wwww
+242: SUB TEMP[0].x, TEMP[16].zzzz, IMM[37].zzzz
+243: MUL_SAT TEMP[0].x, TEMP[0].xxxx, IMM[21].zzzz
+244: MUL TEMP[0].y, TEMP[0].yyyy, TEMP[0].xxxx
+245: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[37].yyyy, IMM[0].yyyy
+246: MUL TEMP[17].x, TEMP[17].xxxx, TEMP[0].yyyy
+247: MAX TEMP[17].x, TEMP[17].xxxx, TEMP[17].yyyy
+248: MOV TEMP[18].x, TEMP[17].xxxx
+249: LRP TEMP[14], TEMP[9].zzzz, IMM[26], IMM[27]                  # A ginkgo plate, mirrored and re-registered for the opposite wing.
+250: LRP TEMP[15].w, TEMP[9].zzzz, IMM[28].xxxx, IMM[28].yyyy
+251: SUB TEMP[15].xy, TEMP[9], TEMP[14]
+252: MUL TEMP[15].xy, TEMP[15], TEMP[15].wwww
+253: MUL TEMP[15].z, TEMP[8].xxxx, TEMP[15].wwww
+254: DP2 TEMP[16].y, TEMP[15], TEMP[14].zwzw
+255: MUL TEMP[16].x, -TEMP[15].xxxx, TEMP[14].wwww
+256: MAD TEMP[16].x, TEMP[15].yyyy, TEMP[14].zzzz, TEMP[16].xxxx
+257: DP2 TEMP[16].z, TEMP[16], TEMP[16]
+258: MAX TEMP[16].z, TEMP[16].zzzz, IMM[1].xxxx
+259: SQRT TEMP[16].z, TEMP[16].zzzz
+260: MAX TEMP[0].x, TEMP[16].yyyy, IMM[34].xxxx                    # Half-angle approximation to atan2. The wedge clips the lower half.
+261: ADD TEMP[0].x, TEMP[0].xxxx, TEMP[16].zzzz
+262: DIV TEMP[0].x, TEMP[16].xxxx, TEMP[0].xxxx
+263: ABS TEMP[0].y, TEMP[0].xxxx
+264: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[66].yyyy, IMM[66].xxxx
+265: MUL TEMP[16].w, TEMP[0].xxxx, TEMP[0].yyyy
+266: ABS TEMP[0].z, TEMP[16].wwww
+267: MUL TEMP[0].z, TEMP[0].zzzz, IMM[66].zzzz
+268: EX2 TEMP[0].z, TEMP[0].zzzz
+269: MAD TEMP[0].z, -TEMP[0].zzzz, IMM[32].yyyy, IMM[32].xxxx
+270: MUL TEMP[0].x, TEMP[16].wwww, IMM[33].zzzz
+271: SIN TEMP[0].x, TEMP[0].xxxx
+272: MAD TEMP[0].z, TEMP[0].xxxx, IMM[33].xxxx, TEMP[0].zzzz
+273: MUL TEMP[0].y, TEMP[16].wwww, IMM[33].wwww
+274: COS TEMP[0].y, TEMP[0].yyyy
+275: MAD TEMP[0].z, TEMP[0].yyyy, IMM[33].yyyy, TEMP[0].zzzz
+276: SUB TEMP[0].z, TEMP[16].zzzz, TEMP[0].zzzz
+277: ABS TEMP[0].x, TEMP[16].xxxx
+278: MUL TEMP[0].x, TEMP[0].xxxx, IMM[32].zzzz
+279: MAD TEMP[0].x, -TEMP[16].yyyy, IMM[32].wwww, TEMP[0].xxxx
+280: MAX TEMP[0].z, TEMP[0].zzzz, TEMP[0].xxxx
+281: DIV TEMP[0].z, TEMP[0].zzzz, TEMP[15].zzzz
+282: MAD_SAT TEMP[17].x, -TEMP[0].zzzz, IMM[0].zzzz, IMM[0].zzzz
+283: MUL TEMP[0].x, TEMP[16].yyyy, TEMP[16].yyyy
+284: MAD TEMP[0].x, -TEMP[0].xxxx, IMM[34].yyyy, TEMP[16].xxxx
+285: ABS TEMP[0].x, TEMP[0].xxxx
+286: SUB TEMP[0].x, TEMP[0].xxxx, IMM[34].zzzz
+287: SUB TEMP[0].y, -IMM[34].wwww, TEMP[16].yyyy
+288: MAX TEMP[0].y, TEMP[0].yyyy, TEMP[16].yyyy
+289: MAX TEMP[0].x, TEMP[0].xxxx, TEMP[0].yyyy
+290: DIV TEMP[0].x, TEMP[0].xxxx, TEMP[15].zzzz
+291: MAD_SAT TEMP[17].y, -TEMP[0].xxxx, IMM[0].zzzz, IMM[0].zzzz
+292: DIV_SAT TEMP[0].x, IMM[38].zzzz, TEMP[15].zzzz
+293: MUL TEMP[17].y, TEMP[17].yyyy, TEMP[0].xxxx
+294: MAX TEMP[0].y, IMM[38].wwww, TEMP[16].zzzz                    # Fine cut lines fade to their area average below pixel scale.
+295: DIV TEMP[0].y, TEMP[15].zzzz, TEMP[0].yyyy
+296: MUL TEMP[0].z, TEMP[16].zzzz, IMM[35].zzzz
+297: SIN TEMP[0].z, TEMP[0].zzzz
+298: MUL TEMP[0].z, TEMP[0].zzzz, IMM[35].yyyy
+299: MAD TEMP[0].z, TEMP[16].wwww, IMM[35].xxxx, TEMP[0].zzzz
+300: FRC TEMP[0].z, TEMP[0].zzzz
+301: SUB TEMP[0].z, TEMP[0].zzzz, IMM[0].zzzz
+302: ABS TEMP[0].z, TEMP[0].zzzz
+303: SUB TEMP[0].z, TEMP[0].zzzz, IMM[36].xxxx
+304: MUL TEMP[0].w, TEMP[0].yyyy, IMM[36].zzzz
+305: MIN TEMP[0].w, TEMP[0].wwww, IMM[36].wwww
+306: ADD TEMP[0].w, TEMP[0].wwww, IMM[42].zzzz
+307: DIV_SAT TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+308: SUB TEMP[0].z, IMM[0].yyyy, TEMP[0].zzzz
+309: SUB TEMP[0].y, IMM[67].xxxx, TEMP[0].yyyy
+310: MUL_SAT TEMP[0].y, TEMP[0].yyyy, IMM[67].yyyy
+311: LRP TEMP[0].y, TEMP[0].yyyy, TEMP[0].zzzz, IMM[67].wwww
+312: SUB TEMP[0].x, TEMP[16].zzzz, IMM[37].zzzz
+313: MUL_SAT TEMP[0].x, TEMP[0].xxxx, IMM[21].zzzz
+314: MUL TEMP[0].y, TEMP[0].yyyy, TEMP[0].xxxx
+315: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[37].yyyy, IMM[0].yyyy
+316: MUL TEMP[17].x, TEMP[17].xxxx, TEMP[0].yyyy
+317: MAX TEMP[17].x, TEMP[17].xxxx, TEMP[17].yyyy
+318: MAX TEMP[18].x, TEMP[18].xxxx, TEMP[17].xxxx
+319: LRP TEMP[14], TEMP[9].zzzz, IMM[29], IMM[30]                  # A ginkgo plate, mirrored and re-registered for the opposite wing.
+320: LRP TEMP[15].w, TEMP[9].zzzz, IMM[31].xxxx, IMM[31].yyyy
+321: SUB TEMP[15].xy, TEMP[9], TEMP[14]
+322: MUL TEMP[15].xy, TEMP[15], TEMP[15].wwww
+323: MUL TEMP[15].z, TEMP[8].xxxx, TEMP[15].wwww
+324: DP2 TEMP[16].y, TEMP[15], TEMP[14].zwzw
+325: MUL TEMP[16].x, -TEMP[15].xxxx, TEMP[14].wwww
+326: MAD TEMP[16].x, TEMP[15].yyyy, TEMP[14].zzzz, TEMP[16].xxxx
+327: DP2 TEMP[16].z, TEMP[16], TEMP[16]
+328: MAX TEMP[16].z, TEMP[16].zzzz, IMM[1].xxxx
+329: SQRT TEMP[16].z, TEMP[16].zzzz
+330: MAX TEMP[0].x, TEMP[16].yyyy, IMM[34].xxxx                    # Half-angle approximation to atan2. The wedge clips the lower half.
+331: ADD TEMP[0].x, TEMP[0].xxxx, TEMP[16].zzzz
+332: DIV TEMP[0].x, TEMP[16].xxxx, TEMP[0].xxxx
+333: ABS TEMP[0].y, TEMP[0].xxxx
+334: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[66].yyyy, IMM[66].xxxx
+335: MUL TEMP[16].w, TEMP[0].xxxx, TEMP[0].yyyy
+336: ABS TEMP[0].z, TEMP[16].wwww
+337: MUL TEMP[0].z, TEMP[0].zzzz, IMM[66].zzzz
+338: EX2 TEMP[0].z, TEMP[0].zzzz
+339: MAD TEMP[0].z, -TEMP[0].zzzz, IMM[32].yyyy, IMM[32].xxxx
+340: MUL TEMP[0].x, TEMP[16].wwww, IMM[33].zzzz
+341: SIN TEMP[0].x, TEMP[0].xxxx
+342: MAD TEMP[0].z, TEMP[0].xxxx, IMM[33].xxxx, TEMP[0].zzzz
+343: MUL TEMP[0].y, TEMP[16].wwww, IMM[33].wwww
+344: COS TEMP[0].y, TEMP[0].yyyy
+345: MAD TEMP[0].z, TEMP[0].yyyy, IMM[33].yyyy, TEMP[0].zzzz
+346: SUB TEMP[0].z, TEMP[16].zzzz, TEMP[0].zzzz
+347: ABS TEMP[0].x, TEMP[16].xxxx
+348: MUL TEMP[0].x, TEMP[0].xxxx, IMM[32].zzzz
+349: MAD TEMP[0].x, -TEMP[16].yyyy, IMM[32].wwww, TEMP[0].xxxx
+350: MAX TEMP[0].z, TEMP[0].zzzz, TEMP[0].xxxx
+351: DIV TEMP[0].z, TEMP[0].zzzz, TEMP[15].zzzz
+352: MAD_SAT TEMP[17].x, -TEMP[0].zzzz, IMM[0].zzzz, IMM[0].zzzz
+353: MUL TEMP[0].x, TEMP[16].yyyy, TEMP[16].yyyy
+354: MAD TEMP[0].x, -TEMP[0].xxxx, IMM[34].yyyy, TEMP[16].xxxx
+355: ABS TEMP[0].x, TEMP[0].xxxx
+356: SUB TEMP[0].x, TEMP[0].xxxx, IMM[34].zzzz
+357: SUB TEMP[0].y, -IMM[34].wwww, TEMP[16].yyyy
+358: MAX TEMP[0].y, TEMP[0].yyyy, TEMP[16].yyyy
+359: MAX TEMP[0].x, TEMP[0].xxxx, TEMP[0].yyyy
+360: DIV TEMP[0].x, TEMP[0].xxxx, TEMP[15].zzzz
+361: MAD_SAT TEMP[17].y, -TEMP[0].xxxx, IMM[0].zzzz, IMM[0].zzzz
+362: DIV_SAT TEMP[0].x, IMM[38].zzzz, TEMP[15].zzzz
+363: MUL TEMP[17].y, TEMP[17].yyyy, TEMP[0].xxxx
+364: MAX TEMP[0].y, IMM[38].wwww, TEMP[16].zzzz                    # Fine cut lines fade to their area average below pixel scale.
+365: DIV TEMP[0].y, TEMP[15].zzzz, TEMP[0].yyyy
+366: MUL TEMP[0].z, TEMP[16].zzzz, IMM[35].zzzz
+367: SIN TEMP[0].z, TEMP[0].zzzz
+368: MUL TEMP[0].z, TEMP[0].zzzz, IMM[35].yyyy
+369: MAD TEMP[0].z, TEMP[16].wwww, IMM[35].xxxx, TEMP[0].zzzz
+370: FRC TEMP[0].z, TEMP[0].zzzz
+371: SUB TEMP[0].z, TEMP[0].zzzz, IMM[0].zzzz
+372: ABS TEMP[0].z, TEMP[0].zzzz
+373: SUB TEMP[0].z, TEMP[0].zzzz, IMM[36].xxxx
+374: MUL TEMP[0].w, TEMP[0].yyyy, IMM[36].zzzz
+375: MIN TEMP[0].w, TEMP[0].wwww, IMM[36].wwww
+376: ADD TEMP[0].w, TEMP[0].wwww, IMM[42].zzzz
+377: DIV_SAT TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+378: SUB TEMP[0].z, IMM[0].yyyy, TEMP[0].zzzz
+379: SUB TEMP[0].y, IMM[67].xxxx, TEMP[0].yyyy
+380: MUL_SAT TEMP[0].y, TEMP[0].yyyy, IMM[67].yyyy
+381: LRP TEMP[0].y, TEMP[0].yyyy, TEMP[0].zzzz, IMM[67].wwww
+382: SUB TEMP[0].x, TEMP[16].zzzz, IMM[37].zzzz
+383: MUL_SAT TEMP[0].x, TEMP[0].xxxx, IMM[21].zzzz
+384: MUL TEMP[0].y, TEMP[0].yyyy, TEMP[0].xxxx
+385: MAD TEMP[0].y, -TEMP[0].yyyy, IMM[37].yyyy, IMM[0].yyyy
+386: MUL TEMP[17].x, TEMP[17].xxxx, TEMP[0].yyyy
+387: MAX TEMP[17].x, TEMP[17].xxxx, TEMP[17].yyyy
+388: MAX TEMP[18].x, TEMP[18].xxxx, TEMP[17].xxxx
+389: MAD TEMP[0].x, TEMP[10].zzzz, IMM[39].yyyy, IMM[39].xxxx      # Leaf patina, a fine curved branch and loose gold flecks.
+390: MAD TEMP[0].x, TEMP[10].yyyy, IMM[39].zzzz, TEMP[0].xxxx
+391: MUL TEMP[18].x, TEMP[18].xxxx, TEMP[0].xxxx
+392: SUB TEMP[0].x, TEMP[9].xxxx, IMM[40].xxxx
+393: MAD TEMP[0].x, TEMP[0].xxxx, IMM[41].xxxx, IMM[41].yyyy
+394: SIN TEMP[0].x, TEMP[0].xxxx
+395: LRP TEMP[0].y, TEMP[9].zzzz, IMM[40].yyyy, IMM[40].zzzz
+396: MAD TEMP[0].y, TEMP[0].xxxx, IMM[40].wwww, TEMP[0].yyyy
+397: SUB TEMP[0].y, TEMP[9].yyyy, TEMP[0].yyyy
+398: ABS TEMP[0].y, TEMP[0].yyyy
+399: ADD TEMP[0].z, TEMP[8].xxxx, IMM[41].zzzz
+400: DIV_SAT TEMP[0].z, TEMP[0].yyyy, TEMP[0].zzzz
+401: SUB TEMP[0].z, IMM[0].yyyy, TEMP[0].zzzz
+402: DIV_SAT TEMP[0].w, IMM[41].wwww, TEMP[8].xxxx
+403: MUL TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+404: SUB TEMP[1].x, TEMP[10].yyyy, IMM[43].zzzz
+405: MUL_SAT TEMP[1].x, TEMP[1].xxxx, IMM[42].xxxx
+406: MAD_SAT TEMP[1].y, -TEMP[0].yyyy, IMM[4].wwww, IMM[0].yyyy
+407: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[1].yyyy
+408: MAX TEMP[0].z, TEMP[0].zzzz, TEMP[1].xxxx
+409: MUL TEMP[0].z, TEMP[0].zzzz, TEMP[8].yyyy
+410: MAX TEMP[18].x, TEMP[18].xxxx, TEMP[0].zzzz
+411: MIN TEMP[18].x, TEMP[18].xxxx, IMM[0].yyyy
+412: LRP TEMP[11].xyz, TEMP[18].xxxx, TEMP[12], TEMP[11]
+413: SUB TEMP[0].x, TEMP[9].xxxx, IMM[44].xxxx
+414: MUL_SAT TEMP[0].x, TEMP[0].xxxx, IMM[44].yyyy
+415: MAD TEMP[0].x, TEMP[0].xxxx, IMM[44].wwww, IMM[44].zzzz
+416: MUL TEMP[11].xyz, TEMP[11], TEMP[0].xxxx
+417: MAX TEMP[0].y, -TEMP[8].zzzz, IMM[0].xxxx
+418: MAD TEMP[0].x, TEMP[7].yyyy, IMM[44].wwww, IMM[44].zzzz
+419: MUL TEMP[0].y, TEMP[0].yyyy, TEMP[0].xxxx
+420: MAD TEMP[11].xyz, IMM[45], TEMP[0].yyyy, TEMP[11]
+421: ELSE
+422: SEQ TEMP[13].xyz, TEMP[9].wwww, IMM[50].yzww                  # Narrow warm paper returns, a chased lip at the leading edge and the eye.
+423: MAD TEMP[0].x, TEMP[8].wwww, IMM[47].wwww, IMM[46].wwww
+424: MAD TEMP[0].x, IN[0].zzzz, IMM[48].wwww, TEMP[0].xxxx
+425: LRP TEMP[1].xyz, TEMP[0].xxxx, IMM[47], IMM[46]
+426: MAD TEMP[1].xyz, IMM[48], TEMP[10].xxxx, TEMP[1]
+427: LRP TEMP[11].xyz, TEMP[13].xxxx, TEMP[1], TEMP[11]
+428: LRP TEMP[11].xyz, TEMP[13].yyyy, TEMP[12], TEMP[11]
+429: SEQ TEMP[13].w, TEMP[9].wwww, IMM[49].wwww
+430: MAD TEMP[11].xyz, TEMP[13].wwww, IMM[49], TEMP[11]
+431: IF TEMP[13].zzzz
+432: SUB TEMP[0].xy, IN[0], IMM[51]
+433: MUL TEMP[0].x, TEMP[0].xxxx, IMM[51].zzzz
+434: DP2 TEMP[0].z, TEMP[0], TEMP[0]
+435: SQRT TEMP[0].z, TEMP[0].zzzz
+436: ADD TEMP[0].xy, TEMP[0], IMM[53]
+437: DP2 TEMP[0].w, TEMP[0], TEMP[0]
+438: SQRT TEMP[0].w, TEMP[0].wwww
+439: SUB TEMP[1].xyz, IMM[52].xywz, TEMP[0].zzwz
+440: MUL TEMP[1].w, TEMP[8].xxxx, IMM[51].wwww
+441: DIV TEMP[1].xyz, TEMP[1], TEMP[1].wwww
+442: MAD_SAT TEMP[1].xyz, TEMP[1], IMM[0].zzzz, IMM[0].zzzz
+443: DIV_SAT TEMP[1].w, IMM[52].zzzz, TEMP[8].xxxx
+444: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[1].wwww
+445: LRP TEMP[0].xyz, TEMP[1].zzzz, IMM[55], IMM[54]
+446: LRP TEMP[0].xyz, TEMP[1].yyyy, TEMP[0], TEMP[12]
+447: LRP TEMP[11].xyz, TEMP[1].xxxx, TEMP[0], TEMP[11]
+448: ENDIF
+449: ENDIF
+450: MUL TEMP[0].xyz, TEMP[2], IMM[58].xxxx                        # Only the crease bits light up. Fine folds darken towards the valley.
+451: EX2 TEMP[0].x, TEMP[0].xxxx
+452: EX2 TEMP[0].y, TEMP[0].yyyy
+453: EX2 TEMP[0].z, TEMP[0].zzzz
+454: DP3 TEMP[13].x, TEMP[0], TEMP[3]
+455: MUL TEMP[0].x, TEMP[2].wwww, IMM[57].wwww
+456: EX2 TEMP[0].x, TEMP[0].xxxx
+457: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[8].yyyy
+458: MAD TEMP[0].x, -TEMP[0].xxxx, IMM[57].zzzz, IMM[0].yyyy
+459: MUL TEMP[11].xyz, TEMP[11], TEMP[0].xxxx
+460: ADD TEMP[0].x, TEMP[7].wwww, TEMP[7].yyyy
+461: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[8].yyyy
+462: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[13].xxxx
+463: MAD TEMP[11].xyz, IMM[59], TEMP[0].xxxx, TEMP[11]
+464: MAD TEMP[13].y, TEMP[7].yyyy, IMM[58].wwww, IMM[58].zzzz
+465: MUL TEMP[13].y, TEMP[13].yyyy, TEMP[8].yyyy
+466: MUL TEMP[13].y, TEMP[13].yyyy, TEMP[3].wwww
+467: MUL TEMP[0].w, TEMP[13].xxxx, TEMP[13].yyyy
+468: MAD TEMP[11].xyz, IMM[60], TEMP[0].wwww, TEMP[11]
+469: MUL TEMP[0].xyz, TEMP[2], IMM[58].yyyy
+470: EX2 TEMP[0].x, TEMP[0].xxxx
+471: EX2 TEMP[0].y, TEMP[0].yyyy
+472: EX2 TEMP[0].z, TEMP[0].zzzz
+473: DP3 TEMP[0].x, TEMP[0], TEMP[3]
+474: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[13].yyyy
+475: MAD TEMP[11].xyz, IMM[61], TEMP[0].xxxx, TEMP[11]
+476: SUB TEMP[0].xyz, IMM[56].yyyy, TEMP[2]
+477: SUB TEMP[0].w, IMM[56].yyyy, IMM[56].xxxx
+478: DIV_SAT TEMP[0].xyz, TEMP[0], TEMP[0].wwww
+479: MAD TEMP[1].xyz, -TEMP[0], IMM[4].yyyy, IMM[4].wwww
+480: MUL TEMP[0].xyz, TEMP[0], TEMP[0]
+481: MUL TEMP[0].xyz, TEMP[0], TEMP[1]
+482: DP3 TEMP[0].x, TEMP[0], TEMP[3]
+483: MAD TEMP[1].x, TEMP[7].wwww, IMM[56].wwww, IMM[56].zzzz
+484: MAD TEMP[1].x, TEMP[7].yyyy, IMM[57].xxxx, TEMP[1].xxxx
+485: MAD TEMP[1].x, TEMP[3].wwww, IMM[57].yyyy, TEMP[1].xxxx
+486: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[8].yyyy
+487: MUL_SAT TEMP[0].x, TEMP[0].xxxx, TEMP[1].xxxx
+488: MAD TEMP[1].xyz, IMM[62], TEMP[13].yyyy, TEMP[12]
+489: LRP TEMP[11].xyz, TEMP[0].xxxx, TEMP[1], TEMP[11]
+490: MAD TEMP[0].x, CONST[4].wwww, IMM[64].wwww, IMM[64].zzzz      # Apply the film's shoulder once. Native output is display RGB.
+491: MUL TEMP[11].xyz, TEMP[11], TEMP[0].xxxx
+492: DIV TEMP[0].xy, IN[2], IN[2].zzzz
+493: MUL TEMP[0].xy, TEMP[0], CONST[3]
+494: ADD TEMP[0].x, TEMP[0].xxxx, CONST[4].zzzz
+495: DP2 TEMP[0].x, TEMP[0], TEMP[0]
+496: MAD TEMP[0].x, -TEMP[0].xxxx, IMM[64].xxxx, IMM[62].wwww
+497: MAD TEMP[11].xyz, TEMP[11], TEMP[0].xxxx, -IMM[63].xxxx
+498: MAX TEMP[11].xyz, TEMP[11], IMM[0].xxxx
+499: MUL TEMP[11].xyz, TEMP[11], IMM[63].yyyy
+500: SUB TEMP[0].xyz, TEMP[11], IMM[63].zzzz
+501: MAX TEMP[0].xyz, TEMP[0], IMM[0].xxxx
+502: MIN TEMP[11].xyz, TEMP[11], IMM[63].zzzz
+503: MAD TEMP[1].xyz, TEMP[0], IMM[63].wwww, IMM[0].yyyy
+504: DIV TEMP[0].xyz, TEMP[0], TEMP[1]
+505: ADD_SAT OUT[0].xyz, TEMP[11], TEMP[0]
+506: MOV OUT[0].w, IMM[0].yyyy
+507: END

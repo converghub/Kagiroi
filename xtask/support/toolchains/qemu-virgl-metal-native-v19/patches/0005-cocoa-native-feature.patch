@@ -1,0 +1,56 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -34,7 +34,7 @@
+ #include "qemu-main.h"
+ #include "ui/clipboard.h"
+ #include "ui/console.h"
+-#ifdef CONFIG_VIRGL
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ #include <virgl_native_observation.h>
+ #endif
+ #include "ui/input.h"
+@@ -146,7 +146,7 @@
+                                        DisplayChangeListener *dcl);
+ 
+ 
+-#ifdef CONFIG_VIRGL
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ /* Bounded creator ledger; native handles remain private. Querying a different
+  * context or reusing a destroyed handle cannot mint an old cookie. */
+ #define COCOA_NATIVE_CONTEXTS 16
+@@ -316,7 +316,7 @@
+     return ENOTSUP; /* CGL/view/other backend is never substituted. */
+ #endif
+ }
+-#endif /* CONFIG_VIRGL */
++#endif /* CONFIG_VIRGL_NATIVE_OBSERVATION */
+ 
+ static QEMUGLContext cocoa_gl_create_context(DisplayGLCtx *dgc,
+                                              QEMUGLParams *params);
+@@ -328,7 +328,7 @@
+ static const DisplayGLCtxOps dgc_ops = {
+     .dpy_gl_ctx_readback          = cocoa_gl_readback,
+     .dpy_gl_ctx_is_compatible_dcl = cocoa_gl_is_compatible_dcl,
+-#ifdef CONFIG_VIRGL
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+     .dpy_gl_ctx_native_identity   = cocoa_gl_native_identity,
+ #endif
+     .dpy_gl_ctx_create            = cocoa_gl_create_context,
+@@ -2739,7 +2739,7 @@
+         eglMakeCurrent(qemu_egl_display, egl_surface,
+                        egl_surface, gl_view_ctx);
+         QEMUGLContext actual = qemu_egl_create_context(dgc, params);
+-#ifdef CONFIG_VIRGL
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+         cocoa_native_register(actual, qemu_egl_display);
+ #endif
+         return actual;
+@@ -2758,7 +2758,7 @@
+ {
+ #ifdef CONFIG_EGL
+     if (egl_surface) {
+-#ifdef CONFIG_VIRGL
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+         cocoa_native_retire(ctx);
+ #endif
+         eglDestroyContext(qemu_egl_display, ctx);

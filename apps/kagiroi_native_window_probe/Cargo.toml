@@ -1,0 +1,19 @@
+[package]
+name = "kagiroi_native_window_probe"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[dependencies]
+linux_compat = { path = "../../libraryOS/linux_compat" }
+
+[[bin]]
+name = "kagiroi_native_window_probe"
+path = "src/main.rs"
+test = false
+bench = false

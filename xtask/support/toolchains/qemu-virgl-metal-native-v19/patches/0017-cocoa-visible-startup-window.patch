@@ -1,0 +1,60 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -1716,7 +1716,7 @@
+ #endif
+ }
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+-- (void)orderStartupWindowIfActive;
++- (void)orderStartupWindowOnce;
+ #endif
+ - (void)doToggleFullScreen:(id)sender;
+ - (void)showQEMUDoc:(id)sender;
+@@ -1831,9 +1831,11 @@
+      * guarantees neither activation nor visibility; actual window/capture
+      * guards remain authoritative. No per-frame focus or cross-app yield. */
+     startupWindowPending = true;
++    /* Normal owned-window display must not depend on a best-effort activation
++     * request. The actual visibility/occlusion/capture guards remain intact. */
++    [self orderStartupWindowOnce];
+     if (@available(macOS 14.0, *)) {
+         [NSApp activate];
+-        [self orderStartupWindowIfActive];
+     }
+ #endif
+     allow_events = true;
+@@ -1844,19 +1846,12 @@
+ }
+ 
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+-- (void)orderStartupWindowIfActive
++- (void)orderStartupWindowOnce
+ {
+     NSWindow *window = cocoaView.window;
+-    if (cocoa_startup_window_front_once(&startupWindowPending,
+-                                      NSApp.isActive, window != nil)) {
++    if (cocoa_startup_window_front_once(&startupWindowPending, window != nil)) {
+         [window makeKeyAndOrderFront:self];
+     }
+-}
+-- (void)applicationDidBecomeActive:(NSNotification *)note
+-{
+-    /* An actual notification can complete a pending startup request only once.
+-     * A later user app switch cannot repeatedly reorder this window. */
+-    [self orderStartupWindowIfActive];
+ }
+ #endif
+ 
+--- a/ui/cocoa-startup-window.h
++++ b/ui/cocoa-startup-window.h
+@@ -3,9 +3,9 @@
+ #define COCOA_STARTUP_WINDOW_H
+ #include <stdbool.h>
+ static inline bool cocoa_startup_window_front_once(bool *pending,
+-                                                   bool active, bool window)
++                                                   bool window)
+ {
+-    if (!pending || !*pending || !active || !window) {
++    if (!pending || !*pending || !window) {
+         return false;
+     }
+     *pending = false;

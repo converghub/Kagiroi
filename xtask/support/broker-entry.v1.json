@@ -1,0 +1,69 @@
+{
+  "schema": "kagiroi.build_broker.entry_contract.v1",
+  "contract": "KagiroiBrokerEntryContractV1",
+  "role": "diagnostic_fallback",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "statement": "Per-checkout bootstrap of the kagiroi-broker standard entry. scripts/kagiroi_broker_install.py builds from committed broker sources with cargo install --profile broker-entry (broker-free bootstrap), into install_root, which no storage lifecycle kind reclaims, and writes the lock. The native host target, declared profile settings, package overrides and native rustflags are explicit build inputs and are checked against the compiled-in contract. Conflicting profile/flag overrides stop before the build. The installed binary checks its exact entry path, checkout, SHA-256, source listing and complete build identity before any query, helper or flight. Missing, changed or stale state is a typed block with exit 78 and requires reinstall; no alternate binary or PATH fallback exists. Build bytes depend on the toolchain, host, SDK and dependency registry paths. The lock is per checkout and never committed. This contract grants no acceptance, release proof or authority.",
+  "package": "kagiroi_broker",
+  "binary": "kagiroi-broker",
+  "features": [
+    "standard-entry"
+  ],
+  "install_root": "out/broker",
+  "entry": "out/broker/bin/kagiroi-broker",
+  "lock": "out/broker/entry-lock.v1.json",
+  "lock_schema": "kagiroi.build_broker.entry_lock.v1",
+  "lock_contract": "KagiroiBrokerEntryLockV1",
+  "source_inputs": [
+    ".cargo/config.toml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/autogenesis_core/Cargo.toml",
+    "crates/autogenesis_core/src",
+    "crates/kagiroi_host_admission/Cargo.toml",
+    "crates/kagiroi_host_admission/src",
+    "crates/kagiroi_pqc/Cargo.toml",
+    "crates/kagiroi_pqc/src",
+    "crates/kagiroi_task_runtime/src/supervisor_tree.py",
+    "rust-toolchain.toml",
+    "tools/kagiroi_broker/Cargo.toml",
+    "tools/kagiroi_broker/src",
+    "xtask/support/broker-entry.v1.json",
+    "xtask/support/broker-policy.v1.schema.json"
+  ],
+  "exit_code": 78,
+  "reasons": {
+    "path_invalid": "broker_entry_path_invalid",
+    "lock_missing": "broker_entry_lock_missing",
+    "lock_invalid": "broker_entry_lock_invalid",
+    "binary_digest_mismatch": "broker_entry_binary_digest_mismatch",
+    "checkout_mismatch": "broker_entry_checkout_mismatch",
+    "source_unavailable": "broker_entry_source_unavailable",
+    "source_stale": "broker_entry_source_stale"
+  },
+  "build_profile": {
+    "name": "broker-entry",
+    "inherits": "release",
+    "settings": {
+      "opt-level": 1,
+      "debug": 0,
+      "split-debuginfo": "off",
+      "strip": "none",
+      "debug-assertions": false,
+      "overflow-checks": false,
+      "lto": "off",
+      "panic": "abort",
+      "incremental": false,
+      "codegen-units": 16,
+      "rpath": false
+    },
+    "package_overrides": {
+      "sha2@0.10.8": {
+        "opt-level": 3
+      }
+    },
+    "rustflags": []
+  }
+}

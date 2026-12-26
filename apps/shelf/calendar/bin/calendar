@@ -1,0 +1,173 @@
+#!/usr/bin/python3.11 -I
+"""A month at a glance, and a line to plan with."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import datetime
+from plans import *
+from kagi_gtk import *
+
+NAME = "plans.json"
+COLORS = ("#5b8def", "#5bd6a0", "#e0b04f", "#e07a9a", "#a58bf0", "#55c3d9", "#e08a5b")
+INK, DIM, BLUE, RED, TILE, CHOSEN = "#ececf1", "#565a6b", "#8fb2ff", "#f08a9b", "#1b1d26", "#2b3350"
+REPEAT = {"": "", "day": "毎日", "week": "毎週", "month": "毎月", "year": "毎年"}
+
+
+def color_of(plan):
+    return COLORS[plan.get("color", 0) % len(COLORS)]
+
+
+def quiet(text, do, css=""):
+    """A button that leaves the keyboard with the line to write in."""
+    made = button(text, do, css)
+    gtk_widget_set_focusable(made, 0)
+    return made
+
+
+def build(window):
+    plans = kept(NAME, [])
+    at = {"today": datetime.date.today(), "day": datetime.date.today(), "size": (1, 1), "gone": None}
+    month, title, coming = label(css="month"), label(css="day", left=True), label(css="soft", left=True)
+    trouble = label(css="soft small", left=True)
+    entry = gtk_entry_new()
+    gtk_entry_set_placeholder_text(entry, "例: 10:30 歯医者".encode())
+    listed = box(gap=6)
+    gtk_widget_set_valign(listed, 1)
+    rows = []
+
+    def draw(pen, w, h):
+        at["size"] = w, h
+        wide, high = w / 7, (h - 26) / 6
+        for x in range(7):
+            pen.text((x + 0.5) * wide, 12, "日月火水木金土"[x], 13, RED if x == 0 else BLUE if x == 6 else "#9a9cab")
+        for place, day in enumerate(shown_days(at["day"].year, at["day"].month)):
+            left, top = place % 7 * wide, 26 + place // 7 * high
+            here = day.month == at["day"].month
+            pen.tile(left + 2, top + 2, wide - 4, high - 4, 8, CHOSEN if day == at["day"] else TILE, 1 if here else 0.45)
+            if day == at["today"]:
+                pen.dot(left + 18, top + 17, 12, COLORS[0])
+            ink = "#0d1018" if day == at["today"] else DIM if not here else (INK, RED, BLUE)[
+                {6: 1, 5: 2}.get(day.weekday(), 0)]
+            pen.text(left + 18, top + 17, str(day.day), 14, ink, day == at["today"])
+            found = of_day(plans, day)
+            fit = max(0, int((high - 34) // 20))
+            if fit == 0:
+                for number, plan in enumerate(found[:5]):
+                    pen.dot(left + 38 + number * 10, top + 17, 3.5, color_of(plan), 1 if here else 0.5)
+                continue
+            if len(found) > fit:
+                pen.text(left + wide - 18, top + 17, f"+{len(found) - fit}", 12, "#9a9cab")
+            for number, plan in enumerate(found[:fit]):
+                y = top + 32 + number * 20
+                pen.tile(left + 6, y, wide - 12, 17, 5, color_of(plan), 1 if here else 0.4)
+                pen.text(left + wide / 2, y + 8.5, short(plan["what"], int((wide - 20) / 6.2)), 12, "#0d1018")
+
+    area = drawing(draw, 420, 330)
+
+    def save():
+        try:
+            keep(NAME, plans)
+            say(trouble, "")
+        except OSError as error:
+            say(trouble, f"保存できません: {error.strerror}")
+
+    def remove(plan):
+        plans.remove(plan)
+        at["gone"] = plan
+        save()
+        look()
+
+    def undo():
+        plans.append(at["gone"])
+        at["gone"] = None
+        save()
+        look()
+
+    back = quiet("消した予定を戻す", undo, "flat")
+
+    def look():
+        day = at["day"]
+        say(month, f"{day.year}年 {day.month}月")
+        say(title, f"{day.month}月{day.day}日（{WEEK[day.weekday()]}）・{far(day, at['today'])}")
+        while rows:
+            gtk_box_remove(listed, rows.pop())
+        for plan in of_day(plans, day):
+            when = " ".join(part for part in (REPEAT[plan["each"]], plan["at"]) if part)
+            mark = drawing(lambda pen, w, h, plan=plan: pen.tile(0, 2, w, h - 4, 2, color_of(plan)), 5, 34)
+            gtk_widget_set_hexpand(mark, 0)
+            gtk_widget_set_vexpand(mark, 0)
+            what = label(plan["what"], left=True)
+            gtk_label_set_wrap(what, 1)
+            gtk_label_set_wrap_mode(what, 2)
+            text = box(what, *([label(when, "soft small", left=True)] if when else []), gap=0)
+            gtk_widget_set_hexpand(text, 1)
+            # The button is still being pressed when its row goes.
+            row = box(mark, text, quiet("×", lambda plan=plan: after(plan, remove), "flat"), down=False, gap=10)
+            gtk_box_append(listed, row)
+            rows.append(row)
+        if not rows:
+            rows.append(label("予定はありません", "soft", left=True))
+            gtk_box_append(listed, rows[0])
+        now = datetime.datetime.now().strftime("%H:%M")
+        found = ahead(plans, at["today"], now, 3)
+        say(coming, "\n".join(["つぎの予定"] + [
+            f"{far(when, at['today'])}  {plan['at']}{' ' if plan['at'] else ''}{short(plan['what'], 20)}" for when, plan in found
+        ]) if found else "")
+        seen(back, at["gone"])
+        gtk_widget_queue_draw(area)
+
+    def go(day):
+        at["day"] = day
+        look()
+
+    def add():
+        plan = written(gtk_editable_get_text(entry).decode())
+        if plan is None:
+            say(trouble, "時刻のあとに、何をするかを書いてください" if gtk_editable_get_text(entry).strip() else "")
+            return
+        plans.append({"on": at["day"].isoformat(), "color": color_for(plans, plan["what"], len(COLORS)), **plan})
+        at["gone"] = None
+        gtk_editable_set_text(entry, b"")
+        save()
+        look()
+
+    def press(x, y):
+        w, h = at["size"]
+        column, line = int(x * 7 // w), int((y - 26) * 6 // max(h - 26, 1))
+        if 0 <= column < 7 and 0 <= line < 6:
+            go(shown_days(at["day"].year, at["day"].month)[line * 7 + column])
+
+    def key(name):
+        step = {"left": -1, "right": 1, "up": -7, "down": 7}.get(name)
+        if step is None or gtk_editable_get_text(entry):
+            return False
+        go(at["day"] + datetime.timedelta(step))
+        return True
+
+    def tick():
+        today = datetime.date.today()
+        if today != at["today"]:
+            follows = at["day"] == at["today"]
+            at["today"] = today
+            go(today if follows else at["day"])
+
+    drags(area, press, lambda x, y: None, lambda: None)
+    keys(window, key, first=True)
+    on(entry, "activate", add)
+    every(20_000, tick)
+    look()
+    scroll = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_child(scroll, listed)
+    gtk_scrolled_window_set_policy(scroll, 2, 1)
+    side = box(title, dressed(scroll, grow=True), back, entry, quiet("足す", add, "main"), trouble, coming, gap=10)
+    gtk_widget_set_size_request(side, 250, -1)
+    gtk_widget_set_hexpand(scroll, 0)
+    after(entry, gtk_widget_grab_focus)
+    turn = box(quiet("‹", lambda: go(moved(at["day"], -1))), quiet("今日", lambda: go(at["today"])),
+               quiet("›", lambda: go(moved(at["day"], 1))), down=False, gap=6)
+    head = box(dressed(month, grow=False), turn, down=False, gap=14)
+    return box(box(head, area, gap=10, grow=True), side, down=False, gap=18, css="pad", grow=True)
+
+
+show("calendar", "カレンダー", build, 860, 560,
+     ".month { font-size: 24px; } .day { font-size: 18px; } button.flat { padding: 2px 10px; }")

@@ -1,0 +1,113 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -150,6 +150,7 @@
+ /* Bounded creator ledger; native handles remain private. Querying a different
+  * context or reusing a destroyed handle cannot mint an old cookie. */
+ #include "cocoa-native-context-ledger.h"
++#include "cocoa-native-initial-identity.h"
+ static gsize cocoa_native_once;
+ static QemuMutex cocoa_native_lock;
+ static CocoaNativeContextLedger cocoa_native_ledger;
+@@ -183,6 +184,24 @@
+     qemu_mutex_unlock(&cocoa_native_lock);
+     return cookie;
+ }
++#if defined(CONFIG_EGL) && defined(USE_METAL)
++static void *cocoa_native_current_display(void *opaque)
++{
++    (void)opaque;
++    return eglGetCurrentDisplay();
++}
++static void *cocoa_native_current_context(void *opaque)
++{
++    (void)opaque;
++    return eglGetCurrentContext();
++}
++static uint64_t cocoa_native_creator_lookup(void *opaque, void *ctx,
++                                            void *display)
++{
++    (void)opaque;
++    return cocoa_native_lookup(ctx, display);
++}
++#endif
+ static bool cocoa_native_text(char *out, const char *value)
+ {
+     if (!value || !value[0] ||
+@@ -201,16 +220,20 @@
+ #if defined(CONFIG_EGL) && defined(USE_METAL)
+     @autoreleasepool {
+         /* Observe the already-current render context; NEVER bind gl_view_ctx. */
+-        EGLDisplay display = eglGetCurrentDisplay();
+-        if (!actual || eglGetCurrentContext() != actual ||
+-            display == EGL_NO_DISPLAY || display != qemu_egl_display)
++        const CocoaNativeInitialHooks hooks = {
++            .expected_display = qemu_egl_display,
++            .current_display = cocoa_native_current_display,
++            .current_context = cocoa_native_current_context,
++            .creator_lookup = cocoa_native_creator_lookup,
++        };
++        CocoaNativeInitialObservation initial = cocoa_native_initial_observe(actual, &hooks);
++        out->observed_mask = initial.observed_mask;
++        out->context_cookie = initial.context_cookie;
++        out->display_cookie = initial.display_cookie;
++        if (initial.observed_mask != COCOA_NATIVE_INITIAL_MASK)
+             return ENOTSUP;
+-        uint64_t cookie = cocoa_native_lookup(actual, display);
+-        if (!cookie)
+-            return ENOTSUP;
+-        out->observed_mask |= 1 | 2 | 128;
+-        out->context_cookie = cookie;
+-        out->display_cookie = 1; /* Creator ledger accepts one exact live display. */
++        EGLDisplay display = initial.current_display;
++        uint64_t cookie = initial.context_cookie;
+         if (!epoxy_has_egl_extension(display, "EGL_EXT_device_query"))
+             return ENOTSUP;
+         EGLDeviceEXT device = NULL;
+--- /dev/null
++++ b/ui/cocoa-native-initial-identity.h
+@@ -0,0 +1,45 @@
++/* Private initial identity observation; no pointers are serialized. */
++#ifndef QEMU_COCOA_NATIVE_INITIAL_IDENTITY_H
++#define QEMU_COCOA_NATIVE_INITIAL_IDENTITY_H
++#include <stdint.h>
++
++#define COCOA_NATIVE_INITIAL_MASK 131u
++
++typedef struct CocoaNativeInitialHooks {
++    void *opaque;
++    void *expected_display;
++    void *(*current_display)(void *opaque);
++    void *(*current_context)(void *opaque);
++    uint64_t (*creator_lookup)(void *opaque, void *context, void *display);
++} CocoaNativeInitialHooks;
++
++typedef struct CocoaNativeInitialObservation {
++    uint32_t observed_mask;
++    uint64_t context_cookie;
++    uint64_t display_cookie;
++    void *current_display; /* Internal continuation only, never a public identity. */
++} CocoaNativeInitialObservation;
++
++static inline CocoaNativeInitialObservation cocoa_native_initial_observe(
++    void *actual, const CocoaNativeInitialHooks *hooks)
++{
++    CocoaNativeInitialObservation out = {0};
++    /* Preserve original order/short-circuit: display, optional context,
++     * optional creator lookup. Never bind or query a different context. */
++    out.current_display = hooks->current_display(hooks->opaque);
++    if (!actual || hooks->current_context(hooks->opaque) != actual)
++        return out;
++    out.observed_mask |= 1u;
++    if (!out.current_display || out.current_display != hooks->expected_display)
++        return out;
++    out.observed_mask |= 2u;
++    uint64_t cookie = hooks->creator_lookup(hooks->opaque, actual,
++                                           out.current_display);
++    if (!cookie)
++        return out;
++    out.observed_mask |= 128u;
++    out.context_cookie = cookie;
++    out.display_cookie = 1; /* Exact single-display creator ledger. */
++    return out;
++}
++#endif

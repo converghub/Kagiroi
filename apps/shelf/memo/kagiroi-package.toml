@@ -1,0 +1,20 @@
+format = "kagiroi-package-v1"
+name = "memo"
+version = "1.0"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+about = "書いたそばから残る、1 枚のメモ帳"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/memo"
+command = "memo"
+app = "メモ"
+
+[caps]
+display = true

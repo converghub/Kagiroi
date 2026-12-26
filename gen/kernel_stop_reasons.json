@@ -1,0 +1,639 @@
+{
+  "acceptance_eligible": false,
+  "domains": [
+    {
+      "domain": "Boot",
+      "domain_code": 1,
+      "enum": "BootStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 19,
+          "name": "UserElfMissing"
+        },
+        {
+          "code": 2,
+          "line": 20,
+          "name": "UserPageTablesUnavailable"
+        },
+        {
+          "code": 3,
+          "line": 21,
+          "name": "UserElfLoadFailed"
+        },
+        {
+          "code": 7,
+          "line": 22,
+          "name": "SecondaryRejected"
+        },
+        {
+          "code": 8,
+          "line": 23,
+          "name": "ApStaleDescriptor"
+        },
+        {
+          "code": 9,
+          "line": 24,
+          "name": "ApPrepareRejected"
+        },
+        {
+          "code": 10,
+          "line": 25,
+          "name": "ApTopologyRejected"
+        },
+        {
+          "code": 11,
+          "line": 26,
+          "name": "UserProgramMissing"
+        },
+        {
+          "code": 12,
+          "line": 27,
+          "name": "PciInventory"
+        }
+      ]
+    },
+    {
+      "domain": "Exception",
+      "domain_code": 2,
+      "enum": "ExceptionStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 40,
+          "name": "SyncEl1t"
+        },
+        {
+          "code": 2,
+          "line": 41,
+          "name": "SyncEl1h"
+        },
+        {
+          "code": 3,
+          "line": 42,
+          "name": "AsyncException"
+        },
+        {
+          "code": 4,
+          "line": 43,
+          "name": "UserException"
+        }
+      ]
+    },
+    {
+      "domain": "Runtime",
+      "domain_code": 3,
+      "enum": "RuntimeStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 56,
+          "name": "Panic"
+        },
+        {
+          "code": 2,
+          "line": 57,
+          "name": "AllocError"
+        }
+      ]
+    },
+    {
+      "domain": "Proc",
+      "domain_code": 4,
+      "enum": "ProcStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 70,
+          "name": "GroupExitPreclaimed"
+        },
+        {
+          "code": 2,
+          "line": 71,
+          "name": "SharedPidGeneration"
+        },
+        {
+          "code": 4,
+          "line": 72,
+          "name": "BootinfoEndpointWrite"
+        },
+        {
+          "code": 5,
+          "line": 73,
+          "name": "ExecutionAddressIdentity"
+        },
+        {
+          "code": 6,
+          "line": 74,
+          "name": "InitialSpawnEndpoint"
+        },
+        {
+          "code": 7,
+          "line": 75,
+          "name": "PageFaultTerminal"
+        },
+        {
+          "code": 8,
+          "line": 76,
+          "name": "UnpublishedGenerationOwner"
+        },
+        {
+          "code": 9,
+          "line": 77,
+          "name": "FreshAbortInvariant"
+        }
+      ]
+    },
+    {
+      "domain": "Sched",
+      "domain_code": 5,
+      "enum": "SchedStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 90,
+          "name": "CreationAdmission"
+        },
+        {
+          "code": 2,
+          "line": 91,
+          "name": "CreationAdmissionPhaseDrop"
+        },
+        {
+          "code": 3,
+          "line": 92,
+          "name": "HintMailbox"
+        },
+        {
+          "code": 4,
+          "line": 93,
+          "name": "HintAdapter"
+        },
+        {
+          "code": 5,
+          "line": 94,
+          "name": "ReservationState"
+        },
+        {
+          "code": 6,
+          "line": 95,
+          "name": "ConfigTerminal"
+        },
+        {
+          "code": 7,
+          "line": 96,
+          "name": "LifecyclePidExit"
+        },
+        {
+          "code": 8,
+          "line": 97,
+          "name": "LifecycleWire"
+        },
+        {
+          "code": 9,
+          "line": 98,
+          "name": "PidStateTerminal"
+        },
+        {
+          "code": 10,
+          "line": 99,
+          "name": "SelectedDispatch"
+        }
+      ]
+    },
+    {
+      "domain": "ExecutionUserAccess",
+      "domain_code": 7,
+      "enum": "ExecutionUserAccessStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 112,
+          "name": "Production"
+        },
+        {
+          "code": 2,
+          "line": 113,
+          "name": "ExceptionTerminal"
+        },
+        {
+          "code": 3,
+          "line": 114,
+          "name": "WriterPairQuarantine"
+        },
+        {
+          "code": 4,
+          "line": 115,
+          "name": "RootQuarantine"
+        },
+        {
+          "code": 5,
+          "line": 116,
+          "name": "ReturnRoot"
+        },
+        {
+          "code": 6,
+          "line": 117,
+          "name": "ReturnReserve"
+        },
+        {
+          "code": 7,
+          "line": 118,
+          "name": "ReturnPublishAdmission"
+        },
+        {
+          "code": 8,
+          "line": 119,
+          "name": "ReturnTopology"
+        },
+        {
+          "code": 9,
+          "line": 120,
+          "name": "ReturnIdentityChanged"
+        },
+        {
+          "code": 10,
+          "line": 121,
+          "name": "ReturnDeferred"
+        },
+        {
+          "code": 11,
+          "line": 122,
+          "name": "EntryRelease"
+        },
+        {
+          "code": 12,
+          "line": 123,
+          "name": "ReturnActiveConfirm"
+        },
+        {
+          "code": 13,
+          "line": 124,
+          "name": "ReturnIdentityMissing"
+        },
+        {
+          "code": 14,
+          "line": 125,
+          "name": "SelectorClosedTeardown"
+        },
+        {
+          "code": 15,
+          "line": 126,
+          "name": "UnboundRootTeardown"
+        }
+      ]
+    },
+    {
+      "domain": "Waitset",
+      "domain_code": 8,
+      "enum": "WaitsetStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 139,
+          "name": "Terminal"
+        },
+        {
+          "code": 2,
+          "line": 140,
+          "name": "RegisteredWaitInvariant"
+        }
+      ]
+    },
+    {
+      "domain": "Memory",
+      "domain_code": 9,
+      "enum": "MemoryStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 153,
+          "name": "RamBacking"
+        },
+        {
+          "code": 2,
+          "line": 154,
+          "name": "ProcMemGeneration"
+        },
+        {
+          "code": 3,
+          "line": 155,
+          "name": "PageTableMutation"
+        },
+        {
+          "code": 4,
+          "line": 156,
+          "name": "ImageFillDiagnostic"
+        }
+      ]
+    },
+    {
+      "domain": "MappingLease",
+      "domain_code": 10,
+      "enum": "MappingLeaseStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 169,
+          "name": "Terminal"
+        },
+        {
+          "code": 3,
+          "line": 170,
+          "name": "ProtectedEndpointMapping"
+        }
+      ]
+    },
+    {
+      "domain": "Paging",
+      "domain_code": 11,
+      "enum": "PagingStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 183,
+          "name": "PostEffectAck"
+        },
+        {
+          "code": 2,
+          "line": 184,
+          "name": "X86PageTableMutation"
+        }
+      ]
+    },
+    {
+      "domain": "Cap",
+      "domain_code": 12,
+      "enum": "CapStopReason",
+      "reasons": [
+        {
+          "code": 2,
+          "line": 197,
+          "name": "ResGroupExitTerminal"
+        },
+        {
+          "code": 3,
+          "line": 198,
+          "name": "ResOwnerReadPin"
+        },
+        {
+          "code": 4,
+          "line": 199,
+          "name": "ResDependencyPin"
+        },
+        {
+          "code": 5,
+          "line": 200,
+          "name": "ResContiguousGroupDependencyPin"
+        },
+        {
+          "code": 6,
+          "line": 201,
+          "name": "ResClaimPublication"
+        },
+        {
+          "code": 7,
+          "line": 202,
+          "name": "TablePublication"
+        },
+        {
+          "code": 8,
+          "line": 203,
+          "name": "TableTransfer"
+        },
+        {
+          "code": 9,
+          "line": 204,
+          "name": "TableTerminal"
+        }
+      ]
+    },
+    {
+      "domain": "Iommu",
+      "domain_code": 13,
+      "enum": "IommuStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 217,
+          "name": "DmaRegistration"
+        },
+        {
+          "code": 2,
+          "line": 218,
+          "name": "RouteLedgerCommit"
+        }
+      ]
+    },
+    {
+      "domain": "Event",
+      "domain_code": 14,
+      "enum": "EventStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 231,
+          "name": "TxCreation"
+        },
+        {
+          "code": 2,
+          "line": 232,
+          "name": "TxTerminal"
+        },
+        {
+          "code": 3,
+          "line": 233,
+          "name": "X86IrqBindingTerminal"
+        }
+      ]
+    },
+    {
+      "domain": "Log",
+      "domain_code": 15,
+      "enum": "LogStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 246,
+          "name": "SinkCapabilityPublication"
+        },
+        {
+          "code": 2,
+          "line": 247,
+          "name": "Terminal"
+        }
+      ]
+    },
+    {
+      "domain": "Namespace",
+      "domain_code": 16,
+      "enum": "NamespaceStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 260,
+          "name": "Generation"
+        }
+      ]
+    },
+    {
+      "domain": "ProtectedEndpoint",
+      "domain_code": 17,
+      "enum": "ProtectedEndpointStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 273,
+          "name": "Registry"
+        },
+        {
+          "code": 2,
+          "line": 274,
+          "name": "InitialExport"
+        }
+      ]
+    },
+    {
+      "domain": "Context",
+      "domain_code": 18,
+      "enum": "ContextStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 287,
+          "name": "Terminal"
+        },
+        {
+          "code": 2,
+          "line": 288,
+          "name": "ScopedTtbr0Transition"
+        },
+        {
+          "code": 3,
+          "line": 289,
+          "name": "DirectDispatch"
+        },
+        {
+          "code": 4,
+          "line": 290,
+          "name": "BootInitialDispatch"
+        }
+      ]
+    },
+    {
+      "domain": "Irq",
+      "domain_code": 19,
+      "enum": "IrqStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 303,
+          "name": "TimerDispatch"
+        },
+        {
+          "code": 2,
+          "line": 304,
+          "name": "Lifecycle"
+        }
+      ]
+    },
+    {
+      "domain": "Syscall",
+      "domain_code": 20,
+      "enum": "SyscallStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 317,
+          "name": "DmaRegisterOutput"
+        },
+        {
+          "code": 2,
+          "line": 318,
+          "name": "X86IrqRing2Mapping"
+        },
+        {
+          "code": 3,
+          "line": 319,
+          "name": "NativeExitWithoutDispatch"
+        },
+        {
+          "code": 4,
+          "line": 320,
+          "name": "UserAbortWithoutResume"
+        },
+        {
+          "code": 5,
+          "line": 321,
+          "name": "X86ExitHandoff"
+        },
+        {
+          "code": 6,
+          "line": 322,
+          "name": "X86ResumeParent"
+        }
+      ]
+    },
+    {
+      "domain": "Lock",
+      "domain_code": 22,
+      "enum": "LockStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 335,
+          "name": "WaitBound"
+        }
+      ]
+    },
+    {
+      "domain": "Platform",
+      "domain_code": 23,
+      "enum": "PlatformStopReason",
+      "reasons": [
+        {
+          "code": 1,
+          "line": 348,
+          "name": "X86TopologyLifecycle"
+        },
+        {
+          "code": 2,
+          "line": 349,
+          "name": "X86CurrentExecution"
+        },
+        {
+          "code": 3,
+          "line": 350,
+          "name": "X86PciBarProbeRestore"
+        },
+        {
+          "code": 4,
+          "line": 351,
+          "name": "X86ResumeContextReaders"
+        },
+        {
+          "code": 5,
+          "line": 352,
+          "name": "X86BadUserReturn"
+        },
+        {
+          "code": 6,
+          "line": 353,
+          "name": "X86PageFaultResumeTarget"
+        },
+        {
+          "code": 7,
+          "line": 354,
+          "name": "X86PageFaultWithoutResume"
+        }
+      ]
+    }
+  ],
+  "release_proof": false,
+  "role": "diagnostic_fallback",
+  "schema": "kagiroi.stop_reason_dictionary.v1",
+  "source": {
+    "path": "kernel/src/stop/reason.rs",
+    "sha256": "6db0c89ba4db0fd7eac1259d64d603a6cc080e5715f5fb9f2c89a43294d327f1"
+  }
+}

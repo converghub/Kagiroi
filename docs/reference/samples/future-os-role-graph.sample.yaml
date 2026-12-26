@@ -1,0 +1,27 @@
+workspace_id: ws_sample_codex_ci
+roles:
+  - role: planner
+    allowed_paths: []
+    deliverables:
+      - subtask_plan
+  - role: implementer
+    allowed_paths:
+      - docs/**
+      - xtask/src/**
+    deliverables:
+      - patch
+  - role: verifier
+    allowed_paths: []
+    deliverables:
+      - verification_report
+  - role: reviewer
+    allowed_paths: []
+    deliverables:
+      - review_decision
+  - role: releaser
+    allowed_paths: []
+    deliverables:
+      - canary_assessment
+scheduler:
+  mode: nested
+  policy: spawn-first -> wait-any -> review -> replenish

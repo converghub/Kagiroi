@@ -1,0 +1,40 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "base": "v13 postimages",
+  "patches": [
+    {
+      "path": "0013-cocoa-first-callback-diagnostics.patch",
+      "sha256": "95ace653c6ba7d30f834f070e234c2b2926e5a7d87867cd660b3d3a47c82ab6e"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/cocoa-window-present.h",
+      "new_file": false,
+      "preimage_sha256": "c4a91dc5e4f35ecfb39fc06b5e5b15977a67b38aed260e0e3a70bec15c912010",
+      "postimage_sha256": "a555f9fa6563971a0d7fe12b120de294cd7d37cc793e83e1fda9564005805eb0"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "new_file": false,
+      "preimage_sha256": "f5bbd17adc581373f0d708ff79c819229e0997a21407096cbbf59eee4e174d6b",
+      "postimage_sha256": "06f590e4bcfd64fcdab9382d62e09dbfbcf7298f89656cae75d1524f5fe77bac"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "hw/display/virtio-gpu-virgl.c",
+      "new_file": false,
+      "preimage_sha256": "4a3ca360b7f2f58255325e2f366fc0d938ff173670c4243bec9674a5bb8c14f9",
+      "postimage_sha256": "16ba48bfcb01a31e88baf592d02f3207f35a594e6d214c66215cdce9dfb0ee3b"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "new_file": false,
+      "preimage_sha256": "629bf926613d2672b82d84e9668761c5c594fa4b6bd124357abfddfebe9e368d",
+      "postimage_sha256": "54ceb7c882dcc55a4ea591b186f0764fab997fb023ec5f1b286fe49331a7c1cc"
+    }
+  ]
+}

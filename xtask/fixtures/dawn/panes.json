@@ -1,0 +1,517 @@
+{
+ "version": 1,
+ "steps": [
+  {
+   "op": "wait",
+   "ms": 6000
+  },
+  {
+   "op": "move",
+   "x": 134,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 120
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1800
+  },
+  {
+   "op": "move",
+   "x": 215,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 120
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1800
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 150,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 300,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 890,
+   "y": 360
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 231,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 300,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 700,
+   "y": 650
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 80,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 120
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 600
+  },
+  {
+   "op": "text",
+   "text": "shell show"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 1000
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 488,
+   "y": 360
+  },
+  {
+   "op": "wait",
+   "ms": 300
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 420,
+   "y": 360
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 350,
+   "y": 360
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 231,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 300,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 700,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 150,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 300,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 640,
+   "y": 706
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 150,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 150
+  },
+  {
+   "op": "move",
+   "x": 300,
+   "y": 200
+  },
+  {
+   "op": "wait",
+   "ms": 100
+  },
+  {
+   "op": "move",
+   "x": 200,
+   "y": 360
+  },
+  {
+   "op": "wait",
+   "ms": 450
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 189,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 300
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 120
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 1700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "move",
+   "x": 80,
+   "y": 20
+  },
+  {
+   "op": "wait",
+   "ms": 200
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": true
+  },
+  {
+   "op": "wait",
+   "ms": 120
+  },
+  {
+   "op": "button",
+   "button": "left",
+   "down": false
+  },
+  {
+   "op": "wait",
+   "ms": 400
+  },
+  {
+   "op": "text",
+   "text": "shell fps"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  }
+ ]
+}

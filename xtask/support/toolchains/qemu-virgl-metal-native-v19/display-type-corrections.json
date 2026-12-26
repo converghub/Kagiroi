@@ -1,0 +1,17 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0010-cocoa-platform-native-display-type.patch",
+      "sha256": "d217da4f598d63b1785a712d25e5e0bede8f3cd7ff9d3909a3bc54fa88a42385"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-native-display-selection.h",
+      "preimage_sha256": "03b5abcd9a5714d4cde02f02ff9eaba717b9c9b71d3684ab289338775f765df9",
+      "postimage_sha256": "dffaac9e0f0e662c77d37b4b6579cb383a0bdca702ad08ff74ea2614232edd5f"
+    }
+  ]
+}

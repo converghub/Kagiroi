@@ -1,0 +1,10 @@
+VERT
+DCL IN[0]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 0.0}
+0: MOV OUT[0].xy, IN[0].xyxy
+1: MOV OUT[0].zw, IMM[0].yyyy
+2: MAD OUT[1].xy, IN[0].xyxy, IMM[0].zzzz, IMM[0].zzzz
+3: MOV OUT[1].zw, IMM[0].xxxx
+4: END

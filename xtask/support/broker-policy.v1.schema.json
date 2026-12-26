@@ -1,0 +1,1390 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kagiroi.build_broker.policy.v1.schema",
+  "title": "BuildBrokerPolicyV1",
+  "description": "Schema of xtask/support/broker-policy.v1.json. It uses only the keyword subset implemented by crates/kagiroi_contract_checks/tests/broker_policy_v1.rs (type, const, enum, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, minimum, maximum, minLength, $ref; object, array, number and string keywords apply only to instances of that type); that validator rejects any other keyword.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "contract", "role", "acceptance_eligible", "release_proof", "direct_merge",
+    "design_doc", "authoritative_runtime", "execution_classes", "query_modes", "command_grammar",
+    "environment", "secret_posture", "timeouts", "evaluation_roots", "runbook_instruction_scan",
+    "preexec", "flight", "drift_checks"
+  ],
+  "properties": {
+    "schema": {"const": "kagiroi.build_broker.policy.v1"},
+    "contract": {"const": "BuildBrokerPolicyV1"},
+    "role": {"const": "diagnostic_fallback"},
+    "acceptance_eligible": {"const": false},
+    "release_proof": {"const": false},
+    "direct_merge": {"const": false},
+    "design_doc": {"$ref": "#/$defs/repo_path"},
+    "authoritative_runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["implementation", "runtime_policy_consumers", "statement"],
+      "properties": {
+        "implementation": {"enum": ["scripts/kagiroi_build_broker.sh", "out/broker/bin/kagiroi-broker"]},
+        "runtime_policy_consumers": {"type": "array", "maxItems": 0},
+        "statement": {"$ref": "#/$defs/text"}
+      }
+    },
+    "execution_classes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "option", "cardinality", "default", "inference", "ambient_fallback", "cross_class_join",
+        "bound_to", "rejected_before", "parse_rejections", "ids", "definitions"
+      ],
+      "properties": {
+        "option": {"const": "--execution-class"},
+        "cardinality": {"const": "exactly_once"},
+        "default": {"type": "null"},
+        "inference": {"const": "forbidden"},
+        "ambient_fallback": {"const": "forbidden"},
+        "cross_class_join": {"const": "forbidden"},
+        "bound_to": {"$ref": "#/$defs/token_set"},
+        "rejected_before": {"$ref": "#/$defs/token_set"},
+        "parse_rejections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["missing", "invalid", "duplicate"],
+          "properties": {
+            "missing": {"$ref": "#/$defs/typed_block"},
+            "invalid": {"$ref": "#/$defs/typed_block"},
+            "duplicate": {"$ref": "#/$defs/typed_block"}
+          }
+        },
+        "ids": {"type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": {"$ref": "#/$defs/execution_class_id"}},
+        "definitions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "authority-free-local-diagnostic", "descendant-contained", "qemu-guest-contained",
+            "containerization-guest-contained"
+          ],
+          "properties": {
+            "authority-free-local-diagnostic": {"$ref": "#/$defs/execution_class"},
+            "descendant-contained": {"$ref": "#/$defs/execution_class"},
+            "qemu-guest-contained": {"$ref": "#/$defs/execution_class"},
+            "containerization-guest-contained": {"$ref": "#/$defs/execution_class"}
+          }
+        }
+      }
+    },
+    "query_modes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classless_exact_invocations", "mixed_invocation", "check_instructions", "print_source_generation"],
+      "properties": {
+        "classless_exact_invocations": {"$ref": "#/$defs/token_set"},
+        "mixed_invocation": {"$ref": "#/$defs/typed_block"},
+        "check_instructions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pure_query", "delegate", "scanner", "creates_process_custody", "violation"],
+          "properties": {
+            "pure_query": {"const": true},
+            "delegate": {"$ref": "#/$defs/text"},
+            "scanner": {"$ref": "#/$defs/repo_path"},
+            "creates_process_custody": {"const": false},
+            "violation": {"$ref": "#/$defs/typed_block"}
+          }
+        },
+        "print_source_generation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stdout_schema", "algorithm"],
+          "properties": {
+            "stdout_schema": {"$ref": "#/$defs/token"},
+            "algorithm": {"const": "sha256"}
+          }
+        }
+      }
+    },
+    "command_grammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broker_options", "compound_operators", "cargo", "formatter", "native_governed_route",
+        "broker_free_commands", "broker_required_commands", "xtask"
+      ],
+      "properties": {
+        "broker_options": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value_options", "flag_options", "command_boundary", "singleton_duplicate_exit_code", "unknown_option_exit_code"],
+          "properties": {
+            "value_options": {"$ref": "#/$defs/token_set"},
+            "flag_options": {"$ref": "#/$defs/token_set"},
+            "command_boundary": {"const": "--"},
+            "singleton_duplicate_exit_code": {"const": 64},
+            "unknown_option_exit_code": {"const": 64}
+          }
+        },
+        "compound_operators": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["statement", "allowed_after_broker", "rejected_after_broker", "status_inversion", "enforced_by"],
+          "properties": {
+            "statement": {"$ref": "#/$defs/text"},
+            "allowed_after_broker": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "&&"}},
+            "rejected_after_broker": {"$ref": "#/$defs/token_set"},
+            "status_inversion": {"const": "rejected"},
+            "enforced_by": {"const": "runbook_instruction_scan"}
+          }
+        },
+        "cargo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "compile_subcommands", "non_compile_subcommands", "state_reclaim_subcommands", "unknown_subcommand_or_alias",
+            "global_value_options", "global_flag_options", "inline_config", "x86_rustflags_policy_override_names"
+          ],
+          "properties": {
+            "compile_subcommands": {"$ref": "#/$defs/token_set"},
+            "non_compile_subcommands": {"$ref": "#/$defs/token_set"},
+            "state_reclaim_subcommands": {"$ref": "#/$defs/token_set"},
+            "unknown_subcommand_or_alias": {"$ref": "#/$defs/typed_block"},
+            "global_value_options": {"$ref": "#/$defs/token_set"},
+            "global_flag_options": {"$ref": "#/$defs/token_set"},
+            "inline_config": {"$ref": "#/$defs/typed_block"},
+            "x86_rustflags_policy_override_names": {"$ref": "#/$defs/token_set"}
+          }
+        },
+        "formatter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["executables", "non_mutating_markers", "mutation", "in_place_entrypoint"],
+          "properties": {
+            "executables": {"$ref": "#/$defs/token_set"},
+            "non_mutating_markers": {"$ref": "#/$defs/token_set"},
+            "mutation": {"$ref": "#/$defs/typed_block"},
+            "in_place_entrypoint": {"$ref": "#/$defs/text"}
+          }
+        },
+        "native_governed_route": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["argv_markers", "cargo_run_runtime_routes", "blocking_reason", "exit_code"],
+          "properties": {
+            "argv_markers": {"$ref": "#/$defs/token_set"},
+            "cargo_run_runtime_routes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/argv"}},
+            "blocking_reason": {"$ref": "#/$defs/reason"},
+            "exit_code": {"const": 78}
+          }
+        },
+        "broker_free_commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["statement", "cargo_first_arguments", "qemu_executables", "qemu_first_arguments"],
+          "properties": {
+            "statement": {"$ref": "#/$defs/text"},
+            "cargo_first_arguments": {"$ref": "#/$defs/token_set"},
+            "qemu_executables": {"$ref": "#/$defs/token_set"},
+            "qemu_first_arguments": {"$ref": "#/$defs/token_set"}
+          }
+        },
+        "broker_required_commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["agents_md_named_cargo_subcommands", "unknown_cargo_alias", "raw_governed_basenames", "direct_singleflight"],
+          "properties": {
+            "agents_md_named_cargo_subcommands": {"$ref": "#/$defs/token_set"},
+            "unknown_cargo_alias": {"const": "broker_required"},
+            "raw_governed_basenames": {"$ref": "#/$defs/token_set"},
+            "direct_singleflight": {"const": "raw_except_broker_self_regression"}
+          }
+        },
+        "xtask": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["canonical_form", "prebuilt_build_actions", "prebuilt_paths"],
+          "properties": {
+            "canonical_form": {"$ref": "#/$defs/text"},
+            "prebuilt_build_actions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/argv"}},
+            "prebuilt_paths": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/repo_path"}}
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ambient_secret_name_patterns", "ambient_secret_match", "ambient_secret_match_scope", "ambient_secret_action",
+        "ambient_secret_scrub_exempt_internal_names", "helper_python_scrub_unset", "helper_python_flags",
+        "helper_git_environment", "helper_git_config_overrides", "broker_process_path",
+        "broker_reserved_env_override_names", "broker_reserved_env_override",
+        "qemu_guest_contained_forbidden_env_patterns", "qemu_guest_contained_forbidden_env"
+      ],
+      "properties": {
+        "ambient_secret_name_patterns": {"$ref": "#/$defs/token_set"},
+        "ambient_secret_match": {"const": "case_insensitive_substring_of_variable_name"},
+        "ambient_secret_match_scope": {"const": "every_exported_name"},
+        "ambient_secret_action": {"const": "unset_before_first_helper_then_block_native_classes"},
+        "ambient_secret_scrub_exempt_internal_names": {"$ref": "#/$defs/token_set"},
+        "helper_python_scrub_unset": {"$ref": "#/$defs/token_set"},
+        "helper_python_flags": {"$ref": "#/$defs/token_set"},
+        "helper_git_environment": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "minLength": 1}
+        },
+        "helper_git_config_overrides": {"$ref": "#/$defs/token_set"},
+        "broker_process_path": {"$ref": "#/$defs/token"},
+        "broker_reserved_env_override_names": {"$ref": "#/$defs/token_set"},
+        "broker_reserved_env_override": {"$ref": "#/$defs/typed_block"},
+        "qemu_guest_contained_forbidden_env_patterns": {"$ref": "#/$defs/token_set"},
+        "qemu_guest_contained_forbidden_env": {"$ref": "#/$defs/typed_block"}
+      }
+    },
+    "secret_posture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "raw_secret_in_argv", "raw_secret_in_ambient_env", "remote_ops_external_entry",
+        "remote_ops_inputs_revoked_before_first_helper", "caller_projected_stdio_authority_fd", "argv_redaction"
+      ],
+      "properties": {
+        "raw_secret_in_argv": {"const": "forbidden"},
+        "raw_secret_in_ambient_env": {"const": "forbidden"},
+        "remote_ops_external_entry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["env", "required_mode", "validated_by", "mode_rejection", "native_classes"],
+          "properties": {
+            "env": {"const": "KAGIROI_REMOTE_OPS_TOKEN_FILE"},
+            "required_mode": {"const": "0600"},
+            "validated_by": {"$ref": "#/$defs/repo_path"},
+            "mode_rejection": {"$ref": "#/$defs/reason"},
+            "native_classes": {"const": "preexec_blocked_regardless_of_mode"}
+          }
+        },
+        "remote_ops_inputs_revoked_before_first_helper": {"$ref": "#/$defs/token_set"},
+        "caller_projected_stdio_authority_fd": {"$ref": "#/$defs/typed_block"},
+        "argv_redaction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "match", "sensitive_option_names", "sensitive_reference_option_names",
+            "sensitive_env_assignment_patterns", "shell_executables", "shell_payload_option_regex",
+            "shell_payload_long_option", "redact_next_value_options", "attached_value_option_globs",
+            "header_assignment_glob", "credential_uri_glob", "embedded_secret_assignment_globs",
+            "case_insensitive_scope", "redaction_on_native_class"
+          ],
+          "properties": {
+            "match": {"const": "case_insensitive"},
+            "sensitive_option_names": {"$ref": "#/$defs/token_set"},
+            "sensitive_reference_option_names": {"$ref": "#/$defs/token_set"},
+            "sensitive_env_assignment_patterns": {"$ref": "#/$defs/token_set"},
+            "shell_executables": {"$ref": "#/$defs/token_set"},
+            "shell_payload_option_regex": {"const": "^-[A-Za-z]*c[A-Za-z]*$"},
+            "shell_payload_long_option": {"$ref": "#/$defs/token"},
+            "redact_next_value_options": {"$ref": "#/$defs/token_set"},
+            "attached_value_option_globs": {"$ref": "#/$defs/token_set"},
+            "header_assignment_glob": {"$ref": "#/$defs/token"},
+            "credential_uri_glob": {"$ref": "#/$defs/token"},
+            "embedded_secret_assignment_globs": {"$ref": "#/$defs/token_set"},
+            "case_insensitive_scope": {"$ref": "#/$defs/text"},
+            "redaction_on_native_class": {"$ref": "#/$defs/typed_block"}
+          }
+        }
+      }
+    },
+    "timeouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timeout_secs_grammar", "timeout_secs_upper_bound_generic", "timeout_secs_upper_bound_note",
+        "timeout_outcome", "broker_wait_secs_default", "broker_wait_secs_grammar",
+        "qemu_guest_contained_max_secs", "fixed_guest_workload_exact_secs", "standard_build_test_secs"
+      ],
+      "properties": {
+        "timeout_secs_grammar": {"$ref": "#/$defs/token"},
+        "timeout_secs_upper_bound_generic": {"type": ["integer", "null"], "minimum": 1},
+        "timeout_secs_upper_bound_note": {"$ref": "#/$defs/text"},
+        "timeout_outcome": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blocking_reason", "pass"],
+          "properties": {
+            "blocking_reason": {"$ref": "#/$defs/reason"},
+            "pass": {"const": false}
+          }
+        },
+        "broker_wait_secs_default": {"$ref": "#/$defs/seconds"},
+        "broker_wait_secs_grammar": {"$ref": "#/$defs/token"},
+        "qemu_guest_contained_max_secs": {"$ref": "#/$defs/seconds"},
+        "fixed_guest_workload_exact_secs": {"$ref": "#/$defs/seconds"},
+        "standard_build_test_secs": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "evaluation_roots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_root", "state_root", "evidence_root", "singleflight_evidence_root",
+        "capture_stdout_root", "source_generation_inputs"
+      ],
+      "properties": {
+        "repository_root": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["discovery", "git", "symlinks"],
+          "properties": {
+            "discovery": {"$ref": "#/$defs/text"},
+            "git": {"const": "scrubbed_os_git"},
+            "symlinks": {"$ref": "#/$defs/token"}
+          }
+        },
+        "state_root": {"$ref": "#/$defs/root"},
+        "evidence_root": {"$ref": "#/$defs/root"},
+        "singleflight_evidence_root": {"$ref": "#/$defs/root"},
+        "capture_stdout_root": {"$ref": "#/$defs/root"},
+        "source_generation_inputs": {"$ref": "#/$defs/token_set"}
+      }
+    },
+    "runbook_instruction_scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation", "broker_entrypoints", "admitted_execution_classes", "maximum_timeout_secs",
+        "allowed_operators_after_broker", "broker_free_cargo_first_arguments",
+        "broker_free_qemu_first_arguments", "raw_governed_basenames"
+      ],
+      "properties": {
+        "implementation": {"const": "scripts/kagiroi_runbook_command_scan.py"},
+        "broker_entrypoints": {"$ref": "#/$defs/token_set"},
+        "broker_free_bootstrap_commands": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/argv"}},
+        "admitted_execution_classes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/execution_class_id"}},
+        "maximum_timeout_secs": {"$ref": "#/$defs/seconds"},
+        "allowed_operators_after_broker": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "&&"}},
+        "broker_free_cargo_first_arguments": {"$ref": "#/$defs/token_set"},
+        "broker_free_qemu_first_arguments": {"$ref": "#/$defs/token_set"},
+        "raw_governed_basenames": {"$ref": "#/$defs/token_set"}
+      }
+    },
+    "preexec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "statement",
+        "reader",
+        "stage_order",
+        "rejection_record",
+        "early_environment",
+        "os_owned_runtime",
+        "argv",
+        "query",
+        "cargo_shape",
+        "route_class_requirements",
+        "exact_command_shapes",
+        "native_preexec",
+        "repository_discovery",
+        "cargo_target_symlink",
+        "singleflight",
+        "binary_boundary"
+      ],
+      "properties": {
+        "statement": {
+          "$ref": "#/$defs/text"
+        },
+        "reader": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "binary",
+            "callers",
+            "cut_over"
+          ],
+          "properties": {
+            "path": {
+              "const": "tools/kagiroi_broker"
+            },
+            "binary": {
+              "const": "kagiroi-broker"
+            },
+            "callers": {
+              "enum": [0, 1]
+            },
+            "cut_over": {
+              "enum": [false, true]
+            }
+          }
+        },
+        "stage_order": {
+          "$ref": "#/$defs/token_set"
+        },
+        "rejection_record": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stream",
+            "exit_code",
+            "unparsed_execution_class",
+            "fields"
+          ],
+          "properties": {
+            "stream": {
+              "enum": [
+                "stdout"
+              ]
+            },
+            "exit_code": {
+              "const": 78
+            },
+            "unparsed_execution_class": {
+              "$ref": "#/$defs/token"
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          }
+        },
+        "early_environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "qemu_guest_class_scan",
+            "qemu_accel",
+            "ambient_secret_reexec",
+            "internal_authority_inputs",
+            "authority_fd"
+          ],
+          "properties": {
+            "qemu_guest_class_scan": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "class",
+                "stops_at",
+                "name_initials"
+              ],
+              "properties": {
+                "class": {
+                  "const": "qemu-guest-contained"
+                },
+                "stops_at": {
+                  "const": "--"
+                },
+                "name_initials": {
+                  "$ref": "#/$defs/token"
+                }
+              }
+            },
+            "qemu_accel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "env",
+                "required_value",
+                "blocking_reason",
+                "exit_code"
+              ],
+              "properties": {
+                "env": {
+                  "$ref": "#/$defs/token"
+                },
+                "required_value": {
+                  "$ref": "#/$defs/token"
+                },
+                "blocking_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "exit_code": {
+                  "const": 78
+                }
+              }
+            },
+            "ambient_secret_reexec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "statement",
+                "identifier",
+                "enumeration",
+                "enumeration_probe",
+                "removal_program",
+                "removal_option",
+                "carrier_env",
+                "carrier_value",
+                "blocking_reason",
+                "blocks_when",
+                "exit_code"
+              ],
+              "properties": {
+                "statement": {
+                  "$ref": "#/$defs/text"
+                },
+                "identifier": {
+                  "const": "[A-Za-z_][A-Za-z0-9_]*"
+                },
+                "enumeration": {
+                  "const": "/usr/bin/env -0"
+                },
+                "enumeration_probe": {
+                  "$ref": "#/$defs/token"
+                },
+                "removal_program": {
+                  "const": "/usr/bin/env"
+                },
+                "removal_option": {
+                  "const": "-u"
+                },
+                "carrier_env": {
+                  "$ref": "#/$defs/token"
+                },
+                "carrier_value": {
+                  "const": "broker_pid"
+                },
+                "blocking_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "blocks_when": {
+                  "$ref": "#/$defs/token_set"
+                },
+                "exit_code": {
+                  "const": 78
+                }
+              }
+            },
+            "internal_authority_inputs": {
+              "$ref": "#/$defs/token_set"
+            },
+            "authority_fd": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "env",
+                "max_digits",
+                "max_value",
+                "stdio_rejection_streams",
+                "preserved_fd",
+                "reserved_closed_fds"
+              ],
+              "properties": {
+                "env": {
+                  "$ref": "#/$defs/token"
+                },
+                "max_digits": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 18
+                },
+                "max_value": {
+                  "type": "integer",
+                  "minimum": 3
+                },
+                "stdio_rejection_streams": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "enum": [
+                      "stdout",
+                      "stderr"
+                    ]
+                  }
+                },
+                "preserved_fd": {
+                  "type": "integer",
+                  "minimum": 3
+                },
+                "reserved_closed_fds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "os_owned_runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "platforms",
+            "owner_uid",
+            "forbidden_mode_bits",
+            "blocking_reason",
+            "exit_code"
+          ],
+          "properties": {
+            "platforms": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "python",
+                  "git"
+                ],
+                "properties": {
+                  "python": {
+                    "$ref": "#/$defs/repo_path"
+                  },
+                  "git": {
+                    "$ref": "#/$defs/repo_path"
+                  }
+                }
+              }
+            },
+            "owner_uid": {
+              "const": 0
+            },
+            "forbidden_mode_bits": {
+              "const": 18
+            },
+            "blocking_reason": {
+              "$ref": "#/$defs/reason"
+            },
+            "exit_code": {
+              "const": 78
+            }
+          }
+        },
+        "argv": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parse_exit_code",
+            "scope_option",
+            "capture_stdout_option",
+            "broker_wait_option",
+            "timeout_option",
+            "help_options",
+            "value_option_duplicate_reasons",
+            "messages",
+            "usage_lines"
+          ],
+          "properties": {
+            "parse_exit_code": {
+              "const": 64
+            },
+            "scope_option": {
+              "$ref": "#/$defs/token"
+            },
+            "capture_stdout_option": {
+              "$ref": "#/$defs/token"
+            },
+            "broker_wait_option": {
+              "$ref": "#/$defs/token"
+            },
+            "timeout_option": {
+              "$ref": "#/$defs/token"
+            },
+            "help_options": {
+              "$ref": "#/$defs/token_set"
+            },
+            "value_option_duplicate_reasons": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/reason"
+              }
+            },
+            "messages": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scope_duplicate",
+                "scope_missing",
+                "query_mode_duplicate",
+                "help_mode_duplicate",
+                "help_mode_requires_exact_invocation",
+                "broker_wait_duplicate",
+                "broker_wait_not_positive",
+                "timeout_not_positive",
+                "capture_stdout_duplicate",
+                "unknown_option_prefix"
+              ],
+              "properties": {
+                "scope_duplicate": {
+                  "$ref": "#/$defs/text"
+                },
+                "scope_missing": {
+                  "$ref": "#/$defs/text"
+                },
+                "query_mode_duplicate": {
+                  "$ref": "#/$defs/text"
+                },
+                "help_mode_duplicate": {
+                  "$ref": "#/$defs/text"
+                },
+                "help_mode_requires_exact_invocation": {
+                  "$ref": "#/$defs/text"
+                },
+                "broker_wait_duplicate": {
+                  "$ref": "#/$defs/text"
+                },
+                "broker_wait_not_positive": {
+                  "$ref": "#/$defs/text"
+                },
+                "timeout_not_positive": {
+                  "$ref": "#/$defs/text"
+                },
+                "capture_stdout_duplicate": {
+                  "$ref": "#/$defs/text"
+                },
+                "unknown_option_prefix": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            },
+            "usage_lines": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "internal_execution_class"
+          ],
+          "properties": {
+            "internal_execution_class": {
+              "$ref": "#/$defs/execution_class_id"
+            }
+          }
+        },
+        "cargo_shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "env_wrapper_basename",
+            "cargo_basename",
+            "run_subcommand",
+            "toolchain_prefix",
+            "subcommand_boundary",
+            "inline_config_option",
+            "inline_config_assignment_glob",
+            "build_target_env",
+            "global_option_value_missing",
+            "subcommand_missing",
+            "global_option_unsupported"
+          ],
+          "properties": {
+            "env_wrapper_basename": {
+              "$ref": "#/$defs/token"
+            },
+            "cargo_basename": {
+              "$ref": "#/$defs/token"
+            },
+            "run_subcommand": {
+              "$ref": "#/$defs/token"
+            },
+            "toolchain_prefix": {
+              "$ref": "#/$defs/token"
+            },
+            "subcommand_boundary": {
+              "const": "--"
+            },
+            "inline_config_option": {
+              "$ref": "#/$defs/token"
+            },
+            "inline_config_assignment_glob": {
+              "$ref": "#/$defs/token"
+            },
+            "build_target_env": {
+              "$ref": "#/$defs/token"
+            },
+            "global_option_value_missing": {
+              "$ref": "#/$defs/reason"
+            },
+            "subcommand_missing": {
+              "$ref": "#/$defs/reason"
+            },
+            "global_option_unsupported": {
+              "$ref": "#/$defs/reason"
+            }
+          }
+        },
+        "route_class_requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "positions",
+              "required_class",
+              "blocking_reason"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/token"
+              },
+              "positions": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/position_rule"
+                }
+              },
+              "required_class": {
+                "$ref": "#/$defs/execution_class_id"
+              },
+              "blocking_reason": {
+                "$ref": "#/$defs/reason"
+              }
+            }
+          }
+        },
+        "exact_command_shapes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "broker_option_presence_forbidden",
+            "qemu_guest_contained",
+            "containerization_lifecycle"
+          ],
+          "properties": {
+            "broker_option_presence_forbidden": {
+              "$ref": "#/$defs/token_set"
+            },
+            "qemu_guest_contained": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "class",
+                "requires_system",
+                "requires_system_reason",
+                "requires_machine",
+                "requires_machine_reason",
+                "fixed_workloads",
+                "other_command_reason"
+              ],
+              "properties": {
+                "class": {
+                  "const": "qemu-guest-contained"
+                },
+                "requires_system": {
+                  "$ref": "#/$defs/token"
+                },
+                "requires_system_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "requires_machine": {
+                  "$ref": "#/$defs/token"
+                },
+                "requires_machine_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "fixed_workloads": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "selector",
+                      "argv",
+                      "blocking_reason",
+                      "redaction",
+                      "redaction_reason"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "$ref": "#/$defs/token"
+                      },
+                      "selector": {
+                        "$ref": "#/$defs/position_rule"
+                      },
+                      "argv": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "$ref": "#/$defs/matcher"
+                        }
+                      },
+                      "blocking_reason": {
+                        "$ref": "#/$defs/reason"
+                      },
+                      "redaction": {
+                        "const": "forbidden"
+                      },
+                      "redaction_reason": {
+                        "$ref": "#/$defs/reason"
+                      }
+                    }
+                  }
+                },
+                "other_command_reason": {
+                  "$ref": "#/$defs/reason"
+                }
+              }
+            },
+            "containerization_lifecycle": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "class",
+                "argv",
+                "shape_reason",
+                "broker_option_reason",
+                "guest_contained_reason",
+                "redaction"
+              ],
+              "properties": {
+                "class": {
+                  "const": "descendant-contained"
+                },
+                "argv": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/matcher"
+                  }
+                },
+                "shape_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "broker_option_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "guest_contained_reason": {
+                  "$ref": "#/$defs/reason"
+                },
+                "redaction": {
+                  "const": "forbidden"
+                }
+              }
+            }
+          }
+        },
+        "native_preexec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ostype_prefixes",
+            "unsupported_platform",
+            "containerization_classes",
+            "containerization_requires_platform",
+            "containerization_requires_platform_reason",
+            "env_assignment_option_terminator"
+          ],
+          "properties": {
+            "ostype_prefixes": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ]
+              }
+            },
+            "unsupported_platform": {
+              "$ref": "#/$defs/typed_block"
+            },
+            "containerization_classes": {
+              "$ref": "#/$defs/token_set"
+            },
+            "containerization_requires_platform": {
+              "enum": [
+                "macos",
+                "linux"
+              ]
+            },
+            "containerization_requires_platform_reason": {
+              "$ref": "#/$defs/reason"
+            },
+            "env_assignment_option_terminator": {
+              "const": "--"
+            }
+          }
+        },
+        "repository_discovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocking_reason",
+            "exit_code",
+            "chdir_failure_exit_code"
+          ],
+          "properties": {
+            "blocking_reason": {
+              "$ref": "#/$defs/reason"
+            },
+            "exit_code": {
+              "const": 78
+            },
+            "chdir_failure_exit_code": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 255
+            }
+          }
+        },
+        "cargo_target_symlink": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command_basename",
+            "paths",
+            "rejection"
+          ],
+          "properties": {
+            "command_basename": {
+              "$ref": "#/$defs/token"
+            },
+            "paths": {
+              "$ref": "#/$defs/token_set"
+            },
+            "rejection": {
+              "$ref": "#/$defs/typed_block"
+            }
+          }
+        },
+        "singleflight": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "check_instructions_argv",
+            "override_env",
+            "test_fake_env",
+            "test_fake_value",
+            "test_repository_glob",
+            "tmpdir_env",
+            "tmpdir_default",
+            "override_forbidden",
+            "not_executable",
+            "identity_invalid",
+            "resolution_failure_exit_code"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/repo_path"
+            },
+            "check_instructions_argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "override_env": {
+              "$ref": "#/$defs/token"
+            },
+            "test_fake_env": {
+              "$ref": "#/$defs/token"
+            },
+            "test_fake_value": {
+              "$ref": "#/$defs/token"
+            },
+            "test_repository_glob": {
+              "$ref": "#/$defs/token"
+            },
+            "tmpdir_env": {
+              "$ref": "#/$defs/token"
+            },
+            "tmpdir_default": {
+              "$ref": "#/$defs/repo_path"
+            },
+            "override_forbidden": {
+              "$ref": "#/$defs/typed_block"
+            },
+            "not_executable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "message_prefix",
+                "exit_code"
+              ],
+              "properties": {
+                "message_prefix": {
+                  "$ref": "#/$defs/text"
+                },
+                "exit_code": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 255
+                }
+              }
+            },
+            "identity_invalid": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "message_prefix",
+                "exit_code"
+              ],
+              "properties": {
+                "message_prefix": {
+                  "$ref": "#/$defs/text"
+                },
+                "exit_code": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 255
+                }
+              }
+            },
+            "resolution_failure_exit_code": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 255
+            }
+          }
+        },
+        "binary_boundary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stop_reason",
+            "stop_exit_code",
+            "deferred_stages"
+          ],
+          "properties": {
+            "stop_reason": {
+              "const": "broker_stage_not_implemented"
+            },
+            "stop_exit_code": {
+              "const": 78
+            },
+            "deferred_stages": {
+              "type": "array", "minItems": 0, "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "flight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "statement", "implemented_classes", "implemented_qemu_guest_workloads", "singleflight_identity_mode", "execution_input_contract",
+        "native_replacement_contracts", "scheduler", "messages", "reasons", "deferred"
+      ],
+      "properties": {
+        "statement": {"$ref": "#/$defs/text"},
+        "implemented_classes": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["authority-free-local-diagnostic", "descendant-contained"]}},
+        "implemented_qemu_guest_workloads": {"type": "array", "minItems": 1, "maxItems": 1, "uniqueItems": true, "items": {"enum": ["mac_graphics"]}},
+        "singleflight_identity_mode": {"const": "kagiroi_broker_native"},
+        "execution_input_contract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "override_env"],
+          "properties": {"path": {"$ref": "#/$defs/repo_path"}, "override_env": {"$ref": "#/$defs/token"}}
+        },
+        "native_replacement_contracts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["macos", "linux"],
+          "properties": {"macos": {"$ref": "#/$defs/token"}, "linux": {"$ref": "#/$defs/token"}}
+        },
+        "scheduler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transition_wait_ms", "wait_poll_ms", "liveness_probe_interval"],
+          "properties": {
+            "transition_wait_ms": {"type": "integer", "minimum": 1000, "maximum": 600000},
+            "wait_poll_ms": {"type": "integer", "minimum": 10, "maximum": 5000},
+            "liveness_probe_interval": {"type": "integer", "minimum": 1, "maximum": 100}
+          }
+        },
+        "messages": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source_generation_failed", "external_identity_failed", "semantic_identity_failed"],
+          "properties": {
+            "source_generation_failed": {"$ref": "#/$defs/text"},
+            "external_identity_failed": {"$ref": "#/$defs/text"},
+            "semantic_identity_failed": {"$ref": "#/$defs/text"}
+          }
+        },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/flight_reason"},
+          "required": [
+          "queue_timeout", "timeout_decision_lock_unavailable", "owner_identity_indeterminate", "active_invalid", "active_descriptor_invalid",
+          "active_stage_invalid", "active_successor_nonmonotonic", "pending_retirement_invalid", "pending_retirement_descriptor_invalid",
+          "pending_retirement_terminal_invalid", "pending_retirement_adoption_invalid", "pending_retirement_finalize_failed", "retired_resolution_invalid",
+          "target_missing_without_terminal", "joined_owner_missing", "target_changed_without_terminal", "joined_owner_changed",
+          "terminal_invalid", "terminal_active_not_retired", "terminal_frontier_incomplete", "join_adoption_changed",
+          "source_changed_before_runner", "source_changed_before_publish", "source_changed_before_final", "external_changed_before_runner", "qemu_projection_changed_before_runner", "qemu_projection_changed_before_final",
+          "external_changed_before_publish", "external_changed_before_final", "semantic_changed_before_runner", "semantic_changed_before_publish",
+          "semantic_changed_before_final", "child_receipt_missing", "child_receipt_invalid", "child_baseline_failed",
+          "docgen_recovery_failed", "docgen_recovered_retry", "publication_intent_unavailable",
+          "stale_custody_failed", "stale_owner_terminal_failed", "stale_retirement_failed",
+          "lease_fence_unavailable", "lease_fence_lost", "lease_fence_lost_before_final", "publication_fence_failed",
+          "terminal_publication_failed", "process_custody_terminal_invalid", "wrapper_spawn_failed", "custody_initialization_failed", "interrupted",
+          "guard_active_lock", "guard_lock_metadata_invalid", "guard_scan_unavailable", "guard_unguarded_process",
+          "wrapped_command_failed", "host_clock_discontinuity", "host_suspended", "development_pointer_invalid"
+          ]
+        },
+        "deferred": {
+          "type": "array",
+          "minItems": 0,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "stage", "statement"],
+            "properties": {"id": {"$ref": "#/$defs/token"}, "stage": {"$ref": "#/$defs/token"}, "statement": {"$ref": "#/$defs/text"}}
+          }
+        }
+      }
+    },
+    "drift_checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "pointer", "source"],
+        "properties": {
+          "id": {"$ref": "#/$defs/token"},
+          "pointer": {"$ref": "#/$defs/token"},
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "parser"],
+            "properties": {
+              "path": {"$ref": "#/$defs/repo_path"},
+              "parser": {
+                "enum": [
+                  "bash_case_arm", "line_template", "line_contains", "bash_env_unset_array",
+                  "bash_function_env_assignments", "bash_function_dash_c_values",
+                  "bash_unset_statements", "python_set_block", "bash_function_single_quoted_strings"
+                ]
+              },
+              "anchors": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+              "arm": {"type": "integer", "minimum": 1},
+              "strip_glob_stars": {"type": "boolean"},
+              "template": {"type": "string", "minLength": 1},
+              "fragment": {"type": "string", "minLength": 1},
+              "format": {"enum": ["raw", "python_set", "python_items", "bash_alternation", "python_int_grouped", "json_record_printf"]},
+              "occurrences": {"type": "integer", "minimum": 1},
+              "skip": {"type": "integer", "minimum": 0}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "flight_reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocking_reason", "exit_code"],
+      "properties": {"blocking_reason": {"$ref": "#/$defs/reason"}, "exit_code": {"type": ["integer", "null"], "minimum": 1, "maximum": 255}}
+    },
+    "matcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["literal", "one_of", "any", "absolute_path", "hex64", "sha256_digest"]},
+        "value": {"type": "string", "minLength": 1},
+        "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "position_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "any_of"],
+      "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "any_of": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "text": {"type": "string", "minLength": 1},
+    "token": {"type": "string", "minLength": 1},
+    "reason": {"type": "string", "minLength": 1},
+    "repo_path": {"type": "string", "minLength": 1},
+    "seconds": {"type": "integer", "minimum": 1},
+    "token_set": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "argv": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "execution_class_id": {
+      "enum": [
+        "authority-free-local-diagnostic", "descendant-contained", "qemu-guest-contained",
+        "containerization-guest-contained"
+      ]
+    },
+    "typed_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocking_reason", "exit_code"],
+      "properties": {
+        "blocking_reason": {"$ref": "#/$defs/reason"},
+        "exit_code": {"type": "integer", "minimum": 1, "maximum": 255}
+      }
+    },
+    "platform_reasons": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["darwin-arm64", "darwin-x86_64", "linux"],
+      "properties": {
+        "darwin-arm64": {"$ref": "#/$defs/reason"},
+        "darwin-x86_64": {"$ref": "#/$defs/reason"},
+        "linux": {"$ref": "#/$defs/reason"}
+      }
+    },
+    "execution_class": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "meaning", "generic_native_command", "execution_backend", "containment_scope",
+        "host_descendant_containment_claim", "secret_bearing_input", "governed_route",
+        "generic_command_preexec_reason", "acceptance_eligible", "release_proof", "direct_merge"
+      ],
+      "properties": {
+        "meaning": {"$ref": "#/$defs/text"},
+        "generic_native_command": {"type": "boolean"},
+        "execution_backend": {"$ref": "#/$defs/token"},
+        "containment_scope": {"$ref": "#/$defs/token"},
+        "host_descendant_containment_claim": {"const": false},
+        "secret_bearing_input": {"$ref": "#/$defs/typed_block"},
+        "governed_route": {"$ref": "#/$defs/typed_block_or_null"},
+        "generic_command_preexec_reason": {"$ref": "#/$defs/platform_reasons_or_null"},
+        "acceptance_eligible": {"const": false},
+        "release_proof": {"const": false},
+        "direct_merge": {"const": false}
+      }
+    },
+    "typed_block_or_null": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["blocking_reason", "exit_code"],
+      "properties": {
+        "blocking_reason": {"$ref": "#/$defs/reason"},
+        "exit_code": {"type": "integer", "minimum": 1, "maximum": 255}
+      }
+    },
+    "platform_reasons_or_null": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["darwin-arm64", "darwin-x86_64", "linux"],
+      "properties": {
+        "darwin-arm64": {"$ref": "#/$defs/reason"},
+        "darwin-x86_64": {"$ref": "#/$defs/reason"},
+        "linux": {"$ref": "#/$defs/reason"}
+      }
+    },
+    "root": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relative_to", "path"],
+      "properties": {
+        "relative_to": {"enum": ["git_common_dir", "repo_root"]},
+        "path": {"$ref": "#/$defs/repo_path"},
+        "override_env": {"$ref": "#/$defs/token"}
+      }
+    }
+  }
+}

@@ -1,0 +1,96 @@
+/* One of Dawn's windows (.dawn-window): the band, the edge and the keys are
+   the shell's; here is only what a recovery circuit needs. */
+dialog.rk-window { width:min(44rem,calc(100% - 20px)); max-height:min(90dvh,calc(100dvh - 32px)); font-size:13px; line-height:1.65 }
+.rk-window :is(p,small,details,summary,h3,code,pre) {color:inherit;overflow-wrap:anywhere}
+.rk-window :is(p,h3) {margin:.3em 0 .8em}
+.rk-window p {color:var(--ink-soft)}
+.rk-window h3 {font-size:15px;font-weight:600}
+.rk-window small {font-size:12px;color:var(--ink-soft)}
+.rk-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rk-feature,.rk-candidate,.rk-study-result:not(:empty) {
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--tint);padding:12px 14px;margin:.65rem 0
+}
+/* A proposal waits for an answer. */
+.rk-candidate,.rk-pending {border-color:color-mix(in srgb,var(--mark) 45%,var(--sheet));background:var(--wash-warm)}
+.rk-pending {border:1px solid color-mix(in srgb,var(--mark) 45%,var(--sheet));border-radius:var(--radius);padding:10px 14px}
+.rk-metrics {display:grid;grid-template-columns:repeat(2,1fr);gap:8px 0;margin:.6rem 0}
+.rk-metric {display:grid;padding:0 16px;border-left:1px solid var(--line-strong);font-variant-numeric:tabular-nums}
+.rk-metric strong {font-size:16px;font-weight:600}
+.rk-metric:nth-child(odd) {padding-left:0;border:0}
+.rk-study-head,.rk-history li {display:flex;align-items:baseline;justify-content:space-between;gap:5px 12px;flex-wrap:wrap}
+.rk-study-head strong {font-size:17px;color:var(--ok)}
+.rk-history {list-style:none;margin:6px 0 12px;padding:0;display:block;font-size:12px;font-variant-numeric:tabular-nums}
+.rk-history li {border-top:1px solid var(--line);padding:6px 0}
+.rk-history li span:first-of-type {flex:1;min-width:8em;overflow-wrap:anywhere}
+.rk-feature p,.rk-candidate p {margin-bottom:0;font-size:12px}
+.rk-candidate .rk-row {margin-top:12px}
+.rk-section {padding:12px 0 4px}
+.rk-section + .rk-section {border-top:1px solid var(--line);margin-top:10px}
+.rk-window details:not(#tools) {display:block;border-top:1px solid var(--line);margin:12px 0 0;padding:0;font-size:13px}
+.rk-window details:not(#tools) summary {padding:12px 0 6px;color:var(--ink-soft);font-weight:600;cursor:pointer}
+.rk-window button:not(.window-close) {min-height:2.1rem;height:auto;padding:6px 13px;line-height:1.4;white-space:normal}
+.rk-window button.rk-primary:not(:disabled) {color:var(--mark-ink);background:var(--mark);border-color:var(--mark);font-weight:600}
+.rk-window button.rk-primary:not(:disabled):hover {filter:brightness(1.08)}
+.rk-window .rk-status:empty,.rk-result:empty,.rk-sample:empty {display:none}
+.rk-window .rk-status {margin:0 0 .7rem;padding:8px 12px;border-radius:var(--radius-small);background:var(--wash-ok);color:var(--ink)}
+.rk-window .rk-status[data-error=true] {background:var(--wash-warm);color:var(--warm);font-weight:600}
+.rk-result,.rk-sample {margin-top:.8em}
+/* The note, its pieces, and the note again. */
+.rk-hero {display:grid;gap:14px;padding:16px;margin:.2rem 0 1rem;border-radius:var(--radius);background:var(--well);border:1px solid var(--line)}
+.rk-flow {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:26px}
+.rk-end {position:relative;display:grid;justify-items:center;gap:5px;min-width:4.2em;font-size:12px;color:var(--ink)}
+.rk-end .mark {width:34px;height:34px;stroke-width:1.4}
+.rk-end:last-child .mark {color:var(--ok)}
+.rk-flow .rk-board {position:relative}
+.rk-flow .rk-board::before,.rk-flow .rk-board::after {content:"";position:absolute;top:50%;translate:0 -50%;border:6px solid #0000;border-left-color:var(--ink-faint);border-right:0}
+.rk-flow .rk-board::before {left:-17px}
+.rk-flow .rk-board::after {right:-17px}
+.rk-promise strong {display:block;font-size:17px;font-weight:600;color:var(--ink);line-height:1.45}
+.rk-promise p {margin:.2em 0 .6em}
+.rk-legend {display:flex;gap:16px;font-size:12px;color:var(--ink-soft)}
+.rk-key {display:flex;align-items:center;gap:6px}
+.rk-key i {width:12px;height:12px;border-radius:3px;background:var(--mark)}
+.rk-key.rk-text i {background:var(--cool)}
+.rk-key.rk-gone i {background:none;border:1px dashed var(--ink-faint)}
+.rk-board {display:grid;grid-template-columns:repeat(var(--wide),1fr);gap:4px}
+.rk-flow .rk-board {grid-template-columns:repeat(var(--narrow),1fr)}
+.rk-window .rk-piece:is(span,button) {display:block;min-width:0;min-height:0;height:22px;padding:0;border:1px solid #0000;border-radius:4px;background:var(--mark);transition:background .2s,scale .2s,border-color .2s}
+.rk-window .rk-piece.rk-text {background:var(--cool)}
+.rk-window .rk-piece[data-lost=true] {background:none;border:1px dashed var(--ink-faint);scale:.86}
+.rk-trial .rk-piece:is(span,button) {height:30px;cursor:pointer}
+.rk-window button.rk-piece:hover {filter:brightness(1.12)}
+@media(prefers-reduced-motion:no-preference) {
+  .rk-hero .rk-piece[data-lost=true] {animation:rk-mend 6s ease-in-out infinite}
+  @keyframes rk-mend {0%,18%,92%,100% {background:var(--mark);border-color:#0000;scale:1} 32%,74% {background:#0000;border:1px dashed var(--ink-faint);scale:.86}}
+}
+.rk-verdict {display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;margin:12px 0 0;padding:9px 12px;border-radius:var(--radius-small);background:var(--wash-warm)}
+.rk-verdict .mark {width:20px;height:20px;color:var(--warm)}
+.rk-verdict[data-whole=true] {background:var(--wash-ok)}
+.rk-verdict[data-whole=true] .mark {color:var(--ok)}
+.rk-verdict strong {color:var(--ink);font-size:14px;font-weight:600}
+.rk-verdict small {margin-left:auto}
+.rk-choices {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rk-window .rk-choices button {display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:3.1rem;font-size:14px;font-weight:600}
+.rk-window .rk-choices .mark {width:20px;height:20px}
+.rk-start>p {margin:.6em 0 0;font-size:12px}
+.rk-result {padding-top:14px;border-top:1px solid var(--line)}
+.rk-result .rk-row {margin-top:12px}
+.rk-bar {flex-basis:100%;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink-faint) var(--now),var(--line-strong) var(--now) var(--was),#0000 var(--was))}
+.rk-bar[data-better=true] {background:linear-gradient(90deg,var(--ok) var(--now),var(--line-strong) var(--now) var(--was),#0000 var(--was))}
+.rk-window pre {margin:10px 0;max-height:26vh;white-space:pre-wrap;overflow:auto;background:var(--well);border:1px solid var(--line);border-radius:var(--radius-small);padding:10px 12px;font:12px/1.6 var(--mono);color:var(--ink);user-select:text}
+.rk-window code {font:12px/1.6 var(--mono);color:var(--ink-soft);user-select:text;word-break:break-all}
+@media(max-width:540px) {
+  .rk-metrics {grid-template-columns:auto}
+  .rk-metric {border:none;padding:0;display:flex;align-items:baseline;gap:10px;justify-content:space-between}
+  .rk-metric small {flex-shrink:0}
+  .rk-metric strong {text-align:right;font-size:14px}
+  .rk-row:not(.rk-choices),.rk-row button {width:100%}
+  .rk-choices {grid-template-columns:1fr}
+  .rk-board {grid-template-columns:repeat(var(--narrow),1fr)}
+  .rk-flow {grid-template-columns:1fr 1fr;gap:10px}
+  .rk-flow .rk-board {grid-row:2;grid-column:1/-1}
+  .rk-flow .rk-board::before,.rk-flow .rk-board::after {display:none}
+  .rk-end {display:flex;justify-content:start}
+  .rk-end:last-child {justify-content:end}
+  .rk-end .mark {width:22px;height:22px}
+}

@@ -1,0 +1,153 @@
+[package]
+name = "displayos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[package.metadata.kagiroi.hotload]
+service = "displayos"
+hotloadable = true
+source_roots = ["libraryOS/displayos"]
+dependency_roots = [
+    "abi",
+    "crates/kagiroi_improvement_trial",
+    "crates/kagiroi_pkg_format",
+    "crates/kagiroi_pqc",
+    "libraryOS/common",
+    "libraryOS/displayos",
+    "libraryOS/ioos",
+    "libraryOS/kagiroi_compat_rt",
+    "libraryOS/kagiroi_rt",
+    "libraryOS/linux_compat",
+    "libraryOS/memoryos",
+    "libraryOS/orchestratoros",
+]
+apply_mode = "guest_receipt_bound_speed_path"
+health_contract = "displayos_dawn_hotload_apply_receipt_v1"
+guest_receipt_kind = "displayos_dawn_hotload_apply_receipt_v1"
+rollback_anchor = "displayos_pre_state_digest_or_dawn_ready_baseline"
+rollback_posture = "service_local_restore_or_baseline_revert"
+hotload_safety_class = "guest_receipt_bound_dev_speed_path"
+
+[dependencies]
+kagiroi_improvement_trial = { path = "../../crates/kagiroi_improvement_trial" }
+spin.workspace = true
+pc-keyboard.workspace = true
+lazy_static = { version = "1.4", features = ["spin_no_std"] }
+libos_common = { path = "../common" }
+kagiroi_rt = { path = "../kagiroi_rt", features = ["service-heap"] }
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+ioos = { path = "../ioos" }
+memoryos = { path = "../memoryos" }
+abi = { path = "../../abi" }
+kagiroi_pkg_format = { path = "../../crates/kagiroi_pkg_format" }
+kagiroi_pqc.workspace = true
+orchestratoros = { path = "../orchestratoros", default-features = false }
+kwasmrt = { path = "../kwasmrt", optional = true, features = ["wasmi-runtime"] }
+noto-sans-mono-bitmap = { version = "0.2.0", features = ["bold", "size_20"] }
+font8x8 = { version = "0.3.1", default-features = false, features = ["unicode"] }
+# Proportional anti-aliased UI text (Cantarell, SIL OFL 1.1; see assets/fonts/OFL.txt).
+ab_glyph = { version = "0.2.33", default-features = false, features = ["libm"] }
+libm = "0.2"
+heapless = { version = "0.8", default-features = false }
+linked_list_allocator = { version = "0.10", default-features = false }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+bitflags = "2.9.1"
+miniz_oxide = { version = "0.8.9", default-features = false, optional = true }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.8.9", default-features = false }
+
+[features]
+# Dedicated VM with a Mac-local browser callback.
+codex-host-callback = []
+dawn-owner-store = []
+dawn-owner-store-neutral = ["dawn-owner-store"]
+bignum-probe-capture = []
+# Link only the selected C++ summary into the native Memo, or compare it
+# against three compiled alternatives on a private trial disk.
+cpp-notes = []
+cpp-notes-trial = ["cpp-notes"]
+bignum-release-consumer = ["bignum-probe-capture"]
+self-host-service-trial = []
+# Diagnostic only (scripts/kagiroi_live_sentence.py): notes what a sentence goes
+# through while the desktop changes its version under it.
+live-sentence-trial = []
+# Local AArch64 live source experiment on a private StorageOS volume.
+live-source = []
+# Diagnostic only: a terminal `run` job attaches a private workspace (stage 5a and
+# 5b guest probes; off by default, never in a product build). Removal condition:
+# the 5b acceptance tests have a decided regular launch and are replaced by
+# acceptance under the product workload (Chromium login, run kagiroi-build-hello).
+run-workspace-probe = []
+# Product shell backdrop rendered by the bounded VirGL pass.
+dawn-virgl = ["dep:miniz_oxide"]
+# Draw the city at UHD within the original 900-page CPU mapping.
+dawn-virgl-city-uhd = ["dawn-virgl"]
+# Same dimensions with no visits to the city before the first memo.
+dawn-virgl-city-first = ["dawn-virgl-city-uhd"]
+# Closed motion qualification adds pixel readback and density comparisons.
+dawn-virgl-motion = ["dawn-virgl"]
+# Functional shared-page readback with no density or frame-rate workload.
+dawn-virgl-shared = ["dawn-virgl"]
+default = ["task-permit-runner"]
+resident-images = ["libos_common/resident-images","task-permit-runner"]
+resident-files = ["resident-images"]
+reader-restart = []
+reader-page = []
+mac-graphics-workload = []
+mac-graphics-interaction12 = ["mac-graphics-workload"]
+gtk-cold-search119 = ["mac-graphics-interaction12", "ioos/gtk-cold-search119"]
+gio-proxy-diagnostic = ["mac-graphics-workload"]
+hello-hotload = []
+auto-route-serial = []
+task-permit-runner = []
+verify-unlock-storm = []
+verify-interactive-priority = []
+verify-orch-recovery = []
+verify-power = []
+verify-storage-acl = []
+verify-net-socket = []
+verify-net-namespace = []
+verify-net-dhcp = []
+verify-net-dns = []
+verify-net-dns6 = []
+verify-net-tcp = []
+verify-net-dns-external = []
+verify-net-tcp-external = []
+verify-net-http = []
+verify-reclaim-swap = []
+verify-shell-ux = []
+verify-native-window-probe = []
+kwasm-policy = ["dep:kwasmrt"]
+# Custom panels of the Dawn shell may run a WebAssembly program for their values.
+shell-wasm-panels = ["dep:kwasmrt"]
+verify-kwasm-policy = ["kwasm-policy"]
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "displayos-next"
+path = "src/next.rs"
+required-features = ["resident-images"]
+test = false
+bench = false
+
+[[bin]]
+name = "displayos"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[test]]
+name = "artifact_stream_control_page_producer_tests"
+path = "tests/artifact_stream_control_page_producer_tests.rs"

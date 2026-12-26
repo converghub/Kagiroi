@@ -1,0 +1,3 @@
+/* The Linux terminal's own parts; the window around them is in style.css. */
+.terminal dl { margin: 0 }
+#jit { color: var(--ink-faint) }

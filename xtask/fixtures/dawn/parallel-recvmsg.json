@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "op": "text",
+      "text": "run python3 -c \"import socket,threading,time;peers=[socket.socketpair() for _ in range(4)];results=[];gate=threading.Barrier(5);workers=[threading.Thread(target=lambda i=i:(gate.wait(),results.append((i,peers[i][0].recvmsg(1)[0])))) for i in range(4)];[w.start() for w in workers];gate.wait();time.sleep(.15);[b.send(bytes([65+i])) for i,(a,b) in enumerate(peers)];[w.join(3) for w in workers];assert sorted(results)==[(i,bytes([65+i])) for i in range(4)];print('four independent socket readers received their own byte')\""
+    },
+    {
+      "op": "key",
+      "chord": [
+        "ret"
+      ]
+    },
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "capture",
+      "count": 1,
+      "interval_ms": 0
+    }
+  ]
+}

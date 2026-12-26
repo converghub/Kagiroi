@@ -1,0 +1,22 @@
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], LINEAR
+DCL OUT[0], COLOR
+DCL TEMP[0]
+DCL CONST[0..4]
+IMM[0] FLT32 {0.0, 0.31, 1.612903226, 0.000001}
+0: SUB TEMP[0].x, IN[1].xxxx, IN[1].zzzz                        # Distance to a capsule in screen pixels, with a varying radius. A half pixel of filter support on the 2x target avoids holes at bends.
+1: MAX TEMP[0].x, TEMP[0].xxxx, -IN[1].xxxx
+2: MAX TEMP[0].x, TEMP[0].xxxx, IMM[0].xxxx
+3: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[0].xxxx
+4: MAD TEMP[0].x, IN[1].yyyy, IN[1].yyyy, TEMP[0].xxxx
+5: MAX TEMP[0].x, TEMP[0].xxxx, IMM[0].wwww
+6: RSQ TEMP[0].x, TEMP[0].xxxx
+7: RCP TEMP[0].x, TEMP[0].xxxx
+8: ADD TEMP[0].y, IN[1].wwww, IMM[0].yyyy
+9: SUB TEMP[0].x, TEMP[0].yyyy, TEMP[0].xxxx
+10: MUL_SAT TEMP[0].x, TEMP[0].xxxx, IMM[0].zzzz
+11: MUL TEMP[0].x, TEMP[0].xxxx, IN[0].wwww
+12: MUL OUT[0].xyz, IN[0], TEMP[0].xxxx
+13: MUL OUT[0].w, TEMP[0].xxxx, CONST[4].yyyy
+14: END

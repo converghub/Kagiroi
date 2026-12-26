@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "op": "text",
+      "text": "run python3 -c \"import os,select,threading,time;reader,writer=os.pipe2(os.O_NONBLOCK);events=select.epoll();events.register(reader,select.EPOLLIN);sent=[];start=time.monotonic();worker=threading.Timer(.12,lambda:(sent.append(time.monotonic()),os.write(writer,b'A')));worker.start();ready=events.poll(2,17);finish=time.monotonic();worker.join();assert ready==[(reader,1)] and os.read(reader,1)==bytes([65]);print('epoll wake delay ms',round((finish-sent[0])*1000));assert finish-start<1.5\""
+    },
+    {
+      "op": "key",
+      "chord": [
+        "ret"
+      ]
+    },
+    {
+      "op": "wait",
+      "ms": 3500
+    },
+    {
+      "op": "capture",
+      "count": 1,
+      "interval_ms": 0
+    }
+  ]
+}

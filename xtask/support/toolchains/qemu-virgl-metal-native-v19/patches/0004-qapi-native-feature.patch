@@ -1,0 +1,45 @@
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1754,7 +1754,7 @@
+             'metal-registry-id': 'uint64', 'metal-device-name': 'str',
+             'gl-vendor': 'str', 'gl-renderer': 'str', 'gl-version': 'str',
+             'egl-vendor': 'str' },
+-  'if': 'CONFIG_VIRGL' }
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+ 
+ ##
+ # @VirglNativeDraw:
+@@ -1812,7 +1812,7 @@
+             'wait-kind': 'uint32', 'wait-observed': 'bool',
+             'wait-raw': 'uint32', 'retired-observed': 'bool',
+             'identity': 'VirglNativeIdentity' },
+-  'if': 'CONFIG_VIRGL' }
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+ 
+ ##
+ # @VirglNativeBackend:
+@@ -1842,7 +1842,7 @@
+   'data': { 'version': 'uint32', 'initialized': 'bool', 'record-count': 'uint32',
+             'overflow': 'bool', 'loss': 'bool', 'invalid': 'bool',
+             'device-path': 'str', 'draws': ['VirglNativeDraw'] },
+-  'if': 'CONFIG_VIRGL' }
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+ 
+ ##
+ # @query-virgl-native-backend:
+@@ -1859,4 +1859,4 @@
+ ##
+ { 'command': 'query-virgl-native-backend',
+   'data': { 'device': 'str', 'head': 'int' },
+-  'returns': 'VirglNativeBackend', 'if': 'CONFIG_VIRGL' }
++  'returns': 'VirglNativeBackend', 'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+--- a/meson.build
++++ b/meson.build
+@@ -2589,6 +2589,7 @@
+ config_host_data.set('CONFIG_VNC', vnc.found())
+ config_host_data.set('CONFIG_VNC_JPEG', jpeg.found())
+ config_host_data.set('CONFIG_VNC_SASL', sasl.found())
++config_host_data.set('CONFIG_VIRGL_NATIVE_OBSERVATION', virgl.found())
+ if virgl.found()
+   config_host_data.set('HAVE_VIRGL_RENDERER_NATIVE_SCANOUT',
+                         cc.has_function('virgl_renderer_create_handle_for_scanout',

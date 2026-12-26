@@ -1,0 +1,936 @@
+{
+  "schema": "kagiroi.qemu_virgl_native_provider_source_lock.v1",
+  "qemu_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+  "renderer_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+  "baseline_qemu_patch_sha256": "085809da6a672306d6eae901037e629c47ec5467a7bdef9669c0710f38bc5364",
+  "proposal_patches": [
+    {
+      "order": 1,
+      "project": "virglrenderer",
+      "path": "0001-virglrenderer-native-backend-observation.patch",
+      "sha256": "77d113af2ba45edc9142f23b76f4fcc578c853bbbea5c7cc0b8d3b0d4369a01b"
+    },
+    {
+      "order": 2,
+      "project": "qemu",
+      "path": "0002-qemu-native-backend-observation.patch",
+      "sha256": "e61b593e24934ae6449617402a68eae3aa6f291d1642c137746a0b5e094c0173"
+    }
+  ],
+  "correction_series": [
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0003-qapi-native-field-docs.patch",
+          "sha256": "42c6c0cd656ee7acef673f0b74f972833a50a40ebe23d7eaaf791c156f40e0cc"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "preimage_sha256": "b9dc2ad4cc2377bf2defc1c4340277d5765158209870f695f626a72110e11ea4",
+          "postimage_sha256": "f07e2af474355dcb2e625375eba1225b559aa6cdf28f636884d0f8a54b1f9df8"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0004-qapi-native-feature.patch",
+          "sha256": "e4a27965bebb2340c06a792bc1421871fa382546125867bad82b38a070cce1d2"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "preimage_sha256": "f07e2af474355dcb2e625375eba1225b559aa6cdf28f636884d0f8a54b1f9df8",
+          "postimage_sha256": "55c9dcd75a270ecaf9ec9026569cfda9bba36db8cae1162714da95cfd671ffbe"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "meson.build",
+          "preimage_sha256": "c8a068c22c893214c42dd36bed8509db146ba6f9895cc4b22f03b920da72e013",
+          "postimage_sha256": "dd46d19ab609129335f3fc5abfdcd96cbe7c22d583d50b00e1d8a87635bc6999"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0005-cocoa-native-feature.patch",
+          "sha256": "4e1c638f7d09cffa3675046aeb3ba56b0d8a64990f4dbbcecb80a41b562f458c"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "86ad87382e17dd71e530f140d5bab78023c726dba43dd1a7e2d4c967ffedd7e7",
+          "postimage_sha256": "ac23119c47e0cb188952e9773ce25527cd5c0ecd3ca502c2533caf0c91e0ba69"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0006-cocoa-context-ledger.patch",
+          "sha256": "47ea8c8e202bf56c0977bde39f4a5ec1681cc45dec185a46a251c8632bd89b7f"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "ac23119c47e0cb188952e9773ce25527cd5c0ecd3ca502c2533caf0c91e0ba69",
+          "postimage_sha256": "019c7788ea8596fe0ef0d8cdb6fcd80de373ff1df3807677e2eeb5354dc19653"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-native-context-ledger.h",
+          "preimage_sha256": null,
+          "postimage_sha256": "11930e28907501fb1ddb0c9b8a8e05417707c17484e5e7149608af0577e720c4",
+          "new_file": true
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0007-cocoa-initial-identity-observation.patch",
+          "sha256": "e6244de41cdad208a3d30ef0f6124c0ec657a25fe0bd8eb57d501976d3c7f132"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "019c7788ea8596fe0ef0d8cdb6fcd80de373ff1df3807677e2eeb5354dc19653",
+          "postimage_sha256": "2639b4f2711545c08d63833d0ff9ad37f757854d66125980de6be008127e9e4a"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-native-initial-identity.h",
+          "preimage_sha256": null,
+          "postimage_sha256": "eb9dc8ffd44062cf7929640125a777c11a7f791db4dd4b2e505344b43a35c332",
+          "new_file": true
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0008-cocoa-null-retire.patch",
+          "sha256": "2ce17b4c869490e12a7868a25c89ba3d59e3df46b2f45940b1b1dd99f7f24663"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-native-context-ledger.h",
+          "preimage_sha256": "11930e28907501fb1ddb0c9b8a8e05417707c17484e5e7149608af0577e720c4",
+          "postimage_sha256": "c80b2025e5b228657ae0afe6f66e4bce7980e7bb0d65de2083210046f5a90064"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0009-cocoa-metal-display-selection.patch",
+          "sha256": "3eccd99502c05b13343d94f720f50b64d53db525cfc6795e1ac0fcdf5994c039"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/egl-helpers.c",
+          "preimage_sha256": "302838a6c01af2434febe9335c5423c95f8803ba8c17a93459d9960deabc72a7",
+          "postimage_sha256": "32cefd6450a54376fa4f3ec7d30b155ae768db20b75b893553b23206d8d25e00"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-native-display-selection.h",
+          "preimage_sha256": null,
+          "postimage_sha256": "03b5abcd9a5714d4cde02f02ff9eaba717b9c9b71d3684ab289338775f765df9",
+          "new_file": true
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0010-cocoa-platform-native-display-type.patch",
+          "sha256": "d217da4f598d63b1785a712d25e5e0bede8f3cd7ff9d3909a3bc54fa88a42385"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-native-display-selection.h",
+          "preimage_sha256": "03b5abcd9a5714d4cde02f02ff9eaba717b9c9b71d3684ab289338775f765df9",
+          "postimage_sha256": "dffaac9e0f0e662c77d37b4b6579cb383a0bdca702ad08ff74ea2614232edd5f"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "patches": [
+        {
+          "path": "0011-cocoa-window-presentation-observation.patch",
+          "sha256": "16d73bfe164cc2f68ea1d3fff34f626fd5ef93228cb1c7b95d503edc9ab7b2c1"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/console.h",
+          "preimage_sha256": "fc2eeb5dea939f70eedcbf33561c26e9cfc0a2b3f6ae055f2bb296e633e6b4ad",
+          "postimage_sha256": "c4ab9ee6ff2f2f571bbe6c8f2a4c87d8915d0938e2b5e1df02ef230a19e084ba",
+          "new_file": false
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/cocoa-window-present.h",
+          "preimage_sha256": null,
+          "postimage_sha256": "2a195886c1eb6c866de5e327f17c231381e54d31f35d52a5afcee70f6b51dbc3",
+          "new_file": true
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "2639b4f2711545c08d63833d0ff9ad37f757854d66125980de6be008127e9e4a",
+          "postimage_sha256": "a5db2274c5ec34f7210e99f40c8853b30a72cb698884750842db331421e46dfc",
+          "new_file": false
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-window-present-blocks.h",
+          "preimage_sha256": null,
+          "postimage_sha256": "cc059765ce3dc3d7ff67b1ad08861d2a9187fb53d024e2e56e40fae40c72e6bd",
+          "new_file": true
+        },
+        {
+          "project": "qemu",
+          "relative_path": "hw/display/virtio-gpu-virgl.c",
+          "preimage_sha256": "9e1f82019bc05ffcca12092635ecccc9af32043fbe03b0be47d6da2e0ae3cac7",
+          "postimage_sha256": "073da194c74f20c262fda505b6cb421e33b32e0b2d88a7c1f90153ab76b8fc3b",
+          "new_file": false
+        },
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "preimage_sha256": "55c9dcd75a270ecaf9ec9026569cfda9bba36db8cae1162714da95cfd671ffbe",
+          "postimage_sha256": "6d0d301550985d4d9009ca5c82e336627f5602ab51f645bf8ba8763c22207169",
+          "new_file": false
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "base": "v12 postimages",
+      "patches": [
+        {
+          "path": "0012-qemu-2d-native-scanout-and-present-reason.patch",
+          "sha256": "a0dbfaa03157465ff3e42f4d54d71d864b25ef19b43bb5b08adbbac4a7af7e7e"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "hw/display/virtio-gpu-virgl.c",
+          "new_file": false,
+          "preimage_sha256": "073da194c74f20c262fda505b6cb421e33b32e0b2d88a7c1f90153ab76b8fc3b",
+          "postimage_sha256": "4a3ca360b7f2f58255325e2f366fc0d938ff173670c4243bec9674a5bb8c14f9"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/hw/virtio/virtio-gpu-2d-scanout.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "2dd0f0679e758e7187ec9db730a324a7a5b7964861138ac27eaa1b9d57b01a7e"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/cocoa-window-present.h",
+          "new_file": false,
+          "preimage_sha256": "2a195886c1eb6c866de5e327f17c231381e54d31f35d52a5afcee70f6b51dbc3",
+          "postimage_sha256": "c4a91dc5e4f35ecfb39fc06b5e5b15977a67b38aed260e0e3a70bec15c912010"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "new_file": false,
+          "preimage_sha256": "6d0d301550985d4d9009ca5c82e336627f5602ab51f645bf8ba8763c22207169",
+          "postimage_sha256": "629bf926613d2672b82d84e9668761c5c594fa4b6bd124357abfddfebe9e368d"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "new_file": false,
+          "preimage_sha256": "a5db2274c5ec34f7210e99f40c8853b30a72cb698884750842db331421e46dfc",
+          "postimage_sha256": "f5bbd17adc581373f0d708ff79c819229e0997a21407096cbbf59eee4e174d6b"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "base": "v13 postimages",
+      "patches": [
+        {
+          "path": "0013-cocoa-first-callback-diagnostics.patch",
+          "sha256": "95ace653c6ba7d30f834f070e234c2b2926e5a7d87867cd660b3d3a47c82ab6e"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/cocoa-window-present.h",
+          "new_file": false,
+          "preimage_sha256": "c4a91dc5e4f35ecfb39fc06b5e5b15977a67b38aed260e0e3a70bec15c912010",
+          "postimage_sha256": "a555f9fa6563971a0d7fe12b120de294cd7d37cc793e83e1fda9564005805eb0"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "new_file": false,
+          "preimage_sha256": "f5bbd17adc581373f0d708ff79c819229e0997a21407096cbbf59eee4e174d6b",
+          "postimage_sha256": "06f590e4bcfd64fcdab9382d62e09dbfbcf7298f89656cae75d1524f5fe77bac"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "hw/display/virtio-gpu-virgl.c",
+          "new_file": false,
+          "preimage_sha256": "4a3ca360b7f2f58255325e2f366fc0d938ff173670c4243bec9674a5bb8c14f9",
+          "postimage_sha256": "16ba48bfcb01a31e88baf592d02f3207f35a594e6d214c66215cdce9dfb0ee3b"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "new_file": false,
+          "preimage_sha256": "629bf926613d2672b82d84e9668761c5c594fa4b6bd124357abfddfebe9e368d",
+          "postimage_sha256": "54ceb7c882dcc55a4ea591b186f0764fab997fb023ec5f1b286fe49331a7c1cc"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "base": "v14 postimages",
+      "patches": [
+        {
+          "path": "0014-cocoa-own-window-content-and-rectangular-viewport.patch",
+          "sha256": "75198cf313a0999a4aef8b56db958e23ef5261db5b974ee92558575e7ef1655e"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "hw/display/virtio-gpu-virgl.c",
+          "new_file": false,
+          "preimage_sha256": "16ba48bfcb01a31e88baf592d02f3207f35a594e6d214c66215cdce9dfb0ee3b",
+          "postimage_sha256": "4d27c54a49ec2048d9146ac25813eef94fa9e532d64a506a12cc80134e0a97ec"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/cocoa-guest-viewport.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "8ca7921c77c88ba72927ba42df8e75887206e4ef1677892b5dae9da8d9d276fd"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/cocoa-window-content.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "b4778b040d96415bca1208b5780aed482249b82c3a06f2f14963a7eab6901f97"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "include/ui/console.h",
+          "new_file": false,
+          "preimage_sha256": "c4ab9ee6ff2f2f571bbe6c8f2a4c87d8915d0938e2b5e1df02ef230a19e084ba",
+          "postimage_sha256": "c7cf03a1c9fe65b897371570ff747966e2ec59522667bef1d7c638f68b0b34b5"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "meson.build",
+          "new_file": false,
+          "preimage_sha256": "dd46d19ab609129335f3fc5abfdcd96cbe7c22d583d50b00e1d8a87635bc6999",
+          "postimage_sha256": "26e57c11bb785e20312e15bb00d25c51265ca2b2b670edb228009de2b764641e"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "qapi/ui.json",
+          "new_file": false,
+          "preimage_sha256": "54ceb7c882dcc55a4ea591b186f0764fab997fb023ec5f1b286fe49331a7c1cc",
+          "postimage_sha256": "265cb8b58119239ff4f18b1741c75eebfda196aae4f326184a9010a2b271a0eb"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-window-content-capture.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "ef28a122e49228bd16b1310970fa0210c86cf3460186e8d4dbf41bcc0558385a"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-window-content-image.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "06b250e367e9900cdc5b9a84badabe277498db151971660a56bf739348145b18"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "new_file": false,
+          "preimage_sha256": "06f590e4bcfd64fcdab9382d62e09dbfbcf7298f89656cae75d1524f5fe77bac",
+          "postimage_sha256": "760363ee543a0751aa0ebf130409b8328cf83470798c8500fd350907dbef4f4e"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "base": "v15 postimages",
+      "patches": [
+        {
+          "path": "0015-cocoa-metal-scanout-orientation.patch",
+          "sha256": "1b75b86ed7ec02211811d95d729844c19dad56ab3ce3b95d25e4dc0c87c18afc"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "new_file": false,
+          "preimage_sha256": "760363ee543a0751aa0ebf130409b8328cf83470798c8500fd350907dbef4f4e",
+          "postimage_sha256": "3168c620d423ee35e3f7c121d341774a47fd40b6fb62ebe9ac1866331405a13b"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-metal-scanout.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "ecc16feaa08cea29d229597ffbb0c5a8b4c1b8826f901a7294f1e25ce707941e"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "meson.build",
+          "new_file": false,
+          "preimage_sha256": "26e57c11bb785e20312e15bb00d25c51265ca2b2b670edb228009de2b764641e",
+          "postimage_sha256": "7cfe815cb306840ffc85f3841a3ed6f2e999b655b2455f344551ecfaf48eff23"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider_corrections.v1",
+      "base": "v16 postimages",
+      "patches": [
+        {
+          "path": "0016-cocoa-owned-startup-window-activation.patch",
+          "sha256": "2a23002c4a7c7e9b71812f7918ab5b5f2b38ef139a0f586fd9102455f00fcf0f"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "new_file": false,
+          "preimage_sha256": "3168c620d423ee35e3f7c121d341774a47fd40b6fb62ebe9ac1866331405a13b",
+          "postimage_sha256": "553904fe2fd6c25e7c21fd96c842dfc6362e05a7d2461b51732f14dab8ce7078"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-startup-window.h",
+          "new_file": true,
+          "preimage_sha256": null,
+          "postimage_sha256": "5537a733c0fa7afaf431e6078f55998c7459570747a634084ff88fe5b9ff831e"
+        }
+      ]
+    },
+    {
+      "schema": "kagiroi.native_provider.visible_startup_corrections.v1",
+      "patches": [
+        {
+          "path": "0017-cocoa-visible-startup-window.patch",
+          "sha256": "9b7999eb001bf90fb71cce49c9daa4d03eb06094913a8cc5433ad11b44fceac1"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "553904fe2fd6c25e7c21fd96c842dfc6362e05a7d2461b51732f14dab8ce7078",
+          "postimage_sha256": "677617ece2907acae67b9bbc9fa708cf3b04bd58ae67f712a9b5ac1fcb136ffe"
+        },
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa-startup-window.h",
+          "preimage_sha256": "5537a733c0fa7afaf431e6078f55998c7459570747a634084ff88fe5b9ff831e",
+          "postimage_sha256": "2b859fe19d2a0410110bf4ac955f3a97be63176d45fc8546085169bd8f24e706"
+        }
+      ],
+      "guest_started": false,
+      "acceptance_eligible": false,
+      "release_proof": false,
+      "direct_merge": false
+    },
+    {
+      "schema": "kagiroi.native_provider.front_regardless_corrections.v1",
+      "patches": [
+        {
+          "path": "0018-cocoa-own-window-order-front-regardless.patch",
+          "sha256": "3eef23a8b369d4d8c4002e651b475b5857c13be53de7dbfe9eda3ee6ef4b78d5"
+        }
+      ],
+      "files": [
+        {
+          "project": "qemu",
+          "relative_path": "ui/cocoa.m",
+          "preimage_sha256": "677617ece2907acae67b9bbc9fa708cf3b04bd58ae67f712a9b5ac1fcb136ffe",
+          "postimage_sha256": "d7233c9d291bb8f121cf92bd98dc07ee931463a050dd0a34bc7228cc1922958b"
+        }
+      ],
+      "guest_started": false,
+      "acceptance_eligible": false,
+      "release_proof": false,
+      "direct_merge": false
+    }
+  ],
+  "guest_executed": false,
+  "actual_gpu_work": true,
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "effective_source_files": [
+    {
+      "project": "qemu",
+      "path": "hw/display/virtio-gpu-virgl.c",
+      "sha256": "4d27c54a49ec2048d9146ac25813eef94fa9e532d64a506a12cc80134e0a97ec"
+    },
+    {
+      "project": "qemu",
+      "path": "include/hw/virtio/virtio-gpu-2d-scanout.h",
+      "sha256": "2dd0f0679e758e7187ec9db730a324a7a5b7964861138ac27eaa1b9d57b01a7e"
+    },
+    {
+      "project": "qemu",
+      "path": "include/ui/cocoa-guest-viewport.h",
+      "sha256": "8ca7921c77c88ba72927ba42df8e75887206e4ef1677892b5dae9da8d9d276fd"
+    },
+    {
+      "project": "qemu",
+      "path": "include/ui/cocoa-window-content.h",
+      "sha256": "b4778b040d96415bca1208b5780aed482249b82c3a06f2f14963a7eab6901f97"
+    },
+    {
+      "project": "qemu",
+      "path": "include/ui/cocoa-window-present.h",
+      "sha256": "a555f9fa6563971a0d7fe12b120de294cd7d37cc793e83e1fda9564005805eb0"
+    },
+    {
+      "project": "qemu",
+      "path": "include/ui/console.h",
+      "sha256": "c7cf03a1c9fe65b897371570ff747966e2ec59522667bef1d7c638f68b0b34b5"
+    },
+    {
+      "project": "qemu",
+      "path": "meson.build",
+      "sha256": "7cfe815cb306840ffc85f3841a3ed6f2e999b655b2455f344551ecfaf48eff23"
+    },
+    {
+      "project": "qemu",
+      "path": "qapi/ui.json",
+      "sha256": "265cb8b58119239ff4f18b1741c75eebfda196aae4f326184a9010a2b271a0eb"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-metal-scanout.h",
+      "sha256": "ecc16feaa08cea29d229597ffbb0c5a8b4c1b8826f901a7294f1e25ce707941e"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-native-context-ledger.h",
+      "sha256": "c80b2025e5b228657ae0afe6f66e4bce7980e7bb0d65de2083210046f5a90064"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-native-display-selection.h",
+      "sha256": "dffaac9e0f0e662c77d37b4b6579cb383a0bdca702ad08ff74ea2614232edd5f"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-native-initial-identity.h",
+      "sha256": "eb9dc8ffd44062cf7929640125a777c11a7f791db4dd4b2e505344b43a35c332"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-startup-window.h",
+      "sha256": "2b859fe19d2a0410110bf4ac955f3a97be63176d45fc8546085169bd8f24e706"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-window-content-capture.h",
+      "sha256": "ef28a122e49228bd16b1310970fa0210c86cf3460186e8d4dbf41bcc0558385a"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-window-content-image.h",
+      "sha256": "06b250e367e9900cdc5b9a84badabe277498db151971660a56bf739348145b18"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa-window-present-blocks.h",
+      "sha256": "cc059765ce3dc3d7ff67b1ad08861d2a9187fb53d024e2e56e40fae40c72e6bd"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/cocoa.m",
+      "sha256": "d7233c9d291bb8f121cf92bd98dc07ee931463a050dd0a34bc7228cc1922958b"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/console.c",
+      "sha256": "56bd03ed1fe1c0b7f0780d0787caedc7e1843cc30967cd3d86d20552329173b1"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/egl-helpers.c",
+      "sha256": "32cefd6450a54376fa4f3ec7d30b155ae768db20b75b893553b23206d8d25e00"
+    },
+    {
+      "project": "qemu",
+      "path": "ui/meson.build",
+      "sha256": "11d5eef2c679e2fbd94de844349b3c2e616f1ae897669191c39759ba840d0c70"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/meson.build",
+      "sha256": "2af4797b7a833e3cd810dde87124d30ca628012fa6403fb8c810d8e23c92ea2b"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/virgl_native_observation.h",
+      "sha256": "63f697dc9c4795b265875af8bcd5a5a3d253bb4dd448ea21a212ebb91816579c"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/virglrenderer.c",
+      "sha256": "f395c1f712837fe07b71d0556919c73262d523d918ef07fdf8f92080826b5a96"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/vrend/vrend_decode.c",
+      "sha256": "22af31499842905d8a5e7f70bc4cc0339f533454f7c71b3e7a85e3d72f145446"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/vrend/vrend_native_observation.c",
+      "sha256": "d320bbea8237ca4fe3c8bb06d4ce967de0900338eab0cfd2fc8b4413d7bfd04f"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/vrend/vrend_native_observation.h",
+      "sha256": "3188c3545b75f9eb73cf5d8c082c2d0b0328bd0321a0467ab1f9b9c90a6ba43a"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/vrend/vrend_renderer.c",
+      "sha256": "5d96a742601fb16f88a9f210af90f92bd25f837c40c11117767c45803176768a"
+    },
+    {
+      "project": "virglrenderer",
+      "path": "src/vrend/vrend_renderer.h",
+      "sha256": "8f3ab6e3ee2cb31638faeecc6ecea3ffe9537afe2429514d30f00f321eaef84f"
+    }
+  ],
+  "prepare_receipt": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/prepare-receipt.json",
+    "sha256": "50a81f02ab168c976fff499037261bca80016337971794ef903cb0c6db017bcb"
+  },
+  "subprojects_receipt": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/subprojects-receipt.json",
+    "sha256": "764d07548e6ed82504f7e5e08b49662802c23619905bdffe48f37ced1329af4e"
+  },
+  "cocoa_object_binding": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/cocoa-object-binding.json",
+    "sha256": "206278362096e9f95a8fe6acead32a02b80071df09a7530e50d7184fd2e9e787"
+  },
+  "display_object_binding": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/display-object-binding.json",
+    "sha256": "cd171a77cbbc612654d78d3bbb6ec6618fb410d245a91f71fa6574a0e14c3aee"
+  },
+  "present_object_binding": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/present-object-binding.json",
+    "sha256": "d09153c5145cbc4c22e08db0a3ec6be4d3d72f42fd234dc95890436f96d8fdb0"
+  },
+  "libraries": {
+    "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib": "2f27505e897128ea12296f20fa1113e02f2bbe9b7dc0a7d806f75a882a75bc94",
+    "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libepoxy.0.dylib": "fd3138decc94b6e2572b5ae1db0e4aa36198650c42b7e14e5f3a6e9b18eba9c9",
+    "out/toolchains/qemu-virgl-metal-native-v19/prefix/ANGLE.xcarchive/Products/usr/local/lib/libEGL.dylib": "b93c5bd448f2fda21b36420f3169c349d3e87c87ab2357ee5d461fc015b08241",
+    "out/toolchains/qemu-virgl-metal-native-v19/prefix/ANGLE.xcarchive/Products/usr/local/lib/libGLESv2.dylib": "c59a2c7dfbd607e9b3f53627a24140a0df6bfa3d5f4f94e75c19888c9fd9b67b"
+  },
+  "executable": {
+    "path": "out/toolchains/qemu-virgl-metal-native-v19/prefix/bin/qemu-system-aarch64",
+    "sha256": "b113630eb2b80b7534cfeddeb8292962255d18beab1358fe52058528d8bb034a",
+    "size": 34521424
+  },
+  "link_bindings": [
+    {
+      "schema": "kagiroi.native_provider_link_binding.v1",
+      "project": "renderer",
+      "target": "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib",
+      "before_sha256": "d2a076b9ae93982f360d3ad1e8245353c0facf4e9d23bd1d2bfe738bcb959af0",
+      "sha256": "2f27505e897128ea12296f20fa1113e02f2bbe9b7dc0a7d806f75a882a75bc94",
+      "before_imports": [
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libepoxy.0.dylib",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "imports": [
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libepoxy.0.dylib",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "changes": [
+        {
+          "old": "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libepoxy.0.dylib",
+          "new": "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libepoxy.0.dylib"
+        }
+      ],
+      "old_prefix_modified": false,
+      "guest_started": false,
+      "acceptance_eligible": false,
+      "release_proof": false,
+      "direct_merge": false
+    },
+    {
+      "schema": "kagiroi.native_provider_link_binding.v1",
+      "project": "qemu",
+      "target": "out/toolchains/qemu-virgl-metal-native-v19/prefix/bin/qemu-system-aarch64",
+      "before_sha256": "2928b9e33b253f415c266fe6def840387533d5b8e1788f035d7ff278180230c4",
+      "sha256": "b113630eb2b80b7534cfeddeb8292962255d18beab1358fe52058528d8bb034a",
+      "before_imports": [
+        "/System/Library/Frameworks/Hypervisor.framework/Versions/A/Hypervisor",
+        "/usr/lib/libz.1.dylib",
+        "/opt/homebrew/opt/capstone/lib/libcapstone.5.dylib",
+        "/opt/homebrew/opt/gnutls/lib/libgnutls.30.dylib",
+        "/opt/homebrew/opt/pixman/lib/libpixman-1.0.dylib",
+        "/opt/homebrew/opt/libpng/lib/libpng16.16.dylib",
+        "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+        "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+        "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
+        "/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib",
+        "/opt/homebrew/opt/jpeg-turbo/lib/libjpeg.8.dylib",
+        "/usr/lib/libsasl2.2.dylib",
+        "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libepoxy.0.dylib",
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+        "/opt/homebrew/opt/sdl2-compat/lib/libSDL2-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libgio-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libgobject-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libglib-2.0.0.dylib",
+        "/opt/homebrew/opt/zstd/lib/libzstd.1.dylib",
+        "/opt/homebrew/opt/libslirp/lib/libslirp.0.dylib",
+        "/System/Library/Frameworks/vmnet.framework/Versions/A/vmnet",
+        "/usr/lib/libncurses.5.4.dylib",
+        "/usr/lib/libiconv.2.dylib",
+        "/opt/homebrew/opt/glib/lib/libgmodule-2.0.0.dylib",
+        "/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib",
+        "/usr/lib/libpam.2.dylib",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+        "/usr/lib/libcurl.4.dylib",
+        "/opt/homebrew/opt/libssh/lib/libssh.4.dylib",
+        "/usr/lib/libbz2.1.0.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "imports": [
+        "/System/Library/Frameworks/Hypervisor.framework/Versions/A/Hypervisor",
+        "/usr/lib/libz.1.dylib",
+        "/opt/homebrew/opt/capstone/lib/libcapstone.5.dylib",
+        "/opt/homebrew/opt/gnutls/lib/libgnutls.30.dylib",
+        "/opt/homebrew/opt/pixman/lib/libpixman-1.0.dylib",
+        "/opt/homebrew/opt/libpng/lib/libpng16.16.dylib",
+        "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+        "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+        "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
+        "/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libvirglrenderer.1.dylib",
+        "/opt/homebrew/opt/jpeg-turbo/lib/libjpeg.8.dylib",
+        "/usr/lib/libsasl2.2.dylib",
+        "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libepoxy.0.dylib",
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+        "/opt/homebrew/opt/sdl2-compat/lib/libSDL2-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libgio-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libgobject-2.0.0.dylib",
+        "/opt/homebrew/opt/glib/lib/libglib-2.0.0.dylib",
+        "/opt/homebrew/opt/zstd/lib/libzstd.1.dylib",
+        "/opt/homebrew/opt/libslirp/lib/libslirp.0.dylib",
+        "/System/Library/Frameworks/vmnet.framework/Versions/A/vmnet",
+        "/usr/lib/libncurses.5.4.dylib",
+        "/usr/lib/libiconv.2.dylib",
+        "/opt/homebrew/opt/glib/lib/libgmodule-2.0.0.dylib",
+        "/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib",
+        "/usr/lib/libpam.2.dylib",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+        "/usr/lib/libcurl.4.dylib",
+        "/opt/homebrew/opt/libssh/lib/libssh.4.dylib",
+        "/usr/lib/libbz2.1.0.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "changes": [
+        {
+          "old": "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libepoxy.0.dylib",
+          "new": "out/toolchains/qemu-virgl-metal-native-v19/prefix/lib/libepoxy.0.dylib"
+        }
+      ],
+      "old_prefix_modified": false,
+      "guest_started": false,
+      "acceptance_eligible": false,
+      "release_proof": false,
+      "direct_merge": false
+    }
+  ],
+  "build_receipts": [
+    {
+      "stage": "renderer-configure",
+      "sha256": "dc0023cc870918ce8efe8d4181021cf8c00a930026ac854e842374ce659df790"
+    },
+    {
+      "stage": "renderer-build",
+      "sha256": "08ed16bd2ac2a6d6fb3c069c1c76bc06181d2115b9799ec7a38d9c1f50dc9385"
+    },
+    {
+      "stage": "renderer-install",
+      "sha256": "2186db196e24c8deeceab1758ea1704eb973cc3e3d8b77dfddbb41fb79db158a"
+    },
+    {
+      "stage": "qemu-configure",
+      "sha256": "090a3a5c48619ec9349ddca4e546f115a422dd90c1a3110ad7ff5822f32b9466"
+    },
+    {
+      "stage": "qemu-build",
+      "sha256": "dc35fa40cdead69d0838497f5c76f69be4b765f7ff4a1a79a06ef37360b9d8ea"
+    },
+    {
+      "stage": "qemu-install",
+      "sha256": "74e5b7719b05e77e68235af1585c06cf3c9e55b50bb81fdc8367ab4439a60899"
+    }
+  ],
+  "retained_failed_build_receipts": [],
+  "shared_corpora": {
+    "native": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/native-corpus/result.json",
+      "sha256": "b5258130c6af4411771553b9a0e4062bd4e4360e2d877b6b8b8aeafb437fc9f7"
+    },
+    "ledger": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/ledger-corpus/result.json",
+      "sha256": "d715e0a64cb46b021dcc90de72fef0e3043795d979651ca236221f4dadf6e838"
+    },
+    "initial": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/initial-corpus/result.json",
+      "sha256": "9d55ca3f432c04c288f175e6eac090315453f87842670d1219418738700308c1"
+    },
+    "display": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/display-corpus/result.json",
+      "sha256": "8ac0769f84783f989111a72fa25d05a9adcfbdb680ee3d511007ee0b69adc732"
+    },
+    "present": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/present-corpus/result.json",
+      "sha256": "2910f91832bcecec0821fc174a712cf615e7831ea0f61bded4186c7ba8295bf2"
+    },
+    "scanout": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/scanout-corpus/result.json",
+      "sha256": "6c90a24ae01e369e8f90068700df67a7fb1e53c2f1b58d3fdfb9746e94eada8d"
+    },
+    "content": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/content-corpus/result.json",
+      "sha256": "acab0d72baa04f63bb9b900c1d005ca176a282970d15246085793d150acdd8fa"
+    },
+    "metal": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/metal-corpus/result.json",
+      "sha256": "2bdc109db904bf827cccabc5b6314d4aad35fb9aa982d4bb6760f9e0b4c1649d"
+    },
+    "startup": {
+      "path": "out/toolchains/qemu-virgl-metal-native-v19/startup-corpus/result.json",
+      "sha256": "ce8cbefb3204c362e2a70286efdcafc668f64b0dd08ff85621f3eeb60a6ca02a"
+    }
+  },
+  "current_corpus_cases": 121,
+  "unchanged_regression_references": [
+    {
+      "kind": "shared_ledger_corpus",
+      "path": "out/toolchains/qemu-virgl-metal-native-v10/ledger-corpus/result.json",
+      "sha256": "bc929f80881d71865b5888ba5a18d45ca26329cc4f6ff9858d14c66bf536365a",
+      "executed_in_v11": false,
+      "counted_as_current_pass": false,
+      "executed_in_v12": false
+    },
+    {
+      "kind": "shared_initial_identity_corpus",
+      "path": "out/toolchains/qemu-virgl-metal-native-v9/initial-corpus/result.json",
+      "sha256": "2c34e08473dd0439ca54918f6b22858b876824cfc6b00cdb6de45eb81ce1f147",
+      "executed_in_v11": false,
+      "counted_as_current_pass": false,
+      "executed_in_v12": false
+    },
+    {
+      "kind": "object_negative_corpus",
+      "path": "out/toolchains/qemu-virgl-metal-native-v7/cocoa-object-binding.json",
+      "sha256": "1c125591994f54b63ba60807e1db6b11f21e74efd42dd295e46a11df359ff364",
+      "executed_in_v11": false,
+      "counted_as_current_pass": false,
+      "executed_in_v12": false
+    },
+    {
+      "kind": "shared_display_selector_corpus",
+      "path": "out/toolchains/qemu-virgl-metal-native-v11/display-corpus/result.json",
+      "sha256": "5856f1581722bcfe4c0769d2f2e0bc3119b5742f20af74cae4449c2e6b7682e1",
+      "executed_in_v12": false,
+      "counted_as_current_pass": false
+    }
+  ],
+  "provider_preparation_reused": false,
+  "display_completion_scope": "compiled_own_window_capture_orientation_and_single_inactive_front_request_only_live_gtk93_unobserved",
+  "window_present_snapshot_version": 3,
+  "window_content_snapshot_version": 1,
+  "screen_capture_scope": "current_process_only_macOS14.4_or_newer",
+  "drawable_clock_positive_required_for_window_content": false,
+  "first_failure_reason_required": true,
+  "resource_create_2d_bind": "VIRGL_RES_BIND_RENDER_TARGET|VIRGL_RES_BIND_SCANOUT",
+  "metal_scanout_mapping": "source_x=x+col;source_y=y0_top?backing_height-1-(y+row):y+row",
+  "metal_scanout_owned_descriptor": true,
+  "metal_scanout_cached_integer_read_pass": true,
+  "retained_framework_link_correction": {
+    "path": "out/review/gtk-metal-orientation87-session/v16-link-correction-build-install.json",
+    "sha256": "0864dea66ad128f187cb0ccb6ae154a45b0704d65b123e7359cbe02952a9cf0c",
+    "counted_as_current_pass": false
+  }
+}

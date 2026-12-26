@@ -1,0 +1,12 @@
+[package]
+name = "kagiroi_rt_no_std_harness"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/converghub/Kagiroi"
+publish = false
+
+[dependencies]
+kagiroi_rt = { path = "../..", default-features = false }
+
+[workspace]

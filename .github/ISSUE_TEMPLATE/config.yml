@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 脆弱性の報告 / Report a vulnerability
+    url: https://github.com/converghub/Kagiroi/security/advisories/new
+    about: 公開の Issue には書かず、非公開の報告を使ってください / Please report privately, not in a public issue
+  - name: いま動くもの / What works today
+    url: https://github.com/converghub/Kagiroi/blob/HEAD/STATUS.md
+    about: 機能がない、動かないと書く前に見てください / Please check the current status first

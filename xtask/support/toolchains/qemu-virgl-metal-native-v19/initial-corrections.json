@@ -1,0 +1,24 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0007-cocoa-initial-identity-observation.patch",
+      "sha256": "e6244de41cdad208a3d30ef0f6124c0ec657a25fe0bd8eb57d501976d3c7f132"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "preimage_sha256": "019c7788ea8596fe0ef0d8cdb6fcd80de373ff1df3807677e2eeb5354dc19653",
+      "postimage_sha256": "2639b4f2711545c08d63833d0ff9ad37f757854d66125980de6be008127e9e4a"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-native-initial-identity.h",
+      "preimage_sha256": null,
+      "postimage_sha256": "eb9dc8ffd44062cf7929640125a777c11a7f791db4dd4b2e505344b43a35c332",
+      "new_file": true
+    }
+  ]
+}

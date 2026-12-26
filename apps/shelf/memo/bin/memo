@@ -1,0 +1,60 @@
+#!/usr/bin/python3.11 -I
+"""One page to write on. What is on it is saved while it is written."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from kagi_gtk import *
+
+NAME = "memo.txt"
+
+
+def build(window):
+    view = gtk_text_view_new()
+    page = gtk_text_view_get_buffer(view)
+    gtk_text_view_set_wrap_mode(view, 3)
+    for margin in (gtk_text_view_set_left_margin, gtk_text_view_set_right_margin,
+                   gtk_text_view_set_top_margin, gtk_text_view_set_bottom_margin):
+        margin(view, 22)
+    before = kept(NAME, "")
+    gtk_text_buffer_set_text(page, before.encode(), -1)
+    count, state = label(css="soft small"), label(css="soft small")
+    saved = {"text": before, "waits": False}
+
+    def text():
+        start, end = C.create_string_buffer(128), C.create_string_buffer(128)
+        gtk_text_buffer_get_bounds(page, start, end)
+        made = gtk_text_buffer_get_text(page, start, end, 0)
+        try:
+            return C.string_at(made).decode()
+        finally:
+            g_free(made)
+
+    def save():
+        saved["waits"] = False
+        now = text()
+        try:
+            if now != saved["text"]:
+                keep(NAME, now)
+                saved["text"] = now
+            say(state, "保存しました")
+        except OSError as error:
+            say(state, f"保存できません: {error.strerror}")
+        return False
+
+    def changed():
+        say(count, f"{len(text())} 文字")
+        say(state, "…")
+        if not saved["waits"]:
+            saved["waits"] = True
+            every(500, save)
+
+    say(count, f"{len(before)} 文字")
+    on(page, "changed", changed)
+    on(window, "close-request", lambda: save() or 0, result=C.c_int)
+    scroll = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_child(scroll, view)
+    gtk_widget_grab_focus(view)
+    return dressed(scroll, grow=True), box(state, count, down=False, gap=14)
+
+
+show("memo", "メモ", build, 620, 460, "textview { font-size: 17px; }")

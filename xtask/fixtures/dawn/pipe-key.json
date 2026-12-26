@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "steps": [
+    {"op": "wait", "ms": 900},
+    {"op": "text", "text": "shell custom memo Memo | Caps: caps | Procs: processes"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 700},
+    {"op": "text", "text": "shell panel services off"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 900},
+    {"op": "capture", "count": 1, "interval_ms": 0}
+  ]
+}

@@ -1,0 +1,25 @@
+[package]
+name = "kagiroi_artifact_stream_host"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+[lints]
+workspace = true
+[dependencies]
+abi = { path = "../../abi" }
+libos_common = { path = "../../libraryOS/common" }
+anyhow = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+serde = { version = "1.0", features = ["derive"] }
+hex = "0.4"
+libc = "0.2"
+kagiroi_proof = { path = "../kagiroi_proof" }
+sha2 = "0.10"
+object = { version = "0.36", default-features = false, features = ["read", "std"] }
+memchr = "2"
+image = { version = "0.24", default-features = false, features = ["png"] }
+[dev-dependencies]
+miniz_oxide = { version = "0.8.9", default-features = false }
+tempfile = "3.10"

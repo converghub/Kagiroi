@@ -1,0 +1,167 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL IN[3]
+DCL IN[4]
+DCL IN[5]
+DCL IN[6]
+DCL IN[7]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL OUT[3], GENERIC[2]
+DCL OUT[4], GENERIC[3]
+DCL OUT[5], GENERIC[4]
+DCL CONST[0..8]
+DCL TEMP[0..14]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 0.25}
+IMM[1] FLT32 {128.0, 0.0009765625, 0.000030518509, 1.32}
+IMM[2] FLT32 {3.35, 0.002, 0.532, 0.083}
+IMM[3] FLT32 {2.688172043011, 3.0, 2.0, 0.672}
+IMM[4] FLT32 {0.117, 1.187648456057, 0.216, 0.68}
+IMM[5] FLT32 {4.37, 2.81, 2.3, 1.57}
+IMM[6] FLT32 {0.31, 1.954, 2.83, 3.1}
+IMM[7] FLT32 {0.16, 0.84, 0.074, 0.917}
+IMM[8] FLT32 {13.513513513514, 1.254705144291, 0.12, 1.0008}
+IMM[9] FLT32 {0.000001, 0.113, 8.0, -3.0}
+IMM[10] FLT32 {14.0, -7.0, 5.0, 0.78}
+IMM[11] FLT32 {472.0, 90.0, 0.17, 0.83}
+0: CMP TEMP[0].xyz, IN[0].xxxx, IN[2], IN[3]                  # Quad template BCA ACD. Every seam keeps the original diagonal.
+1: CMP TEMP[1].xyz, IN[0].xxxx, IN[1], IN[4]
+2: CMP TEMP[0].xyz, IN[0].yyyy, TEMP[0], TEMP[1]
+3: CMP TEMP[3].x, IN[0].yyyy, IN[5].zzzz, IN[5].xxxx
+4: CMP TEMP[3].y, IN[0].xxxx, IN[5].yyyy, IN[5].wwww
+5: MUL OUT[3].xy, TEMP[3], IMM[1].yyyy
+6: MOV OUT[3].z, IN[1].wwww
+7: SGE OUT[3].w, IN[0].xxxx, IMM[0].xxxx                    # The V end of this panel. Local even on a narrowing frustum.
+8: RCP TEMP[1].w, IN[2].wwww
+9: MUL TEMP[0].xyz, TEMP[0], TEMP[1].wwww
+10: SUB TEMP[2].xyz, IN[2], IN[1]
+11: SUB TEMP[3].xyz, IN[3], IN[1]
+12: XPD TEMP[4].xyz, TEMP[2], TEMP[3]
+13: DP3 TEMP[2].w, TEMP[4], TEMP[4]
+14: MAX TEMP[2].w, TEMP[2].wwww, IMM[9].xxxx
+15: RSQ TEMP[2].w, TEMP[2].wwww
+16: MUL TEMP[4].xyz, TEMP[4], TEMP[2].wwww
+17: MOV OUT[5], IN[7]
+18: MOV TEMP[14].w, IMM[0].xxxx
+19: IF IN[3].wwww                                             # The two buildings alone can be absent; the skyline stays fixed.
+20:   CMP TEMP[5].x, IN[3].wwww, CONST[8].wwww, CONST[8].zzzz
+21:   CMP TEMP[5].y, IN[3].wwww, IMM[2].xxxx, -IMM[2].xxxx
+22:   ABS TEMP[5].z, TEMP[5].xxxx
+23:   SGE TEMP[5].w, TEMP[5].xxxx, IMM[0].xxxx
+24:   SUB TEMP[6].x, IMM[0].yyyy, TEMP[5].zzzz
+25:   IF TEMP[6].xxxx
+26:     ABS TEMP[6].y, IN[3].wwww
+27:     MAD TEMP[6].y, -TEMP[6].yyyy, IMM[1].zzzz, IMM[0].yyyy
+28:     MAD TEMP[6].y, TEMP[6].yyyy, IMM[2].zzzz, IMM[2].yyyy
+29:     MAD TEMP[6].y, IN[6].wwww, IMM[2].wwww, TEMP[6].yyyy
+30:     SUB TEMP[6].x, TEMP[6].xxxx, TEMP[6].yyyy
+31:     MUL_SAT TEMP[6].x, TEMP[6].xxxx, IMM[3].xxxx
+32:     MUL TEMP[6].y, TEMP[6].xxxx, TEMP[6].xxxx
+33:     MAD TEMP[6].z, -TEMP[6].xxxx, IMM[3].zzzz, IMM[3].yyyy
+34:     MUL TEMP[6].x, TEMP[6].yyyy, TEMP[6].zzzz             # k is the individual release time of this tile.
+35:     IF TEMP[6].xxxx
+36:       MUL TEMP[6].y, IN[4].wwww, IMM[1].zzzz
+37:       ADD TEMP[7].xyz, IN[1], IN[2]
+38:       ADD TEMP[8].xyz, IN[3], IN[4]
+39:       ADD TEMP[7].xyz, TEMP[7], TEMP[8]
+40:       MUL TEMP[7].xyz, TEMP[7], IMM[0].wwww
+41:       MUL TEMP[7].xyz, TEMP[7], TEMP[1].wwww
+42:       SUB TEMP[8].xyz, TEMP[0], TEMP[7]
+43:       SUB TEMP[7].x, TEMP[7].xxxx, TEMP[5].yyyy
+44:       MUL TEMP[9].x, TEMP[7].xxxx, TEMP[7].xxxx
+45:       MAD TEMP[9].x, TEMP[7].zzzz, TEMP[7].zzzz, TEMP[9].xxxx
+46:       SQRT TEMP[9].x, TEMP[9].xxxx
+47:       MAX TEMP[9].x, TEMP[9].xxxx, IMM[9].yyyy
+48:       RCP TEMP[9].x, TEMP[9].xxxx
+49:       LRP TEMP[9].y, TEMP[5].wwww, IMM[5].xxxx, IMM[5].yyyy
+50:       MUL TEMP[9].y, TEMP[9].yyyy, TEMP[6].xxxx
+51:       ADD TEMP[9].z, IMM[0].zzzz, TEMP[6].yyyy
+52:       MUL TEMP[9].y, TEMP[9].zzzz, TEMP[9].yyyy
+53:       MAD TEMP[9].x, TEMP[9].xxxx, TEMP[9].yyyy, IMM[0].yyyy
+54:       MUL TEMP[7].xz, TEMP[7], TEMP[9].xxxx
+55:       LRP TEMP[9].xy, TEMP[5].wwww, IMM[6].xzxx, IMM[6].ywxx
+56:       MAD TEMP[9].x, IN[6].wwww, TEMP[9].yyyy, TEMP[9].xxxx
+57:       MAD TEMP[7].y, TEMP[6].xxxx, TEMP[9].xxxx, TEMP[7].yyyy
+58:       MAD TEMP[9].x, TEMP[6].yyyy, IMM[5].wwww, IMM[5].zzzz
+59:       CMP TEMP[9].x, TEMP[5].xxxx, -TEMP[9].xxxx, TEMP[9].xxxx
+60:       MUL TEMP[9].x, TEMP[9].xxxx, TEMP[6].xxxx
+61:       COS TEMP[10].x, TEMP[9].xxxx
+62:       SIN TEMP[10].y, TEMP[9].xxxx
+63:       MUL TEMP[11].xy, TEMP[7].xzxx, TEMP[10].xxxx
+64:       MUL TEMP[11].z, TEMP[7].zzzz, TEMP[10].yyyy
+65:       MAD TEMP[7].z, TEMP[7].xxxx, TEMP[10].yyyy, TEMP[11].yyyy
+66:       SUB TEMP[7].x, TEMP[11].xxxx, TEMP[11].zzzz
+67:       MAD TEMP[10].z, IN[6].wwww, IMM[9].zzzz, IMM[9].wwww
+68:       MUL TEMP[10].z, TEMP[10].zzzz, TEMP[6].xxxx
+69:       COS TEMP[10].x, TEMP[10].zzzz
+70:       SIN TEMP[10].y, TEMP[10].zzzz
+71:       MUL TEMP[11].xy, TEMP[8], TEMP[10].xxxx
+72:       MUL TEMP[11].z, TEMP[8].yyyy, TEMP[10].yyyy
+73:       MAD TEMP[8].y, TEMP[8].xxxx, TEMP[10].yyyy, TEMP[11].yyyy
+74:       SUB TEMP[8].x, TEMP[11].xxxx, TEMP[11].zzzz
+75:       MUL TEMP[11].xy, TEMP[4], TEMP[10].xxxx
+76:       MUL TEMP[11].z, TEMP[4].yyyy, TEMP[10].yyyy
+77:       MAD TEMP[4].y, TEMP[4].xxxx, TEMP[10].yyyy, TEMP[11].yyyy
+78:       SUB TEMP[4].x, TEMP[11].xxxx, TEMP[11].zzzz
+79:       MAD TEMP[9].x, TEMP[6].yyyy, IMM[10].xxxx, IMM[10].yyyy
+80:       MUL TEMP[9].x, TEMP[9].xxxx, TEMP[6].xxxx
+81:       COS TEMP[10].x, TEMP[9].xxxx
+82:       SIN TEMP[10].y, TEMP[9].xxxx
+83:       MUL TEMP[11].xy, TEMP[8].xzxx, TEMP[10].xxxx
+84:       MUL TEMP[11].z, TEMP[8].zzzz, TEMP[10].yyyy
+85:       MAD TEMP[8].z, TEMP[8].xxxx, TEMP[10].yyyy, TEMP[11].yyyy
+86:       SUB TEMP[8].x, TEMP[11].xxxx, TEMP[11].zzzz
+87:       MUL TEMP[11].xy, TEMP[4].xzxx, TEMP[10].xxxx
+88:       MUL TEMP[11].z, TEMP[4].zzzz, TEMP[10].yyyy
+89:       MAD TEMP[4].z, TEMP[4].xxxx, TEMP[10].yyyy, TEMP[11].yyyy
+90:       SUB TEMP[4].x, TEMP[11].xxxx, TEMP[11].zzzz
+91:       ADD TEMP[7].x, TEMP[7].xxxx, TEMP[5].yyyy
+92:       SUB TEMP[11].x, TEMP[6].xxxx, IMM[4].xxxx
+93:       MUL_SAT TEMP[11].x, TEMP[11].xxxx, IMM[4].yyyy
+94:       MUL_SAT TEMP[11].y, TEMP[6].xxxx, IMM[10].zzzz
+95:       MUL TEMP[11].zw, TEMP[11].xyxy, TEMP[11].xyxy
+96:       MAD TEMP[11].xy, -TEMP[11], IMM[3].zzzz, IMM[3].yyyy
+97:       MUL TEMP[11].xy, TEMP[11], TEMP[11].zwzw
+98:       SUB TEMP[11].x, IMM[0].yyyy, TEMP[11].xxxx
+99:       MAD TEMP[11].y, -TEMP[11].yyyy, IMM[4].wwww, IMM[0].yyyy
+100:       MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+101:       MAD TEMP[0].xyz, TEMP[8], TEMP[11].xxxx, TEMP[7]
+102:       SUB TEMP[11].x, IMM[7].wwww, TEMP[6].xxxx
+103:       MUL_SAT TEMP[11].x, TEMP[11].xxxx, IMM[8].yyyy
+104:       MUL_SAT TEMP[11].y, TEMP[6].xxxx, IMM[8].xxxx
+105:       MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+106:       MUL TEMP[11].z, IN[6].wwww, IN[6].wwww
+107:       MAD TEMP[11].z, TEMP[11].zzzz, IMM[7].yyyy, IMM[7].xxxx
+108:       MUL TEMP[14].w, TEMP[11].xxxx, TEMP[11].zzzz
+109:       CMP TEMP[14].w, IN[3].wwww, -TEMP[14].wwww, TEMP[14].wwww
+110:       MUL_SAT TEMP[11].w, TEMP[6].xxxx, IMM[10].zzzz
+111:       LRP OUT[5], TEMP[11].wwww, IMM[0].yyyy, IN[7]
+112:     ENDIF
+113:   ENDIF
+114: ENDIF
+115: MOV OUT[1].xyz, TEMP[0]
+116: MOV OUT[2].xyz, TEMP[4]
+117: MUL OUT[4].xyz, IN[6], IMM[1].wwww
+118: MOV OUT[4].w, TEMP[14].wwww
+119: MUL TEMP[0].xyz, TEMP[0], IMM[1].xxxx
+120: MOV TEMP[0].w, IMM[0].yyyy
+121: DP4 TEMP[1].x, TEMP[0], CONST[0]
+122: DP4 TEMP[1].y, TEMP[0], CONST[1]
+123: DP4 TEMP[1].z, TEMP[0], CONST[2]
+124: SEQ TEMP[11].x, IN[5].xxxx, IMM[0].xxxx                  # Tapered fins start at u=0. Repeating shell bands must stay smooth.
+125: SLT TEMP[11].y, IN[5].zzzz, IMM[11].xxxx
+126: SLT TEMP[11].z, IMM[11].yyyy, IN[5].wwww
+127: MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+128: MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].zzzz
+129: MAD TEMP[11].x, TEMP[11].xxxx, IMM[11].wwww, IMM[11].zzzz
+130: CMP OUT[1].w, IN[0].yyyy, TEMP[11].xxxx, -TEMP[11].xxxx  # Signed U. Depth stays in POSITION.w.
+131: MOV OUT[2].w, IN[6].wwww                                 # The tint seed is a per-panel constant.
+132: MUL TEMP[1].xy, TEMP[1], CONST[3]
+133: MAD OUT[0].x, CONST[4].zzzz, TEMP[1].zzzz, TEMP[1].xxxx
+134: MOV OUT[0].y, TEMP[1].yyyy
+135: MAD OUT[0].z, TEMP[1].zzzz, IMM[8].wwww, CONST[3].zzzz
+136: MOV OUT[0].w, TEMP[1].zzzz
+137: END

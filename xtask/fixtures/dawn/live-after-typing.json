@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "steps": [
+    {"op": "wait", "ms": 4000},
+    {"op": "text", "text": "shell fps"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "capture", "count": 6, "interval_ms": 700}
+  ]
+}

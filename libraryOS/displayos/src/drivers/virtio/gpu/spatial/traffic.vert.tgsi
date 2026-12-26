@@ -1,0 +1,72 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL IN[3]
+DCL IN[4]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL TEMP[0..6]
+DCL CONST[0..4]
+IMM[0] FLT32 {0.0, 1.0, 0.2, 0.031}
+IMM[1] FLT32 {3.14159265, 0.067, 0.87, 3.2}
+IMM[2] FLT32 {110.0, 6.2, 0.5, 0.0001}
+0: SUB TEMP[0].x, CONST[4].xxxx, IN[1].wwww                     # Evaluate the head and tail of a moving message on its arch from the route instance.
+1: RCP TEMP[0].y, IN[2].wwww
+2: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[0].yyyy
+3: FRC TEMP[0].x, TEMP[0].xxxx
+4: SUB TEMP[0].x, TEMP[0].xxxx, IMM[0].yyyy
+5: RCP TEMP[0].y, IN[3].wwww
+6: MUL TEMP[0].y, TEMP[0].yyyy, IN[2].wwww
+7: MAD TEMP[0].x, TEMP[0].xxxx, TEMP[0].yyyy, IMM[0].yyyy
+8: SUB_SAT TEMP[0].y, TEMP[0].xxxx, IMM[0].wwww
+9: MUL TEMP[3].x, TEMP[0].xxxx, IMM[1].xxxx
+10: SIN TEMP[3].x, TEMP[3].xxxx
+11: LRP TEMP[4].xyz, TEMP[0].xxxx, IN[2], IN[1]
+12: MAD TEMP[4].xyz, TEMP[3].xxxx, IN[3], TEMP[4]
+13: MOV TEMP[4].w, IMM[0].yyyy
+14: DP4 TEMP[1].x, TEMP[4], CONST[0]
+15: DP4 TEMP[1].y, TEMP[4], CONST[1]
+16: DP4 TEMP[1].z, TEMP[4], CONST[2]
+17: MUL TEMP[3].x, TEMP[0].yyyy, IMM[1].xxxx
+18: SIN TEMP[3].x, TEMP[3].xxxx
+19: LRP TEMP[4].xyz, TEMP[0].yyyy, IN[2], IN[1]
+20: MAD TEMP[4].xyz, TEMP[3].xxxx, IN[3], TEMP[4]
+21: MOV TEMP[4].w, IMM[0].yyyy
+22: DP4 TEMP[2].x, TEMP[4], CONST[0]
+23: DP4 TEMP[2].y, TEMP[4], CONST[1]
+24: DP4 TEMP[2].z, TEMP[4], CONST[2]
+25: MAX TEMP[3].x, TEMP[1].zzzz, IMM[0].zzzz                    # Project the tail relative to the head. Shorten an excessively long trail continuously when it passes close to the camera.
+26: MAX TEMP[3].y, TEMP[2].zzzz, IMM[0].zzzz
+27: RCP TEMP[3].x, TEMP[3].xxxx
+28: RCP TEMP[3].y, TEMP[3].yyyy
+29: MUL TEMP[3].xy, TEMP[3].xyxy, CONST[3].wwww
+30: MUL TEMP[4].xy, TEMP[2].xyxy, TEMP[3].yyyy
+31: MAD TEMP[4].xy, -TEMP[1].xyxy, TEMP[3].xxxx, TEMP[4].xyxy
+32: ABS TEMP[4].zw, TEMP[4].xyxy
+33: ADD TEMP[3].z, TEMP[4].zzzz, TEMP[4].wwww
+34: MAX TEMP[3].z, TEMP[3].zzzz, IMM[2].xxxx
+35: RCP TEMP[3].z, TEMP[3].zzzz
+36: MUL TEMP[3].z, TEMP[3].zzzz, IMM[2].xxxx
+37: MUL TEMP[4], TEMP[4], TEMP[3].zzzz
+38: MUL TEMP[3].x, TEMP[3].xxxx, IMM[1].yyyy
+39: MAX TEMP[3].x, TEMP[3].xxxx, IMM[1].zzzz
+40: MIN TEMP[3].x, TEMP[3].xxxx, IMM[1].wwww
+41: MUL TEMP[5].xy, TEMP[4].zwzw, IMM[2].zzzz
+42: MAD TEMP[5].xy, TEMP[3].xxxx, IMM[2].yyyy, TEMP[5].xyxy
+43: MUL TEMP[5].xy, TEMP[5].xyxy, IN[0].xyxy
+44: MAD TEMP[5].xy, TEMP[4].xyxy, IMM[2].zzzz, TEMP[5].xyxy
+45: RCP TEMP[3].y, TEMP[3].xxxx
+46: MUL OUT[1], TEMP[5].xyxy, TEMP[3].yyyy
+47: MUL OUT[2].xy, TEMP[4].xyxy, TEMP[3].yyyy
+48: MOV OUT[2].z, IN[4].xxxx
+49: MOV OUT[2].w, TEMP[3].xxxx
+50: MUL TEMP[6].xy, TEMP[5].xyxy, CONST[4].zwzw
+51: MUL TEMP[1].xy, TEMP[1].xyxy, CONST[3].xyxy
+52: MAD OUT[0].xy, TEMP[6].xyxy, TEMP[1].zzzz, TEMP[1].xyxy
+53: ADD TEMP[6].z, TEMP[1].zzzz, CONST[3].zzzz
+54: ADD TEMP[6].w, TEMP[1].zzzz, IMM[0].yyyy
+55: CMP OUT[0].z, TEMP[0].xxxx, -TEMP[6].wwww, TEMP[6].zzzz
+56: MOV OUT[0].w, TEMP[1].zzzz
+57: END

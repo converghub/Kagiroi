@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "invariants": [
+    {
+      "name": "kirx.deterministic_id_order",
+      "ok": true,
+      "detail": "stable order by name",
+      "source": "docs/specs/spec_codegen.md §2"
+    },
+    {
+      "name": "influence.transitive_closure",
+      "ok": true,
+      "detail": "edges=25",
+      "source": "docs/specs/spec_codegen.md §2"
+    },
+    {
+      "name": "solver.cegis_loop",
+      "ok": true,
+      "detail": "iters=1 counterexamples=0",
+      "source": "docs/specs/spec_codegen.md §3"
+    }
+  ],
+  "counterexamples": [],
+  "notes": [
+    "Phase 0.5 skeleton solver: candidate→check→counterexample loop; no external SMT yet."
+  ]
+}

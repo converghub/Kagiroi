@@ -1,0 +1,5 @@
+# Empty baseline for DisplayOS dead autospawn caller regressions.
+# Generated from:
+# dead autospawn reference family scan over `libraryOS/displayos/src/**/*.rs`
+# Any new DisplayOS code reference to `orchestrator_spawn_tick` outside the shim definition fails CI.
+libraryOS/displayos/src/orchestrator/mod/prelude_state.rs::shim_definition|1

@@ -1,0 +1,25 @@
+{
+  "name": "kagiroi",
+  "version": "0.0.4",
+  "private": true,
+  "description": "Kagiroi OS の製品版チェックとブラウザ開発用ツール",
+  "scripts": {
+    "test": "python3 -I -S -B dev.py test",
+    "test:web": "python3 -I -S -B dev.py web",
+    "check:attribution": "python3 -I -S -B scripts/tests/kagiroi_source_attribution_test.py",
+    "check:identity": "python3 -I -S -B scripts/kagiroi_check_identity.py"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/converghub/Kagiroi.git"
+  },
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/converghub/Kagiroi/issues"
+  },
+  "homepage": "https://github.com/converghub/Kagiroi#readme",
+  "dependencies": {
+    "playwright": "^1.60.0"
+  }
+}

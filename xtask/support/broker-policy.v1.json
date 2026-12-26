@@ -1,0 +1,683 @@
+{
+  "schema": "kagiroi.build_broker.policy.v1",
+  "contract": "BuildBrokerPolicyV1",
+  "role": "diagnostic_fallback",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "design_doc": "docs/plans/build-broker-rust-redesign-v1-20261024.md",
+  "authoritative_runtime": {
+    "implementation": "out/broker/bin/kagiroi-broker",
+    "runtime_policy_consumers": [],
+    "statement": "The installed binary out/broker/bin/kagiroi-broker (tools/kagiroi_broker, installed per checkout by scripts/kagiroi_broker_install.py and checked against out/broker/entry-lock.v1.json) is the only reader and reads this file at every invocation. The binary refuses a file whose tables differ from the ones its source pins (policy.rs); the execution classes named in AGENTS.md, the runbook scanner and RemoteOps are checked by crates/kagiroi_contract_checks/tests/broker_policy_v1.rs. The broker rejects ambient Rust compiler and wrapper overrides before flight admission."
+  },
+  "execution_classes": {
+    "option": "--execution-class",
+    "cardinality": "exactly_once",
+    "default": null,
+    "inference": "forbidden",
+    "ambient_fallback": "forbidden",
+    "cross_class_join": "forbidden",
+    "bound_to": ["action_identity", "semantic_flight"],
+    "rejected_before": ["child", "custodian", "singleflight", "authority_projection"],
+    "parse_rejections": {
+      "missing": {"blocking_reason": "execution_class_missing", "exit_code": 64},
+      "invalid": {"blocking_reason": "execution_class_invalid", "exit_code": 64},
+      "duplicate": {"blocking_reason": "execution_class_duplicate", "exit_code": 64}
+    },
+    "ids": [
+      "authority-free-local-diagnostic",
+      "descendant-contained",
+      "qemu-guest-contained",
+      "containerization-guest-contained"
+    ],
+    "definitions": {
+      "authority-free-local-diagnostic": {
+        "meaning": "Generic native host execution in the caller's POSIX session. It is the only class the generic native backend implements. Success stays diagnostic: TerminalV2 status=done with acceptance_eligible=false and a digest-bound NativeSamePosixSessionDiagnosticV1 sibling.",
+        "generic_native_command": true,
+        "execution_backend": "native_same_posix_session",
+        "containment_scope": "same_posix_session",
+        "host_descendant_containment_claim": false,
+        "secret_bearing_input": {"blocking_reason": "native_execution_domain_required_for_secret_bearing_execution", "exit_code": 78},
+        "governed_route": {"blocking_reason": "native_execution_domain_required_for_governed_execution", "exit_code": 78},
+        "generic_command_preexec_reason": null,
+        "acceptance_eligible": false,
+        "release_proof": false,
+        "direct_merge": false
+      },
+      "descendant-contained": {
+        "meaning": "Required by release, strict or governed conversion, RemoteOps token or internal authority, and host descendant containment. It is blocked before the first child, exec or authority projection unless the matching OS-backed execution domain is active; it is not a generic native execution route.",
+        "generic_native_command": false,
+        "execution_backend": "os_backed_execution_domain",
+        "containment_scope": "host_descendant_requires_active_os_domain",
+        "host_descendant_containment_claim": false,
+        "secret_bearing_input": {"blocking_reason": "containerization_lifecycle_ambient_authority_forbidden", "exit_code": 78},
+        "governed_route": null,
+        "generic_command_preexec_reason": {
+          "darwin-arm64": "containerization_lifecycle_command_shape_invalid",
+          "darwin-x86_64": "containerization_lifecycle_command_shape_invalid",
+          "linux": "containerization_lifecycle_requires_macos"
+        },
+        "acceptance_eligible": false,
+        "release_proof": false,
+        "direct_merge": false
+      },
+      "qemu-guest-contained": {
+        "meaning": "Exact direct qemu-system-aarch64 + HVF guest workload (QemuGuestContainedLocalActualV1) with late exact-consumer auth handoff to a digest-bound prebuilt xtask. Local collaboration and diagnostic boundary only; never a downgrade target or a generic native exception.",
+        "generic_native_command": false,
+        "execution_backend": "qemu_system_aarch64_hvf",
+        "containment_scope": "kagiroi_guest_workload_only",
+        "host_descendant_containment_claim": false,
+        "secret_bearing_input": {"blocking_reason": "qemu_guest_contained_ambient_authority_forbidden", "exit_code": 78},
+        "governed_route": null,
+        "generic_command_preexec_reason": {
+          "darwin-arm64": "qemu_guest_contained_command_prefix_invalid",
+          "darwin-x86_64": "qemu_guest_contained_requires_macos_arm64",
+          "linux": "qemu_guest_contained_requires_macos"
+        },
+        "acceptance_eligible": false,
+        "release_proof": false,
+        "direct_merge": false
+      },
+      "containerization-guest-contained": {
+        "meaning": "Exact Apple Containerization guest workload: the --outer-kvm-nested-qemu-observation grammar and its typed create/start/wait/reap/delete, agent close and VM stop receipt. The signed host controller is VM-external control plane.",
+        "generic_native_command": false,
+        "execution_backend": "apple_containerization_vm",
+        "containment_scope": "containerization_guest_workload_only",
+        "host_descendant_containment_claim": false,
+        "secret_bearing_input": {"blocking_reason": "containerization_lifecycle_ambient_authority_forbidden", "exit_code": 78},
+        "governed_route": null,
+        "generic_command_preexec_reason": {
+          "darwin-arm64": "containerization_guest_contained_command_shape_invalid",
+          "darwin-x86_64": "containerization_guest_contained_command_shape_invalid",
+          "linux": "containerization_lifecycle_requires_macos"
+        },
+        "acceptance_eligible": false,
+        "release_proof": false,
+        "direct_merge": false
+      }
+    }
+  },
+  "query_modes": {
+    "classless_exact_invocations": ["--check-instructions", "--print-source-generation", "--print-host-admission-contract"],
+    "mixed_invocation": {"blocking_reason": "query_mode_requires_exact_classless_invocation", "exit_code": 64},
+    "check_instructions": {
+      "pure_query": true,
+      "delegate": "kagiroi-broker in process (tools/kagiroi_broker/src/instruction_check.rs); scripts/kagiroi_build_singleflight.sh is retired",
+      "scanner": "scripts/kagiroi_runbook_command_scan.py",
+      "creates_process_custody": false,
+      "violation": {"blocking_reason": "raw_gate_instruction", "exit_code": 78}
+    },
+    "print_source_generation": {
+      "stdout_schema": "kagiroi.build_source_generation.v1",
+      "algorithm": "sha256"
+    }
+  },
+  "command_grammar": {
+    "broker_options": {
+      "value_options": ["--scope", "--execution-class", "--artifact-dir", "--remote-ops-port", "--hostfwd-udp", "--display", "--web-port", "--timeout-secs", "--capture-stdout", "--broker-wait-secs"],
+      "flag_options": ["--check-instructions", "--print-source-generation", "--print-host-admission-contract", "--help", "-h"],
+      "command_boundary": "--",
+      "singleton_duplicate_exit_code": 64,
+      "unknown_option_exit_code": 64
+    },
+    "compound_operators": {
+      "statement": "A broker command runs alone so that its exit status is not hidden. The only operator that may follow a broker command in instructions is &&. Logs are kept with > file 2>&1.",
+      "allowed_after_broker": ["&&"],
+      "rejected_after_broker": [";", "||", "|", "|&", "&"],
+      "status_inversion": "rejected",
+      "enforced_by": "runbook_instruction_scan"
+    },
+    "cargo": {
+      "compile_subcommands": ["build", "check", "test", "run", "bench", "doc", "clippy", "fix", "rustc", "rustdoc"],
+      "non_compile_subcommands": ["xt", "fmt", "clean", "fetch", "metadata", "tree", "vendor", "package", "publish", "install", "uninstall", "update", "generate-lockfile", "locate-project", "pkgid", "read-manifest", "search", "info", "add", "remove", "login", "logout", "owner", "yank", "version", "help", "config"],
+      "state_reclaim_subcommands": ["clean"],
+      "unknown_subcommand_or_alias": {"blocking_reason": "direct_cargo_subcommand_unsupported", "exit_code": 64},
+      "global_value_options": ["--config", "--color", "-Z", "--explain"],
+      "global_flag_options": ["--color=*", "-Z?*", "-v", "-vv", "-vvv", "--verbose", "-q", "--quiet", "--frozen", "--locked", "--offline", "--version", "-V", "--help", "-h", "--list"],
+      "inline_config": {"blocking_reason": "direct_cargo_inline_config_forbidden", "exit_code": 64},
+      "x86_rustflags_policy_override_names": ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS"]
+    },
+    "formatter": {
+      "executables": ["rustfmt", "cargo fmt"],
+      "non_mutating_markers": ["--check", "--version", "-V", "--help", "-h", "--print-config", "--emit=stdout"],
+      "mutation": {"blocking_reason": "formatter_mutation_changes_source_generation", "exit_code": 64},
+      "in_place_entrypoint": "python3 -I -B scripts/kagiroi_rustfmt_in_place.py <paths...>"
+    },
+    "native_governed_route": {
+      "argv_markers": ["--strict", "--governed"],
+      "cargo_run_runtime_routes": [["release"], ["check", "boundary-policy"]],
+      "blocking_reason": "native_execution_domain_required_for_governed_execution",
+      "exit_code": 78
+    },
+    "broker_free_commands": {
+      "statement": "Pure read-only or bootstrap commands that need no broker. Every other cargo invocation, xtask, rustfmt and QEMU invocation in instructions must use the broker form.",
+      "cargo_first_arguments": ["--version", "-V", "--help", "help", "install"],
+      "qemu_executables": ["qemu", "qemu-img", "qemu-system-*"],
+      "qemu_first_arguments": ["--version", "-version", "--help", "-help", "-h"]
+    },
+    "broker_required_commands": {
+      "agents_md_named_cargo_subcommands": ["build", "check", "test", "run", "bench", "doc", "clippy", "fmt", "clean"],
+      "unknown_cargo_alias": "broker_required",
+      "raw_governed_basenames": ["xtask", "rustfmt", "qemu", "qemu-img"],
+      "direct_singleflight": "raw_except_broker_self_regression"
+    },
+    "xtask": {
+      "canonical_form": "cargo run --package xtask -- <subcommand...>",
+      "prebuilt_build_actions": [
+        ["cargo", "build", "--package", "xtask", "--bin", "xtask"],
+        ["cargo", "build", "--release", "--package", "xtask", "--bin", "xtask"]
+      ],
+      "prebuilt_paths": ["out/cargo/debug/xtask", "out/cargo/release/xtask"]
+    }
+  },
+  "environment": {
+    "ambient_secret_name_patterns": ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "CREDENTIAL"],
+    "ambient_secret_match": "case_insensitive_substring_of_variable_name",
+    "ambient_secret_match_scope": "every_exported_name",
+    "ambient_secret_action": "unset_before_first_helper_then_block_native_classes",
+    "ambient_secret_scrub_exempt_internal_names": [
+      "remote_ops_raw_token_input_present",
+      "remote_ops_raw_fixed_token_input_present",
+      "remote_ops_token_file_present",
+      "remote_ops_token_file_reference",
+      "ambient_secret_input_present",
+      "ambient_secret_nocasematch_was_set",
+      "ambient_secret_candidate"
+    ],
+    "helper_python_scrub_unset": [
+      "DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT",
+      "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT",
+      "PYTHONWARNINGS", "PYTHONBREAKPOINT",
+      "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
+      "LD_PRELOAD", "LD_LIBRARY_PATH",
+      "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+      "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+      "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+      "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+      "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR"
+    ],
+    "helper_python_flags": ["-I", "-S"],
+    "helper_git_environment": {
+      "PATH": "/usr/bin:/bin",
+      "HOME": "/var/empty",
+      "LC_ALL": "C",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_CONFIG_GLOBAL": "/dev/null"
+    },
+    "helper_git_config_overrides": ["core.fsmonitor=false", "core.hooksPath=/dev/null"],
+    "broker_process_path": "/usr/bin:/bin",
+    "broker_reserved_env_override_names": [
+      "KAGIROI_BUILD_BROKER_ACTION_ID",
+      "KAGIROI_BUILD_BROKER_EXECUTION_INPUT_CONTRACT",
+      "KAGIROI_BUILD_BROKER_EXTERNAL_COMPILE_INPUT_SHA256",
+      "KAGIROI_BUILD_BROKER_EXTERNAL_COMPILE_INPUT_PATH",
+      "KAGIROI_BUILD_BROKER_OWNER_EPISODE_DIGEST",
+      "KAGIROI_BUILD_BROKER_REQUEST_STARTED_MONOTONIC_MS",
+      "KAGIROI_BUILD_BROKER_SEMANTIC_ENV_DIGEST",
+      "KAGIROI_BUILD_BROKER_SOURCE_GENERATION",
+      "KAGIROI_LINUX_COMPAT_GUEST_PRODUCER_RECEIPT_PATH",
+      "KAGIROI_LINUX_COMPAT_GUEST_PRODUCER_RECEIPT_SHA256"
+    ],
+    "broker_reserved_env_override": {"blocking_reason": "broker_internal_environment_override_forbidden", "exit_code": 64},
+    "qemu_guest_contained_forbidden_env_patterns": [
+      "DYLD_*", "LD_*", "KAGIROI_AUTOSCRIPT_*", "KAGIROI_QMP_*", "KAGIROI_QEMU_*", "QEMU_*",
+      "KAGIROI_GIC_VERSION", "KAGIROI_SPEC_HASH_LOADER_ADDR",
+      "KAGIROI_SERIAL_TRACE_STOP_PATTERNS", "KAGIROI_STDIN_BRIDGE",
+      "KAGIROI_AUTOSPAWN_NET", "KAGIROI_NET_AUTOSPAWN_SKIP_WAIT",
+      "KAGIROI_FB_MIN_W", "KAGIROI_FB_MIN_H", "KAGIROI_AUTO_VIRTIO_INPUT",
+      "KAGIROI_VIRTIO_POINTER", "KAGIROI_VIRTIO_KBD", "KAGIROI_VIRTIO_PTR",
+      "KAGIROI_USB_INPUT", "KAGIROI_USB_KBD", "KAGIROI_USB_PTR",
+      "KAGIROI_PMEMSAVE_BASE", "KAGIROI_SCREENDUMP_SEQ_PMEMSAVE",
+      "KAGIROI_NO_AUTOPOWEROFF", "KAGIROI_SHELL_READY_WAIT",
+      "KAGIROI_DEFAULT_ROUTE_RING", "KAGIROI_AUTO_FENCE_ROUTE",
+      "KAGIROI_AARCH64_RUN_ORCHESTRATOR", "KAGIROI_AARCH64_RUN_DISPLAYOS",
+      "KAGIROI_AARCH64_USE_VIRTUAL_TIMER", "KAGIROI_AARCH64_SKIP_TIMER",
+      "KAGIROI_FAST_BOOT", "KAGIROI_FAST_BUILD", "KAGIROI_BOOTSTRAP_NETWORK",
+      "KAGIROI_BOOTSTRAP_DIAGNOSTICS", "KAGIROI_DEV_SERVICE_HOTLOAD",
+      "DISPLAYOS_FEATURES", "DISPLAYOS_NO_DEFAULT_FEATURES",
+      "NETWORKOS_FEATURES", "NETWORKOS_NO_DEFAULT_FEATURES",
+      "HELLO_WORLD_FEATURES", "DIAGNOSTICSOS_FEATURES", "CODEX_APP_SERVER_PORT",
+      "KAGIROI_OUT_DIR", "CARGO_TARGET_DIR"
+    ],
+    "qemu_guest_contained_forbidden_env": {"blocking_reason": "qemu_guest_contained_policy_environment_forbidden", "exit_code": 78}
+  },
+  "secret_posture": {
+    "raw_secret_in_argv": "forbidden",
+    "raw_secret_in_ambient_env": "forbidden",
+    "remote_ops_external_entry": {
+      "env": "KAGIROI_REMOTE_OPS_TOKEN_FILE",
+      "required_mode": "0600",
+      "validated_by": "scripts/kagiroi_remote_ops_authority.py",
+      "mode_rejection": "remote_ops_token_file_mode_not_0600",
+      "native_classes": "preexec_blocked_regardless_of_mode"
+    },
+    "remote_ops_inputs_revoked_before_first_helper": [
+      "KAGIROI_REMOTE_OPS_TOKEN",
+      "KAGIROI_REMOTE_OPS_FIXED_TOKEN",
+      "KAGIROI_REMOTE_OPS_TOKEN_FILE",
+      "KAGIROI_REMOTE_OPS_AUTHORITY_FD",
+      "KAGIROI_REMOTE_OPS_AUTHORITY_ID",
+      "KAGIROI_REMOTE_OPS_AUTHORITY_CONTRACT"
+    ],
+    "caller_projected_stdio_authority_fd": {"blocking_reason": "caller_projected_authority_stdio_fd_forbidden", "exit_code": 78},
+    "argv_redaction": {
+      "match": "case_insensitive",
+      "sensitive_option_names": [
+        "--token", "--*-token", "--*-token-*", "--*_token", "--secret", "--*-secret", "--*-secret-*", "--*_secret",
+        "--password", "--*-password", "--*-password-*", "--*_password", "--passwd", "--*-passwd",
+        "--api-key", "--*-api-key", "--*-api-key-*", "--private-key", "--*-private-key", "--*-private-key-*",
+        "--credential", "--credentials", "--*-credential", "--*-credentials", "--*-credential-*",
+        "--authorization", "--bearer", "--oauth2-bearer", "--user", "--proxy-user", "--aws-sigv4"
+      ],
+      "sensitive_reference_option_names": [
+        "--token-file", "--*-token-file", "--*_token_file",
+        "--secret-file", "--*-secret-file", "--*_secret_file", "--password-file", "--*-password-file", "--*_password_file",
+        "--passwd-file", "--*-passwd-file", "--api-key-file", "--*-api-key-file", "--private-key-file", "--*-private-key-file",
+        "--credential-file", "--credentials-file", "--*-credential-file", "--*-credentials-file",
+        "--authorization-file", "--header-file"
+      ],
+      "sensitive_env_assignment_patterns": ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "CREDENTIAL"],
+      "shell_executables": ["sh", "bash", "zsh", "ksh", "dash"],
+      "shell_payload_option_regex": "^-[A-Za-z]*c[A-Za-z]*$",
+      "shell_payload_long_option": "--command",
+      "redact_next_value_options": ["-u", "--header", "-H"],
+      "attached_value_option_globs": ["-u?*", "-H?*"],
+      "header_assignment_glob": "--header=*",
+      "credential_uri_glob": "*://*:*@*",
+      "embedded_secret_assignment_globs": ["*TOKEN=*", "*SECRET=*", "*PASSWORD=*", "*PASSWD=*", "*API_KEY=*", "*PRIVATE_KEY=*", "*CREDENTIAL*=*"],
+      "case_insensitive_scope": "Every argv item is matched with nocasematch: option names, shell executable basenames, the shell payload regex, the short value options (so -h matches -H and -U matches -u) and the embedded assignment globs.",
+      "redaction_on_native_class": {"blocking_reason": "native_execution_domain_required_for_secret_bearing_execution", "exit_code": 78}
+    }
+  },
+  "timeouts": {
+    "timeout_secs_grammar": "^[1-9][0-9]*$",
+    "timeout_secs_upper_bound_generic": null,
+    "timeout_secs_upper_bound_note": "The bash broker enforces only the positive-integer grammar for generic native flights. The runbook scanner caps instruction examples at runbook_instruction_scan.maximum_timeout_secs. Instructions require a concrete bounded value per use.",
+    "timeout_outcome": {"blocking_reason": "wrapped_command_timeout", "pass": false},
+    "broker_wait_secs_default": 900,
+    "broker_wait_secs_grammar": "^[1-9][0-9]*$",
+    "qemu_guest_contained_max_secs": 7200,
+    "fixed_guest_workload_exact_secs": 900,
+    "standard_build_test_secs": 3600
+  },
+  "evaluation_roots": {
+    "repository_root": {"discovery": "rev-parse --show-toplevel", "git": "scrubbed_os_git", "symlinks": "resolved_with_pwd_-P"},
+    "state_root": {"relative_to": "git_common_dir", "path": "kagiroi/build-broker", "override_env": "KAGIROI_BUILD_BROKER_STATE_DIR"},
+    "evidence_root": {"relative_to": "repo_root", "path": "out/run/build-broker", "override_env": "KAGIROI_BUILD_BROKER_EVIDENCE_DIR"},
+    "singleflight_evidence_root": {"relative_to": "repo_root", "path": "out/run/build-singleflight"},
+    "capture_stdout_root": {"relative_to": "repo_root", "path": "out/review/"},
+    "source_generation_inputs": ["head", "staged-binary-diff", "unstaged-binary-diff", "untracked-content"]
+  },
+  "runbook_instruction_scan": {
+    "implementation": "scripts/kagiroi_runbook_command_scan.py",
+    "broker_entrypoints": ["out/broker/bin/kagiroi-broker", "./out/broker/bin/kagiroi-broker"],
+    "broker_free_bootstrap_commands": [
+      ["python3", "-I", "-S", "scripts/kagiroi_broker_install.py"],
+      ["python3", "dev.py"],
+      ["python3", "dev.py", "test"],
+      ["python3", "dev.py", "setup"],
+      ["python3", "dev.py", "setup", "--dev-cycle"],
+      ["python3", "dev.py", "doctor"]
+    ],
+    "admitted_execution_classes": ["authority-free-local-diagnostic", "descendant-contained", "qemu-guest-contained"],
+    "maximum_timeout_secs": 86400,
+    "allowed_operators_after_broker": ["&&"],
+    "broker_free_cargo_first_arguments": ["--version", "-V", "--help", "help", "install"],
+    "broker_free_qemu_first_arguments": ["--version", "-version", "--help", "-help", "-h"],
+    "raw_governed_basenames": ["xtask", "rustfmt", "qemu", "qemu-img"]
+  },
+  "preexec": {
+    "statement": "The pre-exec contract in the order the bash broker established, up to the first stage that needs source identity, a lease, a child or evidence. tools/kagiroi_broker (binary kagiroi-broker, the standard entry out/broker/bin/kagiroi-broker) reads this section and the tables above as data, records the policy digest and is the runtime policy implementation since the switch. The reasons and messages below keep the bash spellings; the conformance corpus and policy.rs pin them.",
+    "reader": {"path": "tools/kagiroi_broker", "binary": "kagiroi-broker", "callers": 1, "cut_over": true},
+    "stage_order": [
+      "qemu_guest_early_environment",
+      "ambient_secret_unsettable_reexec",
+      "remote_ops_authority_capture",
+      "ambient_secret_scrub",
+      "authority_fd_revocation",
+      "os_owned_runtime",
+      "argv_grammar",
+      "help_mode",
+      "query_mode",
+      "execution_class",
+      "scope",
+      "command_shapes",
+      "route_class_requirements",
+      "native_preexec",
+      "repository_discovery",
+      "source_identity",
+      "containerization_lifecycle_preflight",
+      "cargo_target_symlink",
+      "singleflight_override",
+      "singleflight_identity",
+      "check_instructions_delegate",
+      "lease"
+    ],
+    "rejection_record": {
+      "stream": "stdout",
+      "exit_code": 78,
+      "unparsed_execution_class": "not_parsed",
+      "fields": [
+        ["schema", "kagiroi.build_flight_broker.preexec_rejection.v1"],
+        ["contract", "BuildFlightBrokerPreExecRejectionV1"],
+        ["role", "preexec_rejected"],
+        ["status", "awaiting_review"],
+        ["blocked", true],
+        ["blocking_reason", "{blocking_reason}"],
+        ["exit_code", 78],
+        ["execution_class", "{execution_class}"],
+        ["child_started", false],
+        ["helper_started", false],
+        ["complete", true],
+        ["acceptance_eligible", false],
+        ["release_proof", false]
+      ]
+    },
+    "early_environment": {
+      "qemu_guest_class_scan": {"class": "qemu-guest-contained", "stops_at": "--", "name_initials": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+      "qemu_accel": {"env": "KAGIROI_QEMU_ACCEL", "required_value": "hvf", "blocking_reason": "qemu_guest_contained_non_hvf_accel_forbidden", "exit_code": 78},
+      "ambient_secret_reexec": {
+        "statement": "bash unsets only shell identifiers and its ${!X@} expansions cannot list a name whose first byte is not a letter or underscore, yet it exports every imported name (bash 5 keeps such names outside its variable table). Before remote_ops_authority_capture and the first helper, the broker enumerates the exported names exactly and removes every secret-named entry that is not an identifier by re-executing itself once, with the same pid, through /usr/bin/env -u. The secret-named carrier holds only the pid, so the re-executed ambient_secret_scrub blocks as for an identifier. The enumeration child unsets every identifier, execs /usr/bin/env -0 at once and must print the probe, and secret-named identifiers cross the re-exec with empty values, so RemoteOps and identifier secret values never reach an exec.",
+        "identifier": "[A-Za-z_][A-Za-z0-9_]*",
+        "enumeration": "/usr/bin/env -0",
+        "enumeration_probe": "kagiroi_build_broker_reexec_probe=1",
+        "removal_program": "/usr/bin/env",
+        "removal_option": "-u",
+        "carrier_env": "kagiroi_build_broker_reexec_ambient_secret",
+        "carrier_value": "broker_pid",
+        "blocking_reason": "ambient_secret_scrub_unavailable",
+        "blocks_when": ["enumeration_failed", "reexec_failed", "unsettable_secret_name_under_own_carrier"],
+        "exit_code": 78
+      },
+      "internal_authority_inputs": ["KAGIROI_REMOTE_OPS_AUTHORITY_FD", "KAGIROI_REMOTE_OPS_AUTHORITY_ID", "KAGIROI_REMOTE_OPS_AUTHORITY_CONTRACT"],
+      "authority_fd": {
+        "env": "KAGIROI_REMOTE_OPS_AUTHORITY_FD",
+        "max_digits": 10,
+        "max_value": 2147483647,
+        "stdio_rejection_streams": ["stdout", "stderr", "stdout"],
+        "preserved_fd": 7,
+        "reserved_closed_fds": [6, 7]
+      }
+    },
+    "os_owned_runtime": {
+      "platforms": {
+        "Darwin": {"python": "/Library/Developer/CommandLineTools/usr/bin/python3", "git": "/Library/Developer/CommandLineTools/usr/bin/git"},
+        "Linux": {"python": "/usr/bin/python3", "git": "/usr/bin/git"}
+      },
+      "owner_uid": 0,
+      "forbidden_mode_bits": 18,
+      "blocking_reason": "os_owned_governance_runtime_unavailable",
+      "exit_code": 78
+    },
+    "argv": {
+      "parse_exit_code": 64,
+      "scope_option": "--scope",
+      "capture_stdout_option": "--capture-stdout",
+      "broker_wait_option": "--broker-wait-secs",
+      "timeout_option": "--timeout-secs",
+      "help_options": ["--help", "-h"],
+      "value_option_duplicate_reasons": {
+        "--artifact-dir": "artifact_dir_duplicate",
+        "--remote-ops-port": "remote_ops_port_duplicate",
+        "--hostfwd-udp": "hostfwd_udp_duplicate",
+        "--display": "display_duplicate",
+        "--web-port": "web_port_duplicate",
+        "--timeout-secs": "timeout_secs_duplicate"
+      },
+      "messages": {
+        "scope_duplicate": "scope_duplicate",
+        "scope_missing": "missing required --scope <name>",
+        "query_mode_duplicate": "query_mode_duplicate",
+        "help_mode_duplicate": "help_mode_duplicate",
+        "help_mode_requires_exact_invocation": "help_mode_requires_exact_invocation",
+        "broker_wait_duplicate": "broker_wait_duplicate",
+        "broker_wait_not_positive": "--broker-wait-secs must be a positive integer",
+        "timeout_not_positive": "--timeout-secs must be a positive integer",
+        "capture_stdout_duplicate": "--capture-stdout may be specified only once",
+        "unknown_option_prefix": "unknown broker option before --: "
+      },
+      "usage_lines": [
+        "usage: out/broker/bin/kagiroi-broker --scope <name> --execution-class <class> [options] [-- <command...>]",
+        "       out/broker/bin/kagiroi-broker --check-instructions",
+        "       out/broker/bin/kagiroi-broker --print-source-generation",
+        "       out/broker/bin/kagiroi-broker --print-host-admission-contract",
+        "",
+        "Singleflight-compatible options:",
+        "  --scope <name>",
+        "  --execution-class <class>     Required exactly once:",
+        "                                authority-free-local-diagnostic|descendant-contained|",
+        "                                qemu-guest-contained|containerization-guest-contained",
+        "  --check-instructions",
+        "  --artifact-dir <path>",
+        "  --remote-ops-port <port>",
+        "  --hostfwd-udp <port>",
+        "  --display <n>",
+        "  --web-port <port>",
+        "  --timeout-secs <seconds>",
+        "  --capture-stdout <path>       Atomically publish stdout below out/review/ for",
+        "                                this authority-free action only:",
+        "                                  cargo metadata --locked --offline --format-version 1",
+        "",
+        "Broker option:",
+        "  --broker-wait-secs <seconds>  Bounded queue/join wait (default: 900).",
+        "  --print-source-generation     Print the canonical broker generation JSON and exit.",
+        "  --print-host-admission-contract Print the resource accounting contract and exit.",
+        "",
+        "Different actions are queued.  Concurrent invocations with the same opaque",
+        "action identity and source generation join one owner execution.  Only the",
+        "owner takes the repo-global singleflight guard."
+      ]
+    },
+    "query": {"internal_execution_class": "authority-free-local-diagnostic"},
+    "cargo_shape": {
+      "env_wrapper_basename": "env",
+      "cargo_basename": "cargo",
+      "run_subcommand": "run",
+      "toolchain_prefix": "+",
+      "subcommand_boundary": "--",
+      "inline_config_option": "--config",
+      "inline_config_assignment_glob": "--config=*",
+      "build_target_env": "CARGO_BUILD_TARGET",
+      "global_option_value_missing": "direct_cargo_global_option_value_missing",
+      "subcommand_missing": "direct_cargo_subcommand_missing",
+      "global_option_unsupported": "direct_cargo_global_option_unsupported"
+    },
+    "route_class_requirements": [
+      {
+        "id": "mac-graphics-capture",
+        "positions": [
+          {"index": 3, "any_of": ["dawn-virgl-shared"]},
+          {"index": 4, "any_of": ["capture"]}
+        ],
+        "required_class": "qemu-guest-contained",
+        "blocking_reason": "mac_graphics_requires_qemu_guest_contained"
+      },
+      {
+        "id": "vm-capture",
+        "positions": [
+          {"index": 0, "any_of": ["bash"]},
+          {"index": 1, "any_of": ["scripts/tests/kagiroi_mac_vz_containerization_controller_test.sh"]},
+          {"index": 2, "any_of": ["--boundary-policy-capture"]}
+        ],
+        "required_class": "descendant-contained",
+        "blocking_reason": "vm_capture_requires_descendant_contained"
+      }
+    ],
+    "exact_command_shapes": {
+      "broker_option_presence_forbidden": ["--artifact-dir", "--remote-ops-port", "--hostfwd-udp", "--display", "--web-port", "--capture-stdout", "--check-instructions", "--print-source-generation", "--print-host-admission-contract"],
+      "qemu_guest_contained": {
+        "class": "qemu-guest-contained",
+        "requires_system": "Darwin",
+        "requires_system_reason": "qemu_guest_contained_requires_macos",
+        "requires_machine": "arm64",
+        "requires_machine_reason": "qemu_guest_contained_requires_macos_arm64",
+        "fixed_workloads": [
+          {
+            "kind": "mac_graphics",
+            "selector": {"index": 3, "any_of": ["dawn-virgl-shared"]},
+            "argv": [
+              {"kind": "one_of", "values": ["out/cargo/debug/xtask", "out/cargo/release/xtask"]},
+              {"kind": "literal", "value": "--arch"},
+              {"kind": "literal", "value": "aarch64"},
+              {"kind": "any"},
+              {"kind": "literal", "value": "capture"},
+              {"kind": "literal", "value": "--workload-root"},
+              {"kind": "absolute_path"},
+              {"kind": "literal", "value": "--manifest-sha256"},
+              {"kind": "hex64"},
+              {"kind": "literal", "value": "--evidence-root"},
+              {"kind": "absolute_path"}
+            ],
+            "blocking_reason": "mac_graphics_exact_command_shape_invalid",
+            "redaction": "forbidden",
+            "redaction_reason": "mac_graphics_secret_reference_forbidden"
+          }
+        ],
+        "other_command_reason": "qemu_guest_contained_command_prefix_invalid"
+      },
+      "containerization_lifecycle": {
+        "class": "descendant-contained",
+        "argv": [
+          {"kind": "literal", "value": "bash"},
+          {"kind": "literal", "value": "scripts/tests/kagiroi_mac_vz_containerization_controller_test.sh"},
+          {"kind": "literal", "value": "--boundary-policy-capture"},
+          {"kind": "absolute_path"},
+          {"kind": "sha256_digest"},
+          {"kind": "absolute_path"},
+          {"kind": "sha256_digest"},
+          {"kind": "absolute_path"},
+          {"kind": "sha256_digest"},
+          {"kind": "absolute_path"},
+          {"kind": "sha256_digest"},
+          {"kind": "absolute_path"}
+        ],
+        "shape_reason": "containerization_lifecycle_command_shape_invalid",
+        "broker_option_reason": "containerization_lifecycle_broker_option_forbidden",
+        "guest_contained_reason": "containerization_guest_contained_command_shape_invalid",
+        "redaction": "forbidden"
+      }
+    },
+    "native_preexec": {
+      "ostype_prefixes": {"darwin": "macos", "linux": "linux"},
+      "unsupported_platform": {"blocking_reason": "native_execution_platform_unsupported", "exit_code": 78},
+      "containerization_classes": ["descendant-contained", "containerization-guest-contained"],
+      "containerization_requires_platform": "macos",
+      "containerization_requires_platform_reason": "containerization_lifecycle_requires_macos",
+      "env_assignment_option_terminator": "--"
+    },
+    "repository_discovery": {"blocking_reason": "canonical_repository_discovery_failed", "exit_code": 78, "chdir_failure_exit_code": 70},
+    "cargo_target_symlink": {"command_basename": "cargo", "paths": ["out", "out/cargo"], "rejection": {"blocking_reason": "cargo_target_directory_symlink_forbidden", "exit_code": 78}},
+    "singleflight": {
+      "path": "scripts/kagiroi_build_singleflight.sh",
+      "check_instructions_argv": ["--check-instructions"],
+      "override_env": "KAGIROI_BUILD_BROKER_SINGLEFLIGHT",
+      "test_fake_env": "KAGIROI_BUILD_BROKER_TEST_FAKE",
+      "test_fake_value": "1",
+      "test_repository_glob": "kagiroi-build-broker-test.*/*",
+      "tmpdir_env": "TMPDIR",
+      "tmpdir_default": "/tmp",
+      "override_forbidden": {"blocking_reason": "singleflight_override_forbidden", "exit_code": 78},
+      "not_executable": {"message_prefix": "singleflight wrapper is not executable: ", "exit_code": 69},
+      "identity_invalid": {"message_prefix": "singleflight wrapper identity is invalid: ", "exit_code": 74},
+      "resolution_failure_exit_code": 74
+    },
+    "binary_boundary": {
+      "stop_reason": "broker_stage_not_implemented",
+      "stop_exit_code": 78,
+      "deferred_stages": ["qemu_guest_contained_projection"]
+    }
+  },
+  "flight": {
+    "statement": "A flight runs in one process: it reads the source identity and the external compile inputs, takes the action identity, queues or joins under the scheduler lock, holds the repository lock, supervises the child in its own session and process group with a timeout, and publishes the result, the publication and the terminal record. A later request recovers a stopped owner from its records and never runs its command again; an owner whose records do not match is kept and the request is refused. A lane that is not implemented stops with preexec.binary_boundary.stop_reason before any lease, state change or child. Every output is role=diagnostic_fallback, acceptance_eligible=false and release_proof=false.",
+    "implemented_classes": ["authority-free-local-diagnostic", "descendant-contained"],
+    "implemented_qemu_guest_workloads": ["mac_graphics"],
+    "singleflight_identity_mode": "kagiroi_broker_native",
+    "execution_input_contract": {"path": "xtask/support/execution-input-contract-v1.json", "override_env": "KAGIROI_BUILD_BROKER_EXECUTION_INPUT_CONTRACT"},
+    "native_replacement_contracts": {"macos": "MacVzExecutionDomainV1", "linux": "LinuxCgroupExecutionDomainV1"},
+    "scheduler": {"transition_wait_ms": 30000, "wait_poll_ms": 250, "liveness_probe_interval": 4},
+    "messages": {"source_generation_failed": "failed to compute source generation", "external_identity_failed": "failed to compute external compile input identity", "semantic_identity_failed": "failed to compute semantic environment identity"},
+    "reasons": {
+      "queue_timeout": {"blocking_reason": "broker_queue_timeout", "exit_code": 75},
+      "timeout_decision_lock_unavailable": {"blocking_reason": "timeout_decision_lock_unavailable", "exit_code": 78},
+      "owner_identity_indeterminate": {"blocking_reason": "owner_process_identity_indeterminate", "exit_code": 78},
+      "active_invalid": {"blocking_reason": "active_v2_invalid", "exit_code": 73},
+      "native_guest_dispatch_unavailable": {"blocking_reason": "native_guest_execution_dispatch_unavailable", "exit_code": 78},
+      "active_descriptor_invalid": {"blocking_reason": "active_v2_descriptor_invalid", "exit_code": 73},
+      "active_stage_invalid": {"blocking_reason": "active_v2_publication_stage_invalid", "exit_code": 73},
+      "active_successor_nonmonotonic": {"blocking_reason": "active_v2_successor_epoch_nonmonotonic", "exit_code": 73},
+      "pending_retirement_invalid": {"blocking_reason": "active_retirement_pending_invalid", "exit_code": 73},
+      "pending_retirement_descriptor_invalid": {"blocking_reason": "active_retirement_pending_descriptor_invalid", "exit_code": 73},
+      "pending_retirement_terminal_invalid": {"blocking_reason": "active_retirement_pending_terminal_invalid", "exit_code": 73},
+      "pending_retirement_adoption_invalid": {"blocking_reason": "active_retirement_pending_adoption_invalid", "exit_code": 73},
+      "pending_retirement_finalize_failed": {"blocking_reason": "active_retirement_pending_finalize_failed", "exit_code": 73},
+      "retired_resolution_invalid": {"blocking_reason": "retired_semantic_flight_resolution_invalid", "exit_code": 73},
+      "prebuilt_intent_changed": {"blocking_reason": "prebuilt_xtask_materialization_changed_before_owner", "exit_code": 73},
+      "prebuilt_join_incomplete": {"blocking_reason": "prebuilt_xtask_materialization_not_complete_or_current", "exit_code": 78},
+      "target_missing_without_terminal": {"blocking_reason": "owner_exact_target_missing_without_terminal", "exit_code": 78},
+      "joined_owner_missing": {"blocking_reason": "joined_owner_missing_before_locked_decision", "exit_code": 78},
+      "target_changed_without_terminal": {"blocking_reason": "owner_exact_target_changed_without_terminal", "exit_code": 78},
+      "joined_owner_changed": {"blocking_reason": "joined_owner_changed_before_locked_decision", "exit_code": 78},
+      "terminal_invalid": {"blocking_reason": "owner_terminal_invalid_at_locked_resolution", "exit_code": 78},
+      "terminal_active_not_retired": {"blocking_reason": "owner_terminal_complete_active_not_retired", "exit_code": 78},
+      "terminal_frontier_incomplete": {"blocking_reason": "owner_terminal_frontier_incomplete", "exit_code": 78},
+      "join_adoption_changed": {"blocking_reason": "captured_stdout_changed_before_join_adoption", "exit_code": 78},
+      "prebuilt_consumer_join_changed": {"blocking_reason": "prebuilt_consumer_changed_before_join", "exit_code": 78},
+      "source_changed_before_runner": {"blocking_reason": "source_generation_changed_before_runner_start", "exit_code": 78},
+      "source_changed_before_publish": {"blocking_reason": "source_generation_changed_before_publish", "exit_code": 78},
+      "source_changed_before_final": {"blocking_reason": "source_generation_changed_before_final_publication", "exit_code": 78},
+      "external_changed_before_runner": {"blocking_reason": "external_compile_input_changed_before_runner_start", "exit_code": 78},
+      "qemu_projection_changed_before_runner": {"blocking_reason": "qemu_guest_contained_projection_changed_before_runner_start", "exit_code": 78},
+      "qemu_projection_changed_before_final": {"blocking_reason": "qemu_guest_contained_projection_changed_before_final_publication", "exit_code": 78},
+      "external_changed_before_publish": {"blocking_reason": "external_compile_input_changed_before_publish", "exit_code": 78},
+      "external_changed_before_final": {"blocking_reason": "external_compile_input_changed_before_final_publication", "exit_code": 78},
+      "semantic_changed_before_runner": {"blocking_reason": "semantic_environment_changed_before_runner_start", "exit_code": 78},
+      "semantic_changed_before_publish": {"blocking_reason": "semantic_environment_changed_before_publish", "exit_code": 78},
+      "semantic_changed_before_final": {"blocking_reason": "semantic_environment_changed_before_final_publication", "exit_code": 78},
+      "child_receipt_missing": {"blocking_reason": "child_receipt_missing", "exit_code": 78},
+      "child_receipt_invalid": {"blocking_reason": "child_receipt_invalid", "exit_code": 78},
+      "child_baseline_failed": {"blocking_reason": "child_receipt_baseline_capture_failed", "exit_code": 73},
+      "docgen_recovery_failed": {"blocking_reason": "docgen_transaction_recovery_failed", "exit_code": 78},
+      "docgen_recovered_retry": {"blocking_reason": "docgen_transaction_recovered_retry_required", "exit_code": 78},
+      "stale_custody_failed": {"blocking_reason": "process_custody_stale_recovery_failed", "exit_code": 73},
+      "stale_owner_terminal_failed": {"blocking_reason": "owner_terminal_forward_recovery_failed", "exit_code": 73},
+      "stale_retirement_failed": {"blocking_reason": "active_v2_strict_remove_failed", "exit_code": 73},
+      "publication_intent_unavailable": {"blocking_reason": "terminal_publication_intent_unavailable", "exit_code": 78},
+      "lease_fence_unavailable": {"blocking_reason": "lease_fence_unavailable", "exit_code": 78},
+      "lease_fence_lost": {"blocking_reason": "lease_fence_lost", "exit_code": 78},
+      "lease_fence_lost_before_final": {"blocking_reason": "lease_fence_lost_before_final_publication", "exit_code": 78},
+      "publication_fence_failed": {"blocking_reason": "broker_publication_fence_failed", "exit_code": 78},
+      "terminal_publication_failed": {"blocking_reason": "broker_terminal_publication_failed", "exit_code": 73},
+      "process_custody_terminal_invalid": {"blocking_reason": "process_custody_terminal_invalid", "exit_code": 73},
+      "wrapper_spawn_failed": {"blocking_reason": "process_custody_wrapper_lane_spawn_failed", "exit_code": 78},
+      "custody_initialization_failed": {"blocking_reason": "process_custody_initialization_failed", "exit_code": 78},
+      "interrupted": {"blocking_reason": "broker_interrupted", "exit_code": null},
+      "guard_active_lock": {"blocking_reason": "active_repository_guard_lock", "exit_code": 75},
+      "guard_lock_metadata_invalid": {"blocking_reason": "repository_lock_metadata_invalid", "exit_code": 75},
+      "guard_scan_unavailable": {"blocking_reason": "process_scan_unavailable", "exit_code": 75},
+      "guard_unguarded_process": {"blocking_reason": "active_unguarded_process", "exit_code": 75},
+      "wrapped_command_failed": {"blocking_reason": "wrapped_command_failed", "exit_code": null},
+      "host_clock_discontinuity": {"blocking_reason": "host_clock_discontinuity", "exit_code": 76},
+      "host_suspended": {"blocking_reason": "host_suspended_during_wrapped_command", "exit_code": 76},
+      "docgen_transition_rejected": {"blocking_reason": "docgen_source_transition_rejected", "exit_code": 78},
+      "docgen_inputs_changed": {"blocking_reason": "docgen_publication_inputs_changed", "exit_code": 78},
+      "development_pointer_invalid": {"blocking_reason": "development_history_pointer_invalid", "exit_code": 73}
+    },
+    "deferred": []
+  },
+  "drift_checks": [
+    {"id": "token-file-mode-rejection", "pointer": "/secret_posture/remote_ops_external_entry/mode_rejection", "source": {"path": "scripts/kagiroi_remote_ops_authority.py", "parser": "line_template", "template": "            raise AuthorityRejected(\"{value}\")", "occurrences": 1}},
+    {"id": "scanner-broker-entrypoints", "pointer": "/runbook_instruction_scan/broker_entrypoints", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "python_set_block", "anchors": ["broker_commands = {"]}},
+    {"id": "scanner-execution-classes", "pointer": "/runbook_instruction_scan/admitted_execution_classes", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "python_set_block", "anchors": ["broker_execution_classes = {"]}},
+    {"id": "scanner-maximum-timeout", "pointer": "/runbook_instruction_scan/maximum_timeout_secs", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "maximum_broker_timeout_seconds = {value}", "format": "python_int_grouped", "occurrences": 1}},
+    {"id": "scanner-allowed-operators", "pointer": "/runbook_instruction_scan/allowed_operators_after_broker", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "    if has_broker and any(operator not in {None, {value}} for _, operator in entries):", "format": "python_items", "occurrences": 1}},
+    {"id": "scanner-broker-free-cargo", "pointer": "/runbook_instruction_scan/broker_free_cargo_first_arguments", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "    if basename == \"cargo\" and first_argument in {value}:", "format": "python_set", "occurrences": 1}},
+    {"id": "scanner-broker-free-qemu", "pointer": "/runbook_instruction_scan/broker_free_qemu_first_arguments", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "        and first_argument in {value}", "format": "python_set", "occurrences": 1}},
+    {"id": "scanner-raw-governed-basenames", "pointer": "/runbook_instruction_scan/raw_governed_basenames", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "        or basename in {value}", "format": "python_set", "occurrences": 1}},
+    {"id": "policy-broker-free-cargo-matches-scanner", "pointer": "/command_grammar/broker_free_commands/cargo_first_arguments", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "    if basename == \"cargo\" and first_argument in {value}:", "format": "python_set", "occurrences": 1}},
+    {"id": "policy-broker-free-qemu-matches-scanner", "pointer": "/command_grammar/broker_free_commands/qemu_first_arguments", "source": {"path": "scripts/kagiroi_runbook_command_scan.py", "parser": "line_template", "template": "        and first_argument in {value}", "format": "python_set", "occurrences": 1}},
+    {"id": "agents-broker-required-cargo", "pointer": "/command_grammar/broker_required_commands/agents_md_named_cargo_subcommands", "source": {"path": "AGENTS.md", "parser": "line_contains", "fragment": "`cargo {value}` と unknown cargo alias は broker 必須", "format": "bash_alternation", "occurrences": 1}},
+    {"id": "agents-execution-classes", "pointer": "/execution_classes/ids", "source": {"path": "AGENTS.md", "parser": "line_contains", "fragment": "`{value}` の明示指定を必須", "format": "bash_alternation", "occurrences": 1}},
+    {"id": "agents-broker-free-qemu", "pointer": "/command_grammar/broker_free_commands/qemu_first_arguments", "source": {"path": "AGENTS.md", "parser": "line_contains", "fragment": "QEMU `{value}` は broker 不要", "format": "bash_alternation", "occurrences": 1}}
+  ]
+}

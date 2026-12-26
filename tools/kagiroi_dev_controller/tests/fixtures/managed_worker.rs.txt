@@ -1,0 +1,49 @@
+// Diagnostic handoff fixture. This is deliberately not an implementation of
+// boundary-policy or an acceptance/release verifier.
+use std::fs::{self, File};
+use std::os::fd::FromRawFd;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::PathBuf;
+
+unsafe extern "C" {
+    fn fcntl(fd: i32, command: i32, ...) -> i32;
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    assert_eq!(&args[1..5], ["autogenesis", "host-gate", "--gate-id", "boundary-policy"]);
+    assert_eq!(args[5], "--artifact-dir");
+    assert_eq!(args[7], "--strict");
+    // F_GETFL=3 and O_ACCMODE=3 on the supported native hosts.
+    assert_eq!(unsafe { fcntl(201, 3) } & 3, 0);
+    let handoff = unsafe { File::from_raw_fd(201) };
+    let metadata = handoff.metadata().unwrap();
+    assert!(metadata.is_file());
+    assert_eq!(metadata.nlink(), 1);
+    // The protected owner file is 0600; the inherited capability, separately
+    // checked above, is O_RDONLY and is not a writable descriptor.
+    assert_eq!(metadata.mode() & 0o777, 0o600);
+    assert!(metadata.len() <= 64 * 1024);
+    let mut bytes = vec![0; metadata.len() as usize];
+    handoff.read_exact_at(&mut bytes, 0).unwrap();
+    let raw = String::from_utf8(bytes).unwrap();
+    // Read the exact unnamed source descriptor delivered to this child. The
+    // integration test computes its digest and compares the actual bytes to
+    // the parent and worker receipts; recording the environment alone is insufficient.
+    let child_source = unsafe { File::from_raw_fd(197) };
+    assert_eq!(unsafe { fcntl(197, 3) } & 3, 0);
+    let meta = child_source.metadata().unwrap();
+    assert!(meta.is_file() && meta.nlink() == 0 && meta.len() <= 64 * 1024);
+    let mut descriptor = vec![0; meta.len() as usize];
+    child_source.read_exact_at(&mut descriptor, 0).unwrap();
+    let root = std::env::current_dir().unwrap();
+    let output = PathBuf::from(&args[6]).join("managed-worker-fixture.json");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(output.with_extension("source.json"), descriptor).unwrap();
+    // Fixture paths/argv are generated as ASCII; Rust's debug strings are
+    // valid JSON here. The copied handoff bytes are parsed by the test reader.
+    fs::write(output, format!(
+        "{{\"schema\":\"kagiroi.dev_controller.managed_worker_fixture.v1\",\"cwd\":{:?},\"pid\":{},\"handoff\":{},\"acceptance_eligible\":false,\"release_proof\":false}}\n",
+        root.to_str().unwrap(), std::process::id(), raw.trim()
+    )).unwrap();
+}

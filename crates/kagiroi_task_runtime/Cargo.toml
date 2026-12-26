@@ -1,0 +1,45 @@
+[package]
+name = "kagiroi_task_runtime"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+remoteops_auth_protocol = { path = "../remoteops_auth_protocol" }
+autogenesis_core = { path = "../autogenesis_core" }
+# The host RAM ledger's core; `host_ram` maps Task stages and records onto it.
+kagiroi_host_admission = { path = "../kagiroi_host_admission", features = ["process-observation"] }
+# Exact broker-owned resource capabilities; no broker process is bootstrapped through itself.
+kagiroi_broker = { path = "../../tools/kagiroi_broker" }
+serde.workspace = true
+serde_json = "1.0"
+sha2.workspace = true
+# Versioned public state serialization for bounded retirement hashing. Existing
+# Task/ArtifactRef hashing stays on the workspace implementation.
+sha2_resume = { package = "sha2", version = "=0.11.1" }
+libc = "0.2"
+# Dependency archives are read through entries/header/path/Read only. They
+# never apply filesystem metadata or extended attributes during extraction.
+tar = { version = "0.4", default-features = false }
+flate2 = "1.0"
+toml = "0.8"
+# A pre-migration owner can authorize replacement of an enrolled ES256 credential.
+kagiroi_pqc = { workspace = true, features = ["pkcs8"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+
+[features]
+# #160 E11a review 9 (DESIGN.md §20): the lane retirement's fault-injection
+# matrix (`lane_sweep_fault_tests.rs`). Only its own gate turns it on
+# (`autogenesis_core::fault_matrix_gate`), so the Task gate never runs it.
+fault-matrix = []
+
+[dev-dependencies]
+# Test builds of this crate (its unit tests and the agent_task / host_repair
+# processes) may select the broker's test-only plain fsync durability.
+kagiroi_broker = { path = "../../tools/kagiroi_broker", features = ["test-plain-fsync"] }
+tempfile = "3.10"

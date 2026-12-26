@@ -1,0 +1,31 @@
+FRAG
+DCL IN[0], GENERIC[0], CONSTANT
+DCL IN[1], GENERIC[1], LINEAR
+DCL OUT[0], COLOR
+DCL CONST[0..4]
+DCL TEMP[0..2]
+IMM[0] FLT32 {0.0, 1.0, 0.34, 0.72}
+IMM[1] FLT32 {-21.0, -6.31, -163.0, 0.333}
+IMM[2] FLT32 {0.128, 0.246, 1.26, 0.733}
+IMM[3] FLT32 {-1.442695, 0.0, 0.0, 0.0}
+0: DP2 TEMP[0].x, IN[1], IN[1]
+1: MUL TEMP[0].y, IN[1].xxxx, IN[1].yyyy
+2: ABS TEMP[0].y, TEMP[0].yyyy
+3: MUL TEMP[0].y, TEMP[0].yyyy, IMM[1].zzzz
+4: EX2 TEMP[0].y, TEMP[0].yyyy
+5: MUL TEMP[0].y, TEMP[0].yyyy, IN[1].zzzz
+6: MUL TEMP[0].zw, TEMP[0].xxxx, IMM[1].xyxy
+7: EX2 TEMP[0].z, TEMP[0].zzzz
+8: EX2 TEMP[0].w, TEMP[0].wwww
+9: MAD TEMP[1].x, TEMP[0].wwww, IMM[0].zzzz, TEMP[0].zzzz
+10: MAD TEMP[1].x, TEMP[0].yyyy, IMM[1].wwww, TEMP[1].xxxx
+11: SUB_SAT TEMP[1].y, IMM[0].yyyy, TEMP[0].xxxx
+12: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[1].yyyy
+13: MUL TEMP[1].x, TEMP[1].xxxx, IN[0].wwww
+14: MUL TEMP[1].z, TEMP[1].xxxx, IMM[3].xxxx      # Dense light paths use a bounded optical thickness.
+15: EX2 TEMP[1].z, TEMP[1].zzzz
+16: SUB_SAT TEMP[1].z, IMM[0].yyyy, TEMP[1].zzzz
+17: LRP TEMP[1].w, IN[1].wwww, TEMP[1].zzzz, TEMP[1].xxxx
+18: MUL OUT[0].xyz, IN[0], TEMP[1].wwww
+19: MUL OUT[0].w, TEMP[1].zzzz, IN[1].wwww       # Premultiplied OVER. Other particles keep additive blending.
+20: END

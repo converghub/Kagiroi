@@ -1,0 +1,22 @@
+{
+  "schema": "kagiroi.dawn.terminal_comparison.policy.v1",
+  "profiles": ["ascii-output", "mixed-output", "saved-history-wheel"],
+  "reference": "current product default RGB blend",
+  "candidate": "statically linked verified AI proposal",
+  "order_after_aa": [["reference","candidate"],["candidate","reference"],["reference","candidate"]],
+  "aa": "3 independent reference/reference pairs per workload",
+  "workload_revision": "Before A/A: two numbered three-line PTY bursts per second; history loads ten bursts of twelve fixed rows, then forty alternating actual wheel moves. Compare four completed output rows at burst 32, or the four rows starting eight rows from the bottom of the scrolled-back viewport after move 19. Route counters exclude the warmup.",
+  "counter": "AArch64 CNTVCT_EL0 / CNTFRQ_EL0 for all intervals between successive actual presents, warmup and measurement",
+  "warmup_seconds": 5,
+  "window_seconds": 30,
+  "minimum_frames_per_window": 100,
+  "percentile": "sorted_duration[ceil(0.95*n)-1], use every guest present interval in the window",
+  "frame_metric": "foreground rendering and presentation in guest microseconds",
+  "aggregation": "median of paired (reference_p95-candidate_p95)/reference_p95 by workload",
+  "noise": "maximum absolute paired A/A p95 difference divided by paired reference, by workload",
+  "adopt": "at least one reached workload median improves by at least max(0.05,2*noise); all workloads have regression <=0.02; paired order signs agree for a winning workload; no additional missed vblanks and no loss of more than 2 percent of presented frames",
+  "pixels": "fixed guest terminal client rectangle, omit prompt/caret and window decorations; compare after the same logical input has been displayed",
+  "fail_closed": ["missing measurements", "different renderer, CPU features or package", "mismatched pixels or source", "measurement gaps", "unavailable vblank observation", "unconfirmed input replay"],
+  "diagnostics": "count dense, mark, Japanese bitmap, vector and history-copy paths in separate windows; zero blend calls on cached history is a valid result",
+  "default_on_inconclusive": "retain reference"
+}

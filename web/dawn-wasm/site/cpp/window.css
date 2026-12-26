@@ -1,0 +1,58 @@
+#open-cpp { flex:none; padding:.17rem .55rem; font:600 12px var(--mono) }
+#cpp-studio { width:min(69rem,94vw); --stride: 21px }
+#cpp-studio .toolbar { margin:.7rem 0 }
+#cpp-studio .toolbar > span { flex:1 }
+#cpp-studio button:not(.window-close) { padding:.4rem .72rem; font-size:12px }
+#cpp-studio button[hidden],.cpp-setup[hidden] { display:none }
+#cpp-studio .dawn-status { margin:.65rem 0 0 }
+.cpp-setup:not([hidden]) {
+  display:flex; gap:.8rem; align-items:center; flex-wrap:wrap; padding:.6rem;
+  border-radius:var(--radius-small); background:var(--tint);
+}
+.cpp-setup a { color:var(--ink-soft); font-size:12px; overflow-wrap:anywhere }
+.cpp-panes {
+  display:grid; grid-template-columns:minmax(0,1.7fr) minmax(19rem,1fr); gap:.87rem;
+  min-height:22rem; height:min(61dvh,42rem);
+}
+.cpp-panes section {
+  display:grid; grid-template-rows:2.8rem 1fr 2rem; min-width:0; min-height:0;
+  border:1px solid var(--line); border-radius:var(--radius); overflow:hidden;
+}
+.cpp-panes section + section { grid-template-rows:2.8rem minmax(4rem, .85fr) 2.4rem minmax(4rem,1fr) auto auto }
+.cpp-caption {
+  display:flex; align-items:center; justify-content:space-between; padding:0 .8rem;
+  background:var(--tint); font-size:12px; color:var(--ink-soft);
+}
+.cpp-caption strong { font-weight:600; color:var(--ink) }
+#cpp-studio #cpp-reread { font-size:11.5px; padding:.2rem .5rem }
+.cpp-code { display:grid; grid-template-columns:auto 1fr; min-height:0; min-width:0; background:var(--well) }
+#cpp-studio textarea,#cpp-studio pre {
+  position:static; color-scheme:inherit; width:100%; min-width:0; min-height:0; height:100%; padding:.72rem .75rem; box-sizing:border-box;
+  background:var(--well); color:var(--ink); border:none; border-radius:0; margin:0; resize:none;
+  overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent;
+  font:13px / var(--stride) var(--mono); tab-size:4; caret-color:var(--warm);
+}
+#cpp-studio textarea:focus-visible { outline:1px solid var(--warm); outline-offset:-1px }
+#cpp-studio .cpp-gutter {
+  padding-inline:.8rem; text-align:right; overflow:hidden; user-select:none; color:var(--ink-faint);
+  border-right:1px solid var(--line); background:transparent;
+}
+#cpp-studio .cpp-output { overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+#cpp-studio .cpp-output:empty::after { content:"実行結果がここに表示されます"; color:var(--ink-faint) }
+#cpp-studio section .toolbar { justify-content:flex-end; padding:0 .8rem }
+.cpp-race { max-height:6rem; overflow:auto; font:11px var(--mono); color:var(--ink-soft) }
+.cpp-race div {
+  display:grid; grid-template-columns:2.2rem 5.3rem 1fr 2rem; align-items:baseline; padding:.35rem .7rem;
+  border-bottom:1px solid var(--line); overflow-wrap:anywhere;
+}
+.cpp-race [data-selected=true] { color:var(--ok); background:var(--tint) }
+@media (max-width:800px) {
+  .cpp-panes { height:auto; grid-template-columns:minmax(0,1fr) }
+  .cpp-panes section { height:45dvh; min-height:18rem }
+  .cpp-panes section + section { min-height:23rem }
+  #cpp-studio .toolbar > span { display:none }
+  #cpp-studio .toolbar { gap:.34rem }
+  #cpp-studio button:not(.window-close) { padding:.3rem .45rem; font-size:11px }
+  #cpp-studio .cpp-gutter { padding-inline:.4rem }
+  #notebook-bar { gap:.35rem }
+}

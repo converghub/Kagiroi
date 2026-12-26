@@ -1,0 +1,70 @@
+/* A drawing and its revision stay in the same coordinate frame. */
+.cad-installed:not([hidden]) { display:grid; gap:.55rem; padding:.75rem; border-left:2px solid var(--cool); background:var(--well) }
+.cad-trial canvas { display:block; width:100%; aspect-ratio:1.85; height:auto; border:1px solid var(--line-strong); margin:.6rem 0 }
+#city-workshop .cad-trial + small { margin:.5rem 0 }
+#city-workshop .cad-trial ~ button { margin-top:.6rem; font-size:12px }
+#city-workshop .cad-trial ~ code { user-select:all; margin-top:.5rem; padding:.5rem; color:var(--cool); background:var(--well) }
+#cad-dock { text-align:right; margin-top:.4rem }
+#cad-dock button { background:var(--sheet); border-color:var(--line-strong); font-size:13px }
+#cad-dock button::before { content:''; display:inline-block; margin-inline-end:9px; width:9px; height:9px; transform:rotate(-20deg); border:1px solid currentColor; box-shadow:3px -3px var(--warm) }
+.cad-window {
+  --cad-ink:#ff4f57; color:var(--ink); background:var(--sheet); width:min(1050px,96vw);
+  max-width:96vw; max-height:95dvh; padding:0; border:1px solid var(--line-strong);
+  border-radius:var(--radius); box-shadow:0 1.2rem 4rem var(--shade); overflow:auto; font-size:13px;
+}
+.cad-window[data-colour="青"] { --cad-ink:#4cacff }
+.cad-window[data-colour="緑"] { --cad-ink:#42d1a3 }
+.cad-window[data-colour="橙"] { --cad-ink:#ffad38 }
+:root[data-look=light] .cad-window { --cad-ink:#c8202a }
+:root[data-look=light] .cad-window[data-colour="青"] { --cad-ink:#1c62c4 }
+:root[data-look=light] .cad-window[data-colour="緑"] { --cad-ink:#0d7a56 }
+:root[data-look=light] .cad-window[data-colour="橙"] { --cad-ink:#a45c00 }
+.cad-window::backdrop { background:var(--shade) }
+.cad-window button { min-height:38px; min-width:38px; height:auto; padding:6px 12px; font-size:13px; border-radius:6px; background:var(--tint); color:var(--ink); border:1px solid var(--line-strong) }
+.cad-window button:hover:enabled { background:var(--tint-strong); border-color:var(--ink-faint) }
+.cad-window button[aria-pressed=true] { background:var(--tint-strong); box-shadow:inset 0 -2px var(--mark) }
+.cad-window .cad-top,.cad-window .cad-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
+.cad-window .cad-top { position:sticky; inset-block-start:0; z-index:1; padding:6px 14px; background:var(--sheet); border-bottom:1px solid var(--line) }
+.cad-window .cad-top div { flex:1; min-width:0 }
+.cad-window h2 { margin:0; font-size:12.5px; font-weight:600; letter-spacing:.01em }
+.cad-window .cad-top span,.cad-window small,.cad-window .cad-info { color:var(--ink-soft); font-size:12px; line-height:1.55 }
+.cad-window .cad-body,.cad-window .cad-result { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.cad-window .cad-body { padding:16px 20px }
+.cad-window .cad-info { flex:1 }
+.cad-files { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+.cad-files label {
+  display:grid; position:relative; gap:4px; min-width:0; background:var(--well); border:1px dashed var(--line-strong);
+  padding:10px 16px; border-radius:6px; cursor:pointer; color:var(--ink); margin:0; letter-spacing:0;
+}
+.cad-files label:hover { border-color:var(--warm) }
+.cad-files label:focus-within { outline:2px solid var(--warm); outline-offset:2px }
+.cad-files label b { font-size:13px; color:var(--warm); font-weight:550 }
+.cad-files label span { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.cad-files input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; display:block; cursor:pointer }
+.cad-warning { color:var(--warm); border-inline-start:2px solid; background:var(--tint); padding:.5rem; overflow-wrap:anywhere }
+.cad-window canvas { display:block; position:static; width:100%; height:clamp(215px,calc(95dvh - 388px),570px); border-radius:5px; touch-action:none; cursor:grab; background:var(--well) }
+.cad-window canvas:active { cursor:grabbing }
+.cad-row :is(.cad-modes,.cad-edits,.cad-controls) { display:flex; flex-wrap:wrap; gap:4px; align-items:center }
+.cad-controls input[type=number] { width:5rem; height:38px; padding:0 .45rem; border-color:var(--line-strong); font-variant-numeric:tabular-nums }
+.cad-window .cad-edits button::before { content:''; display:inline-block; width:18px; margin:0 6px 3px 0; border-top:2px solid var(--cad-ink) }
+.cad-window .cad-edits [data-mode=remove]::before { border-top-style:dashed }
+.cad-window .cad-edits span { color:var(--ink-soft); margin-left:6px; font-variant-numeric:tabular-nums }
+.cad-detail { display:grid; gap:3px; min-height:3.5rem; font:12px/1.55 var(--mono); overflow-wrap:anywhere; color:var(--ink-soft) }
+.cad-detail strong { color:var(--ink); font-weight:550 }
+.cad-window .cad-help:not(#tools) { margin:0 }
+.cad-window .cad-help summary { color:var(--ink-soft); padding:.1rem 0 }
+.cad-window .cad-result:has(.cad-warning) canvas { height:clamp(215px,calc(95dvh - 430px),570px) }
+@media(max-width:900px) {
+  #personal-dock:has(#cad-dock:not([hidden])) { bottom:calc(32px + env(safe-area-inset-bottom)) }
+}
+@media(max-width:810px) {
+  .cad-window .cad-body,.cad-window .cad-top { padding:10px 12px }
+  .cad-window .cad-body,.cad-window .cad-result { gap:9px }
+  .cad-window .cad-files { gap:8px }
+  .cad-window .cad-files label { padding:9px }
+  .cad-window button { min-height:40px; padding-inline:9px }
+  .cad-controls input[type=number] { width:4rem; height:40px; font-size:16px }
+  .cad-window .cad-row { justify-content:center; gap:6px }
+  .cad-window canvas { height:clamp(200px,calc(95dvh - 510px),430px) }
+  .cad-window .cad-result:has(.cad-warning) canvas { height:clamp(188px,calc(95dvh - 545px),430px) }
+}

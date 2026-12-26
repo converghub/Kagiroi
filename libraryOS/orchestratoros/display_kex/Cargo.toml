@@ -1,0 +1,15 @@
+[package]
+name = "orchestratoros_display_kex"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+embed = []
+resident-images = []
+release-product = ["embed"]

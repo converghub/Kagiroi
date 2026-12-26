@@ -1,0 +1,194 @@
+{
+ "acceptance_eligible": false,
+ "api_provider": "firstParty",
+ "auth": {
+  "api_key_source": "ANTHROPIC_API_KEY",
+  "api_provider": "firstParty",
+  "auth_method": "api_key",
+  "known": true,
+  "logged_in": true
+ },
+ "available": true,
+ "claude_code_version": "2.1.319",
+ "models": [
+  {
+   "description": "Fable 5.2",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Default (recommended)",
+   "resolved": "claude-fable-5-2",
+   "value": "default"
+  },
+  {
+   "description": "For complex work and everyday tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Opus 5.5",
+   "resolved": "claude-opus-5-5",
+   "value": "opus"
+  },
+  {
+   "description": "For your toughest challenges",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Fable 5.2",
+   "resolved": "claude-fable-5-2",
+   "value": "claude-fable-5-2"
+  },
+  {
+   "description": "Most efficient for simpler tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Sonnet 5.5",
+   "resolved": "claude-sonnet-5-5",
+   "value": "sonnet"
+  },
+  {
+   "description": "Fastest for quick answers",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Haiku 5.5",
+   "resolved": "claude-haiku-5-5",
+   "value": "haiku"
+  },
+  {
+   "description": "Most capable for your hardest and longest-running tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Fable 5.1",
+   "resolved": "claude-fable-5-1",
+   "value": "fable"
+  },
+  {
+   "description": "Fastest for quick answers",
+   "efforts": [],
+   "name": "Haiku 4.5",
+   "resolved": "claude-haiku-4-5-20251001",
+   "value": "claude-haiku-4-5-20251001"
+  },
+  {
+   "description": "Efficient for routine tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Sonnet 5",
+   "resolved": "claude-sonnet-5",
+   "value": "claude-sonnet-5"
+  },
+  {
+   "description": "Best for everyday, complex tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Opus 5",
+   "resolved": "claude-opus-5",
+   "value": "claude-opus-5"
+  },
+  {
+   "description": "Most capable for your hardest and longest-running tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Fable 5",
+   "resolved": "claude-fable-5",
+   "value": "claude-fable-5"
+  },
+  {
+   "description": "Best for everyday, complex tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Opus 4.8",
+   "resolved": "claude-opus-4-8",
+   "value": "claude-opus-4-8"
+  },
+  {
+   "description": "Best for everyday, complex tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "name": "Opus 4.7",
+   "resolved": "claude-opus-4-7",
+   "value": "claude-opus-4-7"
+  },
+  {
+   "description": "Best for everyday, complex tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "name": "Opus 4.6",
+   "resolved": "claude-opus-4-6",
+   "value": "claude-opus-4-6"
+  },
+  {
+   "description": "Efficient for routine tasks",
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "name": "Sonnet 4.6",
+   "resolved": "claude-sonnet-4-6",
+   "value": "claude-sonnet-4-6"
+  }
+ ],
+ "protocol": "kagiroi.claude_sidecar.v1",
+ "reason": null,
+ "release_proof": false,
+ "role": "diagnostic",
+ "schema": "kagiroi.claude_sidecar.models.v1"
+}

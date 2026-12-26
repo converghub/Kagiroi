@@ -1,0 +1,1311 @@
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -27,6 +27,7 @@
+ #include "hw/virtio/virtio-gpu-2d-scanout.h"
+ #include <virgl_native_observation.h>
+ #include "ui/cocoa-window-present.h"
++#include "ui/cocoa-window-content.h"
+ #include "qapi/qapi-commands-ui.h"
+ 
+ #define NATIVE_HANDLE_SUPPORT_VERSION (1)
+@@ -1921,6 +1922,58 @@
+     return out;
+ }
+ 
++static CocoaWindowPresentRecord *cocoa_present_record(const CocoaPresentRecord *r)
++{
++    CocoaWindowPresentRecord *p = g_new0(CocoaWindowPresentRecord, 1);
++    p->ordinal = r->ordinal;
++    p->native_draw_count = r->native_draw_count;
++    p->request_bytes = r->request_bytes;
++    p->context = r->context;
++    p->resource = r->resource;
++    p->x = r->x;
++    p->y = r->y;
++    p->width = r->width;
++    p->height = r->height;
++    p->fence = r->fence;
++    p->request_sha256 = g_malloc0(65);
++    for (int b = 0; b < 32; ++b) {
++        snprintf(p->request_sha256 + b * 2, 3, "%02x", r->request_sha256[b]);
++    }
++    p->texture_generation = r->texture.generation;
++    p->texture_registry_id = r->texture.registry_id;
++    p->texture_format = r->texture.format;
++    p->texture_width = r->texture.width;
++    p->texture_height = r->texture.height;
++    p->texture_x = r->texture.x;
++    p->texture_y = r->texture.y;
++    p->texture_crop_width = r->texture.crop_width;
++    p->texture_crop_height = r->texture.crop_height;
++    p->texture_y0_top = r->texture.y0_top;
++    p->ticket_id = r->ticket_id;
++    p->drawable_id = r->drawable_id;
++    p->drawable_format = r->drawable_format;
++    p->drawable_registry_id = r->drawable_registry_id;
++    p->drawable_width = r->drawable_width;
++    p->drawable_height = r->drawable_height;
++    p->window_number = r->window_number;
++    p->screen_number = r->screen_number;
++    p->window_visible = r->window_visible;
++    p->window_miniaturized = r->window_miniaturized;
++    p->window_occlusion_visible = r->window_occlusion_visible;
++    p->screen_present = r->screen_present;
++    p->selected = r->selected;
++    p->completed = r->completed;
++    p->presented = r->presented;
++    p->command_error = r->command_error;
++    p->command_status = r->command_status;
++    p->unavailable_count = r->unavailable_count;
++    p->presented_time = r->presented_time;
++    p->callback_drawable_id = r->callback_drawable_id;
++    p->callback_time_bits = r->callback_time_bits;
++    p->draws_before_first_presented = r->draws_before_first_presented;
++    return p;
++}
++
+ /* No caller frame/resource/digest is accepted by this query. */
+ CocoaWindowPresent *qmp_query_cocoa_window_present(const char *device, int64_t head,
+                                                   Error **errp)
+@@ -1948,56 +2001,99 @@
+     CocoaWindowPresentRecordList **tail = &out->records;
+     for (uint32_t i = 0; i < s.record_count; ++i) {
+         const CocoaPresentRecord *r = &s.records[i];
+-        CocoaWindowPresentRecord *p = g_new0(CocoaWindowPresentRecord, 1);
+-        p->ordinal = r->ordinal;
+-        p->native_draw_count = r->native_draw_count;
+-        p->request_bytes = r->request_bytes;
+-        p->context = r->context;
+-        p->resource = r->resource;
+-        p->x = r->x;
+-        p->y = r->y;
+-        p->width = r->width;
+-        p->height = r->height;
+-        p->fence = r->fence;
+-        p->request_sha256 = g_malloc0(65);
+-        for (int b = 0; b < 32; ++b) {
+-            snprintf(p->request_sha256 + b * 2, 3, "%02x", r->request_sha256[b]);
+-        }
+-        p->texture_generation = r->texture.generation;
+-        p->texture_registry_id = r->texture.registry_id;
+-        p->texture_format = r->texture.format;
+-        p->texture_width = r->texture.width;
+-        p->texture_height = r->texture.height;
+-        p->texture_x = r->texture.x;
+-        p->texture_y = r->texture.y;
+-        p->texture_crop_width = r->texture.crop_width;
+-        p->texture_crop_height = r->texture.crop_height;
+-        p->texture_y0_top = r->texture.y0_top;
+-        p->ticket_id = r->ticket_id;
+-        p->drawable_id = r->drawable_id;
+-        p->drawable_format = r->drawable_format;
+-        p->drawable_registry_id = r->drawable_registry_id;
+-        p->drawable_width = r->drawable_width;
+-        p->drawable_height = r->drawable_height;
+-        p->window_number = r->window_number;
+-        p->screen_number = r->screen_number;
+-        p->window_visible = r->window_visible;
+-        p->window_miniaturized = r->window_miniaturized;
+-        p->window_occlusion_visible = r->window_occlusion_visible;
+-        p->screen_present = r->screen_present;
+-        p->selected = r->selected;
+-        p->completed = r->completed;
+-        p->presented = r->presented;
+-        p->command_error = r->command_error;
+-        p->command_status = r->command_status;
+-        p->unavailable_count = r->unavailable_count;
+-        p->presented_time = r->presented_time;
+-        p->callback_drawable_id = r->callback_drawable_id;
+-        p->callback_time_bits = r->callback_time_bits;
+-        p->draws_before_first_presented = r->draws_before_first_presented;
++        CocoaWindowPresentRecord *p = cocoa_present_record(r);
+         *tail = g_new0(CocoaWindowPresentRecordList, 1);
+         (*tail)->value = p;
+         tail = &(*tail)->next;
+     }
+     return out;
+ }
++
++static CocoaWindowContentRect *cocoa_content_qapi_rect(CocoaContentRect r)
++{
++    CocoaWindowContentRect *out = g_new0(CocoaWindowContentRect, 1);
++    out->x = r.x; out->y = r.y; out->width = r.width; out->height = r.height;
++    return out;
++}
++static CocoaWindowContentBinding *cocoa_content_qapi_binding(const CocoaContentBinding *b)
++{
++    CocoaWindowContentBinding *out = g_new0(CocoaWindowContentBinding, 1);
++    out->ordinal = b->ordinal; out->native_draw_count = b->native_draw_count;
++    out->texture_generation = b->texture_generation;
++    out->request_sha256 = g_malloc0(65);
++    for (int i = 0; i < 32; ++i) {
++        snprintf(out->request_sha256 + i * 2, 3, "%02x", b->request_sha256[i]);
++    }
++    out->native_prefix_sha256 = g_malloc0(65);
++    for (int i = 0; i < 32; ++i) {
++        snprintf(out->native_prefix_sha256 + i * 2, 3, "%02x", b->native_prefix_sha256[i]);
++    }
++    out->owner_pid = b->owner_pid; out->window_number = b->window_number;
++    out->screen_number = b->screen_number;
++    out->window_frame = cocoa_content_qapi_rect(b->window_frame);
++    out->shareable_frame = cocoa_content_qapi_rect(b->shareable_frame);
++    out->content_rect = cocoa_content_qapi_rect(b->content_rect);
++    out->scale = b->scale;
++    out->visible = b->visible; out->miniaturized = b->miniaturized;
++    out->occlusion_visible = b->occlusion_visible;
++    out->screen_present = b->screen_present; out->on_screen = b->on_screen;
++    return out;
++}
++static DisplayGLCtx *cocoa_content_console(const char *device, int64_t head, Error **errp)
++{
++    QemuConsole *con = qemu_console_lookup_by_device_name(device, head, errp);
++    if (!con) return NULL;
++    DisplayGLCtx *ctx = qemu_console_get_display_gl_ctx(con);
++    if (con != native_observed_console || !ctx || !ctx->ops->dpy_gl_ctx_window_content ||
++        !ctx->ops->dpy_gl_ctx_capture_window_content) {
++        error_setg(errp, "own Cocoa window content unavailable");
++        return NULL;
++    }
++    return ctx;
++}
++void qmp_capture_cocoa_window_content(const char *device, int64_t head,
++    uint32_t ordinal, const char *filename, Error **errp)
++{
++    DisplayGLCtx *ctx = cocoa_content_console(device, head, errp);
++    if (ctx) ctx->ops->dpy_gl_ctx_capture_window_content(ctx, ordinal, filename, errp);
++}
++CocoaWindowContent *qmp_query_cocoa_window_content(const char *device, int64_t head,
++                                                 Error **errp)
++{
++    DisplayGLCtx *ctx = cocoa_content_console(device, head, errp);
++    if (!ctx) return NULL;
++    CocoaContentSnapshot s;
++    if (ctx->ops->dpy_gl_ctx_window_content(ctx, &s) ||
++        s.frames.version != 3 || s.frames.record_count > COCOA_PRESENT_SLOTS) {
++        error_setg(errp, "own Cocoa window content snapshot unavailable");
++        return NULL;
++    }
++    CocoaWindowContent *out = g_new0(CocoaWindowContent, 1);
++    out->version = 1;
++    out->record_count = s.frames.record_count;
++    out->overflow = s.frames.overflow; out->loss = s.frames.loss; out->invalid = s.frames.invalid;
++    out->first_failure_reason = g_strdup(cocoa_present_failure_name(s.frames.first_failure_reason));
++    out->device_path = g_strdup("/machine/peripheral/video0/virtio-backend");
++    CocoaWindowContentRecordList **tail = &out->records;
++    for (uint32_t i = 0; i < s.frames.record_count; ++i) {
++        const CocoaContentRecord *r = &s.records[i];
++        CocoaWindowContentRecord *p = g_new0(CocoaWindowContentRecord, 1);
++        p->frame = cocoa_present_record(&s.frames.records[i]);
++        p->state = g_strdup(cocoa_content_state_name(r->state));
++        p->failure_reason = g_strdup(cocoa_content_failure_name(r->failure));
++        if (r->has_before) p->before = cocoa_content_qapi_binding(&r->before);
++        if (r->has_after) p->after = cocoa_content_qapi_binding(&r->after);
++        p->global_capture_preflight = r->global_capture_preflight;
++        p->image_width = r->image_width; p->image_height = r->image_height;
++        p->filename = g_strdup(r->filename);
++        p->color_space = g_strdup("srgb-rgba8");
++        p->png_sha256 = g_malloc0(65);
++        for (int b = 0; b < 32; ++b) {
++            snprintf(p->png_sha256 + b * 2, 3, "%02x", r->png_sha256[b]);
++        }
++        *tail = g_new0(CocoaWindowContentRecordList, 1);
++        (*tail)->value = p;
++        tail = &(*tail)->next;
++    }
++    return out;
++}
+diff --git a/include/ui/cocoa-guest-viewport.h b/include/ui/cocoa-guest-viewport.h
+new file mode 100644
+--- /dev/null
++++ b/include/ui/cocoa-guest-viewport.h
+@@ -0,0 +1,32 @@
++/* Guest coordinates exclude host window decoration and viewport margins. */
++#ifndef COCOA_GUEST_VIEWPORT_H
++#define COCOA_GUEST_VIEWPORT_H
++#include <stdbool.h>
++#include <math.h>
++#define COCOA_GUEST_VIEWPORT_INSET 16.0
++static inline bool cocoa_guest_fit(double width, double height,
++    double guest_width, double guest_height, double *out_width, double *out_height)
++{
++    if (!isfinite(width) || !isfinite(height) || width <= 0 || height <= 0 ||
++        !isfinite(guest_width) || !isfinite(guest_height) || guest_width <= 0 || guest_height <= 0) {
++        return false;
++    }
++    double factor = fmin(width / guest_width, height / guest_height);
++    *out_width = guest_width * factor;
++    *out_height = guest_height * factor;
++    return true;
++}
++static inline bool cocoa_guest_coordinates(double x, double y,
++    double bounds_width, double bounds_height, double guest_width, double guest_height,
++    double *guest_x, double *guest_y)
++{
++    if (!isfinite(x) || !isfinite(y) || !isfinite(bounds_width) ||
++        !isfinite(bounds_height) || bounds_width <= 0 || bounds_height <= 0 ||
++        !isfinite(guest_width) || !isfinite(guest_height) || guest_width <= 0 || guest_height <= 0) {
++        return false;
++    }
++    *guest_x = x * guest_width / bounds_width;
++    *guest_y = guest_height - y * guest_height / bounds_height;
++    return true;
++}
++#endif
+diff --git a/include/ui/cocoa-window-content.h b/include/ui/cocoa-window-content.h
+new file mode 100644
+--- /dev/null
++++ b/include/ui/cocoa-window-content.h
+@@ -0,0 +1,184 @@
++/* Own-window pixels are independent of the drawable presentation clock. */
++#ifndef COCOA_WINDOW_CONTENT_H
++#define COCOA_WINDOW_CONTENT_H
++#include "ui/cocoa-window-present.h"
++
++typedef struct CocoaContentRect {
++    double x, y, width, height;
++} CocoaContentRect;
++
++typedef struct CocoaContentBinding {
++    uint32_t ordinal, native_draw_count;
++    uint64_t texture_generation;
++    uint8_t request_sha256[32];
++    uint8_t native_prefix_sha256[32];
++    int64_t owner_pid, window_number;
++    uint64_t screen_number;
++    CocoaContentRect window_frame, content_rect, shareable_frame;
++    double scale;
++    bool visible, miniaturized, occlusion_visible, screen_present, on_screen;
++} CocoaContentBinding;
++
++typedef enum CocoaContentState {
++    COCOA_CONTENT_IDLE, COCOA_CONTENT_PENDING,
++    COCOA_CONTENT_COMPLETE, COCOA_CONTENT_FAILED,
++} CocoaContentState;
++typedef enum CocoaContentFailure {
++    COCOA_CONTENT_NONE, COCOA_CONTENT_UNAVAILABLE, COCOA_CONTENT_OWN_WINDOW,
++    COCOA_CONTENT_GEOMETRY, COCOA_CONTENT_CHANGED, COCOA_CONTENT_CAPTURE,
++    COCOA_CONTENT_IMAGE, COCOA_CONTENT_OUTPUT, COCOA_CONTENT_REPLAY,
++} CocoaContentFailure;
++static inline const char *cocoa_content_state_name(CocoaContentState s)
++{
++    switch (s) {
++    case COCOA_CONTENT_IDLE: return "idle";
++    case COCOA_CONTENT_PENDING: return "pending";
++    case COCOA_CONTENT_COMPLETE: return "complete";
++    case COCOA_CONTENT_FAILED: return "failed";
++    }
++    return "unknown";
++}
++static inline const char *cocoa_content_failure_name(CocoaContentFailure r)
++{
++    switch (r) {
++    case COCOA_CONTENT_NONE: return "none";
++    case COCOA_CONTENT_UNAVAILABLE: return "api-unavailable";
++    case COCOA_CONTENT_OWN_WINDOW: return "own-window";
++    case COCOA_CONTENT_GEOMETRY: return "geometry";
++    case COCOA_CONTENT_CHANGED: return "binding-changed";
++    case COCOA_CONTENT_CAPTURE: return "capture";
++    case COCOA_CONTENT_IMAGE: return "image";
++    case COCOA_CONTENT_OUTPUT: return "output";
++    case COCOA_CONTENT_REPLAY: return "replay";
++    }
++    return "unknown";
++}
++typedef struct CocoaContentRecord {
++    CocoaContentState state;
++    CocoaContentFailure failure;
++    bool has_before, has_after, global_capture_preflight;
++    CocoaContentBinding before, after;
++    uint32_t image_width, image_height;
++    uint8_t png_sha256[32];
++    char filename[4096];
++} CocoaContentRecord;
++typedef struct CocoaContentSnapshot {
++    /* Pure raw/selection/completion tracker. No presented callback is fed here. */
++    CocoaPresentSnapshot frames;
++    CocoaContentRecord records[COCOA_PRESENT_SLOTS];
++} CocoaContentSnapshot;
++
++static inline bool cocoa_content_rect_equal(CocoaContentRect a, CocoaContentRect b)
++{
++    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
++}
++static inline bool cocoa_content_rect_valid(CocoaContentRect r)
++{
++    return isfinite(r.x) && isfinite(r.y) && isfinite(r.width) &&
++        isfinite(r.height) && r.width > 0 && r.height > 0;
++}
++static inline bool cocoa_content_binding_valid(const CocoaContentBinding *b,
++                                              const CocoaPresentRecord *f)
++{
++    return b->ordinal == f->ordinal && b->native_draw_count == f->native_draw_count &&
++        b->texture_generation == f->texture.generation &&
++        !memcmp(b->request_sha256, f->request_sha256, 32) &&
++        b->owner_pid > 0 && b->window_number == f->window_number &&
++        b->screen_number == f->screen_number && b->visible && !b->miniaturized &&
++        b->occlusion_visible && b->screen_present && b->on_screen &&
++        cocoa_content_rect_valid(b->window_frame) &&
++        cocoa_content_rect_valid(b->shareable_frame) &&
++        cocoa_content_rect_valid(b->content_rect) && isfinite(b->scale) &&
++        b->scale > 0 && b->scale <= 4 &&
++        b->window_frame.width * b->scale <= 4096 &&
++        b->window_frame.height * b->scale <= 4096 &&
++        b->window_frame.width == b->shareable_frame.width &&
++        b->window_frame.height == b->shareable_frame.height &&
++        b->content_rect.x >= 0 && b->content_rect.y >= 0 &&
++        b->content_rect.x + b->content_rect.width <= b->window_frame.width &&
++        b->content_rect.y + b->content_rect.height <= b->window_frame.height &&
++        b->content_rect.width * b->scale == f->width &&
++        b->content_rect.height * b->scale == f->height;
++}
++static inline bool cocoa_content_binding_equal(const CocoaContentBinding *a,
++                                               const CocoaContentBinding *b)
++{
++    return a->ordinal == b->ordinal && a->native_draw_count == b->native_draw_count &&
++        a->texture_generation == b->texture_generation &&
++        !memcmp(a->request_sha256, b->request_sha256, 32) &&
++        !memcmp(a->native_prefix_sha256, b->native_prefix_sha256, 32) &&
++        a->owner_pid == b->owner_pid && a->window_number == b->window_number &&
++        a->screen_number == b->screen_number && a->scale == b->scale &&
++        cocoa_content_rect_equal(a->window_frame, b->window_frame) &&
++        cocoa_content_rect_equal(a->shareable_frame, b->shareable_frame) &&
++        cocoa_content_rect_equal(a->content_rect, b->content_rect) &&
++        a->visible == b->visible && a->miniaturized == b->miniaturized &&
++        a->occlusion_visible == b->occlusion_visible &&
++        a->screen_present == b->screen_present && a->on_screen == b->on_screen;
++}
++static inline bool cocoa_content_ready(const CocoaContentSnapshot *s, uint32_t ordinal)
++{
++    if (!ordinal || ordinal > COCOA_PRESENT_SLOTS ||
++        s->frames.record_count != ordinal || s->frames.invalid ||
++        s->frames.overflow || s->frames.loss) {
++        return false;
++    }
++    const CocoaPresentRecord *f = &s->frames.records[ordinal - 1];
++    return f->selected && f->completed && f->command_status == 4 && !f->command_error;
++}
++static inline void cocoa_content_fail(CocoaContentSnapshot *s, uint32_t ordinal,
++                                      CocoaContentFailure reason)
++{
++    if (!ordinal || ordinal > s->frames.record_count || ordinal > COCOA_PRESENT_SLOTS) {
++        s->frames.loss = true;
++        return;
++    }
++    CocoaContentRecord *r = &s->records[ordinal - 1];
++    if (r->state != COCOA_CONTENT_COMPLETE && r->state != COCOA_CONTENT_FAILED) {
++        r->failure = reason;
++        r->state = COCOA_CONTENT_FAILED;
++    }
++}
++static inline bool cocoa_content_begin(CocoaContentSnapshot *s, uint32_t ordinal,
++                                       const CocoaContentBinding *b)
++{
++    if (!cocoa_content_ready(s, ordinal)) {
++        cocoa_content_fail(s, ordinal, COCOA_CONTENT_CHANGED);
++        return false;
++    }
++    CocoaContentRecord *r = &s->records[ordinal - 1];
++    if (r->state != COCOA_CONTENT_PENDING || r->has_before) {
++        s->frames.loss = true;
++        return false;
++    }
++    r->before = *b;
++    r->has_before = true;
++    if (!cocoa_content_binding_valid(b, &s->frames.records[ordinal - 1])) {
++        cocoa_content_fail(s, ordinal, COCOA_CONTENT_GEOMETRY);
++        return false;
++    }
++    return true;
++}
++static inline bool cocoa_content_finish_binding(CocoaContentSnapshot *s,
++    uint32_t ordinal, const CocoaContentBinding *b)
++{
++    if (!ordinal || ordinal > COCOA_PRESENT_SLOTS || ordinal > s->frames.record_count) {
++        s->frames.loss = true;
++        return false;
++    }
++    CocoaContentRecord *r = &s->records[ordinal - 1];
++    if (r->state != COCOA_CONTENT_PENDING || !r->has_before || r->has_after) {
++        s->frames.loss = true;
++        return false;
++    }
++    r->after = *b;
++    r->has_after = true;
++    if (!cocoa_content_ready(s, ordinal) ||
++        !cocoa_content_binding_valid(b, &s->frames.records[ordinal - 1]) ||
++        !cocoa_content_binding_equal(&r->before, b)) {
++        cocoa_content_fail(s, ordinal, COCOA_CONTENT_CHANGED);
++        return false;
++    }
++    return true;
++}
++#endif
+diff --git a/include/ui/console.h b/include/ui/console.h
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -299,6 +299,7 @@
+ 
+ struct virgl_native_identity_v1;
+ struct CocoaPresentSnapshot;
++struct CocoaContentSnapshot;
+ 
+ typedef struct DisplayGLCtxOps {
+     int (*dpy_gl_ctx_native_identity)(DisplayGLCtx *dgc,
+@@ -329,6 +330,10 @@
+                                      uint32_t native_draw_count);
+     int (*dpy_gl_ctx_window_present)(DisplayGLCtx *dgc,
+                                      struct CocoaPresentSnapshot *out);
++    int (*dpy_gl_ctx_window_content)(DisplayGLCtx *dgc,
++                                     struct CocoaContentSnapshot *out);
++    int (*dpy_gl_ctx_capture_window_content)(DisplayGLCtx *dgc, uint32_t ordinal,
++                                             const char *filename, Error **errp);
+ } DisplayGLCtxOps;
+ 
+ struct DisplayGLCtx {
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -1229,7 +1229,8 @@
+ endif
+ 
+ cocoa = dependency('appleframeworks',
+-                   modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore'],
++                   modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore',
++                             'ScreenCaptureKit', 'ImageIO'],
+                    required: get_option('cocoa'))
+ 
+ vmnet = dependency('appleframeworks', modules: 'vmnet', required: get_option('vmnet'))
+diff --git a/qapi/ui.json b/qapi/ui.json
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -2051,3 +2051,228 @@
+ { 'command': 'query-cocoa-window-present',
+   'data': { 'device': 'str', 'head': 'int' },
+   'returns': 'CocoaWindowPresent', 'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
++
++##
++# @CocoaWindowContentRect:
++#
++# Actual rectangle in points.
++#
++# @x: Actual rectangle in points.
++#
++# @y: Actual rectangle in points.
++#
++# @width: Actual rectangle in points.
++#
++# @height: Actual rectangle in points.
++#
++# Since: 11.1
++##
++{
++  'struct': 'CocoaWindowContentRect',
++  'data': {
++    'x': 'number',
++    'y': 'number',
++    'width': 'number',
++    'height': 'number'
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION'
++}
++
++##
++# @CocoaWindowContentBinding:
++#
++# Actual own-window and held-frame binding at capture boundary.
++#
++# @ordinal: Actual own-window and held-frame binding at capture boundary.
++#
++# @native-draw-count: Actual own-window and held-frame binding at capture boundary.
++#
++# @texture-generation: Actual own-window and held-frame binding at capture boundary.
++#
++# @request-sha256: Actual own-window and held-frame binding at capture boundary.
++#
++# @native-prefix-sha256: Full actual bounded native ledger at this boundary.
++#
++# @owner-pid: Actual own-window and held-frame binding at capture boundary.
++#
++# @window-number: Actual own-window and held-frame binding at capture boundary.
++#
++# @screen-number: Actual own-window and held-frame binding at capture boundary.
++#
++# @window-frame: Actual own-window and held-frame binding at capture boundary.
++#
++# @content-rect: Actual own-window and held-frame binding at capture boundary.
++#
++# @shareable-frame: Actual own-window and held-frame binding at capture boundary.
++#
++# @scale: Actual own-window and held-frame binding at capture boundary.
++#
++# @visible: Actual own-window and held-frame binding at capture boundary.
++#
++# @miniaturized: Actual own-window and held-frame binding at capture boundary.
++#
++# @occlusion-visible: Actual own-window and held-frame binding at capture boundary.
++#
++# @screen-present: Actual own-window and held-frame binding at capture boundary.
++#
++# @on-screen: Actual own-window and held-frame binding at capture boundary.
++#
++# Since: 11.1
++##
++{
++  'struct': 'CocoaWindowContentBinding',
++  'data': {
++    'ordinal': 'uint32',
++    'native-draw-count': 'uint32',
++    'texture-generation': 'uint64',
++    'request-sha256': 'str',
++    'native-prefix-sha256': 'str',
++    'owner-pid': 'int',
++    'window-number': 'int',
++    'screen-number': 'uint64',
++    'window-frame': 'CocoaWindowContentRect',
++    'content-rect': 'CocoaWindowContentRect',
++    'shareable-frame': 'CocoaWindowContentRect',
++    'scale': 'number',
++    'visible': 'bool',
++    'miniaturized': 'bool',
++    'occlusion-visible': 'bool',
++    'screen-present': 'bool',
++    'on-screen': 'bool'
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION'
++}
++
++##
++# @CocoaWindowContentRecord:
++#
++# Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @frame: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @state: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @failure-reason: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @before: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @after: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @global-capture-preflight: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @image-width: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @image-height: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @filename: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @color-space: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# @png-sha256: Independent own-window pixels; frame contains no presentation-clock observation.
++#
++# Since: 11.1
++##
++{
++  'struct': 'CocoaWindowContentRecord',
++  'data': {
++    'frame': 'CocoaWindowPresentRecord',
++    'state': 'str',
++    'failure-reason': 'str',
++    '*before': 'CocoaWindowContentBinding',
++    '*after': 'CocoaWindowContentBinding',
++    'global-capture-preflight': 'bool',
++    'image-width': 'uint32',
++    'image-height': 'uint32',
++    'filename': 'str',
++    'color-space': 'str',
++    'png-sha256': 'str'
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION'
++}
++
++##
++# @CocoaWindowContent:
++#
++# Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @version: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @record-count: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @overflow: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @loss: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @invalid: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @first-failure-reason: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @device-path: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# @records: Bounded immutable own-window content receipts, separate from physical presentation.
++#
++# Since: 11.1
++##
++{
++  'struct': 'CocoaWindowContent',
++  'data': {
++    'version': 'uint32',
++    'record-count': 'uint32',
++    'overflow': 'bool',
++    'loss': 'bool',
++    'invalid': 'bool',
++    'first-failure-reason': 'str',
++    'device-path': 'str',
++    'records': [
++      'CocoaWindowContentRecord'
++    ]
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION'
++}
++
++##
++# @capture-cocoa-window-content:
++#
++# Start one asynchronous capture of the held own-window frame. Never waits on AppKit. No consent prompt.
++#
++# @device: Fixed diagnostic own-console selection.
++#
++# @head: Fixed diagnostic own-console selection.
++#
++# @ordinal: Fixed diagnostic own-console selection.
++#
++# @filename: Fresh PNG output path, never an expectation digest.
++#
++# Since: 11.1
++##
++{
++  'command': 'capture-cocoa-window-content',
++  'data': {
++    'device': 'str',
++    'head': 'int',
++    'ordinal': 'uint32',
++    'filename': 'str'
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION'
++}
++
++##
++# @query-cocoa-window-content:
++#
++# Read existing own-window receipts without capture, file effects or GPU work.
++#
++# @device: Fixed diagnostic own-console selection.
++#
++# @head: Fixed diagnostic own-console selection.
++#
++# Since: 11.1
++##
++{
++  'command': 'query-cocoa-window-content',
++  'data': {
++    'device': 'str',
++    'head': 'int'
++  },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION',
++  'returns': 'CocoaWindowContent'
++}
+diff --git a/ui/cocoa-window-content-capture.h b/ui/cocoa-window-content-capture.h
+new file mode 100644
+--- /dev/null
++++ b/ui/cocoa-window-content-capture.h
+@@ -0,0 +1,192 @@
++/* macOS 14.4 own-process API only; never request or broaden TCC permission. */
++#ifndef COCOA_WINDOW_CONTENT_CAPTURE_H
++#define COCOA_WINDOW_CONTENT_CAPTURE_H
++#include <ScreenCaptureKit/ScreenCaptureKit.h>
++#include <ImageIO/ImageIO.h>
++#include "crypto/hash.h"
++#include "ui/cocoa-window-content.h"
++
++static CocoaContentRect cocoa_content_rect(CGRect r)
++{
++    return (CocoaContentRect){r.origin.x, r.origin.y, r.size.width, r.size.height};
++}
++static SCWindow *cocoa_content_own_window(SCShareableContent *content, NSWindow *window)
++{
++    SCWindow *found = nil;
++    for (SCWindow *w in content.windows) {
++        if (w.windowID == window.windowNumber) {
++            if (found || w.owningApplication.processID != getpid() || !w.onScreen) {
++                return nil;
++            }
++            found = w;
++        }
++    }
++    return found;
++}
++/* AppKit values on the main thread; IO-owned values under their existing lock. */
++static CocoaContentBinding cocoa_content_binding(NSView *view, SCWindow *own,
++    CocoaContentSnapshot *state, QemuMutex *lock, uint64_t *generation)
++{
++    NSWindow *w = view.window;
++    NSScreen *screen = w.screen;
++    CocoaContentBinding b = {
++        .owner_pid = getpid(), .window_number = w.windowNumber,
++        .screen_number = [[screen.deviceDescription objectForKey:@"NSScreenNumber"] unsignedLongLongValue],
++        .window_frame = cocoa_content_rect(NSRectToCGRect(w.frame)),
++        .content_rect = cocoa_content_rect(NSRectToCGRect([view convertRect:view.bounds toView:nil])),
++        .shareable_frame = cocoa_content_rect(own.frame),
++        .scale = w.backingScaleFactor,
++        .visible = w.visible, .miniaturized = w.miniaturized,
++        .occlusion_visible = (w.occlusionState & NSWindowOcclusionStateVisible) != 0,
++        .screen_present = screen != nil,
++        .on_screen = own && own.onScreen && own.owningApplication.processID == getpid() &&
++                     own.windowID == w.windowNumber,
++    };
++    qemu_mutex_lock(lock);
++    b.ordinal = state->frames.record_count;
++    b.texture_generation = *generation;
++    if (b.ordinal && b.ordinal <= COCOA_PRESENT_SLOTS) {
++        memcpy(b.request_sha256, state->frames.records[b.ordinal - 1].request_sha256, 32);
++    }
++    qemu_mutex_unlock(lock);
++    /* Existing bounded getter copies the actual ledger under its own mutex;
++     * it does no GL/EGL query, submission or wait. The pinned C DTO is zero
++     * initialized by the producer, including unused slots/padding. */
++    struct virgl_native_snapshot_v1 native = {0};
++    if (!virgl_renderer_native_observation_snapshot(&native) &&
++        native.version == VIRGL_NATIVE_OBSERVATION_VERSION && native.initialized &&
++        !native.overflow && !native.loss && !native.invalid &&
++        native.record_count <= VIRGL_NATIVE_OBSERVATION_DRAWS) {
++        b.native_draw_count = native.record_count;
++        uint8_t *hash = NULL;
++        size_t hashlen = 0;
++        Error *error = NULL;
++        if (!qcrypto_hash_bytes(QCRYPTO_HASH_ALGO_SHA256, &native, sizeof(native),
++                                &hash, &hashlen, &error) && hashlen == 32) {
++            memcpy(b.native_prefix_sha256, hash, 32);
++        } else {
++            b.native_draw_count = 0;
++        }
++        g_free(hash);
++        error_free(error);
++    }
++    return b;
++}
++static void cocoa_content_capture_fail(CocoaContentSnapshot *s, QemuMutex *lock,
++                                      uint32_t ordinal, CocoaContentFailure reason)
++{
++    qemu_mutex_lock(lock);
++    cocoa_content_fail(s, ordinal, reason);
++    qemu_mutex_unlock(lock);
++}
++
++#include "cocoa-window-content-image.h"
++static bool cocoa_content_write_png(const char *path, CFDataRef data, uint8_t digest[32])
++{
++    uint8_t *hash = NULL;
++    size_t hashlen = 0;
++    Error *error = NULL;
++    size_t len = CFDataGetLength(data);
++    if (qcrypto_hash_bytes(QCRYPTO_HASH_ALGO_SHA256, CFDataGetBytePtr(data), len,
++                          &hash, &hashlen, &error) || hashlen != 32) {
++        error_free(error);
++        g_free(hash);
++        return false;
++    }
++    memcpy(digest, hash, 32);
++    g_free(hash);
++    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
++    if (fd < 0) return false;
++    bool ok = qemu_write_full(fd, CFDataGetBytePtr(data), len) == len && fsync(fd) == 0;
++    if (close(fd)) ok = false;
++    /* Failed/partial output is retained, never replayed or silently overwritten. */
++    return ok;
++}
++
++/* This starts asynchronous OS work and immediately returns to the main runloop. */
++static void cocoa_content_capture(NSView *view, uint32_t ordinal,
++    CocoaContentSnapshot *state, QemuMutex *lock, uint64_t *generation)
++{
++    if (@available(macOS 14.4, *)) {
++        NSWindow *window = view.window;
++        [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:
++         ^(SCShareableContent *content, NSError *error) {
++            dispatch_async(dispatch_get_main_queue(), ^{
++                SCWindow *own = !error ? cocoa_content_own_window(content, window) : nil;
++                if (!own || view.window != window) {
++                    cocoa_content_capture_fail(state, lock, ordinal, COCOA_CONTENT_OWN_WINDOW);
++                    return;
++                }
++                CocoaContentBinding before = cocoa_content_binding(view, own, state, lock, generation);
++                qemu_mutex_lock(lock);
++                bool started = cocoa_content_begin(state, ordinal, &before);
++                state->records[ordinal - 1].global_capture_preflight = CGPreflightScreenCaptureAccess();
++                qemu_mutex_unlock(lock);
++                if (!started) return;
++                SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:own];
++                SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
++                config.width = before.window_frame.width * before.scale;
++                config.height = before.window_frame.height * before.scale;
++                config.pixelFormat = 0x42475241; /* BGRA, SDR */
++                config.colorSpaceName = kCGColorSpaceSRGB;
++                config.showsCursor = NO;
++                config.scalesToFit = NO;
++                config.preservesAspectRatio = YES;
++                config.ignoreShadowsSingleWindow = YES;
++                config.includeChildWindows = NO;
++                [SCScreenshotManager captureImageWithFilter:filter configuration:config
++                 completionHandler:^(CGImageRef image, NSError *capture_error) {
++                    CFDataRef png = !capture_error ? cocoa_content_png(image, before) : NULL;
++                    if (!png) {
++                        cocoa_content_capture_fail(state, lock, ordinal,
++                            capture_error ? COCOA_CONTENT_CAPTURE : COCOA_CONTENT_IMAGE);
++                        return;
++                    }
++                    /* Fresh own-process metadata after the image, no global enumeration. */
++                    [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:
++                     ^(SCShareableContent *after_content, NSError *after_error) {
++                        dispatch_async(dispatch_get_main_queue(), ^{
++                            SCWindow *after_own = !after_error ? cocoa_content_own_window(after_content, window) : nil;
++                            if (!after_own || view.window != window) {
++                                cocoa_content_capture_fail(state, lock, ordinal, COCOA_CONTENT_OWN_WINDOW);
++                                CFRelease(png);
++                                return;
++                            }
++                            CocoaContentBinding after = cocoa_content_binding(view, after_own, state, lock, generation);
++                            qemu_mutex_lock(lock);
++                            bool matched = cocoa_content_finish_binding(state, ordinal, &after);
++                            char filename[4096];
++                            memcpy(filename, state->records[ordinal - 1].filename, sizeof(filename));
++                            qemu_mutex_unlock(lock);
++                            uint8_t digest[32];
++                            if (matched) {
++                                bool written = cocoa_content_write_png(filename, png, digest);
++                                CocoaContentBinding final = cocoa_content_binding(view, after_own, state, lock, generation);
++                                qemu_mutex_lock(lock);
++                                CocoaContentRecord *r = &state->records[ordinal - 1];
++                                if (!written) {
++                                    cocoa_content_fail(state, ordinal, COCOA_CONTENT_OUTPUT);
++                                } else if (!cocoa_content_ready(state, ordinal) ||
++                                           !cocoa_content_binding_equal(&after, &final)) {
++                                    cocoa_content_fail(state, ordinal, COCOA_CONTENT_CHANGED);
++                                } else if (r->state == COCOA_CONTENT_PENDING) {
++                                    r->image_width = before.content_rect.width * before.scale;
++                                    r->image_height = before.content_rect.height * before.scale;
++                                    memcpy(r->png_sha256, digest, 32);
++                                    r->state = COCOA_CONTENT_COMPLETE;
++                                }
++                                qemu_mutex_unlock(lock);
++                            }
++                            CFRelease(png);
++                        });
++                    }];
++                }];
++                [config release];
++                [filter release];
++            });
++        }];
++    } else {
++        cocoa_content_capture_fail(state, lock, ordinal, COCOA_CONTENT_UNAVAILABLE);
++    }
++}
++#endif
+diff --git a/ui/cocoa-window-content-image.h b/ui/cocoa-window-content-image.h
+new file mode 100644
+--- /dev/null
++++ b/ui/cocoa-window-content-image.h
+@@ -0,0 +1,47 @@
++/* Exact crop and sRGB/RGBA PNG representation shared by the native fixture. */
++#ifndef COCOA_WINDOW_CONTENT_IMAGE_H
++#define COCOA_WINDOW_CONTENT_IMAGE_H
++#include <ImageIO/ImageIO.h>
++#include "ui/cocoa-window-content.h"
++/* Normalize color/channel representation, not pixels or geometric scale. */
++static CFDataRef cocoa_content_png(CGImageRef image, CocoaContentBinding b)
++{
++    double wf = b.window_frame.width * b.scale, hf = b.window_frame.height * b.scale;
++    double x = b.content_rect.x * b.scale;
++    double y = (b.window_frame.height - b.content_rect.y - b.content_rect.height) * b.scale;
++    double width = b.content_rect.width * b.scale, height = b.content_rect.height * b.scale;
++    if (!image || wf != floor(wf) || hf != floor(hf) || wf > 4096 || hf > 4096 ||
++        CGImageGetWidth(image) != wf || CGImageGetHeight(image) != hf ||
++        CGImageGetBitsPerComponent(image) != 8 || CGImageGetBitsPerPixel(image) != 32 ||
++        x < 0 || y < 0 || width <= 0 || height <= 0 ||
++        x != floor(x) || y != floor(y) || width != floor(width) || height != floor(height)) {
++        return NULL;
++    }
++    CGImageRef crop = CGImageCreateWithImageInRect(image, CGRectMake(x, y, width, height));
++    CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    CGContextRef context = crop && color ? CGBitmapContextCreate(NULL, width, height, 8,
++        (size_t)width * 4, color, kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast) : NULL;
++    if (context) {
++        CGContextSetBlendMode(context, kCGBlendModeCopy);
++        CGContextSetInterpolationQuality(context, kCGInterpolationNone);
++        CGContextDrawImage(context, CGRectMake(0, 0, width, height), crop);
++    }
++    CGImageRef normalized = context ? CGBitmapContextCreateImage(context) : NULL;
++    CFMutableDataRef data = normalized ? CFDataCreateMutable(NULL, 0) : NULL;
++    CGImageDestinationRef dest = data ? CGImageDestinationCreateWithData(data,
++        CFSTR("public.png"), 1, NULL) : NULL;
++    bool ok = false;
++    if (dest) {
++        CGImageDestinationAddImage(dest, normalized, NULL);
++        ok = CGImageDestinationFinalize(dest) && CFDataGetLength(data) > 0 &&
++             CFDataGetLength(data) <= 64 * 1024 * 1024;
++        CFRelease(dest);
++    }
++    if (normalized) CGImageRelease(normalized);
++    if (context) CGContextRelease(context);
++    if (color) CGColorSpaceRelease(color);
++    if (crop) CGImageRelease(crop);
++    if (!ok && data) { CFRelease(data); data = NULL; }
++    return data;
++}
++#endif
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -38,6 +38,7 @@
+ #include <virgl_native_observation.h>
+ #endif
+ #include "ui/input.h"
++#include "ui/cocoa-guest-viewport.h"
+ #include "ui/kbd-state.h"
+ #include "system/system.h"
+ #include "system/runstate.h"
+@@ -68,6 +69,7 @@
+ #include <Metal/Metal.h>
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ #include "cocoa-window-present-blocks.h"
++#include "ui/cocoa-window-content.h"
+ #endif
+ #endif
+ 
+@@ -127,6 +129,7 @@
+     MTLOrigin origin;
+     MTLSize size;
+     uint32_t present_ordinal;
++    uint32_t content_ordinal;
+     uint64_t present_generation;
+ } CocoaGLRead;
+ static void cocoa_gl_read_done(CocoaGLRead *read);
+@@ -134,11 +137,13 @@
+ static gsize cocoa_present_once;
+ static QemuMutex cocoa_present_lock;
+ static CocoaPresentSnapshot cocoa_present_state;
++static CocoaContentSnapshot cocoa_content_state;
+ static void cocoa_present_lock_init(void)
+ {
+     if (g_once_init_enter(&cocoa_present_once)) {
+         qemu_mutex_init(&cocoa_present_lock);
+         cocoa_present_state.version = 3;
++        cocoa_content_state.frames.version = 3;
+         g_once_init_leave(&cocoa_present_once, 1);
+     }
+ }
+@@ -161,6 +166,9 @@
+ static void cocoa_gl_observe_flush(DisplayGLCtx *ctx, const uint8_t *raw,
+     size_t bytes, const uint8_t digest[32], uint32_t native_draw_count);
+ static int cocoa_gl_window_present(DisplayGLCtx *ctx, CocoaPresentSnapshot *out);
++static int cocoa_gl_window_content(DisplayGLCtx *ctx, CocoaContentSnapshot *out);
++static int cocoa_gl_capture_window_content(DisplayGLCtx *ctx, uint32_t ordinal,
++                                           const char *filename, Error **errp);
+ #endif
+ #endif
+ static uint32_t gl_scanout_id;
+@@ -342,6 +350,8 @@
+ #ifdef USE_METAL
+     .dpy_gl_ctx_observe_flush     = cocoa_gl_observe_flush,
+     .dpy_gl_ctx_window_present    = cocoa_gl_window_present,
++    .dpy_gl_ctx_window_content    = cocoa_gl_window_content,
++    .dpy_gl_ctx_capture_window_content = cocoa_gl_capture_window_content,
+ #endif
+ #endif
+     .dpy_gl_ctx_create            = cocoa_gl_create_context,
+@@ -476,6 +486,20 @@
+     QemuCocoaView
+  ------------------------------------------------------
+ */
++/* The rectangular guest viewport is inset from native titlebar/rounded edges.
++ * WindowServer decoration may alter edge pixels; the guest view is still whole. */
++@interface QemuCocoaViewportContainer : NSView
++@end
++@implementation QemuCocoaViewportContainer
++- (BOOL)isOpaque { return YES; }
++- (void)drawRect:(NSRect)rect
++{
++    [[NSColor windowBackgroundColor] setFill];
++    NSRectFill(rect);
++}
++@end
++static const CGFloat cocoa_viewport_inset = COCOA_GUEST_VIEWPORT_INSET;
++
+ @interface QemuCocoaView : NSView
+ {
+     QEMUScreen screen;
+@@ -821,38 +845,9 @@
+ 
+ - (NSSize)fixAspectRatio:(NSSize)max
+ {
+-    NSSize scaled;
+-    NSSize fixed;
+-
+-    scaled.width = screen.width * max.height;
+-    scaled.height = screen.height * max.width;
+-
+-    /*
+-     * Here screen is our guest's output size, and max is the size of the
+-     * largest possible area of the screen we can display on.
+-     * We want to scale up (screen.width x screen.height) by either:
+-     *   1) max.height / screen.height
+-     *   2) max.width / screen.width
+-     * With the first scale factor the scale will result in an output height of
+-     * max.height (i.e. we will fill the whole height of the available screen
+-     * space and have black bars left and right) and with the second scale
+-     * factor the scaling will result in an output width of max.width (i.e. we
+-     * fill the whole width of the available screen space and have black bars
+-     * top and bottom). We need to pick whichever keeps the whole of the guest
+-     * output on the screen, which is to say the smaller of the two scale
+-     * factors.
+-     * To avoid doing more division than strictly necessary, instead of directly
+-     * comparing scale factors 1 and 2 we instead calculate and compare those
+-     * two scale factors multiplied by (screen.height * screen.width).
+-     */
+-    if (scaled.width < scaled.height) {
+-        fixed.width = scaled.width / screen.height;
+-        fixed.height = max.height;
+-    } else {
+-        fixed.width = max.width;
+-        fixed.height = scaled.height / screen.width;
+-    }
+-
++    NSSize fixed = NSZeroSize;
++    cocoa_guest_fit(max.width, max.height, screen.width, screen.height,
++                    &fixed.width, &fixed.height);
+     return fixed;
+ }
+ 
+@@ -865,24 +860,42 @@
+     return size;
+ }
+ 
++- (void)setGuestContentSize:(NSSize)size
++{
++    if ([[self superview] isKindOfClass:[QemuCocoaViewportContainer class]]) {
++        [[self window] setContentSize:NSMakeSize(size.width + 2*cocoa_viewport_inset,
++                                               size.height + 2*cocoa_viewport_inset)];
++        [self setFrame:NSMakeRect(cocoa_viewport_inset, cocoa_viewport_inset,
++                                  size.width, size.height)];
++    } else {
++        [[self window] setContentSize:size];
++    }
++}
++
+ - (void) resizeWindow
+ {
+     /* setContentSize: delivers windowDidResize synchronously */
+     isSelfResizing = YES;
+ 
+-    [[self window] setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
++    bool inset = [[self superview] isKindOfClass:[QemuCocoaViewportContainer class]];
++    CGFloat padding = inset ? 2*cocoa_viewport_inset : 0;
++    if (!inset) {
++        [[self window] setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
++    }
+ 
+     if (!([[self window] styleMask] & NSWindowStyleMaskResizable)) {
+         CGFloat width = screen.width / [[self window] backingScaleFactor];
+         CGFloat height = screen.height / [[self window] backingScaleFactor];
+ 
+-        [[self window] setContentSize:NSMakeSize(width, height)];
++        [self setGuestContentSize:NSMakeSize(width, height)];
+         [[self window] center];
+     } else if ([[self window] styleMask] & NSWindowStyleMaskFullScreen) {
+-        [[self window] setContentSize:[self fixAspectRatio:[self screenSafeAreaSize]]];
++        NSSize available = [self screenSafeAreaSize];
++        available.width -= padding; available.height -= padding;
++        [self setGuestContentSize:[self fixAspectRatio:available]];
+         [[self window] center];
+     } else {
+-        [[self window] setContentSize:[self fixAspectRatio:[self frame].size]];
++        [self setGuestContentSize:[self fixAspectRatio:[self frame].size]];
+     }
+ 
+     isSelfResizing = NO;
+@@ -925,10 +938,9 @@
+         CGDirectDisplayID display = [[description objectForKey:@"NSScreenNumber"] unsignedIntValue];
+         NSSize screenSize = [[[self window] screen] frame].size;
+         CGSize screenPhysicalSize = CGDisplayScreenSize(display);
+-        bool isFullscreen = ([[self window] styleMask] & NSWindowStyleMaskFullScreen) != 0;
+         CVDisplayLinkRef displayLink;
+ 
+-        frameSize = isFullscreen ? [self screenSafeAreaSize] : [self frame].size;
++        frameSize = [self frame].size; /* The actual guest view, including fullscreen. */
+ 
+         if (!CVDisplayLinkCreateWithCGDisplay(display, &displayLink)) {
+             CVTime period = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(displayLink);
+@@ -1357,12 +1369,15 @@
+ 
+     with_bql(^{
+         if (isAbsoluteEnabled) {
+-            CGFloat d = (CGFloat)screen.height / [self frame].size.height;
+-            NSPoint p = [event locationInWindow];
+-
+-            /* Note that the origin for Cocoa mouse coords is bottom left, not top left. */
+-            qemu_input_queue_abs(dcl.con, INPUT_AXIS_X, p.x * d, 0, screen.width);
+-            qemu_input_queue_abs(dcl.con, INPUT_AXIS_Y, screen.height - p.y * d, 0, screen.height);
++            NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
++            double x, y;
++            /* convertPoint already handles view offset and CPU/Retina bounds. */
++            if (!cocoa_guest_coordinates(p.x, p.y, self.bounds.size.width,
++                    self.bounds.size.height, screen.width, screen.height, &x, &y)) {
++                return;
++            }
++            qemu_input_queue_abs(dcl.con, INPUT_AXIS_X, x, 0, screen.width);
++            qemu_input_queue_abs(dcl.con, INPUT_AXIS_Y, y, 0, screen.height);
+         } else {
+             qemu_input_queue_rel(dcl.con, INPUT_AXIS_X, [event deltaX]);
+             qemu_input_queue_rel(dcl.con, INPUT_AXIS_Y, [event deltaY]);
+@@ -1627,7 +1642,22 @@
+         qemu_mutex_lock(&cocoa_present_lock);
+         CocoaPresentTicket ticket = cocoa_present_select(&cocoa_present_state,
+             read->present_ordinal, read->present_generation, &observed);
++        CocoaPresentTicket content_ticket = {0};
++        /* Independent first command completion; the old timestamp stays unchanged. */
++        if (read->content_ordinal && read->content_ordinal <= COCOA_PRESENT_SLOTS &&
++            !cocoa_content_state.frames.records[read->content_ordinal - 1].selected) {
++            content_ticket = cocoa_present_select(&cocoa_content_state.frames,
++                read->content_ordinal, read->present_generation, &observed);
++        }
+         qemu_mutex_unlock(&cocoa_present_lock);
++        if (content_ticket.ordinal) {
++            [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> actual) {
++                qemu_mutex_lock(&cocoa_present_lock);
++                cocoa_present_completed(&cocoa_content_state.frames, content_ticket,
++                                        actual.status, actual.error != nil);
++                qemu_mutex_unlock(&cocoa_present_lock);
++            }];
++        }
+         cocoa_present_install_handlers(commandBuffer, drawable, ticket,
+             cocoa_present_on_completed, cocoa_present_on_presented,
+             ^{ cocoa_gl_read_done(read); });
+@@ -1717,7 +1747,17 @@
+         [window setAcceptsMouseMovedEvents:YES];
+         [window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+         [window setTitle:qemu_name ? [NSString stringWithFormat:@"QEMU %s", qemu_name] : @"QEMU"];
+-        [window setContentView:cocoaView];
++        QemuCocoaViewportContainer *viewport = [[QemuCocoaViewportContainer alloc]
++            initWithFrame:NSMakeRect(0, 0, frame.size.width + 2*cocoa_viewport_inset,
++                                      frame.size.height + 2*cocoa_viewport_inset)];
++        [viewport setWantsLayer:YES];
++        viewport.layer.backgroundColor = [NSColor windowBackgroundColor].CGColor;
++        [window setContentView:viewport];
++        [cocoaView setFrameOrigin:NSMakePoint(cocoa_viewport_inset, cocoa_viewport_inset)];
++        [cocoaView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
++        [viewport addSubview:cocoaView];
++        [window makeFirstResponder:cocoaView];
++        [viewport release];
+         [window makeKeyAndOrderFront:self];
+         [window center];
+         [window setDelegate: self];
+@@ -1811,8 +1851,28 @@
+     [cocoaView ungrabMouse];
+ }
+ 
++- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize
++{
++    if ([[cocoaView superview] isKindOfClass:[QemuCocoaViewportContainer class]] &&
++        ![cocoaView isSelfResizing]) {
++        NSRect content = [sender contentRectForFrameRect:NSMakeRect(0,0,frameSize.width,frameSize.height)];
++        NSSize available = NSMakeSize(content.size.width - 2*cocoa_viewport_inset,
++                                      content.size.height - 2*cocoa_viewport_inset);
++        NSSize fitted = [cocoaView fixAspectRatio:available];
++        if (fitted.width <= 0 || fitted.height <= 0) return sender.frame.size;
++        content.size = NSMakeSize(fitted.width + 2*cocoa_viewport_inset,
++                                   fitted.height + 2*cocoa_viewport_inset);
++        return [sender frameRectForContentRect:content].size;
++    }
++    return frameSize;
++}
+ - (void)windowDidResize:(NSNotification *)notification
+ {
++    if ([[cocoaView superview] isKindOfClass:[QemuCocoaViewportContainer class]]) {
++        NSSize size = [[cocoaView superview] bounds].size;
++        [cocoaView setFrame:NSMakeRect(cocoa_viewport_inset, cocoa_viewport_inset,
++            size.width - 2*cocoa_viewport_inset, size.height - 2*cocoa_viewport_inset)];
++    }
+     [cocoaView updateScale];
+     if (![cocoaView isSelfResizing]) {
+         [cocoaView updateUIInfo];
+@@ -2836,6 +2896,8 @@
+ /* IO thread fields are copied into each owned read before main-thread dispatch. */
+ static uint64_t gl_present_generation;
+ static uint32_t gl_present_ordinal;
++static uint32_t gl_content_ordinal;
++#include "cocoa-window-content-capture.h"
+ 
+ static void cocoa_gl_observe_flush(DisplayGLCtx *ctx, const uint8_t *raw,
+     size_t bytes, const uint8_t digest[32], uint32_t native_draw_count)
+@@ -2856,6 +2918,8 @@
+     qemu_mutex_lock(&cocoa_present_lock);
+     gl_present_ordinal = cocoa_present_flush(&cocoa_present_state, raw, bytes,
+                                             digest, native_draw_count, &texture);
++    gl_content_ordinal = cocoa_present_flush(&cocoa_content_state.frames, raw, bytes,
++                                            digest, native_draw_count, &texture);
+     qemu_mutex_unlock(&cocoa_present_lock);
+ }
+ static int cocoa_gl_window_present(DisplayGLCtx *ctx, CocoaPresentSnapshot *out)
+@@ -2868,6 +2932,38 @@
+ }
+ #endif
+ 
++/* Querying copies existing state only. Capture is a distinct, one-shot effect. */
++static int cocoa_gl_window_content(DisplayGLCtx *ctx, CocoaContentSnapshot *out)
++{
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    *out = cocoa_content_state;
++    qemu_mutex_unlock(&cocoa_present_lock);
++    return 0;
++}
++static int cocoa_gl_capture_window_content(DisplayGLCtx *ctx, uint32_t ordinal,
++                                           const char *filename, Error **errp)
++{
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    if (!filename || filename[0] != '/' || strlen(filename) >= 4096 ||
++        !cocoa_content_ready(&cocoa_content_state, ordinal) ||
++        cocoa_content_state.records[ordinal - 1].state != COCOA_CONTENT_IDLE) {
++        qemu_mutex_unlock(&cocoa_present_lock);
++        error_setg(errp, "own-window capture arguments or first-frame state invalid");
++        return -1;
++    }
++    CocoaContentRecord *r = &cocoa_content_state.records[ordinal - 1];
++    pstrcpy(r->filename, sizeof(r->filename), filename);
++    r->state = COCOA_CONTENT_PENDING;
++    qemu_mutex_unlock(&cocoa_present_lock);
++    dispatch_async(dispatch_get_main_queue(), ^{
++        cocoa_content_capture(cocoaView, ordinal, &cocoa_content_state,
++                              &cocoa_present_lock, &gl_present_generation);
++    });
++    return 0;
++}
++
+ static void cocoa_gl_read_dispatch(void);
+ 
+ static void cocoa_gl_read_done_bh(void *opaque)
+@@ -2898,9 +2994,11 @@
+     read->size = gl_scanout_size;
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+     read->present_ordinal = gl_present_ordinal;
++    read->content_ordinal = gl_content_ordinal;
+     read->present_generation = gl_present_generation;
+ #else
+     read->present_ordinal = 0;
++    read->content_ordinal = 0;
+     read->present_generation = 0;
+ #endif
+     gl_read_inflight = true;
+@@ -2918,6 +3016,7 @@
+     cocoa_present_advance_generation(&cocoa_present_state, &gl_present_generation);
+     qemu_mutex_unlock(&cocoa_present_lock);
+     gl_present_ordinal = 0;
++    gl_content_ordinal = 0;
+ #endif
+     [gl_scanout_src release];
+     gl_scanout_src = [texture retain];

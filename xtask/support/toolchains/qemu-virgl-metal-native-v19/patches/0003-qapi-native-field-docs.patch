@@ -1,0 +1,106 @@
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1726,6 +1726,26 @@
+ # from EGL_DEVICE_EXT / EGL_METAL_DEVICE_ANGLE.  Each string is bounded to 255
+ # UTF-8 bytes.  Private pointers are never exported.
+ #
++# @version: Observation schema version.
++#
++# @observed-mask: Actual identity fields observed; exact mask is 255.
++#
++# @context-cookie: Creator-issued native context cookie.
++#
++# @display-cookie: Creator-issued actual EGL display cookie.
++#
++# @metal-registry-id: Registry ID of the borrowed actual Metal device.
++#
++# @metal-device-name: Name of the borrowed device.
++#
++# @gl-vendor: Vendor from the actual draw context.
++#
++# @gl-renderer: Renderer from the actual draw context.
++#
++# @gl-version: Version from the actual draw context.
++#
++# @egl-vendor: Vendor from the actual EGL display.
++#
+ # Since: 10.0
+ ##
+ { 'struct': 'VirglNativeIdentity',
+@@ -1743,6 +1763,42 @@
+ # creation, raw wait and original fence callback.  Status 2 is complete only
+ # for GL_ALREADY_SIGNALED or GL_CONDITION_SATISFIED; EGLSync is unsupported in
+ # schema v1.  A larger fence/callback cannot fill a missing raw result.
++#
++# @version: Observation schema version.
++#
++# @status: Pending, complete, invalid or unsupported state.
++#
++# @sequence: Ordered draw sequence, starting at one.
++#
++# @guest-context-id: Actual virtio request context.
++#
++# @fence-id: Actual request fence.
++#
++# @request-bytes: Full actual request byte count.
++#
++# @request-sha256: SHA256 of the full actual iov request.
++#
++# @submit-result: Original submit return value.
++#
++# @draw-probe-result: Actual draw identity query result.
++#
++# @fence-probe-result: Actual sync creation identity query result.
++#
++# @draw-observed: Successful original decoder DRAW observed.
++#
++# @submit-observed: Original submit return observed.
++#
++# @fence-created: Same-context actual sync creation observed.
++#
++# @wait-kind: Actual sync kind; one is GLsync.
++#
++# @wait-observed: Original raw wait result observed.
++#
++# @wait-raw: Original GL wait result.
++#
++# @retired-observed: Original exact QEMU response observed.
++#
++# @identity: Actual draw and sync creation identity.
+ #
+ # Since: 10.0
+ ##
+@@ -1764,6 +1820,22 @@
+ # Non-consuming snapshot, at most six draw records.  Missing records,
+ # unsupported kind/device, overflow/loss/invalid never imply execution success.
+ #
++# @version: Observation schema version.
++#
++# @initialized: Observer initialized on the actual device.
++#
++# @record-count: Number of retained draw slots.
++#
++# @overflow: More than six draws observed.
++#
++# @loss: An observation could not be retained.
++#
++# @invalid: A binding or retained event was invalid.
++#
++# @device-path: Actual QOM device path.
++#
++# @draws: Non-consuming ordered draw records.
++#
+ # Since: 10.0
+ ##
+ { 'struct': 'VirglNativeBackend',
+@@ -1779,6 +1851,10 @@
+ # context, creates a device/sync/commandbuffer, or waits.  Only the original
+ # fixed owner selects video0/head0; this adds no CLI option or execution class.
+ #
++# @device: Existing fixed device video0.
++#
++# @head: Existing fixed scanout head zero.
++#
+ # Since: 10.0
+ ##
+ { 'command': 'query-virgl-native-backend',

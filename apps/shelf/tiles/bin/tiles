@@ -1,0 +1,79 @@
+#!/usr/bin/python3.11 -I
+"""Slide the tiles; two of a kind become one."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import random
+from kagi_gtk import *
+from slide import SIZE, moved, start, stuck, with_new
+
+NAME = "tiles.json"
+GROUND, PLACE = "#1d1f28", "#282a36"
+COLORS = ("#3a4256", "#3f5a86", "#3f78b8", "#3496b8", "#2fa88a", "#5fb04e", "#c0a22c", "#e08a2f", "#e0603f",
+          "#d9468a", "#a85be0")
+
+
+def build(window):
+    game = kept(NAME, None) or {"board": start(random), "score": 0, "best": 0}
+    score = label(css="soft")
+
+    def draw(pen, w, h):
+        side = min(w, h) - 8
+        left, top, gap = (w - side) / 2, (h - side) / 2, side * 0.024
+        cell = (side - gap * (SIZE + 1)) / SIZE
+        pen.tile(left, top, side, side, 14, GROUND)
+        for at, value in enumerate(game["board"]):
+            x = left + gap + at % SIZE * (cell + gap)
+            y = top + gap + at // SIZE * (cell + gap)
+            if not value:
+                pen.tile(x, y, cell, cell, 9, PLACE)
+                continue
+            pen.tile(x, y, cell, cell, 9, COLORS[min(value.bit_length() - 2, len(COLORS) - 1)])
+            size = cell * (0.42 if value < 100 else 0.34 if value < 1000 else 0.27)
+            pen.text(x + cell / 2, y + cell / 2, str(value), size, "#ffffff", True)
+        if stuck(game["board"]):
+            pen.tile(left, top, side, side, 14, "#14151a", 0.78)
+            pen.text(w / 2, h / 2, "動かせません", side * 0.09, "#ffffff", True)
+
+    area = drawing(draw, 360, 360)
+
+    def look():
+        game["best"] = max(game["best"], game["score"])
+        say(score, f"{game['score']} 点　最高 {game['best']}")
+        gtk_widget_queue_draw(area)
+        keep(NAME, game)
+
+    def slide(way):
+        board, won = moved(game["board"], way)
+        if board != game["board"]:
+            game["board"] = with_new(board, random)
+            game["score"] += won
+            look()
+
+    def key(name):
+        if name in ("left", "right", "up", "down"):
+            slide(name)
+            return True
+        return False
+
+    def again():
+        game["board"], game["score"] = start(random), 0
+        look()
+
+    way = {"from": (0, 0), "to": (0, 0)}
+
+    def begin(x, y):
+        way["from"] = way["to"] = (x, y)
+
+    def end():
+        dx, dy = (way["to"][at] - way["from"][at] for at in (0, 1))
+        if max(abs(dx), abs(dy)) > 24:
+            slide(("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up"))
+
+    keys(window, key, first=True)
+    drags(area, begin, lambda x, y: way.update(to=(x, y)), end)
+    look()
+    return box(area, css="pad", grow=True), box(score, button("はじめから", again), down=False, gap=12)
+
+
+show("tiles", "2048", build, 460, 540)

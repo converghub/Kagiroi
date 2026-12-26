@@ -1,0 +1,394 @@
+[workspace]
+resolver = "3"
+members = [
+    "kernel",
+    "boot",
+    "abi",
+    "apps/hello_world",
+    "apps/endpoint_mmio_probe",
+    "apps/virtio_gpu_probe",
+    "apps/busy_loop",
+    "apps/test_userprog",
+    "apps/yield_ping",
+    "apps/spin_nosyscall",
+    "apps/proc_ipc_demo",
+    "apps/net_socket_v1_demo",
+    "apps/codex_app_server",
+    "apps/commands",
+    "apps/win_hello",
+    "apps/kagiroi_native_window_probe",
+    "apps/wasm_policy_sched",
+    "apps/wayland_probe_xdg_toplevel",
+    "libraryOS/common",
+    "libraryOS/kagiroi_rt",
+    "libraryOS/kagiroi_compat_rt",
+    "libraryOS/linux_compat",
+    "libraryOS/linux_compat_guest_app",
+    "libraryOS/linux_libos",
+    "libraryOS/ioos",
+    "libraryOS/windows_compat",
+    "libraryOS/displayos",    # 新しい場所に移動
+    "libraryOS/orchestratoros",
+    "libraryOS/orchestratoros/display_kex",
+    "libraryOS/kwasmrt",
+    "libraryOS/storageos",
+    "libraryOS/networkos",
+    "libraryOS/diagnosticsos",
+    "libraryOS/memoryos",
+    "libraryOS/vfs",
+    "crates/kagiroi_proof",
+    "crates/kagiroi_pqc",
+    "crates/kagiroi_host_admission",
+    "crates/kagiroi_task_runtime",
+    "crates/kagiroi_artifact_stream_host",
+    "crates/kagiroi_kxps",
+    "crates/autogenesis_core",
+    "crates/kagiroi_improvement_trial",
+    "crates/kagiroi_contract_checks",
+    "crates/kagiroi_controller_checks",
+    "crates/kagiroi_gate_plan_report",
+    "crates/remoteops_auth_protocol",
+    "crates/kagiroi_pkg_format",
+    "kagiroi_test",
+    "xtask",
+    "tools/guest_image_pack",
+    "tools/kagiroi_pkg_tool",
+    "tools/mcp_bridge",
+    "tools/improvementd",
+    "tools/kagiroi_broker",
+    "tools/kagiroi_dev_controller",
+    "tests/property",
+]
+
+[workspace.package]
+license = "Apache-2.0"
+repository = "https://github.com/converghub/Kagiroi"
+# どの crate も crates.io には出さない。
+publish = false
+version = "0.0.4"
+edition = "2024"
+
+[workspace.lints.rust]
+dead_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_imports = "deny"
+
+[workspace.metadata.kagiroi]
+epoch_name = "Autogenesis"
+active_track = "autogenesis-reactor"
+active_milestone_id = "autogenesis-m3.1"
+package_version_policy = "workspace.package.version is the product version SSOT; feature stages use non-semver milestone IDs; see docs/plans/releases/product-versioning-policy.md"
+protocols = [
+    "autogenesis.controller.v1",
+    "state.snapshot.v1",
+    "codex.action_channel.v1",
+    "autogenesis.episode.v1",
+    "reactor.score.v1",
+    "dawn.boot_phase.v1",
+    "cockpit.timeline.v1",
+    "causal.debugging_graph.v1",
+]
+
+[workspace.dependencies]
+kagiroi_pqc = { path = "crates/kagiroi_pqc" }
+bootloader = { version = "0.11.10", features = ["uefi"] }
+bootloader_api = { version = "0.11.10", default-features = false }
+ x86_64 = "0.14.13"
+spin = "0.9.8"
+uart_16550 = "0.3.0"
+pic8259 = "0.10.4"
+pc-keyboard = "0.7.0"
+linked_list_allocator = "0.10.5"
+acpi = { version = "5.2.0", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "2.1.1", default-features = false, features = ["alloc", "fast", "zeroize"] }
+serde = { version = "1.0", features = ["derive"] }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+hmac = { version = "=0.12.1", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = { version = "=1.8.2", default-features = false }
+
+[profile.dev]
+panic = "abort"
+# 開発ループ高速化のための軽量設定
+# ・cross-crate LTOを無効化（最適化するcrateではThinLocal LTOが残る）
+# ・codegen-units増加でバックエンド並列化
+# ・最適化を切ってコンパイル時間短縮（必要なら個別クレートで上書き）
+lto = false
+codegen-units = 8
+opt-level = 0
+incremental = true
+debug = 1
+split-debuginfo = "unpacked"
+
+# #195 軽量 controller の producer（`--profile controller` の exact argv）専用。
+# dev の opt-level・debug assertions・overflow checks・panic・package 上書き
+# （sha2 の opt-level 3 など）を継承し、依存 crate を含む build 全体で
+# debuginfo、split-debuginfo の .o、incremental cache を残さない。dev profile
+# 自体は変えないので、他の開発 build の意味は変わらない。出力は
+# out/cargo/controller/ で、broker の prebuilt Profile::ControllerDebug が
+# この profile 名・argv・出力 path を固定する。
+[profile.controller]
+inherits = "dev"
+debug = 0
+split-debuginfo = "off"
+incremental = false
+
+# host broker の停止 owner 回復は、保持した snapshot tree（上限 512 MiB）の
+# SHA-256 全量を固定 10 秒の期限内で複数回読む。opt-level 0 の sha2 は約
+# 37 MB/s で、期限の成否が host の負荷で決まっていた。dev-fast は既に同じ値で、
+# test profile はこの設定を継承する。
+[profile.dev.package."sha2@0.10.8"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.11.1"]
+opt-level = 3
+
+# The resident update verifier scans the complete kernel ELF. Keep exact
+# byte comparison while using the vectorized substring search in dev/test.
+[profile.dev.package.memchr]
+opt-level = 3
+
+# A 1,024-node broker recovery verifies each one-use ML-DSA-87 key in the
+# same 10 s deadline. Optimize the shared verifier and its lattice/hash code
+# for development and test builds, retaining the profile's safety checks.
+[profile.dev.package.kagiroi_pqc]
+opt-level = 3
+
+[profile.dev.package.ml-dsa]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+# The Task dependency area's checked projection and materialization both inflate
+# each locked crate. Retain the same decoder and archive limits in host builds.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+# focused host testsとcanonical cycleが同じ生成物を共有する。
+# Kernel/QEMUの通常buildは既存dev/dev-fast/release profileを使う。
+[profile.test]
+incremental = false
+debug = 0
+split-debuginfo = "off"
+
+# 反復するローカルの xtask だけは dev と同様に直前の生成物を再利用する。
+# gate の固定 CARGO_INCREMENTAL=0 と controller の設定は従来どおり。
+[profile.test.package.xtask]
+incremental = true
+codegen-units = 128
+
+# The DisplayOS host harnesses render complete frames and compare their
+# pixels. Optimize those loops while keeping the same debug contracts.
+[profile.test.package.displayos]
+opt-level = 1
+codegen-units = 64
+debug-assertions = true
+overflow-checks = true
+
+# The cross-package input guard parses the workspace during host tests.
+[profile.test.package."syn@2.0.117"]
+opt-level = 2
+
+[profile.dev-fast]
+inherits = "dev"
+lto = false
+codegen-units = 64
+opt-level = 0
+incremental = true
+debug = 1
+
+# Keep capsule hash/signature verification practical in bounded guest debugging.
+# Preserve force-soft, debug assertions and the surrounding service's debug code.
+[profile.dev-fast.package."sha2@0.10.8"]
+opt-level = 3
+
+[profile.dev-fast.package."sha2@0.11.1"]
+opt-level = 3
+
+# Keep debug assertions while reducing desktop image loading and first-paint cost.
+# Native wait-dispatch and repeated Wayland probe checks remain required.
+[profile.dev-fast.package.displayos]
+opt-level = 2
+debug = 2
+
+# Browser startup launches several confined processes and drives many short
+# network RPCs. Keep debug checks in the services that perform those operations.
+[profile.dev-fast.package.orchestratoros]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package.networkos]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# The native socket service runs these dependencies on each ring poll and
+# payload handoff, including readiness publication and memory pressure checks.
+[profile.dev-fast.package.libos_common]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+[profile.dev-fast.package.kagiroi_compat_rt]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+[profile.dev-fast.package.memoryos]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+# The libOS embeds ABI routines even in the ordinary dev build. Match the
+# dev-fast optimization without changing debug assertions or overflow checks.
+[profile.dev.package.abi]
+opt-level = 2
+
+# The Linux libOS image runs inside the Linux calls it serves in every
+# execution; it is small, so keep it optimized in both development profiles.
+[profile.dev.package.linux_libos]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false
+debug = 0
+
+[profile.dev-fast.package.linux_libos]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false
+debug = 0
+
+# Every exec prepares and validates its ELF and interpreter inside IOOS.
+[profile.dev-fast.package.ioos]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+# Cargo traverses the private workspace and reads every input through these
+# services, both on the initial builder and on its guest-built successor.
+[profile.dev-fast.package.linux_compat]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+[profile.dev-fast.package.storageos]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package.kagiroi_kernel]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+incremental = false
+debug = 2
+
+[profile.dev-fast.package.abi]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# Full-capacity spawn terminal scrub runs on every committed/invalidated slot.
+# Optimize this runtime package while keeping all volatile stores, fences and
+# debug/overflow checks; service policy and scheduler budgets are unchanged.
+[profile.dev-fast.package.kagiroi_rt]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+debug = 2
+
+# The kernel and native services share the first-fit allocator. Its free-list
+# walk runs in the dependency crate while callers hold the heap lock.
+[profile.dev-fast.package.linked_list_allocator]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# Kernel heap lookup runs under the allocator lock for every AArch64 syscall.
+[profile.dev-fast.package.rlsf]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# Trial panels may load a program in the display loop (shell-wasm-panels).
+# Validating and translating a maximum-size one must not freeze the desktop.
+[profile.dev-fast.package.wasmi]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package.wasmi_core]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package.wasmi_collections]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package.wasmi_ir]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev-fast.package."wasmparser@0.228.0"]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "z"
+
+# Cargo's build-dependency defaults can otherwise leave the embedded
+# executable unoptimized even when the outer release uses size optimization.
+[profile.release.package.linux_libos]
+opt-level = "z"
+
+# The standard broker is installed in each independent Task checkout. Fat LTO
+# and one codegen unit made its own rebuild dominate the lightweight cycle.
+# The bootstrap pins these values and SHA-256's override in its entry lock;
+# debug assertions, overflow behavior, abort panic and native target stay the
+# same as the former release entry. This is not a release-proof profile.
+[profile.broker-entry]
+inherits = "release"
+opt-level = 1
+debug = 0
+split-debuginfo = "off"
+strip = "none"
+debug-assertions = false
+overflow-checks = false
+lto = "off"
+panic = "abort"
+incremental = false
+codegen-units = 16
+rpath = false
+
+# Custody readers hash bounded snapshots under the existing deadlines.
+[profile.broker-entry.package."sha2@0.10.8"]
+opt-level = 3
+
+[profile.dev.package.bootloader]
+# 開発時は bootloader の再ビルド負荷を抑える
+opt-level = 0
+
+[profile.dev.package.kagiroi_kernel]
+# カーネルはデバッグ体験とビルド時間のバランスで軽めの最適化
+opt-level = 1
+# pinned rustc の ThinLocal incremental cache が旧 pre-lto.bc を引き継ぐため、
+# mapping_lease_core を含むこの package では session の蓄積を止める。
+incremental = false
+
+[profile.dev.build-override]
+# build.rs 等のビルド時依存も最適化を切ってコンパイルを軽量化
+opt-level = 0

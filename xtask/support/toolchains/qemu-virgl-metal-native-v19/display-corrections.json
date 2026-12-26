@@ -1,0 +1,24 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0009-cocoa-metal-display-selection.patch",
+      "sha256": "3eccd99502c05b13343d94f720f50b64d53db525cfc6795e1ac0fcdf5994c039"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/egl-helpers.c",
+      "preimage_sha256": "302838a6c01af2434febe9335c5423c95f8803ba8c17a93459d9960deabc72a7",
+      "postimage_sha256": "32cefd6450a54376fa4f3ec7d30b155ae768db20b75b893553b23206d8d25e00"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-native-display-selection.h",
+      "preimage_sha256": null,
+      "postimage_sha256": "03b5abcd9a5714d4cde02f02ff9eaba717b9c9b71d3684ab289338775f765df9",
+      "new_file": true
+    }
+  ]
+}

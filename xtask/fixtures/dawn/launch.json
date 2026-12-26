@@ -1,0 +1,137 @@
+{
+ "version": 1,
+ "steps": [
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "text",
+   "text": "shell app pace Frame pace | shell fps"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 500
+  },
+  {
+   "op": "text",
+   "text": "clear"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 400
+  },
+  {
+   "op": "text",
+   "text": "half typed"
+  },
+  {
+   "op": "wait",
+   "ms": 300
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ctrl",
+    "p"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 500
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "text",
+   "text": "pace"
+  },
+  {
+   "op": "wait",
+   "ms": 400
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ctrl",
+    "p"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 400
+  },
+  {
+   "op": "text",
+   "text": "> echo from the palette"
+  },
+  {
+   "op": "wait",
+   "ms": 400
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "text",
+   "text": "shell save"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+# Empty baseline for DisplayOS Wayland dead bootstrap scheduler regressions.
+# Any new hotspot under libraryOS/displayos/src/runtime/tasks/wayland_runtime
+# containing `wayland_runtime_bootstrap_tick`, `runtime_active_after_bootstrap`,
+# `bootstrap_progress_handoff_enter`, or `bootstrap_drive_enter` fails CI.

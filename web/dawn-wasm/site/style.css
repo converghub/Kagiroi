@@ -1,0 +1,377 @@
+/* The page around Dawn: the desktop fills the tab, and the tools that are
+   HTML (notes, apps, the Linux terminal) are drawn as Dawn's own windows —
+   its ground, its hairlines, its small radii and its dots. */
+:root {
+  color-scheme: dark;
+  /* The tokens of the look the shell starts in. look.mjs writes the look
+     Dawn is really drawn in over them, from the first frame on: name a
+     token here and there, and nowhere a color of a window's own. */
+  --ground: #09090b;
+  --sheet: #15151a;
+  --sheet-raised: #1e1e23;
+  --well: #101014;
+  --plate: #15151af0;
+  --line: #ffffff16;
+  --line-strong: #ffffff2a;
+  --tint: #ffffff0c;
+  --tint-strong: #ffffff17;
+  --ink: #ededef;
+  --ink-soft: #a1a1ac;
+  --ink-faint: #8e8e9a;
+  --term-ink: #e3e6ea;
+  --cool: #7aa8ff;
+  --ok: #5bd6a0;
+  /* Warm words, and the warm fill with the ink that is read on it. */
+  --warm: #f5b454;
+  --mark: #f5b454;
+  --mark-ink: #09090b;
+  --shade: #000b;
+  --radius: 8px;
+  --radius-small: 6px;
+  /* A part that is chosen or good, and one that waits for the visitor. */
+  --wash-ok: color-mix(in srgb, var(--ok) 9%, var(--sheet));
+  --wash-warm: color-mix(in srgb, var(--mark) 13%, var(--sheet));
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --face: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font: 13px/1.5 var(--face);
+  color: var(--ink);
+  background: var(--ground);
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-look="light"] { color-scheme: light }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--ground) }
+main { position: relative; height: 100%; height: 100dvh }
+/* A phone's home indicator and rounded corners lie over the foot of the
+   page, and a notch over its sides when it is held sideways: the desktop
+   ends before them. Zero wherever the browser reports no such inset. Only
+   in a page of its own (app.mjs): framed by another page, the insets are
+   that page's to keep clear of, and the frame already ends before them. */
+@supports (height: env(safe-area-inset-bottom)) {
+  .own-window main {
+    height: calc(100dvh - env(safe-area-inset-bottom, 0px));
+    margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+  .own-window header { margin-bottom: env(safe-area-inset-bottom, 0px) }
+  .own-window header[data-place="end"] { margin-right: env(safe-area-inset-right, 0px) }
+}
+/* One stroke width and one size, in the color of the words beside it. */
+.mark { flex: none; width: 1.35em; height: 1.35em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+#marks { position: absolute }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+:focus-visible { outline: 2px solid var(--warm); outline-offset: 2px }
+
+/* These children own their UI. Keep the viewport itself unzoomed so the
+   shell and the 3D renderer can measure all of the available CSS pixels. */
+:root { --dawn-ui-scale: 1 }
+:where(body > header, #city-cancel, #city-root, #personal-dock,
+       #boot-choice, #desktop-status, #tool-window, #last-window) {
+  zoom: var(--dawn-ui-scale)
+}
+
+/* The desktop */
+#desktop-controls, #desktop-viewport { position: absolute; inset: 0 }
+#dawn-desktop { display: block; width: 100%; height: 100%; background: var(--ground); touch-action: none }
+#dawn-desktop.interactive { cursor: none }
+#desktop-command.sr-only { margin: 0; inset: auto auto 0 0 }
+
+/* Before the first frame, and when something stops: one quiet line with
+   Dawn's dots. Empty, it is not there. */
+#desktop-status, #boot-choice {
+  position: absolute; z-index: 3; left: 50%; bottom: 3.25rem; translate: -50% 0;
+  display: flex; align-items: center; gap: .6rem; max-width: min(92vw, 34rem); margin: 0;
+  padding: .5rem .85rem; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--plate); color: var(--ink-soft);
+  box-shadow: 0 .6rem 2rem var(--shade); backdrop-filter: blur(14px);
+}
+#desktop-status:empty { display: none }
+#desktop-status::before {
+  content: ""; flex: none; width: 22px; height: 6px;
+  background: radial-gradient(circle 2px, var(--mark) 98%, #0000) 0 0 / 8px 6px repeat-x;
+  animation: dots 1.2s steps(4, end) infinite;
+}
+@keyframes dots { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0 -34% 0 0) } }
+#boot-choice { bottom: .75rem; color: var(--warm); text-decoration: none }
+#boot-choice:hover { border-color: var(--line-strong) }
+
+/* Tools: a small launcher in the middle of the status bar, where the bar
+   is empty. It is there once the desktop is. */
+header {
+  position: fixed; z-index: 5; left: 50%; bottom: 3px; translate: -50% 0; max-width: 100%; visibility: hidden;
+  display: flex; align-items: center; gap: 2px;
+}
+body:has(#desktop-viewport[data-phase="desktop"]) header { visibility: visible }
+/* On a narrow display the bar's middle belongs to its own words and
+   notices. DisplayOS keeps the right end free there (96 px), and the
+   launcher and its menu stand at that end. */
+header[data-place="end"] { left: auto; right: 8px; translate: none }
+header[data-place="end"] #tools summary kbd { display: none }
+header[data-place="end"] #tools nav { left: auto; right: 0; translate: none; transform-origin: 100% 100% }
+#tools { position: relative }
+#tools summary {
+  list-style: none; cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: .45rem;
+  height: 20px; padding: 0 .6rem; border: 1px solid #0000; border-radius: 999px;
+  color: var(--ink-faint); font-size: 11px; letter-spacing: .02em;
+  transition: color .16s, border-color .16s, background .16s;
+}
+#tools summary::-webkit-details-marker { display: none }
+#tools summary::before {
+  content: ""; width: 8px; height: 8px;
+  background: radial-gradient(circle 1.25px, currentColor 98%, #0000) 0 0 / 4px 4px;
+}
+#tools summary kbd { font: 10px var(--mono); opacity: .7 }
+#tools summary:hover, #tools summary:focus-visible, #tools[open] summary {
+  color: var(--ink); border-color: var(--line-strong); background: var(--plate);
+}
+#tools nav {
+  position: absolute; left: 50%; bottom: calc(100% + .5rem); translate: -50% 0; width: max-content; max-width: 94vw;
+  display: grid; gap: 2px; padding: .35rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--plate); backdrop-filter: blur(18px);
+  box-shadow: 0 1rem 3rem var(--shade), 0 0 0 1px #0000001f;
+  transform-origin: 50% 100%; animation: rise .18s var(--ease);
+}
+#tools nav :is(a, button) {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: .6rem;
+  min-height: 2.35rem; padding: 0 .7rem; border-radius: var(--radius-small); color: var(--ink-soft); white-space: nowrap;
+}
+#tools nav .mark { width: 19px; height: 19px; color: var(--ink-faint) }
+#tools nav :is(a, button):is(:hover, :focus-visible) .mark { color: var(--ink) }
+#tools nav :is(a, button):is(:hover, :focus-visible) { background: var(--tint-strong); color: var(--ink) }
+#tools nav :is(a, button):focus-visible { outline: 2px solid var(--warm); outline-offset: -2px }
+#tools nav a[aria-current] { color: var(--ink) }
+#tools nav a[aria-current] .mark { color: var(--mark) }
+#tools nav small { margin-left: auto; padding-left: 1.2rem; font-size: 11px; color: var(--ink-faint) }
+#tools nav button { position: relative; margin-top: 5px }
+#tools nav button::after { content: ""; position: absolute; inset: -3px 0 auto; height: 1px; background: var(--line) }
+@keyframes rise { from { opacity: 0; transform: translateY(6px) scale(.98) } }
+
+/* A tool is a window of the desktop: title band, hairline, small radius. */
+#tool-window, #last-window, .dawn-window {
+  position: absolute; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--plate); backdrop-filter: blur(20px);
+  box-shadow: 0 1.2rem 4rem var(--shade), 0 0 0 1px #0000001f;
+  transition: opacity .12s;
+}
+/* While DisplayOS gathers the window from grains on the desktop under it,
+   the window itself is not shown yet. */
+:is(#tool-window, #last-window).arriving { opacity: 0; transition: none }
+#tool-window {
+  z-index: 2; inset: 3.4rem 1rem auto auto; width: min(58%, 40rem); max-height: calc(100% - 5.4rem);
+  overflow: auto; overscroll-behavior: contain; padding: 0 .9rem .9rem;
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) #0000;
+}
+.window-title {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: .6rem;
+  height: 2.5rem; margin: 0 -.9rem .75rem; padding: 0 .5rem 0 .9rem;
+  background: var(--sheet); border-bottom: 1px solid var(--line);
+}
+.window-title::before {
+  content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--mark);
+}
+.window-title form { display: flex; margin: 0 }
+.window-title h2 { flex: 1; margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .01em }
+/* The band's close button: the word stays for those who read it aloud, and
+   the drawn mark is no part of that name. */
+:is(#close-tool, .window-close) {
+  background: transparent; border: 0; padding: 0;
+  flex: none; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-small); overflow: hidden;
+  display: grid; place-items: center; color: #0000; font-size: 0; text-decoration: none;
+}
+:is(#close-tool, .window-close)::before { content: "×"; content: "×" / ""; font: 300 18px/1 system-ui, sans-serif; color: var(--ink-faint) }
+:is(#close-tool, .window-close):hover { background: var(--tint-strong) }
+:is(#close-tool, .window-close):hover::before { color: var(--ink) }
+@media (pointer: coarse) {
+  :is(#close-tool, .window-close) { width: 2.5rem; height: 2.5rem }
+  :is(.dawn-window, .morning) button:not(.window-close) { min-height: 2.6rem }
+}
+
+/* Attached sheets and modal tools share the title and the window edge. */
+.dawn-window {
+  color: var(--ink); overflow: auto; overscroll-behavior: contain; padding: 0 .9rem .9rem;
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+}
+dialog.dawn-window { margin: auto; max-height: 90dvh; max-width: calc(100% - 1rem); width: min(64rem, 94vw) }
+dialog.dawn-window::backdrop { background: var(--shade) }
+/* A dialog that takes the focus itself marks none of its keys before the
+   visitor moves to one. */
+dialog:focus { outline: 0 }
+.dawn-status[data-issue=true]::before { background: var(--mark) }
+dawn-comparison {
+  display: block; position: relative; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--well);
+}
+dawn-comparison canvas { display: block; width: 100%; height: auto; pointer-events: none }
+dawn-comparison[data-painted] > :first-child { position: absolute; inset: 0 0 auto; clip-path: inset(50%) }
+@media (forced-colors: active), print {
+  dawn-comparison[data-painted] > :first-child { position: static; clip-path: none }
+  dawn-comparison canvas { display: none }
+}
+
+/* What a tool shows: Dawn's work surface, or a program's output. */
+.surface {
+  position: relative; overflow: hidden; aspect-ratio: 16 / 9;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--well);
+}
+.surface canvas { display: block; width: 100%; height: 100% }
+/* The note lies on the terminal's card of the work surface DisplayOS painted
+   in the look the desktop has. */
+textarea {
+  position: absolute; display: block; resize: none; border: 0; border-radius: 4px; padding: .65em;
+  background: var(--sheet); color: var(--term-ink); font: clamp(11px, 1.5vw, 15px)/1.55 var(--mono);
+}
+textarea:disabled { visibility: hidden }
+#output, #native-output {
+  position: absolute; margin: 0; padding: .7rem .8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--well); color: var(--ink); font: 12px/1.6 var(--mono);
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) #0000;
+}
+.console-output { aspect-ratio: auto }
+.console-output #surface { display: none }
+.console-output pre:is(#output, #native-output) { position: static; width: 100% !important; height: clamp(6rem, 22vh, 15rem) !important }
+.console-output pre:empty::before { content: "出力はここに表示されます"; color: var(--ink-faint) }
+
+/* Controls */
+#kana-pane { background:var(--well); padding:.7rem; border-radius:var(--radius); border:1px solid var(--line-strong) }
+#kana-list { display:flex; flex-wrap:wrap; gap:.4rem; padding-block:.5rem }
+#kana-list [aria-selected=true] { color:var(--mark-ink); background:var(--mark); font-weight:600 }
+#kana-help,#review-delivery { color:var(--ink-soft); font-size:.78rem }
+form { margin: .9rem 0 0 }
+form label, .toolbar label { display: block; margin-bottom: .4rem; color: var(--ink-faint); font-size: 11px; font-weight: 600; letter-spacing: .06em }
+.row, .toolbar { display: flex; align-items: center; gap: .5rem }
+.toolbar { flex-wrap: wrap; margin-top: .75rem }
+.toolbar label { display: inline-flex; align-items: center; gap: .45rem; margin: 0 }
+/* The rows of the notes: what a row is about stands in a column of its own,
+   so that the document, its text, its panel and the services under all of
+   them are not one heap of keys. */
+#notes-controls .toolbar { position: relative; gap: .4rem; margin: 0; padding: .6rem 0 .6rem 4.6rem; border-top: 1px solid var(--line); font-size: 12px }
+#notes-controls .toolbar-name {
+  position: absolute; left: 0; top: .6rem; margin: 0; line-height: 2rem; color: var(--ink-faint);
+  font-size: 11px; font-weight: 600; letter-spacing: 0;
+}
+#notes-controls .toolbar > .row { flex: 1 1 100% }
+.toolbar-more { display: flex; flex-wrap: wrap; gap: .4rem 1rem }
+/* What restarts or stops something is there, and does not call. */
+#notes-controls .toolbar-quiet button:not(:hover) { background: transparent; border-color: transparent; color: var(--ink-soft) }
+#notes-controls .toolbar-quiet { margin-left: 0 }
+.note-state { display: flex; align-items: center; gap: .75rem; min-height: 2.2rem }
+.note-state #status { margin: 0 }
+#service-choice { background: var(--sheet); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 1.35rem; width: min(38rem, 94vw); max-height: calc(100dvh - 24px); overflow: auto }
+#service-choice::backdrop { background: var(--shade) }
+#service-choice h2 { margin: 0; font-size: 1.3rem; font-weight: 600 }
+#service-choice p { margin: .35rem 0 0; color: var(--ink-soft); line-height: 1.65 }
+/* Each part of the running system is a tile. What will be replaced is
+   marked on the picture itself, together with what goes along. */
+.service-map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 1rem 0 .9rem }
+.service-map label {
+  position: relative; display: grid; justify-items: start; align-content: start; gap: 1px; min-width: 0; padding: .8rem .8rem .65rem;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--tint); color: var(--ink-soft); cursor: pointer;
+  transition: background .14s, border-color .14s;
+}
+.service-map label:hover { background: var(--tint-strong) }
+.service-map label:has(:focus-visible) { outline: 2px solid var(--warm); outline-offset: 2px }
+.service-map .mark { width: 26px; height: 26px; margin-bottom: .45rem; stroke-width: 1.5; color: var(--ink) }
+.service-map strong { color: var(--ink); font-size: 1.08rem; font-weight: 600 }
+.service-map span { font-size: 12px; line-height: 1.5 }
+.service-map em { margin-top: .45rem; font-style: normal; font-size: 12px; color: var(--ok) }
+.service-map em::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: .45em; border-radius: 50%; background: currentColor; vertical-align: .12em }
+.service-map [data-fate=chosen] { border-color: var(--mark); background: var(--wash-warm) }
+.service-map [data-fate=along] { border: 1px dashed var(--mark); background: var(--wash-warm) }
+.service-map :is([data-fate=chosen], [data-fate=along]) em { color: var(--warm); font-weight: 600 }
+#service-choice input { position: absolute; top: .8rem; right: .8rem; height: 1.1rem; width: 1.1rem; margin: 0; accent-color: var(--mark); cursor: pointer }
+.service-fate { display: grid; gap: 6px; margin: 0; padding: .7rem .85rem; border-radius: var(--radius-small); background: var(--well) }
+.service-fate > div { display: grid; grid-template-columns: 11em 1fr; gap: 8px; line-height: 1.55 }
+.service-fate dt { display: flex; align-items: center; gap: .4em; font-weight: 600 }
+.service-fate dd { margin: 0; color: var(--ink) }
+.service-fate .kept dt { color: var(--ok) }
+.service-fate .lost dt { color: var(--warm) }
+#service-choice .row { justify-content: end; margin-top: 1rem }
+#service-choice button[type=submit] { background: var(--mark); color: var(--mark-ink); font-weight: 600 }
+@media (max-width: 520px) {
+  .service-map { grid-template-columns: repeat(2, 1fr) }
+  .service-fate > div { grid-template-columns: 1fr; gap: 0 }
+}
+/* The slider is drawn here: a browser darkens its own track when the accent
+   is light, and that is no color of the look. `--at` is how far it stands. */
+input[type=range] {
+  -webkit-appearance: none; appearance: none; --at: 0%; background: transparent; border: 0;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--mark) var(--at), var(--line-strong) var(--at));
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--mark);
+}
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line-strong) }
+input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--mark) }
+input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--mark) }
+button, select, input:not([type=file]) {
+  font: inherit; height: 2rem; padding: 0 .7rem; border: 1px solid var(--line); border-radius: var(--radius-small);
+  background: var(--tint); color: var(--ink); transition: background .14s, border-color .14s, opacity .14s;
+}
+button { cursor: pointer; white-space: nowrap }
+button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--tint-strong); border-color: var(--line-strong) }
+button:active:not(:disabled) { background: var(--tint) }
+button:disabled, select:disabled, input:disabled { opacity: .42; cursor: default }
+input:not([type=file]) { background: var(--well) }
+input:not([type=file]):focus-visible, select:focus-visible, textarea:focus-visible { outline: 0; border-color: var(--warm); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mark) 18%, #0000) }
+.row input, .row select { flex: 1; min-width: 0 }
+#command, #datagram-input { font-family: var(--mono); font-size: 12px }
+/* The one thing a tool is for. */
+:is(#save, #run, #open, #native-run, #datagram-send, .dawn-primary):not(:disabled) {
+  background: var(--mark); border-color: var(--mark); color: var(--mark-ink); font-weight: 600;
+}
+:is(#save, #run, #open, #native-run, #datagram-send, .dawn-primary):hover:not(:disabled) { filter: brightness(1.08) }
+
+/* A status is a lamp and a line. */
+.dawn-status, #status, #linux-status, #native-status, #panel-placement, #resident-name:not(:empty) {
+  display: flex; align-items: center; gap: .5rem; min-height: 1.5rem; margin: .8rem 0 0; color: var(--ink-soft); font-size: 12px;
+}
+:is(.dawn-status, #status, #linux-status, #native-status)::before {
+  content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ok);
+}
+#panel-placement[data-compact=false] { color: var(--warm) }
+#datagram-response { display: block; margin-top: .6rem; overflow-wrap: anywhere; white-space: pre-wrap; font: 12px/1.6 var(--mono); color: var(--ink-soft) }
+details:not(#tools) { margin-top: .9rem; color: var(--ink-faint); font-size: 12px }
+details:not(#tools) summary { cursor: pointer; width: fit-content }
+details:not(#tools) summary:hover { color: var(--ink-soft) }
+details pre, dd { margin: .4rem 0 .8rem; font: 11.5px/1.6 var(--mono); color: var(--ink-soft); overflow-wrap: anywhere; white-space: pre-wrap }
+dt { margin-top: .5rem }
+
+/* A window a program drew: its pixels under a title band. */
+#last-window {
+  z-index: 1; inset: 3.4rem auto auto 4.25rem; max-width: 42%; margin: 0; overflow: hidden;
+  display: flex; flex-direction: column-reverse; align-items: start;
+}
+#last-window figcaption {
+  align-self: stretch; display: flex; align-items: center; gap: .55rem; height: 1.9rem; padding: 0 .7rem;
+  border-bottom: 1px solid var(--line); background: var(--sheet); color: var(--ink-soft); font-size: 12px;
+}
+#last-window figcaption::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--cool) }
+#wayland-surface { max-width: 100%; touch-action: none }
+#wayland-frame { display: block; max-width: 100%; max-height: calc(50vh / var(--dawn-ui-scale)); width: auto; height: auto; object-fit: fill; touch-action: none }
+
+@media (max-width: 700px) {
+  #tool-window { inset: auto .5rem 2.1rem; width: auto; max-height: 58%; transform-origin: 50% 100% }
+  #last-window { inset: 3.2rem auto auto .5rem; max-width: 92%; max-height: 40% }
+  #wayland-frame { max-height: 32vh }
+  textarea, .row input, #command { font-size: 16px }
+  #notes-controls .toolbar { padding-left: 0 }
+  #notes-controls .toolbar-name { position: static; flex: 0 0 100%; line-height: 1.4 }
+  #metrics:not(:empty) {
+    position: static; display: block; width: auto; height: auto; margin-top: .65rem;
+    clip-path: none; overflow: visible; white-space: normal; color: var(--warm); font-size: 13px;
+  }
+}
+/* Nothing to hover with: the launcher is easier to hit. */
+@media (hover: none) {
+  header { bottom: 1px }
+  #tools summary { height: 24px; color: var(--ink-soft) }
+  #tools summary kbd { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tools nav { animation: none }
+  #desktop-status::before { animation: none }
+  * { transition: none !important }
+}

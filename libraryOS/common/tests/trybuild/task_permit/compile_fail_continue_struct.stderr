@@ -1,0 +1,5 @@
+error[E0451]: field `_priv` of struct `libos_common::task_permit::Continue` is private
+ --> tests/trybuild/task_permit/compile_fail_continue_struct.rs:4:25
+  |
+4 |     let _c = Continue { _priv: () };
+  |                         ^^^^^ private field

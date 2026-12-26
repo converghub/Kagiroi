@@ -1,0 +1,23 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0004-qapi-native-feature.patch",
+      "sha256": "e4a27965bebb2340c06a792bc1421871fa382546125867bad82b38a070cce1d2"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "preimage_sha256": "f07e2af474355dcb2e625375eba1225b559aa6cdf28f636884d0f8a54b1f9df8",
+      "postimage_sha256": "55c9dcd75a270ecaf9ec9026569cfda9bba36db8cae1162714da95cfd671ffbe"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "meson.build",
+      "preimage_sha256": "c8a068c22c893214c42dd36bed8509db146ba6f9895cc4b22f03b920da72e013",
+      "postimage_sha256": "dd46d19ab609129335f3fc5abfdcd96cbe7c22d583d50b00e1d8a87635bc6999"
+    }
+  ]
+}

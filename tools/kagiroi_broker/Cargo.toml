@@ -1,0 +1,61 @@
+[package]
+name = "kagiroi_broker"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+edition = "2024"
+description = "Standard build broker entry (out/broker/bin/kagiroi-broker): pre-exec and authority-free-local-diagnostic flight with the contract the removed bash broker established."
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The installed standard entry (scripts/kagiroi_broker_install.py): verifies
+# its own sha256 and source inputs against out/broker/entry-lock.v1.json.
+standard-entry = []
+# Test builds only (#239): a test process, and the broker binary that
+# `cargo test` builds for it, may select plain `fsync` durability
+# (`fsio::SyncStrength`). It is turned on only by the dev-dependencies below
+# and in kagiroi_task_runtime, so `cargo build`, `cargo run` and the
+# installed standard entry never have it. With `standard-entry` (also when
+# Cargo unifies both) `standard-entry` wins and every sync stays `Full`
+# (`fsio::PLAIN_FSYNC_SELECTABLE`).
+test-plain-fsync = []
+
+[lib]
+name = "kagiroi_broker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kagiroi-broker"
+path = "src/main.rs"
+
+[dependencies]
+autogenesis_core = { path = "../../crates/autogenesis_core" }
+kagiroi_host_admission = { path = "../../crates/kagiroi_host_admission", features = ["process-observation"] }
+base64 = "0.22"
+blake3 = "1.8"
+ed25519-dalek.workspace = true
+kagiroi_pqc.workspace = true
+hex = "0.4"
+hmac.workspace = true
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+# Cargo config files are read as TOML (compiler_wrapper): the same version
+# and features kagiroi_host_admission already uses, so no new crate enters.
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+zeroize.workspace = true
+
+[target.aarch64-unknown-linux-musl.dependencies]
+# The static boundary worker links the broker on this target. Use the Rust
+# implementation so the pinned rust-lld toolchain does not need a cross C compiler.
+blake3 = { version = "1.8", features = ["pure"] }
+
+[dev-dependencies]
+# This package's own test builds (unit and integration tests, and the
+# binary they start) get `test-plain-fsync`; no other build does.
+kagiroi_broker = { path = ".", features = ["test-plain-fsync"] }
+tempfile = "3"

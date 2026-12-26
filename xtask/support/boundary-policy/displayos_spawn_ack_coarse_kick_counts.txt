@@ -1,0 +1,5 @@
+# Empty baseline for DisplayOS spawn_ack coarse kick regressions.
+# Generated from:
+# collect_pattern_counts_any over `libraryOS/displayos/src/orchestrator/**/*.rs`
+# patterns: `spawn_ack_network`, `spawn_ack_net`, `spawn_ack_user`
+

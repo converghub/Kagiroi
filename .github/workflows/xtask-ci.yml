@@ -1,0 +1,591 @@
+name: xtask-ci
+
+# 手動でだけ動かす。Linux のジョブが成功するかは、まだ確かめていない。
+# push と pull request の検査は ci.yml で行う。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_BACKTRACE: 1
+  KAGIROI_XTASK_CI_ROLE: diagnostic_only
+  KAGIROI_XTASK_CI_ACCEPTANCE_ELIGIBLE: "false"
+  KAGIROI_XTASK_CI_RELEASE_PROOF: "false"
+
+jobs:
+  authority-boundary:
+    env:
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: authority-free-diagnostic-boundary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reject governed execution in automatic xtask CI
+        run: |
+          set -euo pipefail
+          test "$KAGIROI_XTASK_CI_ROLE" = diagnostic_only
+          test "$KAGIROI_XTASK_CI_ACCEPTANCE_ELIGIBLE" = false
+          test "$KAGIROI_XTASK_CI_RELEASE_PROOF" = false
+          forbidden='--execution-class descendant'"-contained"
+          if grep -n -F -- "$forbidden" .github/workflows/xtask-ci.yml; then
+            echo "automatic xtask CI cannot request descendant-contained" >&2
+            exit 1
+          fi
+          echo "xtask-ci is authority-free diagnostic only; acceptance_eligible=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: macos-arm64-lite
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install required packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio qemu-system-x86 nasm clang lld llvm build-essential pkg-config
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Run package identity gate
+        run: npm test
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ matrix.name }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.name }}-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Check dependency hygiene (non-release-proof)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          echo "dependency hygiene checks validate locked metadata and npm advisories only; acceptance_eligible=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          out/broker/bin/kagiroi-broker --scope ci-dependency-metadata --execution-class authority-free-local-diagnostic --timeout-secs 600 -- cargo metadata --locked --format-version 1 --no-deps
+          npm audit --package-lock-only --audit-level=high
+
+      - name: Format gate
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-format --execution-class authority-free-local-diagnostic --timeout-secs 600 -- cargo fmt --all -- --check
+
+      - name: Build x86_64 guest services with generated KEX inputs
+        if: runner.os == 'macOS'
+        run: out/broker/bin/kagiroi-broker --scope ci-x86-services --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo run --locked --package xtask -- --arch x86_64 build-user-programs
+
+      - name: Test package format, storage and CLI
+        run: out/broker/bin/kagiroi-broker --scope ci-pkg-host --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo test --locked --package kagiroi_pkg_format --package kagiroi_pkg_tool --no-fail-fast -- --include-ignored
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Build all (xtask)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-build-all --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- build-all
+
+      - name: Check ABI docs drift
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-abi-docs --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo run --package xtask -- check abi-docs
+
+      - name: Generate interface governance docs
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-doc-index --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo run --package xtask -- docgen doc-index
+
+      - name: Check docs governance drift
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-doc-lint --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo run --package xtask -- check doc-lint
+
+      - name: Ensure generated docs are committed
+        run: git diff --exit-code -- docs/reference/traceability
+
+      - name: Check diff whitespace
+        run: git diff --check
+
+      - name: Capture portable Cargo authority input
+        shell: bash
+        run: |
+          mkdir -p out/review/boundary-policy-v2
+          out/broker/bin/kagiroi-broker --scope ci-boundary-policy-v2-cargo-fetch --execution-class authority-free-local-diagnostic --timeout-secs 600 -- cargo fetch --locked
+          out/broker/bin/kagiroi-broker --scope boundary-policy-v2-cargo-metadata --execution-class authority-free-local-diagnostic --timeout-secs 600 --capture-stdout out/review/boundary-policy-v2/cargo-metadata.json -- cargo metadata --locked --offline --format-version 1 > out/review/boundary-policy-v2/cargo-metadata-broker.log 2>&1
+
+      - name: Verify portable Cargo authority input (non-release-proof)
+        shell: bash
+        run: |
+          echo "portable Cargo authority is a terminal-bound diagnostic input only; acceptance_eligible=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          out/broker/bin/kagiroi-broker --scope ci-boundary-policy-v2-portable-authority --execution-class authority-free-local-diagnostic --timeout-secs 1200 -- cargo test --package xtask cmd::boundary_policy::tests::kernel_boundary_v2_current_cargo_capture_matches_portable_authority -- --ignored --exact
+
+      - name: Check full boundary policy (structured local diagnostic)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          echo "boundary-policy host-gate acceptance is bounded development verification only; requested_strict=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          out/broker/bin/kagiroi-broker --scope ci-boundary-policy-diagnostic --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo run --package xtask -- autogenesis host-gate --gate-id boundary-policy --artifact-dir out/review/boundary-policy-diagnostic
+          jq -e '.schema == "kagiroi.autogenesis.host_gate.v1" and .gate_id == "boundary-policy" and .requested_strict == false and .verdict == "pass" and .status == "done" and .blocked == false and .typed_schema_valid == true and .acceptance_eligible == true and .release_proof == false' out/review/boundary-policy-diagnostic/host-gate-boundary-policy.json
+
+      - name: Run xtask test (fullstack)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-xtask-test --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- test --lane fullstack
+
+      - name: Run xtask test
+        if: runner.os == 'macOS'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-xtask-test --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- test
+
+      - name: Run kagiroi_rt no_std topology gate (non-release-proof)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          echo "kagiroi_rt no_std harness is a topology regression gate only; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          out/broker/bin/kagiroi-broker --scope ci-kagiroi-rt-no-std --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo test --manifest-path libraryOS/kagiroi_rt/tests/no_std_harness/Cargo.toml
+
+      - name: Run semantic verification PR lane
+        if: runner.os == 'Linux'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-semantic-pr --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- test --lane semantic-pr
+
+      - name: Run Autogenesis focused tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-autogenesis-focused --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo test --package xtask -- --nocapture gate_plan
+
+      - name: Linux compat L0/L1 contracts (host)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-linux-compat --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo test -p linux_compat --features linux-compat-server --test compat_l0_contract --test compat_l1_contract
+
+      - name: Run wasm-policy (xtask)
+        shell: bash
+        run: out/broker/bin/kagiroi-broker --scope ci-wasm-policy --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- cargo run --package xtask -- wasm-policy
+
+      # Starts the image and prints what the log says. It judges nothing.
+      - name: QEMU smoke (diagnostic only)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "The QEMU smoke run only prints its log; acceptance_eligible=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          rm -f serial.log
+          out/broker/bin/kagiroi-broker --scope ci-qemu-smoke --execution-class authority-free-local-diagnostic --timeout-secs 600 -- cargo run --package xtask -- run --no-build --virtio-blk virtio_test.img --with-net --hostfwd-udp 10000 --virtio-input --timeout 60 --headless --summary
+
+      - name: Upload the serial logs if present
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: serial-logs-${{ matrix.name }}
+          path: |
+            serial.log
+            out/logs/serial.log
+            out/logs/serial.fifo-*.log
+          if-no-files-found: ignore
+
+  host-bootstrap-contracts:
+    env:
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: host-bootstrap-contracts-${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+          - name: macos
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Run authority-free host contract tests (non-release-proof)
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          echo "host bootstrap tests are authority-free static/local contracts; acceptance_eligible=false; release_proof=false" >> "$GITHUB_STEP_SUMMARY"
+          out/broker/bin/kagiroi-broker --scope measure-build-contract --execution-class authority-free-local-diagnostic --timeout-secs 300 -- python3 -B scripts/tests/measure_build_test.py
+          out/broker/bin/kagiroi-broker --scope host-bootstrap-contract --execution-class authority-free-local-diagnostic --timeout-secs 300 -- python3 -B scripts/tests/host_bootstrap_contract_test.py
+
+  windows-static-bootstrap:
+    env:
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: windows-static-bootstrap
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate WSL-only Windows bootstrap contract (static-only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scriptPath = Join-Path $PWD 'scripts/setup_windows.ps1'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -ne 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            throw 'scripts/setup_windows.ps1 failed PowerShell AST parsing.'
+          }
+          $content = Get-Content -LiteralPath $scriptPath -Raw
+          foreach ($required in @(
+            'Native Windows/Git Bash execution is unsupported',
+            'canonical Windows-hosted development path runs inside WSL',
+            'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe',
+            'Get-AuthenticodeSignature',
+            "'--scope', 'user'",
+            "'--scope', 'machine'"
+          )) {
+            if (-not $content.Contains($required)) {
+              throw "Windows static bootstrap contract missing: $required"
+            }
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value @'
+          Windows is a static bootstrap-only lane. It executes no governed
+          build or runtime command and claims acceptance_eligible=false and
+          release_proof=false until a Windows execution domain exists.
+          '@
+
+  weekly-ops-review:
+    env:
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: weekly-ops-review
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect weekly review record
+        run: |
+          set -euo pipefail
+          WEEK_ID="$(date -u +%G-W%V)"
+          OUT_DIR="out/ops/weekly-review"
+          mkdir -p "$OUT_DIR"
+          NOTE_PATH="$OUT_DIR/${WEEK_ID}.md"
+          {
+            echo "# Weekly Ops Review ${WEEK_ID}"
+            echo
+            echo "- generated_at_utc: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "- workflow: ${GITHUB_WORKFLOW}"
+            echo "- run_id: ${GITHUB_RUN_ID}"
+            echo "- sha: ${GITHUB_SHA}"
+            echo
+            echo "## Checklist"
+            echo '- [ ] retired host-generated Linux/PE serial aliases remain fail-closed before QEMU start'
+            echo '- [ ] kernel-linux-personality-disabled probe reviewed (`--arch aarch64`, build/test, bridge wiring)'
+            echo '- [ ] linux compat L0 contract gate (`compat_l0_contract`) reviewed'
+            echo '- [ ] linux compat L1 contract gate (`compat_l1_contract`) reviewed'
+            echo '- [ ] Mixed / LegacyOnly rollback-only contract reviewed'
+            echo '- [ ] Windows WSL-only static bootstrap contract reviewed'
+            echo '- [ ] cross-runtime spawn matrix reviewed'
+            echo '- [ ] boundary-policy gate reviewed'
+            echo '- [ ] boundary-budget register artifacts reviewed (`release_budgets.yaml`, `kernel_linux_personality_line_counts.txt`, `service_linux_compat_file_counts.txt`, `service_linux_compat_cargo_counts.txt`)'
+            echo '- [ ] service->linux_compat baseline reviewed'
+            echo '- [ ] service->linux_compat Cargo allowlist reviewed'
+            echo '- [ ] common growth baseline reviewed'
+            echo '- [ ] kagiroi_rt facade public surface reviewed'
+            echo '- [ ] kernel linux personality freeze reviewed'
+            echo '- [ ] ALLOW_UNSIGNED/root namespace baseline reviewed'
+            echo '- [ ] strict sandbox mainline release contract reviewed'
+            echo '- [ ] interface governance exception register reviewed'
+            echo "- [ ] docs drift / blocker updates reviewed"
+            echo
+            echo "## Trace"
+            grep -n -E "linux personality evidence|kernel-linux-personality-disabled probe|boundary-policy|release_budgets.yaml|service_linux_compat_file_counts|service_linux_compat_cargo_counts|common_src_file_manifest|common_public_mod_manifest|kagiroi_rt_task_public_surface|kagiroi_rt_proc_ipc_public_surface|kagiroi_rt_spawn_public_surface|kernel_linux_personality_line_counts|allow_unsigned_file_counts|root_namespace_file_counts|strict sandbox mainline|release-0\\.7\\.0|audit receipt|typed session|interface_governance_exceptions|DisplayOS orchestrator boundary|compat_l0_contract|compat_l1_contract|rollback-only|WSL-only static bootstrap|cross-runtime spawn matrix|schedule|--arch aarch64" \
+              .github/workflows/xtask-ci.yml \
+              docs/architecture/target/linux_personality_v2.md \
+              docs/architecture/target/windows_personality_v2.md \
+              docs/architecture/as-is/orchestrator.md \
+              docs/plans/releases/0.7.0-linux-personality-evidence-lane.md \
+              docs/reference/traceability/release-0.7.0-acceptance-matrix.md \
+              docs/plans/releases/0.4.0-strict-sandbox-mainline.md \
+              docs/ops/runbooks/ops.md
+          } > "$NOTE_PATH"
+          echo "WEEK_ID=$WEEK_ID" >> "$GITHUB_ENV"
+
+      - name: Upload weekly review record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-ops-review-${{ env.WEEK_ID }}
+          path: out/ops/weekly-review/${{ env.WEEK_ID }}.md
+          if-no-files-found: error
+
+  blessed-lanes:
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: blessed-lanes-${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [core, service]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install required packages (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio qemu-system-x86 nasm clang lld llvm build-essential pkg-config
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-blessed-${{ matrix.lane }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-blessed-${{ matrix.lane }}-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Run blessed lane
+        run: out/broker/bin/kagiroi-broker --scope ci-blessed-${{ matrix.lane }} --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- test --lane ${{ matrix.lane }}
+
+  semantic-nightly:
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+    name: semantic-nightly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-semantic-nightly-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-semantic-nightly-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Run semantic verification nightly lane
+        run: out/broker/bin/kagiroi-broker --scope ci-semantic-nightly --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- test --lane semantic-nightly
+
+  soak-aarch64:
+    name: soak-aarch64-nightly
+    runs-on: ubuntu-latest
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+      RUST_BACKTRACE: 1
+      KAGIROI_QEMU_INPUT_DISPLAY: none
+      KAGIROI_QEMU_ACCEL: tcg
+      KAGIROI_VIRTIO_POINTER: mouse
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install required packages (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio qemu-system-arm qemu-utils nasm lld llvm build-essential pkg-config jq
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-soak-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-soak-aarch64-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Run aarch64 soak (tcg)
+        run: |
+          rm -f serial.log
+          out/broker/bin/kagiroi-broker --scope ci-aarch64-soak --execution-class authority-free-local-diagnostic --timeout-secs 900 -- cargo run --package xtask -- --arch aarch64 soak \
+            --timeout 120 \
+            --virtio-blk virtio_test.img \
+            --screendump-interval 15 \
+            --screendump-count 6 \
+            --min-unique-hashes 3 \
+            --screendump-seq out/screenshots/ci_soak_aarch64/scanout.png
+
+      - name: Upload soak artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-aarch64-artifacts
+          path: |
+            serial.log
+            out/screenshots/ci_soak_aarch64
+            out/logs/serial.log
+            out/logs/serial.fifo-*.log
+          if-no-files-found: ignore
+
+  linux-personality-evidence-aarch64:
+    name: linux-personality-evidence-aarch64
+    runs-on: ubuntu-latest
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install required packages (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio qemu-system-arm qemu-utils nasm lld llvm build-essential pkg-config jq
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-linux-personality-evidence-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-linux-personality-evidence-aarch64-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Build all (aarch64 hybrid mainline)
+        run: out/broker/bin/kagiroi-broker --scope ci-aarch64-build-all --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- --arch aarch64 build-all
+
+      - name: Run xtask test (aarch64 hybrid mainline)
+        run: out/broker/bin/kagiroi-broker --scope ci-aarch64-test --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- --arch aarch64 test
+
+  kernel-linux-personality-disabled-probe-aarch64:
+    name: kernel-linux-personality-disabled-probe-aarch64
+    runs-on: ubuntu-latest
+    env:
+      KAGIROI_AGENT_WORKSPACE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}
+      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic
+      RUST_BACKTRACE: 1
+      KAGIROI_KERNEL_FEATURES: kernel-linux-personality-disabled
+      KAGIROI_FEATURES: kernel-linux-personality-disabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install required packages (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools cpio qemu-system-arm qemu-utils nasm lld llvm build-essential pkg-config
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-kernel-linux-personality-disabled-probe-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-kernel-linux-personality-disabled-probe-aarch64-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Install the kagiroi-broker standard entry
+        run: python3 -I -S scripts/kagiroi_broker_install.py
+
+      - name: Prepare the kernel's external compat archive
+        run: out/broker/bin/kagiroi-broker --scope compat-rootfs-materialize --execution-class authority-free-local-diagnostic --timeout-secs 1800 -- python3 scripts/build_compat_rootfs.py --keep-cache --agent-workspace-remote-url "$KAGIROI_AGENT_WORKSPACE_REMOTE_URL"
+
+      - name: Build all (kernel-linux-personality-disabled, aarch64)
+        run: out/broker/bin/kagiroi-broker --scope ci-kernel-linux-personality-disabled-build --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- --arch aarch64 --kernel-features kernel-linux-personality-disabled build-all
+
+      - name: Run xtask test (kernel-linux-personality-disabled, aarch64)
+        run: out/broker/bin/kagiroi-broker --scope ci-kernel-linux-personality-disabled-test --execution-class authority-free-local-diagnostic --timeout-secs 3600 -- cargo run --package xtask -- --arch aarch64 --kernel-features kernel-linux-personality-disabled test

@@ -1,0 +1,81 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL IN[3]
+DCL IN[4]
+DCL IN[5]
+DCL IN[6]
+DCL IN[7]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL OUT[3], GENERIC[2]
+DCL OUT[4], GENERIC[3]
+DCL OUT[5], GENERIC[4]
+DCL OUT[6], GENERIC[5]
+DCL OUT[7], GENERIC[6]
+DCL CONST[0..4]
+DCL TEMP[0..7]
+IMM[0] FLT32 {0.000030518509, 0.125, 0.003921568627, 1.0}
+IMM[1] FLT32 {11.0, 2.0, 0.0, 0.5}
+IMM[2] FLT32 {0.006, -0.126, 0.84, -128.0}
+IMM[3] FLT32 {1.0, 2.0, 3.0, 0.0}
+IMM[4] FLT32 {0.0, 1.0, 0.0, 0.0}
+IMM[5] FLT32 {0.75487767, 0.56984029, 0.123457, 0.015625}
+IMM[6] FLT32 {0.0078125, 0.01171875, 2.0, 3.0}
+IMM[7] FLT32 {0.0078125, 0.000030518509, 0.00784313725, 0.001953125}
+0: SEQ TEMP[5].w, IN[4].wwww, IMM[1].xxxx                       # The twelve-point leaf and cuboid corners share the stream.
+1: LRP TEMP[0], TEMP[5].wwww, IN[1], IN[0]
+2: MUL TEMP[0].xyz, TEMP[0], IN[3]
+3: MUL TEMP[0].xyz, TEMP[0], IMM[0].yyyy
+4: MUL TEMP[2], IN[5], IMM[0].xxxx
+5: XPD TEMP[3].xyz, TEMP[2], TEMP[0]
+6: MAD TEMP[3].xyz, TEMP[2].wwww, TEMP[0], TEMP[3]
+7: XPD TEMP[4].xyz, TEMP[2], TEMP[3]
+8: MAD TEMP[3].xyz, TEMP[4], IMM[1].yyyy, TEMP[0]
+9: ADD TEMP[3].xyz, TEMP[3], IN[2]
+10: SUB TEMP[7].xyz, IN[6], TEMP[3]                             # Vector from this vertex to the nearest luminous screen.
+11: MOV TEMP[7].w, IN[6].wwww
+12: MUL OUT[6], TEMP[7], IMM[7].xxxx
+13: MUL OUT[7], IN[7], IMM[7].yyxz
+14: MOV TEMP[3].w, IMM[0].wwww
+15: DP4 TEMP[1].x, TEMP[3], CONST[0]                            # Local to camera.
+16: DP4 TEMP[1].y, TEMP[3], CONST[1]
+17: DP4 TEMP[1].z, TEMP[3], CONST[2]
+18: MUL OUT[0].xy, TEMP[1].xyxy, CONST[3].xyxy
+19: ADD OUT[0].z, TEMP[1].zzzz, CONST[3].zzzz
+20: MOV OUT[0].w, TEMP[1].zzzz
+21: MUL OUT[1].xyz, IN[4], IMM[0].zzzz
+22: MAD_SAT TEMP[3].w, TEMP[1].zzzz, IMM[2].xxxx, IMM[2].yyyy
+23: MUL OUT[1].w, TEMP[3].wwww, IMM[2].zzzz
+24: MUL TEMP[4].xyz, CONST[0], TEMP[1].xxxx                     # World space vector to the eye from the transposed camera rotation.
+25: MAD TEMP[4].xyz, CONST[1], TEMP[1].yyyy, TEMP[4]
+26: MAD TEMP[4].xyz, CONST[2], TEMP[1].zzzz, TEMP[4]
+27: MUL OUT[5].xyz, TEMP[4], IMM[2].wwww
+28: ABS TEMP[4].w, IN[0].wwww                                   # Decode the signed face axis, rotate the normal by the same quaternion.
+29: SEQ TEMP[5].xyz, TEMP[4].wwww, IMM[3]
+30: MUL TEMP[0].xyz, TEMP[5], IN[0]
+31: LRP TEMP[0].xyz, TEMP[5].wwww, IMM[4], TEMP[0]
+32: XPD TEMP[3].xyz, TEMP[2], TEMP[0]
+33: MAD TEMP[3].xyz, TEMP[2].wwww, TEMP[0], TEMP[3]
+34: XPD TEMP[4].xyz, TEMP[2], TEMP[3]
+35: MAD OUT[4].xyz, TEMP[4], IMM[1].yyyy, TEMP[0]
+36: MUL TEMP[6].x, IN[1].wwww, IMM[1].wwww                      # Local UV and height, shared by both triangles.
+37: FRC TEMP[6].y, TEMP[6].xxxx
+38: MUL OUT[2].x, TEMP[6].yyyy, IMM[1].yyyy
+39: FLR OUT[2].y, TEMP[6].xxxx
+40: MAD OUT[2].z, IN[0].yyyy, IMM[1].wwww, IMM[1].wwww
+41: DP3 TEMP[6].x, IN[2], IMM[5]
+42: MUL TEMP[6].x, TEMP[6].xxxx, IMM[5].wwww
+43: FRC OUT[3].w, TEMP[6].xxxx
+44: DP3 TEMP[6].x, TEMP[5], IN[3].yzxy                          # Wall dimensions in the face's two tangent directions.
+45: DP3 TEMP[6].y, TEMP[5], IN[3].zxyz
+46: MUL TEMP[6].zw, TEMP[6].xyxy, IMM[7].wwww                  # Face dimensions in meters for the engraved metal.
+47: MUL TEMP[6].xy, TEMP[6].xyxy, IMM[6].xyxy
+48: FLR TEMP[6].xy, TEMP[6].xyxy
+49: MAX TEMP[6].xy, TEMP[6].xyxy, IMM[6].zwzw
+50: SLT TEMP[5].w, IMM[1].zzzz, IN[7].wwww
+51: LRP OUT[3].xy, TEMP[5].wwww, TEMP[6].zwzw, TEMP[6].xyxy
+52: MOV OUT[3].z, IN[4].wwww
+53: END

@@ -1,0 +1,145 @@
+{
+  "schema": "kagiroi.toolchain.qemu_virgl_metal_source_lock.v1",
+  "role": "local_dependency_provision",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "sources": [
+    {
+      "name": "WebKit",
+      "url": "https://github.com/utmapp/WebKit.git",
+      "commit": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "sparse": [
+        "Source/ThirdParty/ANGLE",
+        "Configurations",
+        "Tools/ccache"
+      ]
+    },
+    {
+      "name": "libepoxy",
+      "url": "https://github.com/utmapp/libepoxy.git",
+      "commit": "15d904dcb1d5a8d626ffe11e8f3339499d6f7b09",
+      "sparse": null
+    },
+    {
+      "name": "virglrenderer",
+      "url": "https://github.com/utmapp/virglrenderer.git",
+      "commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "sparse": null
+    },
+    {
+      "name": "qemu",
+      "url": "https://github.com/utmapp/qemu.git",
+      "commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "sparse": null
+    }
+  ],
+  "patches": [
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/Fence.h",
+      "preimage_sha256": "sha256:83858615df0c4267d4ce15077590e9476d19cc2fed1ebb2ffca31d56d02b9336",
+      "post_sha256": "sha256:f6a351296c290440ff16061c4cc9503c7ba2d0b0a243b2ecc126b523339b182a",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/angle-xcode27-final-fence.patch",
+      "patch_sha256": "sha256:15350e8fee40d44157661617852ed82341c381be0af3723c7036dd48f2c31cfd",
+      "reason": "Xcode27 unnecessary virtual destructor in internal final/noncopyable FenceNV; all dependent source rebuilt; Werror preserved",
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/mtl_state_cache.mm",
+      "preimage_sha256": "sha256:d06177e158498219fc7a4b3eebc84a6d7518c4d8a91bb6476418c8f2f3b90c09",
+      "post_sha256": "sha256:03a9f6be44aefed6b8caad8c7413cc6fd45839a002d0166ed6cc6dac2d02b1d8",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/angle-xcode27-descriptor-bytecopy.patch",
+      "patch_sha256": "sha256:eef54527a2352af00856a4039b6a2162fe1890474db494f970ddaeef21ac7c30",
+      "reason": "Xcode27 nontrivial-memcall; explicit void pointer preserves bytewise scalar/packed descriptor constructors, padding/hash semantics and copied size; no broad warning suppression",
+      "edits": 16,
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/angletypes.cpp",
+      "preimage_sha256": "sha256:81923eefdfa83e9686d34723a6cd9d36bdca5d8a74bbac88ff67793e8c3cad77",
+      "post_sha256": "sha256:3f4e253849c6c4bc0d1a3d444218996dc091cc4059cb6d544dccbbdb5add16da",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/angle-xcode27-scalar-state-bytecopy.patch",
+      "patch_sha256": "sha256:465fc04914941dba8e070f508b6b68620fda8d3aa5bbc1353625b4c324e761de",
+      "reason": "same Xcode27 nontrivial-memcall on scalar final GL states; preserve zero-padding and memcmp/hash byte-copy contract",
+      "edits": 9,
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/compiler/translator/ShaderLang.cpp",
+      "preimage_sha256": "sha256:11a59f96429b6d675de6b7d7ab8ce6bd4b8f95a6141893067cfac801f781a1e6",
+      "post_sha256": "sha256:0aa28cce6e5c4f384cdbbe95ef066372289b3a81057883215586ea6f6059d288",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/ShaderLang-xcode27-bytecopy.patch",
+      "patch_sha256": "sha256:ac7557047659d9e6f9847a489c5c7247a461a6117daeb9c99a450f07a1352660",
+      "edits": 6,
+      "reason": "finite remaining intentional bytewise scalar/POD/nonowning configuration or hash descriptor copies; explicit void* preserves size/padding; no Werror suppression",
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/Uniform.cpp",
+      "preimage_sha256": "sha256:55b9a10f74879bb6327458c3d71ed361e506f5f0df5631ec781755d1b472165c",
+      "post_sha256": "sha256:c4497e640f5b9d3668662374384461443bfe051c2d92ad849801e6cccd14d855",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/Uniform-xcode27-bytecopy.patch",
+      "patch_sha256": "sha256:44a83517f145796c6e5c520ba1d908d13200fd8aa62bdbe8ea2c423041fa8bf2",
+      "edits": 1,
+      "reason": "finite remaining intentional bytewise scalar/POD/nonowning configuration or hash descriptor copies; explicit void* preserves size/padding; no Werror suppression",
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/GLES1Renderer.cpp",
+      "preimage_sha256": "sha256:d71489c21ac99c98fa35a5a785c6ca537978f1c2e382f496ee1c8532bf38ddf3",
+      "post_sha256": "sha256:0ca73e3ca44ccb6b278a57af6ae788dd0f0087c59f789b5bd0cece030656247e",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/GLES1Renderer-xcode27-bytecopy.patch",
+      "patch_sha256": "sha256:28032ae05b591015dce356a95633aa42539f9fbfa74f2db99ffe6d23861f0b3c",
+      "edits": 1,
+      "reason": "finite remaining intentional bytewise scalar/POD/nonowning configuration or hash descriptor copies; explicit void* preserves size/padding; no Werror suppression",
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "path": "Source/ThirdParty/ANGLE/src/compiler/translator/ShaderLang.cpp",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "preimage_sha256": "sha256:0aa28cce6e5c4f384cdbbe95ef066372289b3a81057883215586ea6f6059d288",
+      "post_sha256": "sha256:78c7c196dcb17f6103e67a357c38c8396820459369617b7cbbe4170ac7aa19c0",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/ShaderLang-resources-xcode27-bytecopy-incremental.patch",
+      "patch_sha256": "sha256:7f19448e804aa0cb5961209d1b382ada360b052279f113acb40ca23b86dbfbd8",
+      "patch_format": "incremental_relative_previous_postimage",
+      "edits": 1,
+      "reason": "InitBuiltInResources zeroes same nonowning configuration including padding for comparison; explicit void* only, existing limits and features unchanged",
+      "runtime_verified": false
+    },
+    {
+      "source": "WebKit",
+      "path": "Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+      "head": "6a7f464047e2f6f2b65fe315aaad5d1ff3229cb7",
+      "preimage_sha256": "sha256:ca41af2b5f5b176ec0f737de2fc5387ee42bf29b9fc8329c95e8bcfad1d25354",
+      "post_sha256": "sha256:d16182e56800eeb1cec96bbcfaa3d70bda06537ebbee3a77c7b70cc8093f5683",
+      "patch_path": "xtask/support/toolchains/qemu-virgl-metal-v1/patches/angle-xcode27-blit-base-assignment.patch",
+      "patch_sha256": "sha256:8eac5daaf0f9d12494abb7b3014389706707bb6d55622d097b4a813aee92491c",
+      "edits": 2,
+      "reason": "BlitParams contains owning TextureRef; assign actual inherited base subobject so reference-count lifetime is preserved, never silence raw copy with void* cast; derived-only fields retained",
+      "runtime_verified": false
+    }
+  ],
+  "source_clean": false,
+  "platform": "macos-arm64",
+  "deployment_target": "12.0",
+  "features": {
+    "virgl": true,
+    "egl_angle_metal": true,
+    "venus": false,
+    "neptune": false,
+    "pvg": false,
+    "host_gtk": false
+  }
+}

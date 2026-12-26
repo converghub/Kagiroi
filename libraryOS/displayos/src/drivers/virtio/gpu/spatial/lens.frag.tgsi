@@ -1,0 +1,91 @@
+FRAG
+DCL IN[0], GENERIC[0], LINEAR
+DCL OUT[0], COLOR
+DCL SAMP[0]
+DCL SVIEW[0], 2D, FLOAT
+DCL CONST[0]
+DCL TEMP[0..6]
+IMM[0] FLT32 {0.0, 1.0, 3.0, -2.0}
+IMM[1] FLT32 {-1.5, -0.5, 0.5, 1.5}
+IMM[2] FLT32 {0.2126, 0.7152, 0.0722, 0.1}
+IMM[3] FLT32 {0.204, 0.10, 1.47058824, 2.63157895}
+IMM[4] FLT32 {0.0625, 0.375, 0.3125, 0.0}
+0: MOV TEMP[0], IMM[0].xxxx
+1: IF CONST[0].zzzz
+2:   MOV TEMP[5].w, IMM[1].xxxx                                   # Resolve each 4 by 4 block before applying the exposure curve.
+3:   BGNLOOP
+4:     MAD TEMP[1].y, TEMP[5].wwww, CONST[0].yyyy, IN[0].yyyy  # One shared row coordinate. Take adjacent samples in the original order.
+5:     MOV TEMP[5].xy, IMM[1].xyxy
+6:     BGNLOOP
+7:       MAD TEMP[1].x, TEMP[5].xxxx, CONST[0].xxxx, IN[0].xxxx
+8:       TEX TEMP[2], TEMP[1], SAMP[0], 2D
+9:       MAD TEMP[1].x, TEMP[5].yyyy, CONST[0].xxxx, IN[0].xxxx
+10:       TEX TEMP[3], TEMP[1], SAMP[0], 2D
+11:       SUB TEMP[4].y, TEMP[2].xxxx, TEMP[2].zzzz   # Pack two (luminance, warm bias) pairs. Keep both weights independent until accumulation.
+12:       SUB TEMP[4].w, TEMP[3].xxxx, TEMP[3].zzzz
+13:       MUL TEMP[2].xyz, TEMP[2], TEMP[2]
+14:       MUL TEMP[3].xyz, TEMP[3], TEMP[3]
+15:       DP3 TEMP[4].x, TEMP[2], IMM[2]
+16:       DP3 TEMP[4].z, TEMP[3], IMM[2]
+17:       MAX TEMP[6].x, TEMP[2].xxxx, TEMP[2].yyyy
+18:       MAX TEMP[6].z, TEMP[3].xxxx, TEMP[3].yyyy
+19:       MAX TEMP[6].x, TEMP[6].xxxx, TEMP[2].zzzz
+20:       MAX TEMP[6].z, TEMP[6].zzzz, TEMP[3].zzzz
+21:       MAD TEMP[4].xz, TEMP[6], IMM[2].wwww, TEMP[4]
+22:       SUB TEMP[4], TEMP[4], IMM[3].xyxy
+23:       MUL_SAT TEMP[4], TEMP[4], IMM[3].zwzw
+24:       MAD TEMP[6], TEMP[4], IMM[0].wwww, IMM[0].zzzz
+25:       MUL TEMP[4], TEMP[4], TEMP[4]
+26:       MUL TEMP[4], TEMP[4], TEMP[6]
+27:       LRP TEMP[4].yw, CONST[0].wwww, TEMP[4], IMM[0].yyyy
+28:       MUL TEMP[4].xz, TEMP[4], TEMP[4].yyww
+29:       MAD TEMP[0].xyz, TEMP[2], TEMP[4].xxxx, TEMP[0]
+30:       MAD TEMP[0].xyz, TEMP[3], TEMP[4].zzzz, TEMP[0]
+31:       SGE TEMP[5].z, TEMP[5].yyyy, IMM[1].wwww
+32:       IF TEMP[5].zzzz
+33:         BRK
+34:       ENDIF
+35:       MOV TEMP[5].xy, IMM[1].zwzw
+36:     ENDLOOP
+37:     SGE TEMP[4].z, TEMP[5].wwww, IMM[1].wwww
+38:     IF TEMP[4].zzzz
+39:       BRK
+40:     ENDIF
+41:     ADD TEMP[5].w, TEMP[5].wwww, IMM[0].yyyy
+42:   ENDLOOP
+43:   MUL TEMP[0].xyz, TEMP[0], IMM[4].xxxx
+44: ELSE
+45:   MAD TEMP[1].xy, -CONST[0].xyxy, IMM[0].xyxy, IN[0].xyxy    # Gaussian row at -1.
+46:   TEX TEMP[2], TEMP[1], SAMP[0], 2D
+47:   MUL TEMP[2].xyz, TEMP[2], IMM[4].yyyy
+48:   MAD TEMP[3].xy, CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+49:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+50:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+51:   MAD TEMP[3].xy, -CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+52:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+53:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+54:   MAD TEMP[0].xyz, TEMP[2], IMM[4].zzzz, TEMP[0]
+55:   MOV TEMP[1].xy, IN[0].xyxy    # Gaussian row at 0.
+56:   TEX TEMP[2], TEMP[1], SAMP[0], 2D
+57:   MUL TEMP[2].xyz, TEMP[2], IMM[4].yyyy
+58:   MAD TEMP[3].xy, CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+59:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+60:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+61:   MAD TEMP[3].xy, -CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+62:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+63:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+64:   MAD TEMP[0].xyz, TEMP[2], IMM[4].yyyy, TEMP[0]
+65:   MAD TEMP[1].xy, CONST[0].xyxy, IMM[0].xyxy, IN[0].xyxy    # Gaussian row at 1.
+66:   TEX TEMP[2], TEMP[1], SAMP[0], 2D
+67:   MUL TEMP[2].xyz, TEMP[2], IMM[4].yyyy
+68:   MAD TEMP[3].xy, CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+69:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+70:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+71:   MAD TEMP[3].xy, -CONST[0].xyxy, IMM[0].yxyx, TEMP[1].xyxy
+72:   TEX TEMP[4], TEMP[3], SAMP[0], 2D
+73:   MAD TEMP[2].xyz, TEMP[4], IMM[4].zzzz, TEMP[2]
+74:   MAD TEMP[0].xyz, TEMP[2], IMM[4].zzzz, TEMP[0]
+75: ENDIF
+76: MOV OUT[0].xyz, TEMP[0]
+77: MOV OUT[0].w, IMM[0].yyyy
+78: END

@@ -1,0 +1,18 @@
+[package]
+name = "kagiroi_gate_plan_report"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Pure gate-plan report assembly shared by xtask and kagiroi_dev_controller
+# (Issue #239 P5a). Only autogenesis_core and JSON/hash crates: selecting its
+# contract tests never builds xtask, the broker or the task runtime.
+[lints]
+workspace = true
+
+[dependencies]
+autogenesis_core = { path = "../autogenesis_core" }
+serde_json = "1.0"
+sha2 = "0.10"

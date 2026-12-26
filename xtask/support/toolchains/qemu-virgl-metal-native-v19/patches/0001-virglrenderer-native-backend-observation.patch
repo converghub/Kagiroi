@@ -1,0 +1,633 @@
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -39,6 +39,7 @@
+    'vrend/vrend_formats.c',
+    'vrend/vrend_object.c',
+    'vrend/vrend_renderer.c',
++   'vrend/vrend_native_observation.c',
+    'vrend/vrend_shader.c',
+    'vrend/vrend_tweaks.c',
+    'vrend/vrend_winsys.c',
+@@ -362,3 +363,5 @@
+ )
+ 
+ install_headers('virglrenderer.h', subdir : 'virgl')
++
++install_headers('virgl_native_observation.h', subdir : 'virgl')
+diff --git a/src/virgl_native_observation.h b/src/virgl_native_observation.h
+new file mode 100644
+--- /dev/null
++++ b/src/virgl_native_observation.h
+@@ -0,0 +1,101 @@
++/* Unapplied proposal: diagnostic observations, never an execution permit. */
++#ifndef VIRGL_NATIVE_OBSERVATION_H
++#define VIRGL_NATIVE_OBSERVATION_H
++
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#if defined(__GNUC__)
++#define VIRGL_NATIVE_EXPORT __attribute__((visibility("default")))
++#else
++#define VIRGL_NATIVE_EXPORT
++#endif
++
++#define VIRGL_NATIVE_OBSERVATION_VERSION 1u
++#define VIRGL_NATIVE_OBSERVATION_DRAWS 6u
++#define VIRGL_NATIVE_OBSERVATION_TEXT 256u
++#define VIRGL_NATIVE_IDENTITY_EXACT 255u
++
++/* No native pointers cross this public snapshot. Cookies are issued by the
++ * existing QEMU context creator, not derived from pointer values. */
++struct virgl_native_identity_v1 {
++   uint32_t version;
++   uint32_t observed_mask;
++   uint64_t context_cookie;
++   uint64_t display_cookie;
++   uint64_t metal_registry_id;
++   char metal_device_name[VIRGL_NATIVE_OBSERVATION_TEXT];
++   char gl_vendor[VIRGL_NATIVE_OBSERVATION_TEXT];
++   char gl_renderer[VIRGL_NATIVE_OBSERVATION_TEXT];
++   char gl_version[VIRGL_NATIVE_OBSERVATION_TEXT];
++   char egl_vendor[VIRGL_NATIVE_OBSERVATION_TEXT];
++};
++
++enum virgl_native_draw_status_v1 {
++   VIRGL_NATIVE_PENDING = 1,
++   VIRGL_NATIVE_COMPLETE = 2,
++   VIRGL_NATIVE_INVALID = 3,
++   VIRGL_NATIVE_UNSUPPORTED = 4,
++};
++
++struct virgl_native_draw_v1 {
++   uint32_t version;
++   uint32_t status;
++   uint32_t sequence;
++   uint32_t guest_context_id;
++   uint64_t fence_id;
++   uint32_t request_bytes;
++   uint8_t request_sha256[32];
++   int32_t submit_result;
++   int32_t draw_probe_result;
++   int32_t fence_probe_result;
++   uint32_t draw_observed;
++   uint32_t submit_observed;
++   uint32_t fence_created;
++   uint32_t wait_kind; /* 1: actual GLsync; 2: EGLSync (unsupported in v1). */
++   uint32_t wait_observed;
++   uint32_t wait_raw;
++   uint32_t retired_observed;
++   struct virgl_native_identity_v1 identity;
++};
++
++struct virgl_native_snapshot_v1 {
++   uint32_t version;
++   uint32_t initialized;
++   uint32_t record_count;
++   uint32_t overflow;
++   uint32_t loss;
++   uint32_t invalid;
++   char device_id[64];
++   struct virgl_native_draw_v1 draws[VIRGL_NATIVE_OBSERVATION_DRAWS];
++};
++
++/* Called only on the existing renderer submission/creation thread. It must
++ * inspect the already-current native context and borrowed device; it must not
++ * make a context current, submit work, wait, or create a device/command buffer. */
++typedef int (*virgl_native_identity_capture_v1)(
++   void *opaque, void *expected_native_context,
++   struct virgl_native_identity_v1 *identity);
++
++VIRGL_NATIVE_EXPORT int virgl_renderer_native_observation_init(
++   virgl_native_identity_capture_v1 capture, void *opaque,
++   const char *actual_device_id);
++/* Executes the original submit exactly once and returns its original result.
++ * raw_packet is the actual complete virtio request, not a rebuilt struct.
++ * request_sha256 is computed by QEMU over that same raw packet. */
++VIRGL_NATIVE_EXPORT int virgl_renderer_submit_cmd_native_observed(
++   void *buffer, int ctx_id, int ndw, const void *raw_packet,
++   uint32_t raw_bytes, const uint8_t request_sha256[32]);
++/* Called only by the original QEMU real fence-response callback, never by the
++ * synthetic dead-context completion branch. No inference from a larger fence. */
++VIRGL_NATIVE_EXPORT void virgl_renderer_native_observation_retired(uint32_t ctx_id,
++                                             uint64_t fence_id);
++/* Non-consuming, bounded copy. No GL/EGL/device queries occur in this getter. */
++VIRGL_NATIVE_EXPORT int virgl_renderer_native_observation_snapshot(
++   struct virgl_native_snapshot_v1 *snapshot);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/src/virglrenderer.c b/src/virglrenderer.c
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -55,6 +55,8 @@
+ #endif
+ 
+ #include "virglrenderer.h"
++#include "virgl_native_observation.h"
++#include "vrend/vrend_native_observation.h"
+ #include "virtgpu_drm.h"
+ 
+ #include "virgl_context.h"
+@@ -1743,3 +1745,29 @@
+ 
+    return ctx->get_device_fd(ctx);
+ }
++
++
++/* Same process, same original submit; these APIs only retain diagnostic data. */
++int virgl_renderer_native_observation_init(
++   virgl_native_identity_capture_v1 capture, void *opaque, const char *device_id)
++{
++   return vrend_native_observation_init(capture, opaque, device_id);
++}
++int virgl_renderer_submit_cmd_native_observed(
++   void *buffer, int ctx_id, int ndw, const void *raw_packet,
++   uint32_t raw_bytes, const uint8_t sha256[32])
++{
++   uint64_t token = vrend_native_observation_submit_begin(
++      ctx_id, buffer, ndw, raw_packet, raw_bytes, sha256);
++   int result = virgl_renderer_submit_cmd(buffer, ctx_id, ndw);
++   vrend_native_observation_submit_end(token, result);
++   return result;
++}
++void virgl_renderer_native_observation_retired(uint32_t ctx, uint64_t fence)
++{
++   vrend_native_observation_retired(ctx, fence);
++}
++int virgl_renderer_native_observation_snapshot(struct virgl_native_snapshot_v1 *out)
++{
++   return vrend_native_observation_snapshot(out);
++}
+diff --git a/src/vrend/vrend_decode.c b/src/vrend/vrend_decode.c
+--- a/src/vrend/vrend_decode.c
++++ b/src/vrend/vrend_decode.c
+@@ -2098,6 +2098,8 @@
+       ret = decode_table[cmd](gdctx->grctx, buf, len);
+       if (!vrend_check_no_error(gdctx->grctx) && !ret)
+          ret = EINVAL;
++      if (!ret && cmd == VIRGL_CCMD_DRAW_VBO)
++         vrend_renderer_native_draw_observed(gdctx->grctx);
+       if (ret) {
+          virgl_error("context %d failed to dispatch %s: %d\n",
+                gdctx->base.ctx_id, vrend_get_comand_name(cmd), ret);
+diff --git a/src/vrend/vrend_native_observation.c b/src/vrend/vrend_native_observation.c
+new file mode 100644
+--- /dev/null
++++ b/src/vrend/vrend_native_observation.c
+@@ -0,0 +1,362 @@
++/* Unapplied proposal. Observes only six exact single DRAW_VBO requests.
++ * Existing submit, GLsync, wait and retirement behavior is never changed. */
++#include <errno.h>
++#include <stdatomic.h>
++#include <string.h>
++#include <epoxy/gl.h>
++#include "util/u_thread.h"
++#include "vrend_native_observation.h"
++
++static atomic_uint initialized;
++static mtx_t lock;
++static virgl_native_identity_capture_v1 capture;
++static void *capture_opaque;
++static struct virgl_native_snapshot_v1 state;
++static struct {
++   void *native_context;
++   void *glsync;
++} private_draw[VIRGL_NATIVE_OBSERVATION_DRAWS];
++/* Only the existing QEMU submission thread opens/closes this scope. Wait
++ * callbacks on the existing sync thread never access it without this lock. */
++static uint64_t serial;
++static uint64_t active_token;
++static uint32_t active_slot;
++
++static int ready(void)
++{
++   return atomic_load_explicit(&initialized, memory_order_acquire) == 2;
++}
++
++static uint32_t le32(const uint8_t *p)
++{
++   return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
++          (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
++}
++
++static uint64_t le64(const uint8_t *p)
++{
++   return le32(p) | (uint64_t)le32(p + 4) << 32;
++}
++
++static int text_exact(const char *p, size_t size)
++{
++   return p[0] != 0 && memchr(p, 0, size) != NULL;
++}
++
++static int identity_exact(const struct virgl_native_identity_v1 *p)
++{
++   return p->version == VIRGL_NATIVE_OBSERVATION_VERSION &&
++          p->observed_mask == VIRGL_NATIVE_IDENTITY_EXACT &&
++          p->context_cookie && p->display_cookie && p->metal_registry_id &&
++          text_exact(p->metal_device_name, sizeof(p->metal_device_name)) &&
++          text_exact(p->gl_vendor, sizeof(p->gl_vendor)) &&
++          text_exact(p->gl_renderer, sizeof(p->gl_renderer)) &&
++          text_exact(p->gl_version, sizeof(p->gl_version)) &&
++          text_exact(p->egl_vendor, sizeof(p->egl_vendor));
++}
++
++static int identity_same(const struct virgl_native_identity_v1 *a,
++                         const struct virgl_native_identity_v1 *b)
++{
++   return a->version == b->version &&
++          a->observed_mask == b->observed_mask &&
++          a->context_cookie == b->context_cookie &&
++          a->display_cookie == b->display_cookie &&
++          a->metal_registry_id == b->metal_registry_id &&
++          !strcmp(a->metal_device_name, b->metal_device_name) &&
++          !strcmp(a->gl_vendor, b->gl_vendor) &&
++          !strcmp(a->gl_renderer, b->gl_renderer) &&
++          !strcmp(a->gl_version, b->gl_version) &&
++          !strcmp(a->egl_vendor, b->egl_vendor);
++}
++
++static void complete_if_exact(struct virgl_native_draw_v1 *p)
++{
++   if (p->status != VIRGL_NATIVE_PENDING)
++      return;
++   if (p->draw_observed && p->submit_observed && !p->submit_result &&
++       !p->draw_probe_result && !p->fence_probe_result &&
++       p->fence_created && p->wait_kind == 1 && p->wait_observed &&
++       (p->wait_raw == GL_ALREADY_SIGNALED ||
++        p->wait_raw == GL_CONDITION_SATISFIED) &&
++       p->retired_observed && identity_exact(&p->identity))
++      p->status = VIRGL_NATIVE_COMPLETE;
++}
++
++int vrend_native_observation_init(virgl_native_identity_capture_v1 fn,
++                                 void *opaque, const char *device_id)
++{
++   unsigned expected = 0;
++   if (!fn || !device_id || !device_id[0] ||
++       strlen(device_id) >= sizeof(state.device_id))
++      return EINVAL;
++   if (!atomic_compare_exchange_strong(&initialized, &expected, 1))
++      return EBUSY; /* No reset/reinitialization erases a retained failure. */
++   if (mtx_init(&lock, mtx_plain) != thrd_success) {
++      atomic_store_explicit(&initialized, 3, memory_order_release);
++      return EIO;
++   }
++   memset(&state, 0, sizeof(state));
++   state.version = VIRGL_NATIVE_OBSERVATION_VERSION;
++   state.initialized = 1;
++   memcpy(state.device_id, device_id, strlen(device_id) + 1);
++   capture = fn;
++   capture_opaque = opaque;
++   atomic_store_explicit(&initialized, 2, memory_order_release);
++   return 0;
++}
++
++uint64_t vrend_native_observation_submit_begin(
++   int ctx_id, const void *buffer, int ndw, const void *packet,
++   uint32_t bytes, const uint8_t sha256[32])
++{
++   const uint8_t *raw = packet;
++   if (!ready())
++      return 0;
++   /* Bootstrap/shader/other packets are not draw observations. A draw packet
++    * must have exactly one 12-dword DRAW_VBO payload (13 dwords including its
++    * command header). Host validation additionally joins the complete SHA. */
++   if (!buffer || ndw != 13 ||
++       le32(buffer) != (8u | (12u << 16)))
++      return 0;
++   mtx_lock(&lock);
++   if (active_token || serial == UINT64_MAX) {
++      state.invalid = 1;
++      state.loss = 1;
++      mtx_unlock(&lock);
++      return 0;
++   }
++   if (!raw || !sha256 || bytes != 84 || ctx_id <= 0 ||
++       le32(raw) != 0x207 || le32(raw + 4) != 1 ||
++       !le64(raw + 8) || le64(raw + 8) > UINT32_MAX ||
++       le32(raw + 16) != (uint32_t)ctx_id || le32(raw + 20) != 0 ||
++       le32(raw + 24) != 52 || le32(raw + 28) != 0 ||
++       memcmp(raw + 32, buffer, 52) != 0) {
++      state.invalid = 1;
++      mtx_unlock(&lock);
++      return 0;
++   }
++   if (state.record_count == VIRGL_NATIVE_OBSERVATION_DRAWS) {
++      state.overflow = 1;
++      state.invalid = 1;
++      mtx_unlock(&lock);
++      return 0;
++   }
++   /* No deduplication/replay is transformed into success. */
++   for (uint32_t i = 0; i < state.record_count; ++i) {
++      if (state.draws[i].fence_id == le64(raw + 8)) {
++         state.invalid = 1;
++         mtx_unlock(&lock);
++         return 0;
++      }
++   }
++   active_slot = state.record_count++;
++   active_token = ++serial;
++   struct virgl_native_draw_v1 *p = &state.draws[active_slot];
++   p->version = VIRGL_NATIVE_OBSERVATION_VERSION;
++   p->status = VIRGL_NATIVE_PENDING;
++   p->sequence = active_slot + 1;
++   p->guest_context_id = (uint32_t)ctx_id;
++   p->fence_id = le64(raw + 8);
++   p->request_bytes = bytes;
++   memcpy(p->request_sha256, sha256, 32);
++   uint64_t token = active_token;
++   mtx_unlock(&lock);
++   return token;
++}
++
++void vrend_native_observation_draw(uint32_t ctx, void *native)
++{
++   struct virgl_native_identity_v1 identity = {0};
++   uint64_t token;
++   uint32_t slot;
++   if (!ready())
++      return;
++   mtx_lock(&lock);
++   token = active_token;
++   slot = active_slot;
++   if (!token) {
++      mtx_unlock(&lock);
++      return;
++   }
++   if (state.draws[slot].guest_context_id != ctx ||
++       state.draws[slot].draw_observed || !native) {
++      state.draws[slot].status = VIRGL_NATIVE_INVALID;
++      state.invalid = 1;
++      mtx_unlock(&lock);
++      return;
++   }
++   mtx_unlock(&lock);
++   /* No observer lock is held across GL/EGL/Objective-C property queries. */
++   int ret = capture(capture_opaque, native, &identity);
++   mtx_lock(&lock);
++   if (active_token != token || active_slot != slot) {
++      state.invalid = 1;
++      state.loss = 1;
++   } else {
++      struct virgl_native_draw_v1 *p = &state.draws[slot];
++      p->draw_observed = 1;
++      p->draw_probe_result = ret;
++      p->identity = identity;
++      private_draw[slot].native_context = native;
++      if (ret || !identity_exact(&identity))
++         p->status = VIRGL_NATIVE_UNSUPPORTED;
++   }
++   mtx_unlock(&lock);
++}
++
++void vrend_native_observation_submit_end(uint64_t token, int result)
++{
++   if (!ready() || !token)
++      return;
++   mtx_lock(&lock);
++   if (active_token != token) {
++      state.invalid = 1;
++      state.loss = 1;
++   } else {
++      struct virgl_native_draw_v1 *p = &state.draws[active_slot];
++      p->submit_observed = 1;
++      p->submit_result = result;
++      if (result || !p->draw_observed) {
++         p->status = VIRGL_NATIVE_INVALID;
++         state.invalid = 1;
++      }
++      active_token = 0;
++   }
++   mtx_unlock(&lock);
++}
++
++void vrend_native_observation_fence_create(uint64_t id, void *sync,
++                                          uint32_t kind)
++{
++   struct virgl_native_identity_v1 identity = {0};
++   uint32_t slot = VIRGL_NATIVE_OBSERVATION_DRAWS;
++   if (!ready())
++      return;
++   mtx_lock(&lock);
++   for (uint32_t i = 0; i < state.record_count; ++i)
++      if (state.draws[i].fence_id == id) {
++         slot = i;
++         break;
++      }
++   if (slot == VIRGL_NATIVE_OBSERVATION_DRAWS) {
++      mtx_unlock(&lock);
++      return; /* A non-draw's ordinary fence. */
++   }
++   struct virgl_native_draw_v1 *p = &state.draws[slot];
++   if (p->status == VIRGL_NATIVE_COMPLETE) {
++      state.invalid = 1; /* Keep completed record bytes immutable. */
++      mtx_unlock(&lock);
++      return;
++   }
++   /* This handle came from the successful actual draw. The capture callback
++    * now compares it with actual eglGetCurrentContext at sync creation. */
++   void *native = private_draw[slot].native_context;
++   p->wait_kind = kind;
++   if (!p->submit_observed || p->submit_result || p->fence_created ||
++       !sync || !native) {
++      p->status = VIRGL_NATIVE_INVALID;
++      state.invalid = 1;
++      mtx_unlock(&lock);
++      return;
++   }
++   if (kind != 1) {
++      p->status = VIRGL_NATIVE_UNSUPPORTED;
++      mtx_unlock(&lock);
++      return; /* Do not force a GLsync fallback for actual EGLSync. */
++   }
++   mtx_unlock(&lock);
++   int ret = capture(capture_opaque, native, &identity);
++   mtx_lock(&lock);
++   p = &state.draws[slot];
++   p->fence_probe_result = ret;
++   if (ret || !identity_exact(&identity) || !identity_exact(&p->identity) ||
++       !identity_same(&identity, &p->identity)) {
++      p->status = VIRGL_NATIVE_UNSUPPORTED;
++   } else {
++      p->fence_created = 1;
++      private_draw[slot].glsync = sync;
++   }
++   mtx_unlock(&lock);
++}
++
++void vrend_native_observation_wait(uint64_t id, void *sync,
++                                  uint32_t kind, uint32_t raw)
++{
++   if (!ready())
++      return;
++   mtx_lock(&lock);
++   for (uint32_t i = 0; i < state.record_count; ++i) {
++      struct virgl_native_draw_v1 *p = &state.draws[i];
++      if (p->fence_id != id)
++         continue;
++      if (p->status == VIRGL_NATIVE_COMPLETE) {
++         if (kind != 1 || private_draw[i].glsync != sync ||
++             (raw != GL_ALREADY_SIGNALED && raw != GL_CONDITION_SATISFIED))
++            state.invalid = 1;
++         break; /* A completed row is retained, not overwritten. */
++      }
++      if (!p->fence_created || kind != 1 ||
++          private_draw[i].glsync != sync) {
++         p->status = VIRGL_NATIVE_INVALID;
++         state.invalid = 1;
++         break;
++      }
++      /* The original loop can observe TIMEOUT before a later positive. No
++       * observer wait/retry is issued, and failed/unknown results are sticky. */
++      if (p->status == VIRGL_NATIVE_PENDING) {
++         p->wait_observed = 1;
++         p->wait_raw = raw;
++         if (raw != GL_TIMEOUT_EXPIRED && raw != GL_ALREADY_SIGNALED &&
++             raw != GL_CONDITION_SATISFIED) {
++            p->status = VIRGL_NATIVE_INVALID;
++            state.invalid = 1;
++         }
++         complete_if_exact(p);
++      }
++      break;
++   }
++   mtx_unlock(&lock);
++}
++
++void vrend_native_observation_retired(uint32_t ctx, uint64_t id)
++{
++   if (!ready())
++      return;
++   mtx_lock(&lock);
++   for (uint32_t i = 0; i < state.record_count; ++i) {
++      struct virgl_native_draw_v1 *p = &state.draws[i];
++      if (p->fence_id != id)
++         continue;
++      if (p->status == VIRGL_NATIVE_COMPLETE) {
++         state.invalid = 1; /* Duplicate callback, no record mutation. */
++         break;
++      }
++      if (p->guest_context_id != ctx || p->retired_observed ||
++          !p->wait_observed ||
++          (p->wait_raw != GL_ALREADY_SIGNALED &&
++           p->wait_raw != GL_CONDITION_SATISFIED)) {
++         p->status = VIRGL_NATIVE_INVALID;
++         state.invalid = 1;
++      } else {
++         p->retired_observed = 1;
++         complete_if_exact(p);
++      }
++      break;
++   }
++   mtx_unlock(&lock);
++}
++
++int vrend_native_observation_snapshot(struct virgl_native_snapshot_v1 *out)
++{
++   if (!out)
++      return EINVAL;
++   memset(out, 0, sizeof(*out));
++   out->version = VIRGL_NATIVE_OBSERVATION_VERSION;
++   if (!ready())
++      return ENOTSUP;
++   mtx_lock(&lock);
++   *out = state;
++   mtx_unlock(&lock);
++   return 0;
++}
+diff --git a/src/vrend/vrend_native_observation.h b/src/vrend/vrend_native_observation.h
+new file mode 100644
+--- /dev/null
++++ b/src/vrend/vrend_native_observation.h
+@@ -0,0 +1,21 @@
++#ifndef VREND_NATIVE_OBSERVATION_H
++#define VREND_NATIVE_OBSERVATION_H
++
++#include "../virgl_native_observation.h"
++
++int vrend_native_observation_init(virgl_native_identity_capture_v1 capture,
++                                 void *opaque, const char *device_id);
++uint64_t vrend_native_observation_submit_begin(
++   int ctx_id, const void *buffer, int ndw, const void *raw_packet,
++   uint32_t raw_bytes, const uint8_t sha256[32]);
++void vrend_native_observation_submit_end(uint64_t token, int result);
++void vrend_native_observation_draw(uint32_t actual_ctx_id,
++                                   void *actual_native_context);
++void vrend_native_observation_fence_create(uint64_t fence_id, void *glsync,
++                                          uint32_t actual_wait_kind);
++void vrend_native_observation_wait(uint64_t fence_id, void *glsync,
++                                  uint32_t actual_wait_kind, uint32_t raw);
++void vrend_native_observation_retired(uint32_t actual_ctx_id, uint64_t fence_id);
++int vrend_native_observation_snapshot(struct virgl_native_snapshot_v1 *out);
++
++#endif
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -50,6 +50,7 @@
+ #include "vrend_shader.h"
+ 
+ #include "vrend_renderer.h"
++#include "vrend_native_observation.h"
+ #include "vrend_blitter.h"
+ #include "vrend_debug.h"
+ #include "vrend_winsys.h"
+@@ -7415,6 +7416,7 @@
+    int timeout = can_block ? 1000000000 : 0;
+    do {
+       GLenum glret = glClientWaitSync(fence->glsyncobj, 0, timeout);
++      vrend_native_observation_wait(fence->fence_id, fence->glsyncobj, 1, glret);
+       if (glret == GL_WAIT_FAILED) {
+          virgl_warn("Wait sync failed: illegal fence object %p\n", (void*) fence->glsyncobj);
+       }
+@@ -11812,6 +11814,18 @@
+    {
+       fence->glsyncobj = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
++   /* Logical legacy owner ctx0 is not the native context in which the
++    * real sync was created. Capture the latter before glFlush/retire. */
++   uint32_t observation_kind = 1;
++   void *observation_sync = (void *)fence->glsyncobj;
++#ifdef HAVE_EPOXY_EGL_H
++   if (vrend_state.use_egl_fence) {
++      observation_kind = 2;
++      observation_sync = (void *)fence->eglsyncobj;
++   }
++#endif
++   vrend_native_observation_fence_create(
++      fence_id, observation_sync, observation_kind);
+    glFlush();
+ 
+    if (fence->glsyncobj == NULL)
+@@ -14518,3 +14532,11 @@
+    return EINVAL;
+ }
+ #endif
++
++
++void vrend_renderer_native_draw_observed(struct vrend_context *ctx)
++{
++   /* Callback validates actual eglGetCurrentContext against this creator-owned
++    * handle. The renderer's cached current_ctx alone is not an observation. */
++   vrend_native_observation_draw(ctx->ctx_id, ctx->sub->gl_context);
++}
+diff --git a/src/vrend/vrend_renderer.h b/src/vrend/vrend_renderer.h
+--- a/src/vrend/vrend_renderer.h
++++ b/src/vrend/vrend_renderer.h
+@@ -663,4 +663,8 @@
+ vrend_renderer_resource_metal_texture(struct pipe_resource *pres);
+ #endif
+ 
+-#endif
++
++
++/* Internal diagnostic suffix; no GPU work or context switch. */
++void vrend_renderer_native_draw_observed(struct vrend_context *ctx);
++#endif

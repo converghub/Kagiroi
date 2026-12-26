@@ -1,0 +1,38 @@
+Dictionary of DisplayOS's Japanese input.
+
+words/*.tsv
+  The tables: reading, surface, cost, class, one word a line. Written for this
+  project. No entry was copied from another dictionary, word list or corpus.
+  Readings were proofread against the reading transcription of the
+  development machine's text system: where the two differed the line was
+  checked by hand, and nothing else was taken from there.
+mozc/
+  Words taken from the Mozc OSS dictionary (google/mozc 022575cac,
+  src/data/dictionary_oss), selected and changed by scripts/kagiroi_ime_mozc.py.
+    words.tsv.xz   the table; MANIFEST.json has the source files, the limits
+                   and the hashes
+    README.mozc    README.txt of the source, unchanged (git blob 3e6b1d87)
+    LICENSE.mozc   LICENSE of the source, unchanged (5,734 bytes, git blob
+                   15ef0f07). The distribution check verifies its identity.
+    NOTICE.txt     what goes into the dictionary and beside every binary that
+                   contains it; made from the two files above.
+dawn-ime.dict
+  Made from words/*.tsv and mozc/words.tsv.xz by scripts/kagiroi_ime_mozc.py
+  embed (from words/*.tsv alone: scripts/kagiroi_ime_dictionary.py build);
+  never edited by hand. Lies in DisplayOS's .rodata (src/ui/ime/dict.rs has
+  the layout).
+dawn-ime.report.json
+  Size, number of words, kanji covered, SHA-256 of the dictionary and of each
+  table. Written by the same script.
+NOTICE.txt
+  Goes into the dictionary. mozc/NOTICE.txt follows it there. The shell shows
+  both (src/shell/licences.rs).
+
+After changing a table:
+  python3 -I -S scripts/kagiroi_ime_mozc.py embed
+  python3 -I -S scripts/kagiroi_ime_mozc.py check
+and commit the tables, the dictionary and the report together. Before anything
+that contains the dictionary is given to others:
+  python3 -I -S scripts/kagiroi_ime_mozc.py embed --distribution
+  python3 -I -S scripts/kagiroi_ime_mozc.py check --distribution
+Both refuse while mozc/LICENSE.mozc is missing.

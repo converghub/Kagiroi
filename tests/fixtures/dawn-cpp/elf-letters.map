@@ -1,0 +1,2 @@
+LETTERS_1 { global: upper_letter; local: *; };
+LETTERS_2 { global: upper_letter; alphabet_shift; } LETTERS_1;

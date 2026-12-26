@@ -1,0 +1,22 @@
+{
+ "version": 1,
+ "steps": [
+  {"op": "wait", "ms": 3000},
+  {"op": "text", "text": "shell fps"},
+  {"op": "key", "chord": ["ret"]},
+  {"op": "wait", "ms": 900},
+  {"op": "capture", "count": 1, "interval_ms": 0},
+  {"op": "text", "text": "shell boot"},
+  {"op": "key", "chord": ["ret"]},
+  {"op": "wait", "ms": 150},
+  {"op": "capture", "count": 16, "interval_ms": 0},
+  {"op": "wait", "ms": 1500},
+  {"op": "text", "text": "clear"},
+  {"op": "key", "chord": ["ret"]},
+  {"op": "wait", "ms": 400},
+  {"op": "text", "text": "shell fps"},
+  {"op": "key", "chord": ["ret"]},
+  {"op": "wait", "ms": 900},
+  {"op": "capture", "count": 1, "interval_ms": 0}
+ ]
+}

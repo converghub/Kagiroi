@@ -1,0 +1,83 @@
+#!/usr/bin/python3.11 -I
+"""A timer whose time goes on while its window is closed."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import time
+from kagi_gtk import *
+
+NAME = "timer.json"
+TIMES = (1, 3, 5, 10, 25, 60)
+BLUE, GREEN, DIM = "#5b8def", "#5bd6a0", "#2a2c36"
+
+
+class Timer:
+    """`secs` in all; it ends at `until`, or rests with `left`."""
+
+    def __init__(self):
+        was = kept(NAME, {})
+        self.secs = was.get("secs", 180)
+        self.until = was.get("until")
+        self.left = was.get("left", self.secs)
+
+    def rest(self):
+        return self.left if self.until is None else max(0.0, self.until - time.time())
+
+    def set(self, secs=None, runs=None):
+        left = self.rest()
+        if secs is not None:
+            self.secs = left = secs
+        if runs is None:
+            runs = self.until is not None and left > 0
+        self.left, self.until = left, time.time() + left if runs else None
+        keep(NAME, vars(self))
+
+
+def build(window):
+    timer = Timer()
+
+    def draw(pen, w, h):
+        left, x, y = timer.rest(), w / 2, h / 2
+        radius = min(w, h) / 2 - 16
+        color = GREEN if left == 0 else BLUE
+        pen.arc(x, y, radius, 0, 6.2831853, 12, DIM)
+        if left > 0:
+            share = left / timer.secs
+            pen.arc(x, y, radius, -1.5707963, -1.5707963 + 6.2831853 * share, 12, color)
+        elif int(time.time() * 2) % 2:
+            pen.arc(x, y, radius, 0, 6.2831853, 12, color)
+        whole = int(left + 0.999)
+        pen.text(x, y, f"{whole // 60}:{whole % 60:02}" if left else "おわり", radius * 0.42, "#ececf1", True)
+
+    area = drawing(draw, 260, 260)
+    go = button("はじめる", lambda: press(), "main")
+
+    def look():
+        left, runs = timer.rest(), timer.until is not None
+        gtk_button_set_label(go, ("もう一度" if left == 0 else "とめる" if runs else "はじめる").encode())
+        whole = int(left + 0.999)
+        gtk_window_set_title(window, (f"タイマー {whole // 60}:{whole % 60:02}" if left else "時間です").encode())
+        gtk_widget_queue_draw(area)
+
+    def press():
+        if timer.rest() == 0:
+            timer.set(secs=timer.secs, runs=True)
+        else:
+            timer.set(runs=timer.until is None)
+        look()
+
+    def choose(minutes):
+        timer.set(secs=minutes * 60, runs=True)
+        look()
+
+    def tick():
+        if timer.until is not None:
+            look()
+
+    look()
+    every(250, tick)
+    times = [button(f"{minutes} 分", lambda minutes=minutes: choose(minutes)) for minutes in TIMES]
+    return box(area, go, grid([times[:3], times[3:]]), gap=14, css="pad", grow=True)
+
+
+show("timer", "タイマー", build, 340, 480)

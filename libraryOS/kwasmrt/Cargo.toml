@@ -1,0 +1,23 @@
+[package]
+name = "kwasmrt"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+abi = { path = "../../abi" }
+spin.workspace = true
+wasmi = { version = "0.47", default-features = false, optional = true }
+
+wasm-encoder = { version = "=0.244.0", default-features = false, optional = true }
+
+[features]
+default = []
+wasmi-runtime = ["dep:wasmi", "dep:wasm-encoder"]
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+libos_common = { path = "../common" }

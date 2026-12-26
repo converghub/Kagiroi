@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "steps": [
+    {"op": "text", "text": "shell panel key-list off"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "text", "text": "shell panel frame on"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 7000},
+    {"op": "capture", "count": 2, "interval_ms": 1000},
+    {"op": "move", "x": 1222, "y": 20},
+    {"op": "wait", "ms": 200},
+    {"op": "button", "button": "left", "down": true},
+    {"op": "wait", "ms": 140},
+    {"op": "button", "button": "left", "down": false},
+    {"op": "wait", "ms": 900},
+    {"op": "text", "text": "shell fps"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 500},
+    {"op": "capture", "count": 1, "interval_ms": 0},
+    {"op": "move", "x": 96, "y": 67},
+    {"op": "wait", "ms": 150},
+    {"op": "button", "button": "left", "down": true},
+    {"op": "wait", "ms": 140},
+    {"op": "move", "x": 99, "y": 400},
+    {"op": "wait", "ms": 150},
+    {"op": "button", "button": "left", "down": false},
+    {"op": "wait", "ms": 900},
+    {"op": "text", "text": "shell fps"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 500},
+    {"op": "capture", "count": 1, "interval_ms": 0}
+  ]
+}

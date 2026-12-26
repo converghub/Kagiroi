@@ -1,0 +1,28 @@
+[unstable]
+bindeps = true
+
+[build]
+target-dir = "out/cargo"
+
+# RustCrypto's x86 SIMD backends currently trigger a nightly LLVM legalization
+# ICE for the freestanding target. This target also has no OS-provided vector
+# context contract, so select deterministic software backends at the target
+# boundary. Host and AArch64 builds remain unchanged.
+[target.x86_64-unknown-none]
+rustflags = [
+    "--cfg",
+    'curve25519_dalek_backend="serial"',
+    "--cfg",
+    "polyval_force_soft",
+    "--cfg",
+    "aes_force_soft",
+]
+
+[alias]
+xt = "run --package xtask --"
+
+# Fixed Linux VM collector: use Rust's bundled linker and musl CRT, so this
+# target does not depend on a host SDK, a native TLS stack, or a cross GCC.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]

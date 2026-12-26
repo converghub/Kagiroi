@@ -1,0 +1,19 @@
+[package]
+name = "memoryos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+spin.workspace = true
+libos_common = { path = "../common" }
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+kagiroi_rt = { path = "../kagiroi_rt" }
+abi = { path = "../../abi" }
+
+[features]
+default = []

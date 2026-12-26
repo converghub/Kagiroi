@@ -1,0 +1,22 @@
+# 動いているサービスの監督 swapd.py のパッケージの説明書き。
+# デスクトップのディスクには scripts/kagiroi_update.py prepare が入れ、DisplayOS が裏で起動する。
+# 新しい版には、サービスを止めずに監督そのものが入れ替わる（[supervisor]）。
+format = "kagiroi-package-v1"
+name = "kagiroi-live-swap"
+version = "0.1.0"
+kind = "server"
+arch = "aarch64"
+runtime = "linux"
+apply = "live-swap"
+layout = "prefix"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/kagiroi-live-swap"
+command = "kagiroi-live-swap"
+
+[supervisor]
+state = "kagiroi.live_swap.supervisor_state.v1"
+healthy_secs = 10

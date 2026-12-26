@@ -1,0 +1,13 @@
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/Fence.h b/Source/ThirdParty/ANGLE/src/libANGLE/Fence.h
+index 5939bfb1..ed0ae849 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/Fence.h
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/Fence.h
+@@ -30,7 +30,7 @@ class FenceNV final : angle::NonCopyable
+ {
+   public:
+     explicit FenceNV(rx::GLImplFactory *factory);
+-    virtual ~FenceNV();
++    ~FenceNV();
+ 
+     void onDestroy(const gl::Context *context);
+     angle::Result set(const Context *context, GLenum condition);

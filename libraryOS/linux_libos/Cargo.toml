@@ -1,0 +1,23 @@
+[package]
+name = "linux_libos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+abi = { path = "../../abi" }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "linux_libos"
+path = "src/main.rs"
+test = false
+bench = false

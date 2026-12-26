@@ -1,0 +1,5 @@
+error[E0599]: no function or associated item named `new_for_driver` found for struct `libos_common::task_permit::Continue` in the current scope
+ --> tests/trybuild/task_permit/compile_fail_continue_new_for_driver.rs:4:24
+  |
+4 |     let _c = Continue::new_for_driver();
+  |                        ^^^^^^^^^^^^^^ function or associated item not found in `libos_common::task_permit::Continue`

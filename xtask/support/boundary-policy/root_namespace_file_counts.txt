@@ -1,0 +1,21 @@
+# Phase 1 residual debt ceiling for NamespaceId::root() hotspots.
+# Generated from:
+# rg -n "NamespaceId::root\\(" abi/src libraryOS/common/src libraryOS/displayos/src libraryOS/diagnosticsos/src libraryOS/orchestratoros/src libraryOS/ioos/src --glob '!**/target/**' | awk -F: '{count[$1]++} END {for (f in count) print f "|" count[f]}' | sort
+abi/src/namespace.rs|3
+libraryOS/common/src/cowfs.rs|6
+libraryOS/common/src/fs.rs|16
+libraryOS/common/src/namespace_plan.rs|1
+libraryOS/common/src/spawn_request.rs|2
+libraryOS/displayos/src/shell/commands/dispatch_helpers/spawn_import_commands.rs|1
+libraryOS/displayos/src/storage/bootstrap/identify_flow.rs|2
+libraryOS/displayos/src/storage/bootstrap/pending_mount.rs|1
+libraryOS/displayos/src/util/namespace_registry.rs|10
+libraryOS/ioos/src/oci.rs|7
+libraryOS/ioos/src/oci/sealed_kernel_config.rs|1
+libraryOS/orchestratoros/src/importer.rs|1
+libraryOS/orchestratoros/src/spawn_server/bootstrap_ring_transport.rs|1
+libraryOS/orchestratoros/src/spawn_server/gio_probe.rs|2
+libraryOS/orchestratoros/src/spawn_server/manifest_policy_grants.rs|1
+libraryOS/orchestratoros/src/spawn_server/prelude_bootstrap.rs|1
+libraryOS/orchestratoros/src/spawn_server/request_v2.rs|2
+libraryOS/orchestratoros/src/spawn_server/spawn_plan_kex_import.rs|14

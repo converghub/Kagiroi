@@ -1,0 +1,32 @@
+FRAG
+DCL IN[0], GENERIC[0], LINEAR
+DCL IN[1], GENERIC[1], CONSTANT
+DCL OUT[0], COLOR
+DCL TEMP[0..3]
+IMM[0] FLT32 {0.0, 0.0001, -0.2597, 0.83}
+IMM[1] FLT32 {1.0, 0.283, 0.021, 0.96}
+IMM[2] FLT32 {0.205, 1.0, 0.996, 0.5}
+IMM[3] FLT32 {1.0, 0.937, 0.681, 0.52}
+0: DP2 TEMP[0].x, IN[0], IN[0]                                  # Analytic distance to the light trail. The head and the taper share a premultiplied glow.
+1: DP2 TEMP[0].y, IN[1], IN[1]
+2: MAX TEMP[0].y, TEMP[0].yyyy, IMM[0].yyyy
+3: RCP TEMP[0].y, TEMP[0].yyyy
+4: DP2 TEMP[0].z, IN[0], IN[1]
+5: MUL_SAT TEMP[0].y, TEMP[0].yyyy, TEMP[0].zzzz
+6: MAD TEMP[1].xy, -IN[1].xyxy, TEMP[0].yyyy, IN[0].xyxy
+7: DP2 TEMP[1].x, TEMP[1], TEMP[1]
+8: SQRT TEMP[1].x, TEMP[1].xxxx
+9: SUB TEMP[1].x, IMM[2].wwww, TEMP[1].xxxx
+10: MAD_SAT TEMP[1].x, TEMP[1].xxxx, IN[1].wwww, IMM[2].wwww
+11: MUL TEMP[1].x, TEMP[1].xxxx, IMM[3].wwww
+12: MUL TEMP[0].y, TEMP[0].xxxx, IMM[0].zzzz
+13: EX2 TEMP[0].y, TEMP[0].yyyy
+14: MAD TEMP[1].x, TEMP[0].yyyy, IMM[0].wwww, TEMP[1].xxxx
+15: LRP TEMP[2].xyz, IN[1].zzzz, IMM[2], IMM[1]
+16: MUL TEMP[2].xyz, TEMP[2], TEMP[1].xxxx
+17: SQRT TEMP[0].x, TEMP[0].xxxx
+18: SUB TEMP[0].x, IMM[1].wwww, TEMP[0].xxxx
+19: MAD_SAT TEMP[0].x, TEMP[0].xxxx, IN[1].wwww, IMM[2].wwww
+20: MAD OUT[0].xyz, IMM[3], TEMP[0].xxxx, TEMP[2]
+21: MOV OUT[0].w, IMM[0].xxxx
+22: END

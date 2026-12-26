@@ -1,0 +1,11 @@
+diff --git a/ui/cocoa-native-display-selection.h b/ui/cocoa-native-display-selection.h
+--- a/ui/cocoa-native-display-selection.h
++++ b/ui/cocoa-native-display-selection.h
+@@ -8,6 +8,6 @@
+         EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE,
+         EGL_NONE,
+     };
+-    return get_display(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, attributes);
++    return get_display(EGL_PLATFORM_ANGLE_ANGLE, (void *)EGL_DEFAULT_DISPLAY, attributes);
+ }
+ #endif

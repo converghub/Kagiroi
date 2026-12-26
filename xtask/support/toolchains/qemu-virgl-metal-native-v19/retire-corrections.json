@@ -1,0 +1,17 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0008-cocoa-null-retire.patch",
+      "sha256": "2ce17b4c869490e12a7868a25c89ba3d59e3df46b2f45940b1b1dd99f7f24663"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-native-context-ledger.h",
+      "preimage_sha256": "11930e28907501fb1ddb0c9b8a8e05417707c17484e5e7149608af0577e720c4",
+      "postimage_sha256": "c80b2025e5b228657ae0afe6f66e4bce7980e7bb0d65de2083210046f5a90064"
+    }
+  ]
+}

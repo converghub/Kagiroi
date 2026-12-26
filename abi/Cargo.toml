@@ -1,0 +1,24 @@
+[package]
+name = "abi"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+aarch64-wide-private-mmap = []
+
+[dependencies]
+bitflags = { version = "2.4", default-features = false }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+memmap2 = "0.9"
+tempfile = "3"

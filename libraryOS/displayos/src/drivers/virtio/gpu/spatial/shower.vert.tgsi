@@ -1,0 +1,376 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL CONST[0..15]
+DCL TEMP[0..13]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 2.0}
+IMM[1] FLT32 {3.0, 4.0, 5.0, 6.0}
+IMM[2] FLT32 {7.0, 128.0, 6.283185, 3.14159}
+IMM[3] FLT32 {0.12, 0.45, 3.35, 1.78}
+IMM[4] FLT32 {1.86, 0.873, 0.272, 0.99}
+IMM[5] FLT32 {0.155, 1.31, 1.39, 0.92}
+IMM[6] FLT32 {1.43, 0.381, 0.145, 0.93}
+IMM[7] FLT32 {2.0, 1.67, 1.15, 1.01}
+IMM[8] FLT32 {0.65, 0.84, 0.95, 1.0008}
+IMM[9] FLT32 {0.018, 0.16, 0.22, 17.0}
+IMM[10] FLT32 {-5.0, 0.026, 0.082, 0.36}
+IMM[11] FLT32 {0.762, -0.392, 0.72, 0.554}
+IMM[12] FLT32 {0.71, 3.27, 1.45, 0.332}
+IMM[13] FLT32 {1.253, 2.3, 3.0, 1.34}
+IMM[14] FLT32 {-0.24, -0.417, 1.97, 0.067}
+IMM[15] FLT32 {0.37, 0.057, 0.156, 0.62}
+IMM[16] FLT32 {0.239, 0.43, 4.53, 0.185}
+IMM[17] FLT32 {0.73, 0.06, 0.76, 0.14}
+IMM[18] FLT32 {0.56, 3.69, 0.61, 1.64}
+IMM[19] FLT32 {-1.3, 0.681, 0.894, 0.029}
+IMM[20] FLT32 {0.303, 0.565, 0.041, 0.026}
+IMM[21] FLT32 {6.7, 0.16, 0.046, 0.36}
+IMM[22] FLT32 {0.024, 0.163, 0.22, 0.12}
+IMM[23] FLT32 {0.24, 0.091, 0.17, 0.26}
+IMM[24] FLT32 {0.057, 1.4, 5.87, -0.45}
+IMM[25] FLT32 {5.3, -1.32, 0.084, 0.673}
+IMM[26] FLT32 {0.26, 0.61, 0.02, 0.89}
+IMM[27] FLT32 {0.161, 0.044, 0.015, 0.134}
+IMM[28] FLT32 {0.44, 0.86, 0.62, 0.17}
+IMM[29] FLT32 {0.00003, 1.4, 0.242, 0.0019}
+IMM[30] FLT32 {5.0, 0.379, 0.48, 0.154}
+IMM[31] FLT32 {0.27, 2.32, 0.69, 2.119}
+IMM[32] FLT32 {0.0027, 1.8, 2.4, 0.012}
+IMM[33] FLT32 {0.05, 0.21, 0.57, 0.83}
+IMM[34] FLT32 {0.014, 0.00078, 0.113, 0.412}
+IMM[35] FLT32 {0.291, 0.013, 0.039, 0.117}
+IMM[36] FLT32 {0.24, 1.18, 0.41, 3.18}
+IMM[37] FLT32 {10.4, 0.29, 3.9, 0.024}
+IMM[38] FLT32 {0.667, 1.13, 0.316, 0.117}
+IMM[39] FLT32 {0.109, 0.021, 0.063, 0.138}
+IMM[40] FLT32 {0.021, 0.046, 0.276, 0.547}
+IMM[41] FLT32 {0.81, 3.303, 0.412, 1.24}
+IMM[42] FLT32 {1.177, 0.82, 0.282, -0.051}
+IMM[43] FLT32 {0.007, 0.036, 0.028, 0.0095}
+IMM[44] FLT32 {1.84, 0.734, 0.187, 0.76}
+IMM[45] FLT32 {0.992, 0.818, 0.41, 1.0}
+IMM[46] FLT32 {0.35, 0.876, 0.992, 1.0}
+IMM[47] FLT32 {0.99, 0.566, 0.265, 1.0}
+IMM[48] FLT32 {0.52, 0.998, 0.73, 0.86}
+IMM[49] FLT32 {2.3, -0.32, 0.84, 0.185}
+IMM[50] FLT32 {0.096, 0.25, 0.94, 0.66}
+IMM[51] FLT32 {0.76, 0.31, 0.24, 0.037}
+IMM[52] FLT32 {11000.0, 0.0, 0.0, 0.0}
+0: MOV TEMP[1], IMM[4]
+1: MOV TEMP[2].xyzw, IMM[0].xxxx
+2: MOV TEMP[0].w, IMM[0].yyyy
+3: SLT TEMP[10].x, IN[1].xxxx, IMM[1].yyyy
+4: IF TEMP[10].xxxx
+5:   CMP TEMP[4].x, IN[1].yyyy, CONST[8].zzzz, CONST[8].wwww  # The two observed events have different reconstruction times.
+6:   ABS TEMP[4].y, TEMP[4].xxxx
+7:   SGE TEMP[4].z, TEMP[4].xxxx, IMM[0].xxxx
+8:   CMP TEMP[1].xyz, IN[1].yyyy, IMM[5], IMM[6]
+9:   SLT TEMP[9].x, IN[2].zzzz, IMM[8].xxxx
+10:   LRP TEMP[1].xyz, TEMP[9].xxxx, IMM[4], TEMP[1]
+11:   MAD TEMP[4].w, TEMP[4].yyyy, IMM[13].wwww, IMM[14].xxxx
+12:   MUL TEMP[4].w, TEMP[4].wwww, IN[2].xxxx
+13:   MUL TEMP[3].x, IN[1].zzzz, IMM[2].zzzz
+14:   SEQ TEMP[10].y, IN[1].xxxx, IMM[0].xxxx
+15:   IF TEMP[10].yyyy                                        # High flakes in independent layers of air.
+16:     MAD TEMP[3].x, CONST[4].xxxx, IMM[9].xxxx, TEMP[3].xxxx
+17:     MOV TEMP[3].y, IN[2].xxxx
+18:     MAD TEMP[3].z, IN[2].yyyy, IMM[9].zzzz, IMM[9].yyyy
+19:     RCP TEMP[3].w, IMM[9].wwww
+20:     MUL TEMP[3].z, TEMP[3].zzzz, TEMP[3].wwww
+21:     MAD TEMP[3].z, TEMP[3].zzzz, CONST[4].xxxx, IN[1].wwww
+22:     FRC TEMP[3].z, TEMP[3].zzzz
+23:     MAD TEMP[0].y, TEMP[3].zzzz, IMM[9].wwww, IMM[10].xxxx
+24:     MAD TEMP[2].x, IN[2].zzzz, IMM[10].zzzz, IMM[10].yyyy
+25:     LRP TEMP[1].xyz, IN[2].wwww, IMM[7], IMM[4]
+26:     MAD TEMP[1].w, IN[2].wwww, IMM[10].wwww, IMM[3].xxxx
+27:   ELSE
+28:     SEQ TEMP[10].y, IN[1].xxxx, IMM[0].yyyy
+29:     IF TEMP[10].yyyy                                      # Emit tiles outwards or draw embers into the rising skyline.
+30:       LRP TEMP[5].x, TEMP[4].zzzz, IMM[11].xxxx, IMM[11].yyyy
+31:       MAD TEMP[3].x, TEMP[5].xxxx, CONST[4].xxxx, TEMP[3].xxxx
+32:       MAD TEMP[5].y, CONST[4].xxxx, IMM[11].zzzz, IN[1].wwww
+33:       FRC TEMP[5].y, TEMP[5].yyyy
+34:       SUB TEMP[5].z, IMM[0].yyyy, TEMP[5].yyyy
+35:       LRP TEMP[5].y, TEMP[4].zzzz, TEMP[5].zzzz, TEMP[5].yyyy
+36:       MAD TEMP[5].z, IN[2].yyyy, IMM[13].zzzz, IMM[13].yyyy
+37:       MAD TEMP[3].x, TEMP[5].yyyy, TEMP[5].zzzz, TEMP[3].xxxx
+38:       LRP TEMP[5].z, TEMP[4].zzzz, IMM[12].yyyy, IMM[12].zzzz
+39:       MUL TEMP[5].w, TEMP[5].yyyy, TEMP[5].yyyy
+40:       MAD TEMP[3].y, IN[2].yyyy, IMM[12].xxxx, IMM[11].wwww
+41:       MAD TEMP[3].y, TEMP[5].zzzz, TEMP[5].wwww, TEMP[3].yyyy
+42:       MUL TEMP[3].y, TEMP[3].yyyy, IMM[3].wwww
+43:       LRP TEMP[5].z, TEMP[4].zzzz, IMM[12].wwww, IMM[13].xxxx
+44:       MUL TEMP[5].z, TEMP[5].zzzz, TEMP[5].yyyy
+45:       MAD TEMP[0].y, TEMP[5].zzzz, IN[2].xxxx, TEMP[4].wwww
+46:       ADD TEMP[5].z, IN[2].yyyy, IMM[14].yyyy
+47:       MAD TEMP[0].y, TEMP[5].zzzz, IMM[14].zzzz, TEMP[0].yyyy
+48:       MUL TEMP[5].z, TEMP[4].yyyy, IMM[2].wwww
+49:       SIN TEMP[5].z, TEMP[5].zzzz
+50:       MUL_SAT TEMP[5].z, TEMP[5].zzzz, IMM[1].xxxx
+51:       MUL TEMP[5].y, TEMP[5].yyyy, IMM[2].wwww
+52:       SIN TEMP[5].y, TEMP[5].yyyy
+53:       MUL TEMP[1].w, TEMP[5].yyyy, TEMP[5].zzzz
+54:       SLT TEMP[2].y, IMM[8].zzzz, IN[2].wwww
+55:       MAD TEMP[2].x, IN[2].yyyy, IMM[15].zzzz, IMM[15].yyyy
+56:       MAD TEMP[2].x, TEMP[2].yyyy, IMM[15].xxxx, TEMP[2].xxxx
+57:       MUL TEMP[2].x, TEMP[2].xxxx, TEMP[5].zzzz
+58:     ELSE
+59:       SEQ TEMP[10].y, IN[1].xxxx, IMM[0].wwww
+60:       IF TEMP[10].yyyy
+61:         MAD TEMP[3].x, CONST[4].xxxx, IMM[16].yyyy, TEMP[3].xxxx  # At the missing base two slow braided curves and isolated sparks.
+62:         MUL TEMP[6].x, CONST[4].xxxx, IMM[33].zzzz
+63:         MAD TEMP[6].x, TEMP[3].xxxx, IMM[1].xxxx, TEMP[6].xxxx
+64:         SIN TEMP[6].y, TEMP[6].xxxx
+65:         COS TEMP[6].z, TEMP[6].xxxx
+66:         MUL TEMP[5].x, TEMP[3].xxxx, IMM[0].wwww
+67:         SIN TEMP[5].z, TEMP[5].xxxx
+68:         MUL TEMP[0].y, TEMP[5].zzzz, IMM[39].xxxx
+69:         MUL TEMP[5].y, IN[1].wwww, IMM[39].zzzz
+70:         MAD TEMP[0].y, TEMP[5].yyyy, TEMP[6].yyyy, TEMP[0].yyyy
+71:         MAD TEMP[3].y, TEMP[5].yyyy, TEMP[6].zzzz, IMM[17].xxxx
+72:         MAD TEMP[3].y, IN[1].wwww, IMM[39].yyyy, TEMP[3].yyyy
+73:         MUL TEMP[3].y, TEMP[3].yyyy, IMM[3].wwww
+74:         MAD_SAT TEMP[5].z, -TEMP[4].yyyy, IMM[1].yyyy, IMM[0].yyyy
+75:         MUL TEMP[5].x, TEMP[3].xxxx, IMM[1].yyyy
+76:         MAD TEMP[5].x, CONST[4].xxxx, IMM[31].yyyy, TEMP[5].xxxx
+77:         COS TEMP[5].x, TEMP[5].xxxx
+78:         MAD TEMP[5].x, TEMP[5].xxxx, IMM[0].zzzz, IMM[0].zzzz
+79:         MUL TEMP[5].x, TEMP[5].xxxx, TEMP[5].xxxx
+80:         MUL TEMP[5].x, TEMP[5].xxxx, TEMP[5].xxxx
+81:         MAD TEMP[5].y, TEMP[5].xxxx, IMM[51].yyyy, IMM[50].wwww
+82:         MAD TEMP[1].w, IN[2].wwww, IMM[17].zzzz, TEMP[5].yyyy
+83:         MUL TEMP[1].w, TEMP[1].wwww, TEMP[5].zzzz
+84:         MAD TEMP[5].y, IN[2].wwww, IMM[39].zzzz, IMM[51].wwww
+85:         MAD TEMP[5].y, TEMP[5].xxxx, IMM[40].xxxx, TEMP[5].yyyy
+86:         MUL TEMP[2].x, TEMP[5].yyyy, TEMP[5].zzzz
+87:         SLT TEMP[2].y, IMM[0].xxxx, IN[2].wwww
+88:         CMP TEMP[6].xyz, IN[1].yyyy, IMM[46], IMM[47]    # Leave a chromatic thread under overlapping glints.
+89:         LRP TEMP[1].xyz, TEMP[9].xxxx, IMM[45], TEMP[6]
+90:         MOV TEMP[2].w, IMM[0].yyyy
+91:         LRP TEMP[6].x, IN[2].wwww, IMM[48].yyyy, IMM[48].xxxx
+92:         MUL TEMP[1].w, TEMP[1].wwww, TEMP[6].xxxx
+93:       ELSE                                                # Streamers into the illuminated top of the tower.
+94:         MAD TEMP[3].x, CONST[4].xxxx, IMM[18].zzzz, IN[1].wwww
+95:         MAD TEMP[3].x, IN[1].zzzz, IMM[18].wwww, TEMP[3].xxxx
+96:         MAD TEMP[3].y, IN[1].zzzz, IMM[18].yyyy, IMM[18].xxxx
+97:         MUL TEMP[3].y, TEMP[3].yyyy, IMM[3].wwww
+98:         MUL TEMP[5].x, IMM[1].yyyy, IN[1].zzzz
+99:         SIN TEMP[5].x, TEMP[5].xxxx
+100:         MAD TEMP[0].y, IN[2].yyyy, TEMP[5].xxxx, TEMP[4].wwww
+101:         MAD TEMP[0].y, IN[1].zzzz, IMM[19].xxxx, TEMP[0].yyyy
+102:         MAD TEMP[5].x, CONST[4].xxxx, IMM[19].yyyy, IN[2].zzzz
+103:         FRC TEMP[5].x, TEMP[5].xxxx
+104:         SUB TEMP[5].x, IMM[0].yyyy, TEMP[5].xxxx
+105:         MAD TEMP[5].x, -TEMP[5].xxxx, IMM[19].zzzz, IN[1].zzzz
+106:         ABS TEMP[5].x, TEMP[5].xxxx
+107:         MAD_SAT TEMP[5].y, -TEMP[5].xxxx, IMM[9].wwww, IMM[0].yyyy
+108:         MAD TEMP[2].x, TEMP[5].yyyy, IMM[20].zzzz, IMM[20].wwww
+109:         MUL TEMP[5].x, TEMP[4].yyyy, IMM[2].wwww
+110:         SIN TEMP[5].x, TEMP[5].xxxx
+111:         MUL TEMP[5].x, TEMP[4].zzzz, TEMP[5].xxxx
+112:         MAD TEMP[1].w, TEMP[5].yyyy, IMM[20].yyyy, IMM[20].xxxx
+113:         MUL TEMP[1].w, TEMP[1].wwww, TEMP[5].xxxx
+114:         SLT TEMP[5].y, IMM[0].xxxx, IN[2].wwww
+115:         LRP TEMP[1].xyz, TEMP[5].yyyy, IMM[4], TEMP[1]
+116:       ENDIF
+117:     ENDIF
+118:   ENDIF
+119:   COS TEMP[5].x, TEMP[3].xxxx
+120:   SIN TEMP[5].y, TEMP[3].xxxx
+121:   MUL TEMP[0].x, IN[1].yyyy, IMM[3].zzzz
+122:   MAD TEMP[0].x, TEMP[3].yyyy, TEMP[5].xxxx, TEMP[0].xxxx
+123:   MUL TEMP[0].z, TEMP[3].yyyy, TEMP[5].yyyy
+124: ELSE
+125:   SLT TEMP[10].z, IN[1].xxxx, IMM[1].wwww
+126:   IF TEMP[10].zzzz                                       # Rejoined ribbons are visible only after both records have returned.
+127:     MIN TEMP[4].x, CONST[8].zzzz, CONST[8].wwww
+128:     MOV_SAT TEMP[4].x, TEMP[4].xxxx
+129:     SEQ TEMP[10].y, IN[1].xxxx, IMM[1].zzzz
+130:     MAD TEMP[5].x, CONST[4].xxxx, IN[2].zzzz, IN[1].zzzz
+131:     FRC TEMP[5].x, TEMP[5].xxxx
+132:     LRP TEMP[5].x, TEMP[10].yyyy, TEMP[5].xxxx, IN[1].zzzz
+133:     SUB TEMP[0].x, TEMP[5].xxxx, IMM[0].zzzz
+134:     MUL TEMP[0].x, TEMP[0].xxxx, IMM[21].xxxx
+135:     MUL TEMP[5].y, TEMP[5].xxxx, IMM[2].wwww
+136:     SIN TEMP[5].z, TEMP[5].yyyy
+137:     MAD_SAT TEMP[6].x, TEMP[5].zzzz, IMM[49].xxxx, IMM[49].yyyy  # The 23 paths converge at the two terraces.
+138:     MUL TEMP[6].y, TEMP[6].xxxx, TEMP[6].xxxx
+139:     MAD TEMP[6].x, -TEMP[6].xxxx, IMM[0].wwww, IMM[1].xxxx
+140:     MUL TEMP[6].x, TEMP[6].xxxx, TEMP[6].yyyy
+141:     MAD TEMP[0].y, IN[2].xxxx, TEMP[5].zzzz, IMM[21].yyyy
+142:     MUL TEMP[5].w, TEMP[5].yyyy, IMM[0].wwww
+143:     MAD TEMP[5].z, CONST[4].xxxx, IMM[21].wwww, TEMP[5].wwww
+144:     SIN TEMP[5].z, TEMP[5].zzzz
+145:     MAD TEMP[0].y, TEMP[5].zzzz, IMM[21].zzzz, TEMP[0].yyyy
+146:     SIN TEMP[5].w, TEMP[5].wwww
+147:     MUL TEMP[0].z, IMM[22].xxxx, IN[1].yyyy
+148:     MAD TEMP[0].z, TEMP[5].wwww, IN[2].yyyy, TEMP[0].zzzz
+149:     MAD TEMP[5].z, CONST[4].xxxx, IMM[22].zzzz, TEMP[5].yyyy
+150:     COS TEMP[5].z, TEMP[5].zzzz
+151:     MAD TEMP[0].z, TEMP[5].zzzz, IMM[22].yyyy, TEMP[0].zzzz
+152:     MAD TEMP[5].x, IN[1].wwww, IMM[23].yyyy, IMM[22].wwww
+153:     LRP TEMP[2].x, TEMP[10].yyyy, TEMP[5].xxxx, IMM[35].zzzz
+154:     MAD TEMP[5].z, IN[1].wwww, IMM[50].xxxx, IMM[50].yyyy
+155:     LRP TEMP[1].w, TEMP[10].yyyy, IMM[50].zzzz, TEMP[5].zzzz
+156:     MUL TEMP[1].w, TEMP[1].wwww, TEMP[4].xxxx
+157:     ABS TEMP[5].x, IN[2].wwww
+158:     LRP TEMP[1].xyz, TEMP[5].xxxx, IMM[47], IMM[45]
+159:     MAD TEMP[6].z, TEMP[6].xxxx, IMM[49].zzzz, IMM[49].wwww
+160:     LRP TEMP[6].y, TEMP[10].yyyy, IMM[48].zzzz, IMM[48].wwww
+161:     MUL TEMP[6].y, TEMP[6].yyyy, TEMP[6].zzzz
+162:     MUL TEMP[2].x, TEMP[2].xxxx, TEMP[6].yyyy
+163:     MUL TEMP[1].w, TEMP[1].wwww, TEMP[6].zzzz
+164:     MOV TEMP[2].w, IMM[0].yyyy
+165:   ELSE                                                   # The two moving wingtips and the two fixed points on the folded back.
+166:     SEQ TEMP[2].y, IN[1].xxxx, IMM[2].xxxx
+167:     RCP TEMP[11].w, IMM[41].xxxx                             # Spark lifetime tracks the 810 ms recording interval.
+168:     MAD TEMP[6].x, CONST[4].xxxx, TEMP[11].wwww, IN[1].zzzz
+169:     FRC TEMP[6].x, TEMP[6].xxxx
+170:     LRP TEMP[6].x, TEMP[2].yyyy, TEMP[6].xxxx, IN[1].zzzz
+171:     CMP TEMP[5].x, IN[1].yyyy, CONST[8].xxxx, CONST[8].yyyy
+172:     MUL TEMP[11].z, TEMP[6].xxxx, IMM[0].wwww              # Quadratic through u = 0, 1/2, 1.
+173:     SUB TEMP[11].y, TEMP[11].zzzz, IMM[0].yyyy
+174:     MUL TEMP[11].y, TEMP[11].yyyy, TEMP[6].xxxx
+175:     SUB TEMP[11].x, IMM[0].wwww, TEMP[11].zzzz
+176:     MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].zzzz
+177:     MAD TEMP[7].x, -TEMP[6].xxxx, CONST[15].xxxx, CONST[4].xxxx
+178:     MUL TEMP[7].y, TEMP[7].xxxx, IMM[41].wwww
+179:     SIN TEMP[7].y, TEMP[7].yyyy
+180:     MUL TEMP[7].y, TEMP[7].yyyy, IMM[41].zzzz
+181:     MAD TEMP[7].z, TEMP[7].xxxx, IMM[41].yyyy, TEMP[7].yyyy
+182:     MUL TEMP[7].w, TEMP[7].xxxx, IMM[42].xxxx
+183:     COS TEMP[7].w, TEMP[7].wwww
+184:     MAD TEMP[7].w, -TEMP[7].wwww, IMM[0].zzzz, IMM[0].zzzz
+185:     MUL TEMP[7].w, TEMP[7].wwww, TEMP[7].wwww
+186:     SIN TEMP[8].x, TEMP[7].zzzz
+187:     MUL TEMP[8].y, TEMP[7].zzzz, IMM[0].wwww
+188:     SIN TEMP[8].y, TEMP[8].yyyy
+189:     MUL TEMP[8].x, TEMP[8].xxxx, IMM[42].zzzz
+190:     MAD TEMP[8].x, TEMP[8].yyyy, IMM[42].wwww, TEMP[8].xxxx
+191:     MUL TEMP[8].y, TEMP[7].xxxx, IMM[42].yyyy
+192:     SIN TEMP[8].y, TEMP[8].yyyy
+193:     MAD TEMP[8].y, TEMP[8].yyyy, IMM[43].yyyy, IMM[43].xxxx
+194:     MAD TEMP[8].x, TEMP[8].xxxx, TEMP[7].wwww, TEMP[8].yyyy
+195:     ADD TEMP[8].y, CONST[8].xxxx, CONST[8].yyyy
+196:     MUL TEMP[8].y, TEMP[8].yyyy, IMM[0].zzzz
+197:     MAD TEMP[8].y, TEMP[11].xxxx, CONST[15].yyyy, TEMP[8].yyyy
+198:     MAD TEMP[8].y, TEMP[11].yyyy, CONST[15].zzzz, TEMP[8].yyyy
+199:     MAD TEMP[8].y, TEMP[8].xxxx, IN[1].yyyy, TEMP[8].yyyy
+200:     MUL_SAT TEMP[8].z, TEMP[6].xxxx, IMM[1].wwww
+201:     ABS TEMP[5].y, IN[1].yyyy
+202:     MUL TEMP[7].x, TEMP[5].xxxx, TEMP[5].yyyy              # Present hinge before retarding it.
+203:     LRP TEMP[5].x, TEMP[8].zzzz, TEMP[8].yyyy, TEMP[5].xxxx
+204:     MUL TEMP[5].x, TEMP[5].xxxx, TEMP[5].yyyy
+205:     SIN TEMP[5].y, TEMP[5].xxxx
+206:     COS TEMP[5].z, TEMP[5].xxxx
+207:     MUL TEMP[5].w, IN[1].yyyy, IMM[3].yyyy
+208:     SUB TEMP[9].z, IN[2].xxxx, TEMP[5].wwww
+209:     SUB TEMP[6].y, IN[2].yyyy, IMM[3].xxxx
+210:     MAD TEMP[0].x, TEMP[9].zzzz, TEMP[5].zzzz, TEMP[5].wwww
+211:     MAD TEMP[0].x, -TEMP[6].yyyy, TEMP[5].yyyy, TEMP[0].xxxx
+212:     MAD TEMP[0].y, TEMP[9].zzzz, TEMP[5].yyyy, IMM[3].xxxx
+213:     MAD TEMP[0].y, TEMP[6].yyyy, TEMP[5].zzzz, TEMP[0].yyyy
+214:     MOV TEMP[0].z, IN[2].zzzz
+215:     MUL TEMP[6].y, TEMP[6].xxxx, TEMP[6].xxxx
+216:     MAD TEMP[6].z, CONST[4].xxxx, IMM[26].yyyy, IN[2].wwww
+217:     SIN TEMP[6].z, TEMP[6].zzzz
+218:     MUL TEMP[6].z, TEMP[6].zzzz, IMM[31].xxxx
+219:     MAD TEMP[6].z, IN[1].yyyy, IMM[28].yyyy, TEMP[6].zzzz
+220:     MAD TEMP[0].x, TEMP[6].zzzz, TEMP[6].xxxx, TEMP[0].xxxx
+221:     MAD TEMP[0].y, TEMP[6].yyyy, IMM[25].yyyy, TEMP[0].yyyy
+222:     MUL TEMP[6].w, TEMP[6].xxxx, IMM[24].zzzz
+223:     SIN TEMP[6].w, TEMP[6].wwww
+224:     MAD TEMP[0].y, TEMP[6].wwww, IMM[28].xxxx, TEMP[0].yyyy
+225:     MAD TEMP[0].z, TEMP[6].xxxx, IMM[25].xxxx, TEMP[0].zzzz
+226:     DP4 TEMP[3].x, TEMP[0], CONST[5]
+227:     DP4 TEMP[3].y, TEMP[0], CONST[6]
+228:     DP4 TEMP[3].z, TEMP[0], CONST[7]
+229:     DP4 TEMP[12].x, TEMP[0], CONST[9]                       # Retarded air and fold in the current eye.
+230:     DP4 TEMP[12].y, TEMP[0], CONST[10]
+231:     DP4 TEMP[12].z, TEMP[0], CONST[11]
+232:     DP4 TEMP[13].x, TEMP[0], CONST[12]
+233:     DP4 TEMP[13].y, TEMP[0], CONST[13]
+234:     DP4 TEMP[13].z, TEMP[0], CONST[14]
+235:     MUL TEMP[12].xyz, TEMP[12], TEMP[11].xxxx
+236:     MAD TEMP[12].xyz, TEMP[13], TEMP[11].yyyy, TEMP[12]
+237:     MUL TEMP[11].w, TEMP[6].xxxx, CONST[15].wwww          # Soft limit b = u times a fraction of one span.
+238:     DP3 TEMP[12].w, TEMP[12], TEMP[12]
+239:     MAD TEMP[12].w, TEMP[11].wwww, TEMP[11].wwww, TEMP[12].wwww
+240:     ADD TEMP[12].w, TEMP[12].wwww, IMM[29].xxxx
+241:     RSQ TEMP[12].w, TEMP[12].wwww
+242:     MUL TEMP[11].w, TEMP[12].wwww, TEMP[11].wwww
+243:     MAD TEMP[11].z, -TEMP[6].xxxx, IMM[10].wwww, IMM[0].yyyy
+244:     MUL TEMP[11].w, TEMP[11].wwww, TEMP[11].zzzz
+245:     MAD TEMP[3].xyz, TEMP[12], TEMP[11].wwww, TEMP[3]
+246:     SUB TEMP[1].w, IMM[0].yyyy, TEMP[6].xxxx
+247:     MOV TEMP[1].xyz, IMM[44]
+248:     MUL TEMP[1].w, TEMP[1].wwww, IMM[44].wwww
+249:     MUL_SAT TEMP[11].z, TEMP[6].xxxx, IMM[9].wwww         # Moving glints ignite after peeling off the fold.
+250:     LRP TEMP[11].z, TEMP[2].yyyy, TEMP[11].zzzz, IMM[0].yyyy
+251:     MUL TEMP[1].w, TEMP[1].wwww, TEMP[11].zzzz
+252:     SUB TEMP[6].w, IN[1].wwww, IMM[0].zzzz
+253:     MUL TEMP[6].w, TEMP[6].wwww, TEMP[2].yyyy
+254:     MUL TEMP[6].w, TEMP[6].wwww, TEMP[6].xxxx
+255:     MAD TEMP[3].y, TEMP[6].wwww, IMM[24].xxxx, TEMP[3].yyyy
+256:     IF TEMP[2].yyyy                                         # Fade only glints that project onto the present fold.
+257:       SIN TEMP[7].y, TEMP[7].xxxx
+258:       COS TEMP[7].z, TEMP[7].xxxx
+259:       SUB TEMP[7].w, IN[2].yyyy, IMM[3].xxxx
+260:       MAD TEMP[13].x, TEMP[9].zzzz, TEMP[7].zzzz, TEMP[5].wwww
+261:       MAD TEMP[13].x, -TEMP[7].wwww, TEMP[7].yyyy, TEMP[13].xxxx
+262:       MAD TEMP[13].y, TEMP[9].zzzz, TEMP[7].yyyy, IMM[3].xxxx
+263:       MAD TEMP[13].y, TEMP[7].wwww, TEMP[7].zzzz, TEMP[13].yyyy
+264:       MOV TEMP[13].z, IN[2].zzzz
+265:       MOV TEMP[13].w, IMM[0].yyyy
+266:       DP4 TEMP[8].x, TEMP[13], CONST[5]
+267:       DP4 TEMP[8].y, TEMP[13], CONST[6]
+268:       DP4 TEMP[8].z, TEMP[13], CONST[7]
+269:       MAX TEMP[8].z, TEMP[8].zzzz, IMM[3].xxxx
+270:       MAX TEMP[13].z, TEMP[3].zzzz, IMM[3].xxxx
+271:       RCP TEMP[8].z, TEMP[8].zzzz
+272:       RCP TEMP[13].z, TEMP[13].zzzz
+273:       MUL TEMP[8].xy, TEMP[8], TEMP[8].zzzz
+274:       MAD TEMP[8].xy, -TEMP[3], TEMP[13].zzzz, TEMP[8]
+275:       DP2 TEMP[8].x, TEMP[8], TEMP[8]
+276:       MUL_SAT TEMP[8].x, TEMP[8].xxxx, IMM[52].xxxx          # Smoothstep in squared angle. Full flux at 0.00953 rad.
+277:       MAD TEMP[8].y, -TEMP[8].xxxx, IMM[0].wwww, IMM[1].xxxx
+278:       MUL TEMP[8].x, TEMP[8].xxxx, TEMP[8].xxxx
+279:       MUL TEMP[8].x, TEMP[8].xxxx, TEMP[8].yyyy
+280:       MUL TEMP[1].w, TEMP[1].wwww, TEMP[8].xxxx
+281:     ENDIF
+282:     LRP TEMP[2].x, TEMP[2].yyyy, IMM[43].zzzz, IMM[43].wwww
+283:     MAD TEMP[2].x, TEMP[1].wwww, TEMP[2].xxxx, IMM[32].xxxx
+284:     MAX TEMP[4].x, TEMP[3].zzzz, IMM[17].yyyy
+285:     MAD_SAT TEMP[4].w, TEMP[3].zzzz, IMM[1].yyyy, -IMM[26].yyyy
+286:     MUL TEMP[1].w, TEMP[4].wwww, TEMP[1].wwww
+287:     MAX TEMP[3].z, TEMP[4].xxxx, IMM[3].xxxx
+288:   ENDIF
+289: ENDIF
+290: SLT TEMP[10].z, IN[1].xxxx, IMM[1].wwww
+291: IF TEMP[10].zzzz
+292:   MUL TEMP[0].xyz, TEMP[0], IMM[2].yyyy
+293:   DP4 TEMP[3].x, TEMP[0], CONST[0]
+294:   DP4 TEMP[3].y, TEMP[0], CONST[1]
+295:   DP4 TEMP[3].z, TEMP[0], CONST[2]
+296: ENDIF
+297: MAX TEMP[5].x, TEMP[3].zzzz, IMM[17].yyyy                # Bound projected diameter near the lens; preserve flux on subpixel streaks.
+298: MUL TEMP[5].y, TEMP[5].xxxx, IMM[34].yyyy
+299: MAX TEMP[2].x, TEMP[5].yyyy, TEMP[2].xxxx
+300: MUL TEMP[5].x, TEMP[5].xxxx, IMM[35].xxxx
+301: MIN TEMP[2].x, TEMP[5].xxxx, TEMP[2].xxxx
+302: MAD TEMP[4].xy, IN[0], TEMP[2].xxxx, TEMP[3]
+303: MUL TEMP[4].xy, TEMP[4], CONST[3]
+304: MAD OUT[0].x, TEMP[3].zzzz, CONST[4].zzzz, TEMP[4].xxxx
+305: MOV OUT[0].y, TEMP[4].yyyy
+306: MAD OUT[0].z, TEMP[3].zzzz, IMM[8].wwww, CONST[3].zzzz
+307: MOV OUT[0].w, TEMP[3].zzzz
+308: MOV OUT[1].xyz, TEMP[1]
+309: MOV_SAT OUT[1].w, TEMP[1].wwww
+310: MOV OUT[2].xy, IN[0]
+311: MOV OUT[2].z, TEMP[2].yyyy
+312: MOV OUT[2].w, TEMP[2].wwww
+313: END

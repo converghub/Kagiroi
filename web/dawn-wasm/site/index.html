@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0d0e12">
+<title>Kagiroi Dawn</title>
+<link rel="icon" href="data:,">
+<script type="module" async src="./boot-modules.mjs"></script>
+<link rel="modulepreload" href="./app.mjs">
+<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./documents.css">
+<link rel="stylesheet" href="./cpp/window.css">
+<link rel="stylesheet" href="./foreign/window.css">
+<link rel="stylesheet" href="./linux/terminal.css">
+<link rel="stylesheet" href="./city/city.css">
+<link rel="stylesheet" href="./city/wait-panel.css">
+<link rel="stylesheet" href="./city/residents.css">
+<link rel="stylesheet" href="./city/council.css">
+<link rel="stylesheet" href="./city/morning.css">
+<link rel="stylesheet" href="./city/recovery.css">
+<svg id="marks" width="0" height="0" aria-hidden="true"><symbol id="mark-memo" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></symbol><symbol id="mark-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></symbol><symbol id="mark-screen" viewBox="0 0 24 24"><path d="M3 5h18v11H3zM9 20h6M12 16v4"/></symbol><symbol id="mark-keys" viewBox="0 0 24 24"><path d="M3 7h18v10H3zM7 10.5h.01M10.4 10.5h.01M13.7 10.5h.01M17 10.5h.01M8 14h8"/></symbol><symbol id="mark-windows" viewBox="0 0 24 24"><path d="M3 4h12v10H3zM3 7.5h12M15 9h6v11H9v-6"/></symbol><symbol id="mark-pulse" viewBox="0 0 24 24"><path d="M3 13h4l3-8 4 14 3-8 1.5 2H21"/></symbol><symbol id="mark-net" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c4.6 5 4.6 13 0 18M12 3c-4.6 5-4.6 13 0 18"/></symbol><symbol id="mark-app" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M7 6.5h.01M10 6.5h.01"/></symbol><symbol id="mark-os" viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h16v6H4zM7.5 7h.01M7.5 17h.01M12 7h5M12 17h5"/></symbol><symbol id="mark-watch" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6"/></symbol><symbol id="mark-terminal" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9.5l2.8 2.6L7 14.8M12.5 15h4.5"/></symbol><symbol id="mark-desktop" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 8h18M6 12h6v5H6zM15 12h3"/></symbol><symbol id="mark-city" viewBox="0 0 24 24"><path d="M2.5 21h19M5 21V11l4-3v13M11 21V3.5l5 3.4V21M18.5 21v-9"/></symbol><symbol id="mark-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol><symbol id="mark-check" viewBox="0 0 24 24"><path d="M5 12.5l4.6 4.6L19 7.5"/></symbol><symbol id="mark-loop" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v4.6h-4.6"/></symbol><symbol id="mark-open" viewBox="0 0 24 24"><path d="M3 6h6l2 2.4h10V19H3z"/></symbol><symbol id="mark-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L18.6 12z"/></symbol><symbol id="mark-alert" viewBox="0 0 24 24"><path d="M12 4 21 19.5H3zM12 10v4.4M12 17h.01"/></symbol><symbol id="mark-clock" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 7.5V12l3 2"/></symbol><symbol id="mark-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol></svg>
+<header><nav id="city-destinations" aria-label="記憶を編む街"><a href="#city" id="city-link" title="記憶を編む街へ（F4）" aria-keyshortcuts="F4" hidden><svg width="20" height="17" viewBox="0 0 30 22" aria-hidden="true"><path fill="currentColor" d="M0 3 11 7 14 15 26 6 30 7 26 9 23 19 10 18Z"/><path fill="var(--mark)" d="M14 15 6 1 19 12 26 6 19 16 10 18Z"/></svg><span>街へ</span> <kbd>F4</kbd></a></nav><details id="tools"><summary aria-label="Dawn のツールを開く" title="Dawn のツール（F2）">ツール <kbd>F2</kbd></summary><nav aria-label="Dawn のツール"><a href="#dawn" id="dawn-tab" aria-label="Dawn"><svg class="mark" aria-hidden="true"><use href="#mark-desktop"/></svg>Dawn<small>デスクトップに戻る</small></a><a href="#city" id="city-tab"><svg class="mark" aria-hidden="true"><use href="#mark-city"/></svg>記憶を編む街<small>住人とOSを育てる</small></a><a href="#notes" id="notes-tab" aria-label="メモ"><svg class="mark" aria-hidden="true"><use href="#mark-memo"/></svg>メモ<small>メモとパネルを作る</small></a><a href="#native" id="native-tab" aria-label="Kagiroi アプリ"><svg class="mark" aria-hidden="true"><use href="#mark-app"/></svg>Kagiroi アプリ<small>本体のアプリを実行</small></a><a href="#linux" id="linux-tab" aria-label="Linux 端末"><svg class="mark" aria-hidden="true"><use href="#mark-terminal"/></svg>Linux 端末<small>Debian のシェル</small></a><button type="button" id="fullscreen" hidden><svg class="mark" aria-hidden="true"><use href="#mark-full"/></svg><span>全画面表示</span></button></nav></details><a href="#city/morning" id="morning-link" hidden>朝の開発報告</a></header>
+<main>
+<a id="city-cancel" href="#dawn" aria-live="polite">街を開いています　戻る</a>
+<div id="city-root" hidden></div>
+<div id="personal-dock"><div id="wait-dock" hidden></div><div id="craft-dock" hidden></div></div>
+<a id="boot-choice" href="?boot=recovery#dawn" hidden>復旧用の Dawn を起動</a>
+<section id="desktop-controls" aria-label="Dawn コンソール">
+<div id="desktop-viewport"><canvas aria-describedby="desktop-help" id="dawn-desktop" width="3840" height="2160" aria-label="DisplayOS が描く Dawn デスクトップ"></canvas></div>
+<p class="sr-only" id="desktop-help">クリックして入力できます。help で使い方、apps でアプリの一覧を表示します。上下で履歴をたどり、Ctrl+C で実行を止めます。F2 または右クリックでツールを開けます。</p>
+<form id="desktop-command" class="sr-only"><label for="desktop-line">kagi-sh</label>
+<input id="desktop-line" maxlength="512" placeholder="shell show" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+<button id="desktop-send" disabled>実行</button></form>
+<pre id="desktop-transcript" class="sr-only" role="log" aria-live="polite"></pre>
+<p id="desktop-status" role="status">Dawn を起動しています…</p>
+</section>
+<figure id="last-window" hidden><div id="wayland-surface"><canvas id="wayland-frame" width="1" height="1" aria-label="Kagiroi アプリが描いたウィンドウ"></canvas></div><figcaption>Wayland ウィンドウ</figcaption></figure>
+<aside id="tool-window" aria-labelledby="tool-title" hidden>
+<div class="window-title"><h2 id="tool-title"></h2><div id="notebook-bar"><button type="button" id="view-documents" aria-haspopup="dialog" aria-keyshortcuts="Control+O Meta+O" disabled>書類</button><button id="open-cpp" type="button" title="C++ 工房を開く" aria-haspopup="dialog" disabled>C++</button><span id="document-name" dir="auto"></span></div><a href="#dawn" id="close-tool" aria-label="ツールを閉じて Dawn に戻る">閉じる</a></div>
+<section id="workspace-surface" class="surface" aria-label="Dawn の作業面">
+<canvas id="surface" width="1024" height="576" aria-label="DisplayOS の作業面とパネル"></canvas>
+<textarea id="note" aria-label="作業メモ" placeholder="ここにメモを書く…" maxlength="6144" disabled></textarea>
+<pre id="native-output" aria-label="Kagiroi アプリの出力" tabindex="0" hidden></pre>
+<pre id="output" aria-label="Linux コマンド出力" tabindex="0" hidden></pre>
+</section>
+
+<section id="notes-controls">
+<p id="exchange-report" hidden role="status"></p>
+<div class="note-state"><p role="status" id="status">作業面を開いています…</p><small id="note-space"></small></div>
+<small id="draft-status" hidden></small>
+<section class="toolbar" aria-labelledby="note-files"><span class="toolbar-name" id="note-files">書類</span>
+<button id="save" disabled>保存</button><button id="restore" disabled>前の保存版に戻す</button>
+<button id="import" disabled>読み込み</button><button id="export" disabled>書き出し</button><button id="export-text" disabled>テキストで保存</button><input type="file" id="file" accept=".json,.txt" hidden>
+<button id="rescue" type="button" disabled>復元付き保存</button></section>
+<section class="toolbar" id="kana-tools" aria-labelledby="note-text"><span class="toolbar-name" id="note-text">本文</span>
+<button id="kana-toggle" type="button" aria-expanded="false" aria-controls="kana-pane" disabled>Dawn かな変換</button>
+<button id="open-filter" type="button" aria-haspopup="dialog" title="選択範囲または全文を EXE・ELF の標準入力へ" disabled>アプリで加工…</button>
+<button id="undo-output" type="button" hidden>反映を取り消す</button>
+<button id="device-usage" type="button" disabled>学習と計測</button>
+<button id="review-local" type="button" hidden>このMacの住人に再確認</button>
+<span id="review-delivery" role="status" hidden></span>
+</section>
+<section id="kana-pane" aria-label="Dawn の変換候補" hidden>
+<div class="row"><input id="kana-reading" role="combobox" aria-label="変換したい読み" aria-controls="kana-list" aria-expanded="false" placeholder="こうしん / koushin" maxlength="48" autocomplete="off" spellcheck="false">
+<button data-cancel type="button">中止</button></div>
+<div id="kana-list" role="listbox" aria-label="漢字とかなの候補"></div>
+<small id="kana-help" role="status"></small>
+</section>
+<form id="task" class="toolbar"><label class="toolbar-name" for="request">パネル</label>
+<div class="row"><input id="request" list="recipes" maxlength="128" aria-label="このメモに追加するパネル" value="このメモを整理するパネルを作って、画面の右側に置いて" required>
+<datalist id="recipes"><option>このメモを整理するパネルを作って、画面の右側に置いて</option><option>未完了の項目を数えるパネルを作って、画面の左側に置いて</option><option>完了率と未完了数を表示するパネルを作って、画面の右側に置いて</option></datalist>
+<button id="generate" disabled>作成</button></div>
+<div class="toolbar-more"><label>配置 <select id="side" disabled><option value="right">右側</option><option value="left">左側</option></select></label>
+<label>照明 <select id="light" disabled><option value="dawn">Dawn</option><option value="ember">Ember</option><option value="aurora">Aurora</option></select></label></div></form>
+<p id="panel-placement" role="status" hidden></p>
+<output id="metrics" class="sr-only" aria-label="パネルの集計"></output>
+<section class="toolbar toolbar-quiet" aria-labelledby="note-services"><span class="toolbar-name" id="note-services">サービス</span>
+<button id="restart-display" type="button" disabled title="メモを開いたまま表示だけを再起動します。端末の画面は初期化されます。">表示を再起動</button>
+<button id="restart-services" type="button" disabled aria-haspopup="dialog">再起動するサービスを選ぶ</button><button id="stop" title="復旧用の下書きを消して停止します">停止</button></section>
+<dialog id="service-choice" aria-labelledby="service-title">
+<form>
+<h2 id="service-title">調子の悪い部分だけを再起動</h2>
+<p>押した部分だけを新しく入れ替えます。メモは閉じません。</p>
+<div class="service-map">
+<label title="StorageOS"><input type="checkbox" value="1"><svg class="mark" aria-hidden="true"><use href="#mark-save"/></svg><strong>保存</strong><span>メモを読み書きする</span><em></em></label>
+<label title="DisplayOS · core"><input type="checkbox" value="2"><svg class="mark" aria-hidden="true"><use href="#mark-screen"/></svg><strong>表示</strong><span>画面を描く</span><em></em></label>
+<label title="DisplayOS · interactive"><input type="checkbox" value="3"><svg class="mark" aria-hidden="true"><use href="#mark-keys"/></svg><strong>編集</strong><span>文字の入力を受ける</span><em></em></label>
+<label title="Wayland"><input type="checkbox" value="4"><svg class="mark" aria-hidden="true"><use href="#mark-windows"/></svg><strong>ウィンドウ</strong><span>アプリの窓を並べる</span><em></em></label>
+<label title="DiagnosticsOS"><input type="checkbox" value="5"><svg class="mark" aria-hidden="true"><use href="#mark-pulse"/></svg><strong>診断</strong><span>不調の記録を取る</span><em></em></label>
+<label title="NetworkOS"><input type="checkbox" value="6"><svg class="mark" aria-hidden="true"><use href="#mark-net"/></svg><strong>通信</strong><span>外とやりとりする</span><em></em></label>
+</div>
+<dl class="service-fate"><div class="kept"><dt><svg class="mark" aria-hidden="true"><use href="#mark-check"/></svg>残る</dt><dd>書きかけのメモ、保存した版、選ばなかった部分</dd></div>
+<div class="lost" hidden><dt><svg class="mark" aria-hidden="true"><use href="#mark-alert"/></svg>消えることがある</dt><dd id="service-lost"></dd></div></dl>
+<p id="service-along" role="status" hidden>表示と編集は同じ場所で動くため、一緒に再起動します。</p>
+<div class="row"><button type="button">キャンセル</button><button type="submit" disabled>再起動</button></div>
+</form></dialog>
+</section>
+<section id="native-controls" aria-label="Kagiroi アプリ" hidden>
+<form id="native-form"><div class="row foreign-bar"><label for="native-program">実行するアプリ</label><button id="native-file" type="button" disabled aria-haspopup="dialog">ファイルから実行…</button></div>
+<div class="row"><select id="native-program" disabled></select><button id="native-run" disabled>実行</button><button type="button" id="native-stop" disabled>停止</button></div></form>
+<p role="status" id="native-status">起動中</p><details><summary>アプリの実行記録</summary><pre id="native-trace"></pre><pre id="native-ipc" aria-label="プロセス間通信の記録"></pre><pre id="boot-record" aria-label="起動の記録"></pre></details><form id="native-datagram" hidden><div class="toolbar"><button id="background-native" type="button">バックグラウンドで続ける</button><span id="resident-name" role="status"></span><button id="stop-resident" type="button" hidden>通信アプリを停止</button></div><label for="datagram-input">ローカル UDP <span id="datagram-destination"></span></label><div class="row"><input id="datagram-input" maxlength="960"><button id="datagram-send">送信</button></div></form>
+<output id="datagram-response" role="status"></output>
+</section>
+<section id="terminal-controls" class="terminal" aria-label="Linux 端末" hidden>
+<form id="command-form"><label for="command">シェルコマンド</label>
+<div class="row"><input id="command" placeholder="ls -l /" maxlength="16384" autocomplete="off" autocapitalize="off" spellcheck="false" disabled><button id="run" disabled>実行</button></div>
+</form>
+<div class="toolbar"><button id="open" disabled>端末を開く</button><button id="gtk-demo" disabled>GTK Demo を開く</button><button id="eof" disabled>入力を終了</button><button id="interrupt" disabled>中断（Ctrl+C）</button><button id="linux-stop" disabled>停止</button><button id="clear">出力を消去</button></div>
+<p role="status" id="linux-status">未起動</p>
+<details id="linux-commands" hidden><summary>使えるコマンド</summary><p>Tab で名前を補います。使い方は「名前 --help」で出ます。</p><dl></dl></details>
+<details><summary>起動イメージ</summary><dl id="identity"></dl><dl><dt>AArch64 から Wasm に変換したコード</dt><dd id="jit">—</dd></dl></details>
+</section>
+</aside>
+</main><script type="module" src="./app.mjs"></script></html>

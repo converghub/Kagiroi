@@ -1,0 +1,159 @@
+# Kagiroi eXokernel Policy Spec (KXPS) — v0 (minimal)
+#
+# NOTE: Phase 0.5 の最小パイプライン用の雛形です。
+# 将来: pools/devices/channels/lease/forbid/invariant/cost を追加します。
+
+version = 1
+name = "kagiroi-dev+proof"
+
+[[principal]]
+name = "orchestratoros"
+pid = 1
+
+[[principal]]
+name = "displayos"
+pid = 2
+
+[[principal]]
+name = "storageos"
+pid = 3
+
+[[principal]]
+name = "networkos"
+pid = 4
+
+[[principal]]
+name = "diagnosticsos"
+pid = 5
+
+# ---- Namespace cross-operation protection ACL (v1: allowlist) ----
+# principal×namespace ごとに、root namespace から別 namespace への
+# explicit cross operation だけを許可する（例: storage grant/submit）。
+# namespace membership の選択は libOS の provisioning policy であり、この ACL は運ばない。
+[[namespace_acl]]
+principal = "displayos"
+namespace = "fs"
+op = "cross"
+
+
+# ---- Channels (shared-mem + doorbell) ----
+# channel は "from -> to が to を signal できる" として influence(signal) の基底辺になります。
+[[channel]]
+name = "display_to_storage"
+from = "displayos"
+to = "storageos"
+shm_pages = 2
+doorbell_rate = 1
+doorbell_burst = 8
+
+[channel.flow_control]
+kind = "governor_v0"
+min_writes_between_signals = 8
+max_writes_no_signal = 64
+signal_threshold_permille = 200
+
+[[channel]]
+name = "storage_to_display"
+from = "storageos"
+to = "displayos"
+shm_pages = 2
+doorbell_rate = 1
+doorbell_burst = 8
+
+[channel.flow_control]
+kind = "governor_v0"
+min_writes_between_signals = 8
+max_writes_no_signal = 64
+signal_threshold_permille = 200
+
+[[channel]]
+name = "display_to_network"
+from = "displayos"
+to = "networkos"
+shm_pages = 2
+doorbell_rate = 1
+doorbell_burst = 8
+
+[channel.flow_control]
+kind = "governor_v0"
+min_writes_between_signals = 8
+max_writes_no_signal = 64
+signal_threshold_permille = 200
+
+[[channel]]
+name = "network_to_display"
+from = "networkos"
+to = "displayos"
+shm_pages = 2
+doorbell_rate = 1
+doorbell_burst = 8
+
+[channel.flow_control]
+kind = "governor_v0"
+min_writes_between_signals = 8
+max_writes_no_signal = 64
+signal_threshold_permille = 200
+
+[[channel]]
+name = "diagnostics_to_display"
+from = "diagnosticsos"
+to = "displayos"
+shm_pages = 4
+doorbell_rate = 1
+doorbell_burst = 8
+
+[channel.flow_control]
+kind = "governor_v0"
+min_writes_between_signals = 8
+max_writes_no_signal = 64
+signal_threshold_permille = 200
+
+# ---- Explicit influences ----
+# v0: DMA は syscall を gate するため、許可主体を明示する（self-edge）。
+[[influence]]
+kind = "dma"
+from = "storageos"
+to = "storageos"
+
+[[influence]]
+kind = "dma"
+from = "displayos"
+to = "displayos"
+
+[[influence]]
+kind = "dma"
+from = "networkos"
+to = "networkos"
+
+[[influence]]
+kind = "dma"
+from = "diagnosticsos"
+to = "diagnosticsos"
+
+[[influence]]
+kind = "dma"
+from = "orchestratoros"
+to = "orchestratoros"
+
+[[influence]]
+kind = "signal"
+from = "displayos"
+to = "orchestratoros"
+
+[[influence]]
+kind = "signal"
+from = "orchestratoros"
+to = "displayos"
+
+# RemoteOps v1 transport is diagnostics<->network shared-mem + doorbell.
+# Keep both directions explicit so the response/heartbeat lane does not
+# accidentally depend on display-mediated closure.
+[[influence]]
+kind = "signal"
+from = "diagnosticsos"
+to = "networkos"
+
+[[influence]]
+kind = "signal"
+from = "networkos"
+to = "diagnosticsos"

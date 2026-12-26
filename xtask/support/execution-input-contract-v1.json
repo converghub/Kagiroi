@@ -1,0 +1,129 @@
+{
+  "schema": "kagiroi.execution_input_contract.v1",
+  "version": 1,
+  "identity_policy": "digest_all_selected_values_reject_raw_ambient_secrets",
+  "compile_public": [
+    "KAGIROI_BOOT_SKIP_VIRTIO_INPUT",
+    "KAGIROI_DBUS_ACTION_TRIGGER_NO_REPLY",
+    "KAGIROI_DBUS_GRANT_EXPECTED_NAME_ON_ACTIVATION",
+    "KAGIROI_DBUS_GRANT_EXPECTED_NAME_ON_HELLO",
+    "KAGIROI_DBUS_LEGACY_GRANT_ON_HELLO",
+    "KAGIROI_DBUS_SYNTHETIC_DESKTOP_SERVICES",
+    "KAGIROI_DBUS_SYNTHETIC_LAUNCHER_SENDER",
+    "KAGIROI_GPU_PERF_MODE",
+    "KAGIROI_LINKER",
+    "KAGIROI_LINUX_APP_FD_FLOW_TRACE_LIMIT",
+    "KAGIROI_LINUX_PIPE_WAIT_TRACE",
+    "KAGIROI_PROC_MEM_TRACE",
+    "KAGIROI_PROC_MEM_TRACE_LIMIT",
+    "KAGIROI_SCHED_RUNQ_DUP_TRACE",
+    "KAGIROI_SCHED_RUNQ_TRACE",
+    "KAGIROI_SCHED_RUNQ_TRACE_ALL",
+    "KAGIROI_SCHED_RUNQ_TRACE_LIMIT",
+    "KAGIROI_UI_DIAGNOSTIC_SURFACE",
+    "KAGIROI_UI_TEXT_CONSOLE",
+    "KAGIROI_WAYLAND_BOOTSTRAP_PROGRESS_HANDOFF_FALLBACK_ENABLED",
+    "NET_SOCKET_V1_DEMO_REQUIRE_BACKPRESSURE",
+    "NET_SOCKET_V1_DEMO_REQUIRE_NAMESPACE_DENY",
+    "NET_SOCKET_V1_DEMO_REQUIRE_TCP_CLOSE"
+  ],
+  "runtime_resource": [
+    "KAGIROI_REMOTE_OPS_PORT",
+    "KAGIROI_REMOTE_OPS_PROBE_IP",
+    "KAGIROI_REMOTE_OPS_PROBE_PORT",
+    "KAGIROI_REMOTE_OPS_TOKEN_FILE"
+  ],
+  "profile_and_toolchain": [
+    "AR",
+    "CARGO_HOME",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+    "CARGO_TARGET_DIR",
+    "CC",
+    "CI",
+    "CPATH",
+    "CXX",
+    "DEVELOPER_DIR",
+    "HOME",
+    "KAGIROI_FAST_BUILD",
+    "LD",
+    "LIBRARY_PATH",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "PATH",
+    "PKG_CONFIG_PATH",
+    "RUSTC",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTC_WRAPPER",
+    "RUSTDOCFLAGS",
+    "RUSTFLAGS",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "SDKROOT"
+  ],
+  "external_compile_inputs": [
+    {
+      "id": "compat_rootfs_cpio",
+      "classification": "compile_public",
+      "path": "dist/compat/rootfs.cpio",
+      "consumer": "kernel_compile",
+      "target_scope": "all_kagiroi_kernel_compile_targets",
+      "required": true,
+      "content_identity": "sha256",
+      "max_bytes": 1610612736,
+      "raw_bytes_persisted": false
+    }
+  ],
+  "semantic_prefixes": [
+    "CARGO_",
+    "DIAGNOSTICSOS_",
+    "DISPLAYOS_",
+    "HELLO_WORLD_",
+    "KAGIROI_",
+    "NETWORKOS_",
+    "NET_",
+    "ORCHESTRATOROS_",
+    "QEMU_",
+    "RUSTUP_",
+    "RUST_",
+    "STORAGEOS_"
+  ],
+  "broker_internal_ignored": [
+    "KAGIROI_BUILD_BROKER_EXECUTION_CLASS",
+    "KAGIROI_BUILD_BROKER_ACTION_ID",
+    "KAGIROI_BUILD_BROKER_EXTERNAL_COMPILE_INPUT_SHA256",
+    "KAGIROI_BUILD_BROKER_EXECUTION_INPUT_CONTRACT",
+    "KAGIROI_BUILD_BROKER_REQUEST_STARTED_MONOTONIC_MS",
+    "KAGIROI_BUILD_BROKER_SEMANTIC_ENV_DIGEST",
+    "KAGIROI_BUILD_BROKER_SOURCE_GENERATION",
+    "KAGIROI_LINUX_COMPAT_GUEST_PRODUCER_RECEIPT_PATH",
+    "KAGIROI_LINUX_COMPAT_GUEST_PRODUCER_RECEIPT_SHA256",
+    "KAGIROI_SOURCE_CONTEXT",
+    "KAGIROI_SOURCE_CONTEXT_GRANT"
+  ],
+  "secret_name_segments": [
+    "API_KEY",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE_KEY",
+    "SECRET",
+    "TOKEN"
+  ],
+  "secret_reference_suffixes": [
+    "_FILE",
+    "_PATH",
+    "_REF"
+  ],
+  "secret_file_mappings": [],
+  "secret_fd_authorities": [
+    {
+      "reference_key": "KAGIROI_REMOTE_OPS_TOKEN_FILE",
+      "ingress_owner": "BuildFlightBrokerV1",
+      "projection_contract": "remoteops.secret_fd_projection.v1",
+      "owner_projection": "unlinked_read_only_fd",
+      "delegation_scope": "exact_runtime_consumer",
+      "payload": "exact_32_ascii_hex_optional_single_lf_or_crlf"
+    }
+  ]
+}

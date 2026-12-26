@@ -1,0 +1,47 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "base": "v12 postimages",
+  "patches": [
+    {
+      "path": "0012-qemu-2d-native-scanout-and-present-reason.patch",
+      "sha256": "a0dbfaa03157465ff3e42f4d54d71d864b25ef19b43bb5b08adbbac4a7af7e7e"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "hw/display/virtio-gpu-virgl.c",
+      "new_file": false,
+      "preimage_sha256": "073da194c74f20c262fda505b6cb421e33b32e0b2d88a7c1f90153ab76b8fc3b",
+      "postimage_sha256": "4a3ca360b7f2f58255325e2f366fc0d938ff173670c4243bec9674a5bb8c14f9"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/hw/virtio/virtio-gpu-2d-scanout.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "2dd0f0679e758e7187ec9db730a324a7a5b7964861138ac27eaa1b9d57b01a7e"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/cocoa-window-present.h",
+      "new_file": false,
+      "preimage_sha256": "2a195886c1eb6c866de5e327f17c231381e54d31f35d52a5afcee70f6b51dbc3",
+      "postimage_sha256": "c4a91dc5e4f35ecfb39fc06b5e5b15977a67b38aed260e0e3a70bec15c912010"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "new_file": false,
+      "preimage_sha256": "6d0d301550985d4d9009ca5c82e336627f5602ab51f645bf8ba8763c22207169",
+      "postimage_sha256": "629bf926613d2672b82d84e9668761c5c594fa4b6bd124357abfddfebe9e368d"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "new_file": false,
+      "preimage_sha256": "a5db2274c5ec34f7210e99f40c8853b30a72cb698884750842db331421e46dfc",
+      "postimage_sha256": "f5bbd17adc581373f0d708ff79c819229e0997a21407096cbbf59eee4e174d6b"
+    }
+  ]
+}

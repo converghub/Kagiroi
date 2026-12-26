@@ -1,0 +1,17 @@
+[package]
+name = "kagiroi_compat_rt"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+linux_compat = { path = "../linux_compat" }
+
+[features]
+browser-network-slot = ["linux_compat/browser-network-slot"]
+default = []
+logfs-replay = ["linux_compat/logfs-replay"]

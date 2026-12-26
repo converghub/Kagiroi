@@ -1,0 +1,3 @@
+# Phase 1 residual debt ceiling for service Cargo dependencies on package=linux_compat.
+# Generated from:
+# boundary_policy collect_linux_compat_manifest_dep_counts()

@@ -1,0 +1,57 @@
+.kr-home {
+  --kr-line: var(--line);
+  --kr-muted: var(--ink-soft);
+  --kr-gold: var(--warm);
+  padding: 0;
+  min-width: 0;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.kr-home :is(h3, p, ol) { margin: 0 0 10px; font: inherit; }
+.kr-home h3 { font-weight: 600; font-size: 15px; }
+.kr-home p { color: var(--kr-muted); }
+.kr-home :is(select, button, textarea) {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  min-height: 36px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--line-strong);
+  background: var(--tint);
+  color: var(--ink);
+  font: inherit;
+  white-space: normal;
+}
+.kr-home select, .kr-home textarea { width: 100%; background: var(--well); }
+.kr-home textarea { position: static; display: block; resize: vertical; white-space: pre-wrap; }
+.kr-home select, .kr-home summary, .kr-home button { cursor: pointer; }
+.kr-home :is(summary, select, button, textarea):focus-visible { outline: 2px solid var(--kr-gold); outline-offset: 2px; }
+.kr-home button:not(:disabled):hover { background: var(--tint-strong); border-color: var(--cool); }
+.kr-home button:disabled { cursor: default; opacity: .6; }
+.kr-home .kr-accent { background: var(--mark); border-color: var(--mark); color: var(--mark-ink); font-weight: 600; }
+.kr-home .kr-person:not(#tools) { margin: 0; color: inherit; font-size: inherit; border-top: 1px solid var(--kr-line); }
+.kr-home summary { padding: 10px 0; list-style-position: inside; }
+.kr-home summary::marker { color: var(--kr-gold); }
+.kr-home summary span { margin-inline-start: 8px; color: var(--kr-muted); font-size: 12px; }
+.kr-home ol { max-height: 13em; overflow: auto; list-style: none; padding: 0; }
+.kr-home li { margin: 0 0 8px; font-size: 12px; }
+.kr-home small { display: block; color: var(--kr-muted); font-size: 11px; }
+.kr-home .kr-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0 7px; }
+.kr-home .kr-row select { flex: 1 1 auto; width: auto; }
+.kr-home .kr-request { padding: 10px 0; }
+.kr-home .kr-request button { margin-right: 6px; }
+.kr-home :is(.kr-notice, .kr-last) { color: var(--kr-gold); }
+.kr-home .kr-last { border-inline-start: 2px solid currentColor; padding-inline-start: 8px; }
+.kr-home .kr-notice:empty { display: none; }
+@media (max-width: 520px) {
+  .kr-home :is(select, textarea) { font-size: 16px; }
+  .kr-home :is(select, button, summary) { min-height: 42px; }
+}

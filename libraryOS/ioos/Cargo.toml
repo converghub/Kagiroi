@@ -1,0 +1,49 @@
+[package]
+name = "ioos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+libos_common = { path = "../common" }
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+kagiroi_rt = { path = "../kagiroi_rt" }
+abi = { path = "../../abi" }
+# The package store disk image (kagiroi-pkg-store-image-v1): read through the package format.
+kagiroi_pkg_format = { path = "../../crates/kagiroi_pkg_format" }
+bitflags = "2.9.1"
+font8x8 = { version = "0.3", default-features = false, features = ["unicode"] }
+spin = "0.9"
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+kagiroi_pqc.workspace = true
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json_core = { package = "serde-json-core", version = "0.5", default-features = false }
+heapless = { version = "0.8", default-features = false, features = ["serde"] }
+# Stage 0b of the FD-table migration: the libOS contract (constants, layout).
+linux_libos = { path = "../linux_libos", optional = true }
+
+[dev-dependencies]
+# The libOS's loader core is held to this loader's images (exec in the libOS).
+linux_libos = { path = "../linux_libos" }
+
+[build-dependencies]
+# The libOS image itself, copied into OUT_DIR by build.rs and embedded from there.
+linux_libos = { path = "../linux_libos", artifact = "bin", target = "aarch64-unknown-none", optional = true }
+
+[features]
+default = []
+require-external-kex-root = []
+embed-rootfs-cpio = []
+dawn-browser-image = ["codex-guest-image"]
+codex-guest-image = []
+gtk-cold-search119 = []
+# Map the same-address-space Linux libOS into every AArch64 Linux image (experimental).
+linux-libos = ["dep:linux_libos"]
+
+[[example]]
+name = "gtk_cold_recipe_cost"
+required-features = ["gtk-cold-search119"]

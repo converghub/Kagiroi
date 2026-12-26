@@ -1,0 +1,101 @@
+# DisplayOS closes only its accepted or paired local sockets. Exact total 64345 (PR #511 review).
+# bind and connect copy the socket address with the waiting unlocked copy: prelude_state.rs +5. Exact total 64346.
+# mremap grows a mapping in place only over a wholly free tail: process_mem.rs -5. Exact total 64341.
+# DisplayOS gives up and writes what a Wayland client passed to it (memfd, pipe write end, accepted socket): prelude_state.rs +61, io_legacy.rs +4, linux_bridge.rs +100, linux_disabled.rs +12. Exact total 64346.
+# Service check of Linux signals and waits outside executed time: io_and_signal.rs +7, dbus_and_wait.rs +4, linux_bridge.rs +15. Exact total 64169.
+# Integrate master c43c952d1 futex FIFO wake/requeue with the self-build lane. Exact total 64143.
+# #237 snapshot blocking I/O diagnostics outside the pending-wait table, 64124 lines.
+# #237 named FIFO endpoint custody and shared-VM exec input admission, 64131 lines.
+# #237 atomic UNIX socket close and its two concurrency tests, 63993 lines.
+# #237 fork parent disposition, descriptor close ordering and thread lookup: four reviewed files, 63913 lines.
+# #237 shared writable pages and shared-VM exec, 13 measured files, 63867 lines.
+# Per-path custody and retirement criteria are in the 2026-11-28 shared-write section of the owner plan.
+# #237 S3: 11 reviewed paths, 62047 measured lines; see the 2026-11-27 range-copy and image-batch entry.
+# #237 S3 workspace I/O and directory data: exact counts in the 2026-11-27 owner review.
+# S3 negotiated disk read window: exact three-file delta +94 including request/peer bounds tests. See 2026-11-26 owner review.
+# S1a declared one static archive for every codegen unit. Measured total 61085 lines.
+# S3 boot archive metadata: file extents stay immutable under retained kernel ownership; exact total 61080. See the 2026-11-26 owner entry.
+# #237: private mapping lifetime and negotiated volume writes. Four reviewed files, total 61001. See 2026-11-26 owner plan.
+# #237: report the failed pathname byte or the actual workspace reply / copy preparation. Three measured files in the 2026-11-25 owner plan.
+# #237: retain the same prepared image on a contended Linux table or socket lock. Five measured paths in the 2026-11-25 owner plan.
+# #237 futex dispatch: retry with the same registration after a late arrival. Exact total 60683.
+# #237 boot input: static archive extent (+21) and own generation lookup (+1). Exact total 60686.
+# #237 disk workspace: one scoped resource handoff, +55 lines; exact total 60664. See 2026-11-23 owner plan.
+# Dawn shared DMA: +104 lines in 3 paths including prefix tests; exact total 60609.
+# Per-path rationale and retirement criteria: 2026-11-23 in the owner plan below.
+# #237 S2a reader and exit publication: 4 reviewed paths, -2, total 60505. See 2026-11-21 owner plan.
+# #237 exit retirement: 3 measured paths, +16, total 60507. See the 2026-11-21 exit owner plan.
+# #237 S2a: 4 measured paths, +72, total 60491. Caller and removal: 2026-11-21 S2a owner-plan section.
+# #237 S1b follow-up: 6 measured paths, +72, total 60419. Owner and removal criteria: 2026-11-21 fault/notification section.
+# #237 S1b: 9 paths with line deltas, -36, total 60347. See the 2026-11-21 owner-plan section.
+# Reviewed #237 S1a (2026-11-20): 21 paths, +2158, total 60383.
+# Each path, caller and removal condition is recorded in the 2026-11-20 owner-plan section.
+# Reviewed 2026-11-07: review follow-up of 68f9f088a (K1-K3) +64, total 58225: exit_completion_policy.rs
+# +64, registered_exit_wait.rs +4, linux_bridge.rs -4. Mechanism/tests only; see the owner plan below.
+# Reviewed 2026-11-07: poll_wait_completion.rs moved byte-identically from libraryOS/common/src
+# to its only owner kernel/src/compat/linux (both #[path] includes updated). Same 67 lines, total 58161.
+# Reviewed 2026-11-07 (retroactive): +8191 unreviewed master growth (b423c72c3; PR #104/#109/#121)
+# and Issue #89 exit completion +1507 (68f9f088a); 45 files, 58161. Not reviewed-at-merge evidence.
+# Breakdown, review method and ratchet R0-R4: 2026-11-07 section in the owner plan below. No path or test exclusion.
+# Reviewed 2026-10-01: +8 exact foreign-MMIO inheritance exclusion lines.
+# Owner: IOMMU V2 plan; mechanism-only pre-effect clone rejection; no growth margin.
+# Reviewed 2026-09-27: exact inherited desktop/M04/blocked-wait changes, +512.
+# Breakdown and removal contract: 2026-09-27 section in the owner plan below.
+# Reviewed exact Kernel Linux personality freeze.
+# 2026-09-25: 74420dd9d exit-retirement rejection guard, +12 exact lines.
+# 2026-09-07: inherited private-file protection and production-linked tests.
+# Owner/burn-down: docs/plans/guest-codex-runtime-linux-personality-burndown-2026-06-20.md
+# Counted through all production include edges; no path or test exclusion.
+kernel/src/compat/ephemeral_private_file_disabled.rs|19
+kernel/src/compat/exit_completion.rs|254
+kernel/src/compat/exit_completion_policy.rs|1135
+kernel/src/compat/initramfs.rs|163
+kernel/src/compat/linux.rs|151
+kernel/src/compat/linux/diagnostic_serial_budget.rs|140
+kernel/src/compat/linux/ephemeral_private_file.rs|1942
+kernel/src/compat/linux/exec_input_core.rs|304
+kernel/src/compat/linux/exec_replacement_state.rs|878
+kernel/src/compat/linux/fd_owner_groups.rs|170
+kernel/src/compat/linux/fs_types.rs|115
+kernel/src/compat/linux/image_replacement_transport.rs|1363
+kernel/src/compat/linux/image_request_core.rs|1657
+kernel/src/compat/linux/io_read_copy_core.rs|1465
+kernel/src/compat/linux/memory_change_gate.rs|175
+kernel/src/compat/linux/namespace_path.rs|579
+kernel/src/compat/linux/path_fd_io.rs|3225
+kernel/src/compat/linux/pipe_fd_lifecycle.rs|495
+kernel/src/compat/linux/pipe_notification.rs|23
+kernel/src/compat/linux/poll_wait_completion.rs|67
+kernel/src/compat/linux/prelude_state.rs|7619
+kernel/src/compat/linux/proc_image_input.rs|215
+kernel/src/compat/linux/rootfs_metadata_digest.rs|93
+kernel/src/compat/linux/shared_mapping_owner.rs|726
+kernel/src/compat/linux/stat_futex_dispatch.rs|11
+kernel/src/compat/linux/stat_futex_dispatch/core.rs|7159
+kernel/src/compat/linux/stat_futex_dispatch/dbus_and_wait.rs|3422
+kernel/src/compat/linux/stat_futex_dispatch/io_and_signal.rs|1137
+kernel/src/compat/linux/stat_futex_dispatch/poll_copy_core.rs|363
+kernel/src/compat/linux/stat_futex_dispatch/poll_readiness.rs|495
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch.rs|6
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/io_legacy.rs|4058
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/net_ipc.rs|3360
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/prelude.rs|193
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/process_mem.rs|3017
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/socket_accept.rs|2717
+kernel/src/compat/linux/stat_futex_dispatch/syscall_dispatch/socket_inet_netos.rs|5402
+kernel/src/compat/linux/stat_futex_dispatch/wait_registration_guards.rs|117
+kernel/src/compat/linux/stat_futex_epoll_helpers.rs|31
+kernel/src/compat/linux/stat_futex_socket_helpers.rs|52
+kernel/src/compat/linux/stat_futex_socket_io_helpers.rs|669
+kernel/src/compat/linux/util_align.rs|6
+kernel/src/compat/linux/workspace_io.rs|798
+kernel/src/compat/linux/workspace_shared_mapping.rs|357
+kernel/src/compat/linux_bridge.rs|4251
+kernel/src/compat/linux_bridge/workspace_channel.rs|994
+kernel/src/compat/linux_bridge/workspace_wait.rs|317
+kernel/src/compat/linux_disabled.rs|312
+kernel/src/compat/mod.rs|143
+kernel/src/compat/registered_exit_wait.rs|303
+kernel/src/compat/syscall_route.rs|240
+kernel/src/compat/workspace_projection.rs|1367
+kernel/src/compat/workspace_retirement.rs|75

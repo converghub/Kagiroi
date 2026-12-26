@@ -1,0 +1,22 @@
+format = "kagiroi-package-v1"
+name = "files"
+version = "1.4"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+news = "絵を窓いっぱいに見られます。← → で次の絵へ"
+about = "残した物を見て、片づける。捨てた物は戻せます"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/files"
+command = "files"
+app = "ファイル"
+
+[caps]
+display = true
+fs = ["home:rw"]

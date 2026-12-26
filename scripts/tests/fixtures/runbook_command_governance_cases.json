@@ -1,0 +1,608 @@
+{
+  "schema": "kagiroi.runbook_command_governance_cases.v1",
+  "cases": [
+    {
+      "name": "quoted-frontmatter-comment",
+      "document_kind": "instruction_markdown",
+      "markdown": "---\ntype: \"runbook\" # quoted type\nstatus: 'active' # quoted status\nowner:\n  - xtask\n---\n```powershell\ncargo test\n```\n",
+      "violations": [8]
+    },
+    {
+      "name": "mixed-negation",
+      "document_kind": "instruction_markdown",
+      "markdown": "Do not run `cargo fmt`; run `cargo test`.\n",
+      "violations": [1]
+    },
+    {
+      "name": "windows-fence-languages",
+      "document_kind": "instruction_markdown",
+      "markdown": "```powershell\ncargo check\n```\n```pwsh\ncargo test\n```\n```cmd\ncargo run\n```\n",
+      "violations": [2, 5, 8]
+    },
+    {
+      "name": "compound-after-broker",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope a --execution-class authority-free-local-diagnostic -- cargo test; cargo fmt\nout/broker/bin/kagiroi-broker --scope b --execution-class authority-free-local-diagnostic -- cargo test && cargo test\nout/broker/bin/kagiroi-broker --scope c --execution-class authority-free-local-diagnostic -- cargo test || cargo check\nout/broker/bin/kagiroi-broker --scope d --execution-class authority-free-local-diagnostic -- cargo test | cargo clippy\nout/broker/bin/kagiroi-broker --scope e --execution-class authority-free-local-diagnostic -- cargo test & cargo bench\necho $(cargo test)\n# historical note; cargo test\n```\n",
+      "violations": [2, 3, 4, 5, 6, 7]
+    },
+    {
+      "name": "launcher-option-arguments",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nsudo -u root cargo test\nenv -i cargo check\n/usr/bin/time -p cargo fmt\nxcrun cargo clippy\n/usr/bin/env cargo test\n/usr/bin/sudo -u root cargo test\n/usr/bin/bash -lc 'cargo test'\nsh -c \"cargo test\"\n```\n",
+      "violations": [2, 3, 4, 5, 6, 7, 8, 9]
+    },
+    {
+      "name": "tab-separator",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker\t--scope tab --execution-class authority-free-local-diagnostic -- cargo test\nsudo\t-u\troot\tcargo test\n```\n",
+      "violations": [2, 3]
+    },
+    {
+      "name": "query-bootstrap-exemptions",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\ncargo --version\ncargo -V\ncargo --help\ncargo help\ncargo install sccache\nqemu-system-x86_64 --version\nqemu-system-x86_64 -help\ncargo build\ncargo unknown-alias\nqemu-system-x86_64 -machine virt\n```\n",
+      "violations": [9, 10, 11]
+    },
+    {"name": "standard-entry-install-bootstrap", "document_kind": "instruction_markdown", "markdown": "```bash\npython3 -I -S scripts/kagiroi_broker_install.py\npython3 -I -S scripts/kagiroi_broker_install.py --cargo /tmp/cargo\npython3 scripts/kagiroi_broker_install.py\n/usr/bin/python3 -I -S scripts/kagiroi_broker_install.py\n```\n", "violations": [3, 4, 5]},
+    {"name": "developer-entry", "document_kind": "instruction_markdown", "markdown": "```bash\npython3 dev.py\npython3 dev.py test\npython3 dev.py setup\npython3 dev.py setup --dev-cycle\npython3 dev.py doctor\npython3 dev.py example\npython3 dev.py pkg && python3 dev.py web\nenv -u GH_TOKEN python3 dev.py pkg\npython3 dev.py pkg | tail\npython3 dev.py pkg --release\npython3 dev.py demo\npython3 other/dev.py pkg\npython3 dev.py pkg; cargo test\n```\n", "violations": [10, 11, 12, 13, 14]},
+    {"name": "github-workflow-developer-entry-is-a-local-diagnostic", "document_kind": "workflow", "markdown": "name: fixture\non: push\njobs:\n  local:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    steps:\n      - run: python3 dev.py setup\n      - run: python3 dev.py pkg\n      - run: python3 dev.py web\n      - run: python3 dev.py pkg || true\n      - run: python3 dev.py demo\n  contained:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: python3 dev.py setup\n      - run: python3 dev.py pkg\n  unclassified:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python3 dev.py pkg\n", "violations": [12, 13, 20, 21]},
+    {
+      "name": "windows-broker-launcher",
+      "document_kind": "instruction_markdown",
+      "markdown": "```powershell\nout/broker/bin/kagiroi-broker --scope windows --execution-class authority-free-local-diagnostic -- cargo test\n```\n",
+      "violations": []
+    },
+    {
+      "name": "broker-execution-class-contract",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope local --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope contained --execution-class descendant-contained -- cargo test\nout/broker/bin/kagiroi-broker --scope guest-codex-family-roundtrip-v1 --execution-class qemu-guest-contained --timeout-secs 1800 -- out/cargo/debug/xtask --arch aarch64 run --no-build --strict-no-build --with-net --headless --timeout 1500 --codex-native-package out/review/official-codex-linux-arm64-payload-v1/openai-codex-<VERSION>-linux-arm64.tgz --codex-auth-host-path /absolute/path/to/auth.json --codex-cli-target-out out/review/codex-family-roundtrip/target-session-evidence.json --codex-collaboration-dir out/review/codex-family-roundtrip\nout/broker/bin/kagiroi-broker --scope missing -- cargo test\nout/broker/bin/kagiroi-broker --scope unknown --execution-class ambient -- cargo test\nout/broker/bin/kagiroi-broker --scope duplicate --execution-class authority-free-local-diagnostic --execution-class descendant-contained -- cargo test\nout/broker/bin/kagiroi-broker --scope equals --execution-class=authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --print-source-generation\nout/broker/bin/kagiroi-broker --check-instructions\nout/broker/bin/kagiroi-broker --help\nout/broker/bin/kagiroi-broker -h\nout/broker/bin/kagiroi-broker --check-instructions --execution-class authority-free-local-diagnostic\nout/broker/bin/kagiroi-broker --check-instructions --\nout/broker/bin/kagiroi-broker --print-source-generation --\nout/broker/bin/kagiroi-broker --check-instructions -- cargo test\nout/broker/bin/kagiroi-broker --print-source-generation --check-instructions\nout/broker/bin/kagiroi-broker --check-instructions --scope not-pure\nout/broker/bin/kagiroi-broker --help --scope mixed\nout/broker/bin/kagiroi-broker --help --execution-class authority-free-local-diagnostic\nout/broker/bin/kagiroi-broker --help --\nout/broker/bin/kagiroi-broker --help --check-instructions\nout/broker/bin/kagiroi-broker --help --help\n```\n",
+      "violations": [5, 6, 7, 8, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    },
+    {
+      "name": "github-workflow-run-block-governance",
+      "document_kind": "workflow",
+      "markdown": "name: fixture\non: push\nenv:\n  run: cargo test\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - name: raw\n        env:\n          run: cargo check\n        run: cargo test\n      - name: valid\n        run: out/broker/bin/kagiroi-broker --scope workflow-valid --execution-class descendant-contained --timeout-secs 60 -- cargo test\n      - name: mismatched-job-class\n        run: out/broker/bin/kagiroi-broker --scope workflow-local --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n      - name: missing-command-class\n        run: out/broker/bin/kagiroi-broker --scope workflow-missing --timeout-secs 60 -- cargo test\n      - name: invalid-command-class\n        run: out/broker/bin/kagiroi-broker --scope workflow-invalid --execution-class ambient --timeout-secs 60 -- cargo test\n      - name: duplicate-command-class\n        run: |\n          out/broker/bin/kagiroi-broker --scope workflow-duplicate --execution-class authority-free-local-diagnostic --execution-class descendant-contained --timeout-secs 60 -- cargo test\n      - name: raw-qemu\n        run: qemu-system-aarch64 -machine virt\n      - name: classless-help\n        run: out/broker/bin/kagiroi-broker --help\n      - name: mixed-help\n        run: out/broker/bin/kagiroi-broker --help --scope mixed\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          path: cargo test\n",
+      "violations": [14, 18, 20, 22, 25, 27, 31]
+    },
+    {
+      "name": "github-workflow-missing-job-execution-class-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: missing-job-class\non: push\njobs:\n  unmarked:\n    runs-on: ubuntu-latest\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope missing-job-class --execution-class descendant-contained --timeout-secs 60 -- cargo test\n",
+      "violations": [4]
+    },
+    {
+      "name": "github-workflow-unknown-and-duplicate-job-execution-class-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: invalid-job-classes\non: push\njobs:\n  unknown:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: ambient\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope unknown-job-class --execution-class descendant-contained --timeout-secs 60 -- cargo test\n  duplicate:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope duplicate-job-class --execution-class descendant-contained --timeout-secs 60 -- cargo test\n",
+      "violations": [4, 7, 10, 13, 14]
+    },
+    {
+      "name": "github-workflow-mixed-command-classes-rejected-per-job",
+      "document_kind": "workflow",
+      "markdown": "name: mixed-command-classes\non: push\njobs:\n  governed:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope exact --execution-class descendant-contained --timeout-secs 60 -- cargo test\n      - run: out/broker/bin/kagiroi-broker --scope mismatch --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n",
+      "violations": [10]
+    },
+    {
+      "name": "github-workflow-job-execution-class-does-not-bleed-across-jobs",
+      "document_kind": "workflow",
+      "markdown": "name: no-cross-job-bleed\non: push\njobs:\n  marked:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope marked --execution-class descendant-contained --timeout-secs 60 -- cargo test\n  unmarked:\n    runs-on: ubuntu-latest\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope unmarked --execution-class descendant-contained --timeout-secs 60 -- cargo test\n",
+      "violations": [10]
+    },
+    {
+      "name": "github-workflow-top-level-execution-class-is-not-inherited",
+      "document_kind": "workflow",
+      "markdown": "name: no-top-level-inheritance\non: push\nenv:\n  KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\njobs:\n  unmarked:\n    runs-on: ubuntu-latest\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope top-level-is-not-job-contract --execution-class descendant-contained --timeout-secs 60 -- cargo test\n",
+      "violations": [6]
+    },
+    {
+      "name": "github-workflow-broker-executable-contract",
+      "document_kind": "workflow",
+      "markdown": "name: broker-contract\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - name: valid\n        run: out/broker/bin/kagiroi-broker --scope valid --execution-class \"descendant-contained\" --timeout-secs 60 -- cargo test\n      - name: missing-timeout\n        run: out/broker/bin/kagiroi-broker --scope missing-timeout --execution-class descendant-contained -- cargo test\n      - name: duplicate-timeout\n        run: out/broker/bin/kagiroi-broker --scope duplicate-timeout --execution-class descendant-contained --timeout-secs 60 --timeout-secs 90 -- cargo test\n      - name: zero-timeout\n        run: out/broker/bin/kagiroi-broker --scope zero-timeout --execution-class descendant-contained --timeout-secs 0 -- cargo test\n      - name: leading-zero-timeout\n        run: out/broker/bin/kagiroi-broker --scope leading-zero-timeout --execution-class descendant-contained --timeout-secs 060 -- cargo test\n      - name: non-numeric-timeout\n        run: out/broker/bin/kagiroi-broker --scope non-numeric-timeout --execution-class descendant-contained --timeout-secs soon -- cargo test\n      - name: equals-timeout\n        run: out/broker/bin/kagiroi-broker --scope equals-timeout --execution-class descendant-contained --timeout-secs=60 -- cargo test\n      - name: missing-timeout-value\n        run: out/broker/bin/kagiroi-broker --scope missing-timeout-value --execution-class descendant-contained --timeout-secs -- cargo test\n      - name: missing-boundary\n        run: out/broker/bin/kagiroi-broker --scope missing-boundary --execution-class descendant-contained --timeout-secs 60 cargo test\n      - name: empty-command\n        run: out/broker/bin/kagiroi-broker --scope empty-command --execution-class descendant-contained --timeout-secs 60 --\n      - name: pure-help\n        run: out/broker/bin/kagiroi-broker --help\n      - name: pure-query\n        run: out/broker/bin/kagiroi-broker --check-instructions\n",
+      "violations": [12, 14, 16, 18, 20, 22, 24, 26, 28]
+    },
+    {
+      "name": "github-workflow-yaml-reference-and-platform-contract",
+      "document_kind": "workflow",
+      "markdown": "name: yaml-reference\non: push\nx-command: &raw cargo test\nx-step: &raw-step\n  run: rustfmt src/lib.rs\njobs:\n  test:\n    runs-on: windows-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: *raw\n      - *raw-step\n      - run: CARGO test\n      - run: RUSTFMT src/lib.rs\n      - run: echo '${{ matrix.target }}'\n      - run: |\n          echo 'shell & background is block-scalar content'\n",
+      "violations": [3, 4, 12, 13, 14, 15]
+    },
+    {
+      "name": "github-workflow-noncanonical-execution-yaml",
+      "document_kind": "workflow",
+      "markdown": "name: noncanonical-yaml\non: push\njobs:\n  inline:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps: [{ run: cargo test }]\n  block:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - { run: cargo test }\n      - \"run\": cargo test\n      - 'run': cargo check\n      - !!map { run: cargo fmt }\n      - run: !!str cargo clippy\n      - run: ! cargo doc\n      - run: &raw cargo bench\n      - run: *raw\n      - run: >\n          cargo test\n  quoted-steps:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    \"steps\":\n      - run: cargo test\n",
+      "violations": [8, 14, 15, 16, 17, 18, 19, 20, 21, 22, 28]
+    },
+    {
+      "name": "github-workflow-yaml-double-quote-escapes",
+      "document_kind": "workflow",
+      "markdown": "name: yaml-escapes\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: \"car\\x67o test\"\n      - run: \"cargo\\ test\"\n      - run: \"car\\x67o\\ttest\"\n      - run: \"echo ok\\ncargo test\"\n      - run: \"out/broker/bin/kagiroi-broker --scope valid --execution-class descendant\\x2dcontained --timeout-secs 60 -- cargo test\"\n      - run: \"out/broker/bin/kagiroi-broker --scope invalid --execution-class descendant\\qcontained --timeout-secs 60 -- cargo test\"\n      - \"r\\x75n\": cargo test\n",
+      "violations": [9, 10, 11, 12, 14, 15]
+    },
+    {
+      "name": "github-workflow-posix-double-quote-backslash",
+      "document_kind": "workflow",
+      "markdown": "name: shell-quotes\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope invalid --execution-class \"descendant\\-contained\" --timeout-secs 60 -- cargo test\n      - run: out/broker/bin/kagiroi-broker --scope valid --execution-class \"descendant-contained\" --timeout-secs 60 -- cargo test\n",
+      "violations": [9]
+    },
+    {
+      "name": "github-workflow-flow-and-node-property-spanning-forms",
+      "document_kind": "workflow",
+      "markdown": "name: spanning-yaml\non: push\njobs: {\n  hidden: {\n    env: { KAGIROI_JOB_EXECUTION_CLASS: descendant-contained },\n    steps: [\n      { \"run\": \"cargo test\" }\n    ]\n  }\n}\n",
+      "violations": [1, 6, 7]
+    },
+    {
+      "name": "github-workflow-escaped-root-keys-remain-governed",
+      "document_kind": "workflow",
+      "markdown": "name: escaped-root\n\"\\x6fn\": push\n\"j\\x6fbs\":\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope wrong-class --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n",
+      "violations": [1, 9]
+    },
+    {
+      "name": "github-workflow-single-line-flow-document",
+      "document_kind": "workflow",
+      "markdown": "{ on: push, jobs: { test: { runs-on: ubuntu-latest, env: { KAGIROI_JOB_EXECUTION_CLASS: descendant-contained }, steps: [{ run: cargo test }] } } }\n",
+      "violations": [1]
+    },
+    {
+      "name": "github-shell-helper-governance",
+      "document_kind": "unsupported_helper",
+      "markdown": "#!/usr/bin/env bash\nset -euo pipefail\ncargo test\nout/broker/bin/kagiroi-broker --scope valid --execution-class descendant-contained --timeout-secs 60 -- cargo test\nout/broker/bin/kagiroi-broker --scope wrong-class --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\nout/broker/bin/kagiroi-broker --scope missing-timeout --execution-class descendant-contained -- cargo test\nscripts/kagiroi_build_singleflight.sh --scope bypass -- cargo test\n# cargo test is prohibited when executable, but this shell comment is inert\nprintf '%s\\n' 'Cargo.lock xtask-ci.yml qemu-notes'\n",
+      "violations": [1]
+    },
+    {
+      "name": "github-powershell-helper-governance",
+      "document_kind": "unsupported_helper",
+      "markdown": "#!/usr/bin/env pwsh\nCARGO.EXE test\nbash out/broker/bin/kagiroi-broker --scope valid --execution-class descendant-contained --timeout-secs 60 -- cargo test\nbash out/broker/bin/kagiroi-broker --scope wrong-class --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n",
+      "violations": [1]
+    },
+    {
+      "name": "github-nonshell-helper-token-quarantine",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nimport hashlib, json, subprocess\nPROVENANCE = 'Cargo.lock xtask-ci.yml qemu-notes'\n# cargo test remains forbidden even in non-shell comments\nsubprocess.run(['/usr/bin/cargo', 'test'])\nBROKER = 'out/broker/bin/kagiroi-broker'\nDIRECT = 'scripts/kagiroi_build_singleflight.sh'\njson.loads('{}')\nhashlib.sha256(b'evidence').hexdigest()\n",
+      "violations": [2, 5]
+    },
+    {
+      "name": "github-javascript-helper-token-quarantine",
+      "document_kind": "unsupported_helper",
+      "markdown": "#!/usr/bin/env node\nspawn('qemu-system-aarch64', ['-machine', 'virt'])\nconst provenance = 'Cargo.lock and xtask-ci.yml';\n",
+      "violations": [1]
+    },
+    {
+      "name": "escaped-quoted-assignment",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nRUSTFLAGS=\"-C link-arg=\\\"x y\\\"\" cargo check\n```\n",
+      "violations": [2]
+    },
+    {
+      "name": "continued-compound-command",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope continued-bad --execution-class authority-free-local-diagnostic -- cargo test \\\n  cargo test; cargo fmt\nout/broker/bin/kagiroi-broker --scope continued-good --execution-class authority-free-local-diagnostic -- \\\n  cargo test\nout/broker/bin/kagiroi-broker --scope continued-operator --execution-class authority-free-local-diagnostic -- cargo test \\\n  ; cargo fmt\n```\n",
+      "violations": [2, 6]
+    },
+    {
+      "name": "control-prefix-and-substitution-scope",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\necho '$(cargo test)'\necho \\$(cargo test)\necho \"note; cargo test\"\necho '`cargo test`'\necho \\`cargo test\\`\necho \"$(cargo test)\"\nif cargo test; then\nwhile cargo test; do\nuntil cargo test; do\n! cargo test\n(cargo test)\n{ cargo test; }\neval \"cargo test\"\n```\n",
+      "violations": [7, 8, 9, 10, 11, 12, 13, 14]
+    },
+    {
+      "name": "windows-executable-and-shell-launchers",
+      "document_kind": "instruction_markdown",
+      "markdown": "```powershell\ncargo.exe test\nCARGO.EXE check\nCARGO test\nXTASK test\nQEMU-SYSTEM-AARCH64 -machine virt\nRUSTFMT --check lib.rs\nrustfmt.exe --check lib.rs\nqemu-system-aarch64.exe -machine virt\n.\\target\\debug\\xtask.exe test\ncmd /c cargo test\npwsh -NoProfile -Command \"cargo test\"\npowershell.exe -ExecutionPolicy Bypass -Command 'cargo check'\ncargo.exe --version\nqemu-system-aarch64.exe --version\n```\n",
+      "violations": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    },
+    {
+      "name": "posix-path-and-process-launchers",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\ntimeout 60 cargo test\n/usr/bin/timeout -s TERM 60 cargo check\nnohup cargo fmt\n/usr/bin/nice -n 10 rustfmt --check lib.rs\nstdbuf -oL cargo clippy\nstdbuf -o L ~/.cargo/bin/cargo test\n~/.cargo/bin/cargo bench\n$HOME/.cargo/bin/cargo doc\n/opt/tools/qemu-system-aarch64 -machine virt\ntimeout 60 scripts/kagiroi_build_singleflight.sh --scope hidden -- cargo test\ntimeout 60 out/broker/bin/kagiroi-broker --scope governed --execution-class authority-free-local-diagnostic -- cargo test\nnohup bash out/broker/bin/kagiroi-broker --scope governed-nohup --execution-class authority-free-local-diagnostic -- cargo test\n```\n",
+      "violations": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    },
+    {
+      "name": "path-like-prose-is-not-a-command",
+      "document_kind": "instruction_markdown",
+      "markdown": "- QEMU / RemoteOps / hotload substrate が unavailable な場合は fail-closed にする。\n1. 生成物を同期する。`out/broker/bin/kagiroi-broker --scope build --execution-class authority-free-local-diagnostic -- cargo build`\n| PTE/Debug Mirror | 非表示 | QEMU 内部状態の検証用 |\n- `out/broker/bin/kagiroi-broker --scope test --execution-class authority-free-local-diagnostic -- cargo test` を実行する。\n",
+      "violations": []
+    },
+    {
+      "name": "nested-shell-and-split-string-bypasses",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nenv -S 'cargo test'\nenv --split-string=\"cargo test\"\necho $(echo $(cargo test))\ncat <(cargo test)\nf() { cargo test; }\nbash -c 'out/broker/bin/kagiroi-broker --scope ok --execution-class authority-free-local-diagnostic -- cargo test; cargo fmt'\ncmd /c \"bash out/broker/bin/kagiroi-broker --scope ok --execution-class authority-free-local-diagnostic -- cargo test & cargo fmt\"\npwsh -Command \"bash out/broker/bin/kagiroi-broker --scope ok --execution-class authority-free-local-diagnostic -- cargo test; cargo fmt\"\nbash -c 'cargo test; cargo fmt'\necho '<(cargo test)'\necho \"<(cargo test)\"\n```\n",
+      "violations": [2, 3, 4, 5, 6, 7, 8, 9, 10]
+    },
+    {
+      "name": "broker-exit-status-masking",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope pipe --execution-class authority-free-local-diagnostic -- cargo test | tee build.log\nout/broker/bin/kagiroi-broker --scope sequence --execution-class authority-free-local-diagnostic -- cargo test; echo done\nout/broker/bin/kagiroi-broker --scope fallback --execution-class authority-free-local-diagnostic -- cargo test || echo ignored\nout/broker/bin/kagiroi-broker --scope background --execution-class authority-free-local-diagnostic -- cargo test & echo continued\nout/broker/bin/kagiroi-broker --scope guarded --execution-class authority-free-local-diagnostic -- cargo test && echo passed\nout/broker/bin/kagiroi-broker --scope redirect --execution-class authority-free-local-diagnostic -- cargo test > build.log 2>&1\nout/broker/bin/kagiroi-broker --scope redirect-all --execution-class authority-free-local-diagnostic -- cargo test &> build.log\nSMOKE_CMD='out/broker/bin/kagiroi-broker --scope assigned-pipe --execution-class authority-free-local-diagnostic -- cargo test | tee smoke.log'\nSMOKE_OK='out/broker/bin/kagiroi-broker --scope assigned-redirect --execution-class authority-free-local-diagnostic -- cargo test > smoke.log 2>&1'\n! out/broker/bin/kagiroi-broker --scope inverted --execution-class authority-free-local-diagnostic -- cargo test\n! (out/broker/bin/kagiroi-broker --scope grouped-inverted --execution-class authority-free-local-diagnostic -- cargo test)\n```\n- `out/broker/bin/kagiroi-broker --scope list-pipe --execution-class authority-free-local-diagnostic -- cargo test | tee list.log`\n1. `out/broker/bin/kagiroi-broker --scope numbered-sequence --execution-class authority-free-local-diagnostic -- cargo test; echo done`\n- `cargo test | tee raw.log`\n```powershell\nbash out/broker/bin/kagiroi-broker --scope ps-redirect --execution-class authority-free-local-diagnostic -- cargo test *> build.log\n```\n",
+      "violations": [2, 3, 4, 5, 9, 11, 12, 14, 15, 16]
+    },
+    {
+      "name": "agents-workflow-looking-content-keeps-markdown-provenance",
+      "document_kind": "instruction_markdown",
+      "markdown": "on:\njobs:\n```bash\ncargo test\n```\n",
+      "violations": [4]
+    },
+    {
+      "name": "github-workflow-indentless-step-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: indentless\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n    - run: cargo test\n",
+      "violations": [9]
+    },
+    {
+      "name": "github-workflow-unicode-anchor-and-alias-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: unicode-anchor\non: push\nx-command: &錨 cargo test\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: *錨\n",
+      "violations": [3, 10]
+    },
+    {
+      "name": "github-workflow-posix-backslash-newline-is-not-space",
+      "document_kind": "workflow",
+      "markdown": "name: continuation\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          car\\\n          go test\n",
+      "violations": [10]
+    },
+    {
+      "name": "github-workflow-posix-token-concatenation-and-vendor-path",
+      "document_kind": "workflow",
+      "markdown": "name: token-concat\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          c'ar'go test\n          car\\go test\n          /opt/vendor/bin/cargo test\n",
+      "violations": [10, 11, 12]
+    },
+    {
+      "name": "github-workflow-powershell-indirection-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: powershell-indirection\non: push\njobs:\n  test:\n    runs-on: windows-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - shell: pwsh\n        run: |\n          Write-Output `ok`\n          Start-Process cargo -ArgumentList test\n          Invoke-Expression 'cargo test'\n          & $command\n          $command --version\n",
+      "violations": [11, 12, 13, 14, 15]
+    },
+    {
+      "name": "github-workflow-powershell-static-expressions-are-not-command-indirection",
+      "document_kind": "workflow",
+      "markdown": "name: powershell-static\non: push\njobs:\n  test:\n    runs-on: windows-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    steps:\n      - shell: pwsh\n        run: |\n          $ErrorActionPreference = 'Stop'\n          $scriptPath = Join-Path $PWD 'scripts/setup_windows.ps1'\n          $tokens = $null\n          [void][System.Management.Automation.Language.Parser]::ParseFile(\n            $scriptPath,\n            [ref]$tokens\n          )\n          if ($tokens.Count -ne 0) {\n            $tokens | ForEach-Object { Write-Output $_ }\n            throw 'unexpected token'\n          }\n          $content = Get-Content -LiteralPath $scriptPath -Raw\n          $content | ForEach-Object { Write-Output $_ }\n",
+      "violations": []
+    },
+    {
+      "name": "github-workflow-powershell-expression-tail-remains-governed",
+      "document_kind": "workflow",
+      "markdown": "name: powershell-expression-tail\non: push\njobs:\n  test:\n    runs-on: windows-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    steps:\n      - shell: pwsh\n        run: |\n          $output = cargo test\n          $output | cargo check\n          & $command\n",
+      "violations": [11, 12, 13]
+    },
+    {
+      "name": "github-python-helper-decodes-escaped-adjacent-plus-constants",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nimport os\ngetattr(os, '\\x73ystem')('cargo test')\n__import__('sub' 'process')\ngetattr(os, 'sys' + 'tem')('cargo test')\ngetattr(os, f\"{'sys'}tem\")('cargo test')\nSAFE_F = f\"{'sub'}process\"\nUNSAFE_F = f\"{__import__('subprocess')}\"\nSAFE = 'Cargo.lock xtask-ci.yml qemu-notes'\n",
+      "violations": [3, 4, 5, 6, 8]
+    },
+    {
+      "name": "github-javascript-template-helper-rejected-by-kind",
+      "document_kind": "unsupported_helper",
+      "markdown": "#!/usr/bin/env node\nconst command = `cargo test`;\n",
+      "violations": [1]
+    },
+    {
+      "name": "github-workflow-external-helper-relocation-rejected",
+      "document_kind": "workflow",
+      "trusted_helper_paths": [".github/scripts/verify-governed-prior-artifact.py@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+      "markdown": "name: helper-relocation\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          python3 scripts/run-gate.py\n          bash tools/run-gate.sh\n          node tools/run-gate.js\n          python3 -B .github/scripts/verify-governed-prior-artifact.py 1.6 1 out/review\n",
+      "violations": [10, 11, 12]
+    },
+    {
+      "name": "broker-timeout-is-canonical-and-bounded-even-when-optional",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope none --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope max --execution-class authority-free-local-diagnostic --timeout-secs 86400 -- cargo test\nout/broker/bin/kagiroi-broker --scope too-large --execution-class authority-free-local-diagnostic --timeout-secs 86401 -- cargo test\nout/broker/bin/kagiroi-broker --scope duplicate --execution-class authority-free-local-diagnostic --timeout-secs 60 --timeout-secs 90 -- cargo test\nout/broker/bin/kagiroi-broker --scope zero --execution-class authority-free-local-diagnostic --timeout-secs 0 -- cargo test\n```\n",
+      "violations": [4, 5, 6]
+    },
+    {
+      "name": "global-control-character-guard",
+      "document_kind": "instruction_markdown",
+      "markdown": "safe\u0000\nsafe\u0009\nsafe\u0085\nsafe\u2028\nsafe\u2029\n",
+      "violations": [1, 2, 3, 4, 5]
+    },
+    {
+      "name": "github-workflow-inline-python-uses-subset",
+      "document_kind": "workflow",
+      "markdown": "name: inline-python\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          python3 - <<'PY'\n          import subprocess\n          subprocess.run(['\\x63' + 'argo', 'test'])\n          PY\n",
+      "violations": [11, 12]
+    },
+    {
+      "name": "github-workflow-python-command-string-uses-subset",
+      "document_kind": "workflow",
+      "markdown": "name: inline-python-command\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: python3 -c \"__import__('sub' + 'process').run(['cargo'])\"\n",
+      "violations": [9]
+    },
+    {
+      "name": "github-workflow-posix-eval-and-variable-command-rejected",
+      "document_kind": "workflow",
+      "markdown": "name: command-indirection\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          eval \"$COMMAND\"\n          $COMMAND --version\n",
+      "violations": [10, 11]
+    },
+    {
+      "name": "github-workflow-unsupported-shell-syntax-fails-closed",
+      "document_kind": "workflow",
+      "markdown": "name: unsupported-shell\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: echo \"unterminated\n      - run: echo dangling\\\n      - shell: fish\n        run: echo safe\n",
+      "violations": [9, 10, 11]
+    },
+    {
+      "name": "github-workflow-diagnostic-lane-allows-only-authority-free",
+      "document_kind": "workflow",
+      "markdown": "name: diagnostic\non: push\nenv:\n  KAGIROI_XTASK_CI_ROLE: diagnostic_only\n  KAGIROI_XTASK_CI_ACCEPTANCE_ELIGIBLE: \"false\"\n  KAGIROI_XTASK_CI_RELEASE_PROOF: \"false\"\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    steps:\n      - run: out/broker/bin/kagiroi-broker --scope diagnostic --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n      - run: out/broker/bin/kagiroi-broker --scope governed --execution-class descendant-contained --timeout-secs 60 -- cargo test\n",
+      "violations": [14]
+    },
+    {
+      "name": "github-workflow-helper-launcher-bypass-corpus",
+      "document_kind": "workflow",
+      "trusted_helper_paths": [".github/scripts/verify-governed-prior-artifact.py@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+      "markdown": "name: helper-bypass\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          python3 -m local_runner\n          python3 -m\n          python3 .github/scripts/../../scripts/run-gate.py\n          source tools/run-gate.sh\n          . tools/run-gate.sh\n          exec .github/scripts/verify-governed-prior-artifact.py\n          command .github/scripts/verify-governed-prior-artifact.py\n          ./tools/run-gate\n          python3 .github/scripts/not-in-scan-set.py\n          python3 .github/scripts/verify-governed-prior-artifact.py\n",
+      "violations": [10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "name": "github-python-helper-ast-process-reflection-and-alias-rejection",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nimport os\nimport sys\nimport builtins\nbuiltins.eval(code)\nos.posix_spawn(path, argv, env)\nos.fork()\nrunner = os\nrunner.system(command)\nsys.modules[name].system(command)\nif ready: import os as conditional\nconditional.system(command)\ndef nested_import():\n    import os as nested\n    return nested\nSAFE_F = f\"{'sub'}process\"\nSAFE_PLUS = 'sub' + 'process'\n",
+      "violations": [4, 5, 6, 7, 8, 9, 10, 11, 12, 14]
+    },
+    {
+      "name": "github-python-helper-member-call-results-are-not-module-aliases",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nimport re\nfrom pathlib import Path\nPATTERN = re.compile(r\"^[a-z]+$\")\nROOT = Path(\"workspace\")\n",
+      "violations": []
+    },
+    {
+      "name": "github-python-helper-allows-exact-link-but-not-dynamic-execution",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nimport os\nos.link('temporary', 'output', follow_symlinks=False)\nos.system('cargo test')\nos.posix_spawn('/bin/sh', ['/bin/sh'], {})\nos.spawnv(0, '/bin/sh', ['/bin/sh'])\nos.execv('/bin/sh', ['/bin/sh'])\ngetattr(os, 'link')('temporary', 'output')\ngetattr(os, 'system')('cargo test')\nimport subprocess\n",
+      "violations": [4, 5, 6, 7, 8, 9, 10]
+    },
+    {
+      "name": "github-workflow-global-python-default-uses-ast-subset",
+      "document_kind": "workflow",
+      "markdown": "name: python-default\non: push\ndefaults:\n  run:\n    shell: python\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          import subprocess\n          subprocess.run(['cargo', 'test'])\n",
+      "violations": [13, 14]
+    },
+    {
+      "name": "github-workflow-job-python-default-uses-ast-subset",
+      "document_kind": "workflow",
+      "markdown": "name: python-job-default\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    defaults:\n      run:\n        shell: python3\n    steps:\n      - run: |\n          import subprocess\n          subprocess.run(['cargo', 'test'])\n",
+      "violations": [13, 14]
+    },
+    {
+      "name": "github-workflow-commented-python-heredoc-uses-ast-subset",
+      "document_kind": "workflow",
+      "markdown": "name: commented-heredoc\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          python3 - <<PY # governed body\n          import subprocess\n          subprocess.run(['cargo', 'test'])\n          PY\n",
+      "violations": [11, 12]
+    },
+    {
+      "name": "github-workflow-local-action-indirection-fails-closed",
+      "document_kind": "workflow",
+      "markdown": "name: local-action\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - uses: ./.github/actions/run-gate\n      - uses: actions/checkout@v4\n",
+      "violations": [9, 10]
+    },
+    {
+      "name": "github-workflow-quoted-windows-runner-binds-powershell",
+      "document_kind": "workflow",
+      "markdown": "name: quoted-windows\non: push\njobs:\n  test:\n    runs-on: \"windows-latest\"\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: Start-Process cargo -ArgumentList test\n",
+      "violations": [9]
+    },
+    {
+      "name": "github-workflow-flow-runner-is-not-a-scalar",
+      "document_kind": "workflow",
+      "markdown": "name: flow-runner\non: push\njobs:\n  test:\n    runs-on: [windows-latest]\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: Start-Process cargo -ArgumentList test\n",
+      "violations": [5, 9]
+    },
+    {
+      "name": "github-workflow-unresolved-matrix-runner-fails-closed",
+      "document_kind": "workflow",
+      "markdown": "name: unresolved-matrix\non: push\njobs:\n  test:\n    runs-on: ${{ matrix.os }}\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: echo safe\n",
+      "violations": [5, 9]
+    },
+    {
+      "name": "github-workflow-matrix-runner-rejects-outside-os-spoof",
+      "document_kind": "workflow",
+      "markdown": "name: spoofed-matrix\non: push\njobs:\n  test:\n    runs-on: ${{ matrix.os }}\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n      os: ubuntu-latest\n    steps:\n      - run: echo safe\n",
+      "violations": [5, 10]
+    },
+    {
+      "name": "quoted-frontmatter-keys-are-canonicalized",
+      "document_kind": "instruction_markdown",
+      "markdown": "---\n\"type\": runbook\n'status': active\n---\nRun cargo test now.\n",
+      "violations": [5]
+    },
+    {
+      "name": "duplicate-frontmatter-key-fails-closed",
+      "document_kind": "instruction_markdown",
+      "markdown": "---\ntype: runbook\n\"type\": runbook\nstatus: active\n---\n",
+      "violations": [3]
+    },
+    {
+      "name": "unterminated-frontmatter-fails-closed",
+      "document_kind": "instruction_markdown",
+      "markdown": "---\ntype: runbook\nstatus: active\n",
+      "violations": [3]
+    },
+    {
+      "name": "broker-known-option-and-scope-grammar",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope valid --execution-class authority-free-local-diagnostic --bogus value -- cargo test\nout/broker/bin/kagiroi-broker --scope first --scope second --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope valid --execution-class authority-free-local-diagnostic --artifact-dir out/review --broker-wait-secs 60 -- cargo test\n```\n",
+      "violations": [2, 3, 4, 5]
+    },
+    {
+      "name": "github-python-helper-rebinding-and-builtins-cannot-bypass-call-policy",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\ndef safe():\n    pass\nb = __builtins__ if isinstance(__builtins__, dict) else __builtins__.__dict__\nsafe = b[\"eval\"]\nsafe(\"__import__('os').system('cargo test')\")\n",
+      "violations": [4, 5]
+    },
+    {
+      "name": "github-python-helper-dunder-attribute-rejected",
+      "document_kind": "python_helper",
+      "markdown": "#!/usr/bin/env python3\nprint((1).__class__)\n",
+      "violations": [2]
+    },
+    {
+      "name": "github-workflow-posix-dispatch-bypass-corpus",
+      "document_kind": "workflow",
+      "markdown": "name: posix-dispatch\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: |\n          printf 'cargo test\\n' | bash\n          find . -exec cargo test \\;\n          ca${EMPTY:-}rgo test\n",
+      "violations": [10, 11, 12]
+    },
+    {
+      "name": "github-workflow-posix-static-assignment-and-literal-matrix-arguments-are-data",
+      "document_kind": "workflow",
+      "markdown": "name: posix-data\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: authority-free-local-diagnostic\n    strategy:\n      matrix:\n        lane: [core]\n    steps:\n      - run: |\n          evidence=\"$(sed -n 's/^evidence=//p' result.log | tail -n 1)\"\n          digest=\"sha256:$(sha256sum \"$evidence\" | awk '{print $1}')\"\n          out/broker/bin/kagiroi-broker --scope ci-${{ matrix.lane }} --execution-class authority-free-local-diagnostic --timeout-secs 60 -- cargo test\n",
+      "violations": []
+    },
+    {
+      "name": "github-workflow-powershell-subexpression-and-pipeline-bypass-corpus",
+      "document_kind": "workflow",
+      "markdown": "name: powershell-bypass\non: push\njobs:\n  test:\n    runs-on: windows-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - shell: pwsh\n        run: |\n          Write-Output \"$(cargo test)\"\n          1 | ForEach-Object { cargo test }\n",
+      "violations": [11, 12]
+    },
+    {
+      "name": "github-workflow-external-actions-require-official-pin-and-safe-input",
+      "document_kind": "workflow",
+      "markdown": "name: action-policy\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: nick-fields/retry@v3\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          command: cargo test\n          mystery-input: no\n",
+      "violations": [10, 13, 14]
+    },
+    {
+      "name": "trusted-helper-requires-path-and-digest-identity",
+      "document_kind": "workflow",
+      "trusted_helper_paths": [".github/scripts/verify-governed-prior-artifact.py"],
+      "markdown": "name: helper-identity\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    steps:\n      - run: python3 .github/scripts/verify-governed-prior-artifact.py\n",
+      "violations": [9]
+    },
+    {
+      "name": "dawn-fido-launch-requires-isolated-python-and-fixed-arguments",
+      "document_kind": "instruction_markdown",
+      "trusted_helper_paths": [
+        "scripts/kagiroi_dawn_security_key.py@sha256:ab6754c79a070cbc94f58cfefb7deb6bd5e9025871b2771eda6de305f4ade4b6"
+      ],
+      "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --headless --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\" --timeout 600\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/other.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",
+      "violations": [
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "name": "dawn-fido-probe-rejects-changed-source-closure",
+      "document_kind": "instruction_markdown",
+      "trusted_helper_paths": [
+        "scripts/kagiroi_dawn_security_key.py@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",
+      "violations": [
+        2
+      ]
+    },
+    {
+      "name": "dawn-fido-probe-rejects-ambiguous-source-closure",
+      "document_kind": "instruction_markdown",
+      "trusted_helper_paths": [
+        "scripts/kagiroi_dawn_security_key.py@sha256:ab6754c79a070cbc94f58cfefb7deb6bd5e9025871b2771eda6de305f4ade4b6",
+        "scripts/kagiroi_dawn_security_key.py@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",
+      "violations": [
+        2
+      ]
+    },
+    {
+      "name": "plain-imperative-markdown-is-governed",
+      "document_kind": "instruction_markdown",
+      "markdown": "Run cargo test now.\nPlease execute rustfmt --check src/lib.rs.\n",
+      "violations": [1, 2]
+    },
+    {
+      "name": "github-workflow-literal-matrix-runner-binds-shell",
+      "document_kind": "workflow",
+      "markdown": "name: literal-matrix\non: push\njobs:\n  test:\n    runs-on: ${{ matrix.os }}\n    env:\n      KAGIROI_JOB_EXECUTION_CLASS: descendant-contained\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n    steps:\n      - run: cargo test\n",
+      "violations": [13]
+    },
+    {
+      "name": "directory-artifact-and-literal-powershell-env-assignment-are-data",
+      "document_kind": "instruction_markdown",
+      "markdown": "| Artifact | `out/review/release-candidate/` |\n```powershell\n$env:RUSTC_WRAPPER = \"sccache\"\n$env:UNSAFE = \"$(cargo test)\"\n```\n",
+      "violations": [4]
+    },
+    {
+      "name": "direct-singleflight-command-lines-reject-only-executable-scope-form",
+      "document_kind": "instruction_markdown",
+      "markdown": "internal scripts/kagiroi_build_singleflight.sh description\n```bash\nscripts/kagiroi_build_singleflight.sh --scope stale -- cargo test\n```\nout/broker/bin/kagiroi-broker --scope current --execution-class authority-free-local-diagnostic -- cargo test\n",
+      "violations": [3]
+    },
+    {
+      "name": "raw-build-gate-lines-require-broker-but-allow-wrapped-continuations",
+      "document_kind": "instruction_markdown",
+      "markdown": "cargo test in prose is not an executable instruction.\n```bash\ncargo test --package xtask\nout/broker/bin/kagiroi-broker --scope docs --execution-class authority-free-local-diagnostic -- \\\n  cargo run --package xtask -- check doc-lint\nKAGIROI_FAST_BUILD=1 cargo check --workspace\n```\n",
+      "violations": [3, 6]
+    },
+    {
+      "name": "governed-command-lines-cover-executable-markdown-without-prose-false-positives",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\ncargo test\n```\n    KAGIROI_FAST_BUILD=1 cargo check --workspace\n1. Run xtask dev --changed\n- qemu-system-aarch64 -machine virt\n| Gate | `rustfmt --edition 2024 src/lib.rs` |\nRun `cargo metadata` before editing.\n`cargo test` を実行する。\n`cargo test` is a command name, not an instruction.\n`xtask dev --changed` is descriptive prose.\n```json\n{\"command\":\"cargo test\"}\n```\n```bash\nout/broker/bin/kagiroi-broker --scope fixture --execution-class authority-free-local-diagnostic -- \\\n  cargo test\n```\n",
+      "violations": [2, 4, 5, 6, 7, 8, 9]
+    },
+    {
+      "name": "direct-host-xtask-paths-are-raw-but-shell-launched-brokers-are-wrapped-raw",
+      "document_kind": "instruction_markdown",
+      "markdown": "> ```bash\n> sudo -E cargo test\n> arch -x86_64 /opt/toolchain/bin/rustfmt src/lib.rs\n> bash -x scripts/kagiroi_build_singleflight.sh --scope stale -- cargo test\n> /opt/toolchain/bin/xtask test\n> /opt/toolchain/bin/cargo check\n> /repo/out/broker/bin/kagiroi-broker --scope absolute -- cargo test\n> ```\n> - cargo metadata\n1. RUSTFLAGS='-C target-cpu=native' cargo check\n2. ./target/debug/xtask test\n3. ./target/release/xtask test\n",
+      "violations": [2, 3, 4, 5, 6, 7, 9, 10, 11, 12]
+    },
+    {
+      "name": "direct-host-xtask-paths-are-raw-but-shell-launched-brokers-are-wrapped-wrapped",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nbash -x out/broker/bin/kagiroi-broker --scope bash --execution-class authority-free-local-diagnostic -- \\\n  cargo test\nsh out/broker/bin/kagiroi-broker --scope sh --execution-class authority-free-local-diagnostic -- cargo check\nzsh out/broker/bin/kagiroi-broker --scope zsh --execution-class authority-free-local-diagnostic -- \\\n  out/cargo/debug/xtask test\n```\n1. Run `out/broker/bin/kagiroi-broker --scope inline-numbered --execution-class authority-free-local-diagnostic -- cargo test`.\n- `out/broker/bin/kagiroi-broker --scope inline-list --execution-class authority-free-local-diagnostic -- cargo check` を実行する。\n| gate | `out/broker/bin/kagiroi-broker --scope inline-table --execution-class authority-free-local-diagnostic -- cargo metadata` |\n",
+      "violations": []
+    },
+    {
+      "name": "broker-execution-class-is-exactly-once-for-executable-commands",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\nout/broker/bin/kagiroi-broker --scope local --execution-class authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --scope contained --execution-class descendant-contained -- cargo test\nout/broker/bin/kagiroi-broker --scope missing -- cargo test\nout/broker/bin/kagiroi-broker --scope unknown --execution-class ambient -- cargo test\nout/broker/bin/kagiroi-broker --scope duplicate --execution-class authority-free-local-diagnostic --execution-class descendant-contained -- cargo test\nout/broker/bin/kagiroi-broker --scope equals --execution-class=authority-free-local-diagnostic -- cargo test\nout/broker/bin/kagiroi-broker --print-source-generation\nout/broker/bin/kagiroi-broker --check-instructions\nout/broker/bin/kagiroi-broker --check-instructions -- cargo test\nout/broker/bin/kagiroi-broker --print-source-generation --check-instructions\nout/broker/bin/kagiroi-broker --check-instructions --scope not-pure\n```\n",
+      "violations": [4, 5, 6, 7, 10, 11, 12]
+    },
+    {
+      "name": "legacy-appendix-remains-subject-to-active-runbook-command-governance-typed",
+      "document_kind": "instruction_markdown",
+      "markdown": "```bash\ncargo check --workspace\n```\n## Legacy Consolidated Appendix\n- 以下のraw `cargo` / `xtask` / QEMU / `rustfmt` commandはhistoricalまたは\n  logical formであり、そのまま実行しない。current executionでは必ず\n  `out/broker/bin/kagiroi-broker` へ変換する。\n  迷う場合は`--check-instructions`でfail-closed検査する。\n```bash\nout/cargo/debug/xtask historical-command\n```\n",
+      "violations": [2, 10]
+    },
+    {
+      "name": "legacy-appendix-remains-subject-to-active-runbook-command-governance-spoofed",
+      "document_kind": "instruction_markdown",
+      "markdown": "## Legacy Consolidated Appendix\n- historical commands without the typed non-executable contract\n```bash\nout/cargo/debug/xtask test\n```\n",
+      "violations": [4]
+    },
+    {
+      "name": "frontmatter-and-negated-inline-commands-are-not-executable-instructions",
+      "document_kind": "instruction_markdown",
+      "markdown": "---\ntype: runbook\nstatus: active\nowner:\n  - xtask\n---\n- cargo / xtask build-test-runではdirect `scripts/kagiroi_build_singleflight.sh`を使わない。\nDo not run `cargo test` directly.\nNever execute `out/cargo/debug/xtask test` without the broker.\n1. xtask dev --changed\n",
+      "violations": [10]
+    }
+  ],
+  "path_cases": [
+    {
+      "name": "direct-workflow-yaml",
+      "path": ".github/workflows/fixture.yml",
+      "document_kind": "workflow"
+    },
+    {
+      "name": "workflow-directory-agents-is-markdown",
+      "path": ".github/workflows/AGENTS.md",
+      "document_kind": "instruction_markdown"
+    },
+    {
+      "name": "nested-workflow-shaped-file-is-markdown",
+      "path": ".github/workflows/nested/fixture.yaml",
+      "document_kind": "instruction_markdown"
+    },
+    {
+      "name": "nested-python-helper",
+      "path": ".github/scripts/nested/fixture.py",
+      "document_kind": "python_helper"
+    },
+    {
+      "name": "non-python-helper",
+      "path": ".github/scripts/fixture.sh",
+      "document_kind": "unsupported_helper"
+    },
+    {
+      "name": "lexical-path-escape",
+      "path": "../fixture.py",
+      "rejected": true
+    }
+  ]
+}

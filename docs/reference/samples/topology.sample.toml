@@ -1,0 +1,165 @@
+# OrchestratorOS topology/DAG sample (v0.2 draft)
+version = "0.1"
+
+[defaults]
+fence_timeout_ms = 45000
+heartbeat_interval_ms = 1000
+heartbeat_miss_threshold = 3
+recovery_backoff_ms = 3000
+recovery_max_retries = 3
+input_backlog_limit = 16
+autoscript_queue_limit = 32
+
+# LinuxCompat の明示的な bind（DisplayOS orchestrator prelude parser）
+# NOTE: strict topology parser互換のため、directive はコメント行で保持する。
+#@linux_forward.bind = true
+#@linux_forward.pid = 300
+
+[[nodes]]
+name = "storage"
+kind = "storage"
+priority = 10
+
+[nodes.caps]
+provide = ["storage.queue", "storage.namespace", "storage.dma"]
+
+[[nodes.unlocked_by]]
+event = "storage_ready"
+state = "identify"
+
+[[nodes.unlocked_by]]
+event = "identify_complete"
+state = "mount"
+require_seq = 1
+allow_status = [0]
+
+[[nodes.unlocked_by]]
+event = "mount_complete"
+state = "mount"
+
+[[nodes.unlocked_by]]
+event = "runtime_unlock"
+state = "runtime"
+
+[nodes.health]
+interval_ms = 500
+miss_threshold = 4
+
+[nodes.recovery]
+policy = "cold"
+max_retries = 3
+backoff_ms = 4000
+# backoff_scale is x1000 fixed-point (2000 = 2.0x)
+backoff_scale = 2000
+cooldown_ms = 10000
+
+[[nodes]]
+name = "display.core"
+kind = "display"
+priority = 20
+
+[nodes.caps]
+provide = ["display.frame"]
+
+[[nodes]]
+name = "display.interactive"
+kind = "display"
+priority = 21
+
+[nodes.caps]
+require = ["display.frame"]
+provide = ["display.shell"]
+
+[[nodes.depends_on]]
+node = "display.core"
+state = "display.interactive"
+timeout_ms = 20000
+
+[nodes.input_gate]
+# `display.interactive` は first-class milestone label として宣言する。
+# 現行 runtime owner は legacy envelope へ compat mapping して評価する。
+release_on = "display.interactive"
+backlog_limit = 16
+drop_policy = "defer"
+dedup_token = "shell"
+
+[nodes.autoscript_gate]
+release_on = "mount"
+queue_limit = 32
+dedup = true
+
+[[nodes.autoscript]]
+name = "storage-default"
+when = "mount"
+commands = [
+  "route 0",
+  "storage bootstrap",
+  "storage waitguard stats",
+]
+
+[[nodes]]
+name = "wayland.session"
+kind = "wayland"
+priority = 22
+
+[nodes.caps]
+require = ["display.shell", "storage.namespace"]
+provide = ["wayland.control"]
+
+[[nodes.depends_on]]
+node = "display.interactive"
+state = "display.interactive"
+timeout_ms = 20000
+
+[[nodes.depends_on]]
+node = "storage"
+state = "mount"
+timeout_ms = 45000
+backoff_ms = 3000
+
+[[nodes]]
+name = "network"
+kind = "network"
+priority = 30
+
+[nodes.caps]
+require = ["storage.queue"]
+provide = ["net.stack"]
+
+[[nodes.depends_on]]
+node = "storage"
+state = "mount"
+timeout_ms = 45000
+
+[[nodes.depends_on]]
+node = "wayland.session"
+state = "wayland.window_ready"
+timeout_ms = 20000
+
+[nodes.health]
+interval_ms = 1000
+miss_threshold = 3
+
+[nodes.recovery]
+policy = "warm"
+max_retries = 2
+backoff_ms = 5000
+
+[[nodes]]
+name = "diagnostics"
+kind = "diagnostics"
+priority = 25
+
+[[nodes.depends_on]]
+node = "storage"
+state = "mount"
+timeout_ms = 45000
+
+[nodes.health]
+interval_ms = 1000
+miss_threshold = 3
+
+[nodes.recovery]
+policy = "warm"
+max_retries = 2
+backoff_ms = 5000

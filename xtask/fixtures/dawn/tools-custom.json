@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "steps": [
+    {"op": "wait", "ms": 900},
+    {"op": "text", "text": "shell tool theme on"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 400},
+    {"op": "text", "text": "shell tool motion on"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 500},
+    {"op": "capture", "count": 1, "interval_ms": 0},
+    {"op": "move", "x": 1222, "y": 20},
+    {"op": "wait", "ms": 150},
+    {"op": "button", "button": "left", "down": true},
+    {"op": "wait", "ms": 140},
+    {"op": "button", "button": "left", "down": false},
+    {"op": "wait", "ms": 600},
+    {"op": "capture", "count": 1, "interval_ms": 0},
+    {"op": "move", "x": 1252, "y": 20},
+    {"op": "wait", "ms": 150},
+    {"op": "button", "button": "left", "down": true},
+    {"op": "wait", "ms": 140},
+    {"op": "button", "button": "left", "down": false},
+    {"op": "wait", "ms": 500},
+    {"op": "text", "text": "shell show"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 400},
+    {"op": "capture", "count": 1, "interval_ms": 0}
+  ]
+}

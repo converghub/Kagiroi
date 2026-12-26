@@ -1,0 +1,150 @@
+Scenes embedded in DisplayOS for the desktop background and the city view.
+
+Every file here is made by a script. Each entry names the script, its inputs
+and the SHA-256 of the result. "Memory City" means Soranowa Memory City 2.3.1
+(build 16), a separate work by the author of Kagiroi. Its source tree is not
+included. Everything here that is derived from it is under the Apache License
+2.0, like the rest of Kagiroi. See THIRD_PARTY.md at the repository root.
+
+crane.f32le
+  Contents: camera and guide poses, and the 40 folded faces of the paper crane.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/ink-native.mesh.gz and nexus.mesh.gz
+  Origin: Memory City
+  SHA-256: 8b0f077cd20f28fe1f533bc5886ae8f0fd61ec7ac48fd512347da7914405a3d3
+
+districts.txt
+  Contents: names of the 28 districts.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/ink-atlas.mjs
+  Origin: Memory City
+  SHA-256: 58b6e68d82b2b131f87c9cb01ca9e3f2d1881c5f33447d5a5025666c7fc81729
+
+nexus.kg3
+  Contents: mesh for the CPU renderer.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/nexus.mesh.gz
+  Origin: Memory City
+  SHA-256: d50ddc506ee321143dc9311c7258142992bef157718c153fb6b8e70f9024d67d
+
+nexus-tour.f32le
+  Contents: camera path.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/nexus.mesh.gz
+  Origin: Memory City
+  SHA-256: 3483eb065923f88971bb17607e93a6b97204731d985cc2290fe7fa718fffde7c
+
+corridor.kg3
+  Contents: mesh for the CPU renderer.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/corridor.mesh.gz and nexus.mesh.gz
+  Origin: Memory City
+  SHA-256: 32aa98fed0b3681b653cea552d7adcf22dc591ad3388c1c405f46aa39b6fe519
+
+corridor-tour.f32le
+  Contents: camera path.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/nexus.mesh.gz
+  Origin: Memory City
+  SHA-256: 1c8d133827dcfe49a52dad4516e385e1ccb44552cbb247099c841da70b9cbbf7
+
+ink.kg3
+  Contents: mesh for the CPU renderer.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/ink-native.mesh.gz and ink-atlas.mjs
+  Origin: Memory City
+  SHA-256: b34a81738c0e06dafc61e9c5393c7731048cc81f37711af981b4c9938832d214
+
+ink-tour.f32le
+  Contents: camera path and crane poses.
+  Script: web/dawn-wasm/native/build-spatial.mjs
+  Inputs: web/dawn-wasm/site/city/ink-native.mesh.gz
+  Origin: Memory City
+  SHA-256: d0be1da4f8ea7f9b358d1da3cda4c337a0e67f581ac82ca50edbf7886ae46a6c
+
+world.kgv
+  Contents: vertices for the GPU renderer with baked lighting, for the nexus,
+    corridor and ink scenes.
+  Script: web/dawn-wasm/native/build-world.mjs
+  Inputs: the three mesh.gz files above, and night.light.gz and ink.light.gz in
+    web/dawn-wasm/site/spatial
+  Origin: Memory City
+  SHA-256: 8ca93332721deddb2de1423bb3f5da740cbe7c577dfb91826d9f03dd7bd35572
+
+dawn.kga
+  Contents: panels, lights and the folded crane of the daybreak scene for the
+    GPU renderer.
+  Script: web/dawn-wasm/native/build-daybreak.mjs
+  Inputs: cinema.js, district.js and flight.js in
+    web/dawn-wasm/theater, and crane.f32le
+  Origin: written for this project, except the crane, which starts from
+    crane.f32le (Memory City)
+  SHA-256: ef04e029f204bdd450ede69433db377917f4967056659287bb7f332819494968
+
+paper-dawn.f32le
+  Contents: the folded crane of the daybreak scene for the CPU renderer.
+  Script: web/dawn-wasm/native/build-daybreak.mjs
+  Inputs: flight.js in the same folder, and crane.f32le
+  Origin: Memory City (the crane in crane.f32le) with folds added in flight.js
+  SHA-256: eb9209a5edcd68a6c7f4e60eb5a68cb729570ae25fd2288b7250541685a150a9
+
+dawn.kg3
+  Contents: panels of the daybreak scene for the CPU renderer.
+  Script: web/dawn-wasm/native/build-daybreak.mjs
+  Inputs: cinema.js, district.js and flight.js as above. No crane geometry.
+  Origin: written for this project
+  SHA-256: c06ded674ef464122b5f1ab76b654f03906a5844133ce6ebb29309ac2103dfc3
+
+dawn-tour.f32le
+  Contents: camera path of the daybreak scene.
+  Script: web/dawn-wasm/native/build-daybreak.mjs
+  Inputs: cinema.js, district.js and flight.js as above. No crane geometry.
+  Origin: written for this project
+  SHA-256: 1dd8b244864a651782c2756d02b9152751a4b1187373bc922130318bdb24b848
+
+internet.kgi
+  Contents: the internet scene for the GPU renderer.
+  Script: scripts/kagiroi_internet_city.py
+  Inputs: earth.mask, and the page links in libraryOS/common/src/sky_pages.tsv.
+    All other shapes are computed in the script.
+  Origin: written for this project
+  SHA-256: 1af9b8319041edf0990642c567bc4fd9583b09f886f58a9e910a50e8f228285a
+
+internet.kg3
+  Contents: the internet scene for the CPU renderer.
+  Script: scripts/kagiroi_internet_city.py
+  Inputs: as for internet.kgi
+  Origin: written for this project
+  SHA-256: ec014ce9b9fc521668454b0a12a2e9d75b11cdde9522eefcca3067e0e1254798
+
+internet-tour.f32le
+  Contents: camera path of the internet scene.
+  Script: scripts/kagiroi_internet_city.py
+  Inputs: none. The path is computed in the script.
+  Origin: written for this project
+  SHA-256: 5b76508fd32f06a19bd72a16c201a61cf669c54904591088503cc0a7a37fb0bc
+
+earth.mask
+  Contents: land and sea at 288 by 144 pixels, one bit each.
+  Script: scripts/kagiroi_internet_city.py --land-archive
+  Inputs: ne_110m_land.zip, Natural Earth 1:110m land 4.0.0, SHA-256
+    1926c621afd6ac67c3f36639bb1236134a48d82226dc675d3e3df53d02d2a3de
+    https://naturalearth.s3.amazonaws.com/110m_physical/ne_110m_land.zip
+  Origin: Natural Earth, public domain
+  SHA-256: fe51297e2a1fd220de615a586ef7ceb1eb63bb903210a026242b6212c9e7b210
+
+cumulus.kgs
+  Contents: the sky picture at two sizes for the GPU renderer.
+  Script: web/dawn-wasm/native/build-cumulus.mjs, with ffmpeg
+  Inputs: web/dawn-wasm/theater/cumulus.webp
+  Origin: an AI-generated picture. The original PNG carries Content Credentials
+    that name ChatGPT (gpt-image) as the generator, dated 2026-12-19. The WebP
+    file is a re-encoded copy without that record. The PNG is not included.
+  SHA-256: ba6bbfebf5c8d01d41cb8d9a43bc7b231d9c8b3c40d457077ebd58f0a0df2f8c
+
+cumulus.kgc
+  Contents: the sky picture for the CPU renderer.
+  Script: web/dawn-wasm/native/build-cumulus.mjs --cpu
+  Inputs: cumulus.kgs
+  Origin: the same picture as cumulus.kgs
+  SHA-256: 5a74e2f175b7a724203a0f51ba87bd678b8dca0fb8f029e2009e3ea5d5f7678c

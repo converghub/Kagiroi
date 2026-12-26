@@ -1,0 +1,23 @@
+{
+  "app/Info.plist": "5d2951c14b69f6f3ee3f3d03f8236f2eb24418178abab3896334f0cef7980744",
+  "core/Brush.hpp": "ee8622c2398473ceb348065a505f82360b8953a0ce98585a054925ef8980f790",
+  "core/Connections.cpp": "eb74c0c251ec56aab816151a75372f1c7a011e81890de44aa650cc965a4189f8",
+  "core/Connections.hpp": "eb80657eff9295bc6db82202744549025a8bc6da4fc40e1e85e4627dd4bd6aa3",
+  "core/Crane.cpp": "b5b965804589128d7349bffa9cd5e774c6887f5a45555d7baf622e6bb90b8283",
+  "core/Dive.cpp": "062a1ab08e54add78afd7d6ea885ef67f5a5a70874b8760d9ed3ae5f85e9e11e",
+  "core/Exchange.cpp": "5badd83597c11e5a87b09d946cadc76892f3ebacc62c7ca99c1d754cb0e8e881",
+  "core/Flight.cpp": "6eee288f6e65c6d32b7f450cfcbe1b78f8922223ca15c6e3f30158049544a4a8",
+  "core/Flight.hpp": "191c96ae9a83da5a1923c932a632d6d940cb67782186003038a3e047e4fb5c04",
+  "core/Geometry.hpp": "000ce29601366192e4b276ff1ccb260639101b4fab8cd069dd73c3366761f455",
+  "core/History.cpp": "b6b1748cf1d1fab44e75a54bea11b224c672ba78c911f26e1ddedd19fc5af18e",
+  "core/Kagiroi.cpp": "bc1961b4a09457064811f224ff4c50e0274977e9cea185e2a7d606378bbf9016",
+  "core/Kagiroi.hpp": "0608154ca6be0223c851987b2de11d3064e092ff44d6a912c35336c9c8bace8e",
+  "core/KlogNames.inc": "a4808a5ad6a8340346ab058a941b53c35ad601da32ec9cff570f7a9ae04a0b8f",
+  "core/Math.hpp": "696627111bf26f797a80552232ba3a66ed6c0eddb0f9cd5eae31c253886240b6",
+  "core/Strata.cpp": "6cdfc1fa96e07b83ffe22fe2051c6896e54bf4982b57f30c1ac82f54d327010b",
+  "core/Strata.hpp": "1938d8feebba072de5b69e079284f971c3fe52add747a1c054371a1ae5dbb525",
+  "core/Types.h": "89c6abe57ff063049a6855dcf546fd5fedf62fd511b9d69402f166e7b1ce2648",
+  "core/Wave.cpp": "e5aeb6a4679ca24146764163bd7c295125c0f52e3c86185e6d58e7d83d9f243d",
+  "core/Weave.cpp": "37984864aad7223855172dcd0116828720bf5c5a8e5c5001a89611d44cded47b",
+  "shaders/Kernel.glsl": "fcd21d89ead4e866b7e9a8f009553c492e1426a0edb7dafde1a3ba4702ee1c82"
+}

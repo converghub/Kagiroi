@@ -1,0 +1,245 @@
+FRAG
+DCL IN[0], GENERIC[0], LINEAR
+DCL IN[1], GENERIC[1], LINEAR
+DCL IN[2], GENERIC[2], LINEAR
+DCL IN[3], GENERIC[3], LINEAR
+DCL IN[4], GENERIC[4], LINEAR
+DCL OUT[0], COLOR
+DCL SAMP[0]
+DCL SAMP[1]
+DCL SAMP[2]
+DCL SAMP[3]
+DCL SVIEW[0], 2D, FLOAT
+DCL SVIEW[1], 2D, FLOAT
+DCL SVIEW[2], 2D, FLOAT
+DCL SVIEW[3], 2D, FLOAT
+DCL CONST[0..3]
+DCL TEMP[0..8]
+IMM[0] FLT32 {0.0, 0.5, 1.0, 2.0}
+IMM[1] FLT32 {255.0, 0.00392156862745, 0.11, 1.4142}
+IMM[2] FLT32 {2.2361, 3.0, 4.0, 5.0}
+IMM[3] FLT32 {6.0, 7.0, 9.0, 0.0}
+IMM[4] FLT32 {0.095, 0.14, 5.0, 0.0}
+0: MOV TEMP[7], IMM[0].xxxx
+1: FLR TEMP[0].xy, IN[4].xyxy
+2: ADD TEMP[0].xy, TEMP[0].xyxy, IMM[0].yyyy
+3: SGE TEMP[6].xy, TEMP[0].xyxy, CONST[2].xyxy
+4: SLT TEMP[7].xy, TEMP[0].xyxy, CONST[2].zwzw
+5: MUL TEMP[6].xy, TEMP[6].xyxy, TEMP[7].xyxy
+6: MUL TEMP[6].x, TEMP[6].xxxx, TEMP[6].yyyy
+7: IF TEMP[6].xxxx
+8: KILL
+9: ENDIF
+10: MOV TEMP[1].x, IN[3].wwww
+11: MOV TEMP[8].y, IMM[0].xxxx
+12: SEQ TEMP[8].x, IN[2].xxxx, IMM[0].zzzz
+13: IF TEMP[8].xxxx
+14: MOV TEMP[2], IN[1]
+15: MOV TEMP[3].w, IN[2].yyyy
+16: SEQ TEMP[3].x, IN[2].zzzz, IMM[0].zzzz
+17: IF TEMP[3].xxxx
+18: MUL TEMP[3].x, TEMP[2].zzzz, IMM[0].yyyy
+19: FLR TEMP[3].x, TEMP[3].xxxx
+20: MIN TEMP[3].x, TEMP[3].xxxx, TEMP[3].wwww
+21: MAD TEMP[2].w, TEMP[3].xxxx, IMM[0].wwww, TEMP[2].wwww
+22: ENDIF
+23: SUB TEMP[4].xy, TEMP[0].xyxy, TEMP[2].xyxy
+24: MIN TEMP[5].x, TEMP[2].zzzz, TEMP[2].wwww
+25: MUL TEMP[5].x, TEMP[5].xxxx, IMM[0].yyyy
+26: MIN TEMP[5].x, TEMP[5].xxxx, TEMP[3].wwww
+27: MAX TEMP[5].x, TEMP[5].xxxx, IMM[0].xxxx
+28: FLR TEMP[5].x, TEMP[5].xxxx
+29: SUB TEMP[6].xy, TEMP[2].zwzw, TEMP[5].xxxx
+30: MIN TEMP[6].xy, TEMP[4].xyxy, TEMP[6].xyxy
+31: MAX TEMP[6].xy, TEMP[6].xyxy, TEMP[5].xxxx
+32: SUB TEMP[6].xy, TEMP[4].xyxy, TEMP[6].xyxy
+33: DP2 TEMP[5].y, TEMP[6], TEMP[6]
+34: SQRT TEMP[5].y, TEMP[5].yyyy
+35: SUB TEMP[5].y, TEMP[5].xxxx, TEMP[5].yyyy
+36: ADD_SAT TEMP[5].y, TEMP[5].yyyy, IMM[0].yyyy
+37: SEQ TEMP[6].xy, TEMP[6].xyxy, IMM[0].xxxx
+38: MAX TEMP[5].y, TEMP[5].yyyy, TEMP[6].xxxx
+39: MAX TEMP[5].y, TEMP[5].yyyy, TEMP[6].yyyy
+40: MUL TEMP[5].y, TEMP[5].yyyy, IMM[1].xxxx
+41: FLR TEMP[1].y, TEMP[5].yyyy
+42: SGE TEMP[6].xy, TEMP[4].xyxy, IMM[0].xxxx
+43: SLT TEMP[7].xy, TEMP[4].xyxy, TEMP[2].zwzw
+44: MUL TEMP[6].xy, TEMP[6].xyxy, TEMP[7].xyxy
+45: MUL TEMP[1].y, TEMP[1].yyyy, TEMP[6].xxxx
+46: MUL TEMP[1].y, TEMP[1].yyyy, TEMP[6].yyyy
+47: SEQ TEMP[3].x, IN[2].zzzz, IMM[0].wwww
+48: IF TEMP[3].xxxx
+49: ADD TEMP[2].xy, TEMP[2].xyxy, IMM[0].zzzz
+50: ADD TEMP[2].zw, TEMP[2].zzzw, -IMM[0].wwww
+51: ADD TEMP[3].w, TEMP[3].wwww, -IMM[0].zzzz
+52: SUB TEMP[4].xy, TEMP[0].xyxy, TEMP[2].xyxy
+53: MIN TEMP[5].x, TEMP[2].zzzz, TEMP[2].wwww
+54: MUL TEMP[5].x, TEMP[5].xxxx, IMM[0].yyyy
+55: MIN TEMP[5].x, TEMP[5].xxxx, TEMP[3].wwww
+56: MAX TEMP[5].x, TEMP[5].xxxx, IMM[0].xxxx
+57: FLR TEMP[5].x, TEMP[5].xxxx
+58: SUB TEMP[6].xy, TEMP[2].zwzw, TEMP[5].xxxx
+59: MIN TEMP[6].xy, TEMP[4].xyxy, TEMP[6].xyxy
+60: MAX TEMP[6].xy, TEMP[6].xyxy, TEMP[5].xxxx
+61: SUB TEMP[6].xy, TEMP[4].xyxy, TEMP[6].xyxy
+62: DP2 TEMP[5].y, TEMP[6], TEMP[6]
+63: SQRT TEMP[5].y, TEMP[5].yyyy
+64: SUB TEMP[5].y, TEMP[5].xxxx, TEMP[5].yyyy
+65: ADD_SAT TEMP[5].y, TEMP[5].yyyy, IMM[0].yyyy
+66: SEQ TEMP[6].xy, TEMP[6].xyxy, IMM[0].xxxx
+67: MAX TEMP[5].y, TEMP[5].yyyy, TEMP[6].xxxx
+68: MAX TEMP[5].y, TEMP[5].yyyy, TEMP[6].yyyy
+69: MUL TEMP[5].y, TEMP[5].yyyy, IMM[1].xxxx
+70: FLR TEMP[1].z, TEMP[5].yyyy
+71: SGE TEMP[6].xy, TEMP[4].xyxy, IMM[0].xxxx
+72: SLT TEMP[7].xy, TEMP[4].xyxy, TEMP[2].zwzw
+73: MUL TEMP[6].xy, TEMP[6].xyxy, TEMP[7].xyxy
+74: MUL TEMP[1].z, TEMP[1].zzzz, TEMP[6].xxxx
+75: MUL TEMP[1].z, TEMP[1].zzzz, TEMP[6].yyyy
+76: SUB TEMP[1].y, TEMP[1].yyyy, TEMP[1].zzzz
+77: ENDIF
+78: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[1].yyyy
+79: MUL TEMP[1].x, TEMP[1].xxxx, IMM[1].yyyy
+80: ENDIF
+81: SEQ TEMP[8].x, IN[2].xxxx, IMM[0].wwww
+82: IF TEMP[8].xxxx
+83: MOV TEMP[2].xy, TEMP[0].xyxy
+84: IF IN[2].yyyy
+85: FLR TEMP[2].xy, TEMP[2].xyxy
+86: ENDIF
+87: SUB TEMP[2].xy, TEMP[2].xyxy, IN[1].xyxy
+88: DP2 TEMP[2].x, TEMP[2], TEMP[2]
+89: SQRT TEMP[2].y, TEMP[2].xxxx
+90: IF IN[2].yyyy
+91: SEQ TEMP[2].z, TEMP[2].xxxx, IMM[0].wwww
+92: LRP TEMP[2].y, TEMP[2].zzzz, IMM[1].wwww, TEMP[2].yyyy
+93: SEQ TEMP[2].z, TEMP[2].xxxx, IMM[2].wwww
+94: LRP TEMP[2].y, TEMP[2].zzzz, IMM[2].xxxx, TEMP[2].yyyy
+95: ENDIF
+96: SUB TEMP[2].y, IN[1].zzzz, TEMP[2].yyyy
+97: ADD_SAT TEMP[2].y, TEMP[2].yyyy, IMM[0].yyyy
+98: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[2].yyyy
+99: ENDIF
+100: SEQ TEMP[8].x, IN[2].xxxx, IMM[2].yyyy
+101: IF TEMP[8].xxxx
+102: FLR TEMP[2].x, TEMP[0].yyyy
+103: MAD TEMP[2].x, TEMP[2].xxxx, IMM[1].zzzz, IN[2].zzzz
+104: SIN TEMP[2].x, TEMP[2].xxxx
+105: MAD TEMP[2].x, TEMP[2].xxxx, IN[2].yyyy, IN[1].xxxx
+106: MOV TEMP[2].y, IN[1].yyyy
+107: SUB TEMP[2].xy, TEMP[0].xyxy, TEMP[2].xyxy
+108: DP2 TEMP[3].y, TEMP[2], TEMP[2]
+109: MUL TEMP[3].x, IN[1].zzzz, IN[1].zzzz
+110: SUB TEMP[3].z, TEMP[3].xxxx, TEMP[3].yyyy
+111: MAX TEMP[3].z, TEMP[3].zzzz, IMM[0].xxxx
+112: MUL TEMP[3].z, TEMP[3].zzzz, TEMP[3].zzzz
+113: MUL TEMP[3].x, TEMP[3].xxxx, TEMP[3].xxxx
+114: DIV TEMP[1].x, TEMP[1].xxxx, TEMP[3].xxxx
+115: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[3].zzzz
+116: ENDIF
+117: SEQ TEMP[8].x, IN[2].xxxx, IMM[2].zzzz
+118: IF TEMP[8].xxxx
+119: IF IN[2].zzzz
+120: MOV TEMP[0].xy, IN[4].xyxy
+121: ADD TEMP[6].xy, IN[0].xyxy, IN[0].zwzw
+122: SGE TEMP[7].xy, TEMP[0].xyxy, IN[0].xyxy
+123: SLT TEMP[6].xy, TEMP[0].xyxy, TEMP[6].xyxy
+124: MUL TEMP[6].xy, TEMP[6].xyxy, TEMP[7].xyxy
+125: MUL TEMP[6].x, TEMP[6].xxxx, TEMP[6].yyyy
+126: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[6].xxxx
+127: ENDIF
+128: SUB TEMP[2].xy, IN[1].zwzw, IN[1].xyxy
+129: SUB TEMP[3].xy, TEMP[0].xyxy, IN[1].xyxy
+130: DP2 TEMP[4].x, TEMP[2], TEMP[2]
+131: DP2 TEMP[4].y, TEMP[2], TEMP[3]
+132: IF TEMP[4].xxxx
+133: DIV_SAT TEMP[4].x, TEMP[4].yyyy, TEMP[4].xxxx
+134: ENDIF
+135: MAD TEMP[3].xy, -TEMP[4].xxxx, TEMP[2].xyxy, TEMP[3].xyxy
+136: DP2 TEMP[4].x, TEMP[3], TEMP[3]
+137: SQRT TEMP[4].x, TEMP[4].xxxx
+138: MAD TEMP[4].y, IN[2].yyyy, IMM[0].yyyy, IMM[0].yyyy
+139: SUB_SAT TEMP[4].x, TEMP[4].yyyy, TEMP[4].xxxx
+140: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[4].xxxx
+141: ENDIF
+142: SEQ TEMP[8].x, IN[2].xxxx, IMM[2].wwww
+143: IF TEMP[8].xxxx
+144: SUB TEMP[2].xy, TEMP[0].xyxy, IN[1].xyxy
+145: DP2 TEMP[3].x, TEMP[2], TEMP[2]
+146: SQRT TEMP[3].x, TEMP[3].xxxx
+147: MUL TEMP[3].y, IN[1].wwww, IMM[0].yyyy
+148: ADD TEMP[4].x, IN[1].zzzz, TEMP[3].yyyy
+149: SUB TEMP[4].y, IN[1].zzzz, TEMP[3].yyyy
+150: SUB TEMP[4].x, TEMP[4].xxxx, TEMP[3].xxxx
+151: SUB TEMP[4].y, TEMP[3].xxxx, TEMP[4].yyyy
+152: ADD_SAT TEMP[4].xy, TEMP[4].xyxy, IMM[0].yyyy
+153: MUL TEMP[4].x, TEMP[4].xxxx, TEMP[4].yyyy
+154: MUL TEMP[1].x, TEMP[1].xxxx, TEMP[4].xxxx
+155: ENDIF
+156: SGE TEMP[3].x, IN[2].xxxx, IMM[3].xxxx
+157: IF TEMP[3].xxxx
+158: SEQ TEMP[8].y, IN[2].xxxx, IMM[3].zzzz
+159: IF TEMP[8].yyyy
+160: LRP TEMP[0].xy, CONST[3].zzzz, IN[4].xyxy, TEMP[0].xyxy
+161: ADD TEMP[2].xy, TEMP[0].xyxy, CONST[1].xyxy
+162: MUL TEMP[2].xy, TEMP[2].xyxy, CONST[0].xyxy
+163: MUL TEMP[2].xy, TEMP[2].xyxy, IMM[0].yyyy
+164: SUB TEMP[2].y, IMM[0].zzzz, TEMP[2].yyyy
+165: IF IN[2].yyyy
+166: TEX TEMP[7], TEMP[2], SAMP[1], 2D
+167: IF CONST[3].yyyy
+168: TEX TEMP[3], TEMP[2], SAMP[2], 2D
+169: TEX TEMP[4], TEMP[2], SAMP[3], 2D
+170: MUL TEMP[4].xyz, TEMP[4], IMM[4].yyyy
+171: MAD TEMP[4].xyz, TEMP[3], IMM[4].xxxx, TEMP[4]
+172: MAX TEMP[4].w, TEMP[4].xxxx, TEMP[4].yyyy                   # Soft shoulder. A bright facade cannot wash out the adjacent silhouettes.
+173: MAX TEMP[4].w, TEMP[4].wwww, TEMP[4].zzzz
+174: MAD TEMP[4].w, TEMP[4].wwww, IMM[4].zzzz, IMM[0].zzzz
+175: RCP TEMP[4].w, TEMP[4].wwww
+176: MUL TEMP[4].xyz, TEMP[4], TEMP[4].wwww
+177: MUL TEMP[7].xyz, TEMP[7], TEMP[7]
+178: SUB TEMP[5].xyz, IMM[0].zzzz, TEMP[7]
+179: MAD_SAT TEMP[7].xyz, TEMP[5], TEMP[4], TEMP[7]
+180: SQRT TEMP[7].xyz, TEMP[7]
+181: SUB TEMP[3].xy, TEMP[0].xyxy, IN[0].xyxy
+182: DIV TEMP[3].xy, TEMP[3].xyxy, IN[0].zwzw
+183: MAD TEMP[3].xy, TEMP[3].xyxy, IMM[0].wwww, -IMM[0].zzzz
+184: DP2 TEMP[3].x, TEMP[3], TEMP[3]
+185: MUL TEMP[3].x, TEMP[3].xxxx, TEMP[3].xxxx
+186: MAD TEMP[3].x, -TEMP[3].xxxx, CONST[3].yyyy, IMM[0].zzzz
+187: MUL TEMP[7].xyz, TEMP[7], TEMP[3].xxxx
+188: ENDIF
+189: ELSE
+190: MUL TEMP[2].xy, TEMP[2].xyxy, IMM[0].yyyy
+191: TEX TEMP[7], TEMP[2], SAMP[1], 2D
+192: MUL TEMP[7].xyz, TEMP[7], IN[3].wwww
+193: MOV TEMP[7].w, IN[3].wwww
+194: ENDIF
+195: ELSE
+196: SUB TEMP[2].xy, TEMP[0].xyxy, IN[0].xyxy
+197: FLR TEMP[2].xy, TEMP[2].xyxy
+198: SEQ TEMP[8].y, IN[2].xxxx, IMM[3].yyyy
+199: IF TEMP[8].yyyy
+200: IF IN[2].yyyy
+201: SUB TEMP[2].x, IN[0].zzzz, TEMP[2].xxxx
+202: ADD TEMP[2].x, TEMP[2].xxxx, -IMM[0].zzzz
+203: ENDIF
+204: MUL TEMP[2].xy, TEMP[2].xyxy, IN[1].zwzw
+205: DIV TEMP[2].xy, TEMP[2].xyxy, IN[0].zwzw
+206: FLR TEMP[2].xy, TEMP[2].xyxy
+207: ENDIF
+208: ADD TEMP[2].xy, TEMP[2].xyxy, IN[1].xyxy
+209: ADD TEMP[2].xy, TEMP[2].xyxy, IMM[0].yyyy
+210: MUL TEMP[2].xy, TEMP[2].xyxy, CONST[0].zwzw
+211: SUB TEMP[2].y, IMM[0].zzzz, TEMP[2].yyyy
+212: TEX TEMP[7], TEMP[2], SAMP[0], 2D
+213: MAD TEMP[1].x, TEMP[7].wwww, IMM[1].xxxx, IMM[0].yyyy
+214: ENDIF
+215: ENDIF
+216: FLR TEMP[1].x, TEMP[1].xxxx
+217: MUL_SAT TEMP[1].x, TEMP[1].xxxx, IMM[1].yyyy
+218: MUL TEMP[6].xyz, IN[3], IMM[1].yyyy
+219: MUL TEMP[6].xyz, TEMP[6], TEMP[1].xxxx
+220: MOV TEMP[6].w, TEMP[1].xxxx
+221: LRP OUT[0], TEMP[8].yyyy, TEMP[7], TEMP[6]
+222: END

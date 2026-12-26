@@ -1,0 +1,33 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "base": "v15 postimages",
+  "patches": [
+    {
+      "path": "0015-cocoa-metal-scanout-orientation.patch",
+      "sha256": "1b75b86ed7ec02211811d95d729844c19dad56ab3ce3b95d25e4dc0c87c18afc"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "new_file": false,
+      "preimage_sha256": "760363ee543a0751aa0ebf130409b8328cf83470798c8500fd350907dbef4f4e",
+      "postimage_sha256": "3168c620d423ee35e3f7c121d341774a47fd40b6fb62ebe9ac1866331405a13b"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-metal-scanout.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "ecc16feaa08cea29d229597ffbb0c5a8b4c1b8826f901a7294f1e25ce707941e"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "meson.build",
+      "new_file": false,
+      "preimage_sha256": "26e57c11bb785e20312e15bb00d25c51265ca2b2b670edb228009de2b764641e",
+      "postimage_sha256": "7cfe815cb306840ffc85f3841a3ed6f2e999b655b2455f344551ecfaf48eff23"
+    }
+  ]
+}

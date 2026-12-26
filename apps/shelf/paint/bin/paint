@@ -1,0 +1,101 @@
+#!/usr/bin/python3.11 -I
+"""A sheet to draw on with the pointer."""
+from pathlib import Path
+import sys
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from kagi_gtk import *
+
+NAME = "sheet.json"
+PAPER = "#f6f4ee"
+PICTURES = Path("/home/絵")  # where the files program shows them
+COLORS = ("#22242c", "#e0425a", "#e88a2c", "#e2b714", "#2fa86a", "#2f7fd6", "#8456d8", PAPER)
+WIDTHS = (("細い", 3), ("中", 8), ("太い", 20))
+
+
+def build(_):
+    strokes = kept(NAME, [])  # [color, width, [[x, y], …]]
+    pen_now = {"color": COLORS[0], "width": WIDTHS[1][1]}
+
+    def draw(pen, w, h):
+        pen.ground(PAPER)
+        for color, width, points in strokes:
+            if len(points) == 1:
+                pen.dot(*points[0], width / 2, color)
+            else:
+                pen.line(points, width, color)
+
+    size = {"w": 480, "h": 320}
+
+    def draw_area(pen, w, h):
+        size.update(w=w, h=h)
+        draw(pen, w, h)
+
+    area = drawing(draw_area, 480, 320)
+    said = label(css="soft small")
+
+    def save_picture():
+        try:
+            PICTURES.mkdir(exist_ok=True)
+            name = time.strftime("%m月%d日 %H時%M分%S秒") + ".png"
+            pictured(PICTURES / name, draw, size["w"], size["h"])
+            say(said, "「絵」に残しました")
+        except OSError as error:
+            say(said, f"残せません: {error.strerror}")
+
+    def begin(x, y):
+        strokes.append([pen_now["color"], pen_now["width"], [[round(x, 1), round(y, 1)]]])
+        gtk_widget_queue_draw(area)
+
+    def move(x, y):
+        points = strokes[-1][2] if strokes else []
+        if points and abs(points[-1][0] - x) + abs(points[-1][1] - y) >= 2:
+            points.append([round(x, 1), round(y, 1)])
+            gtk_widget_queue_draw(area)
+
+    def save():
+        keep(NAME, strokes)
+        gtk_widget_queue_draw(area)
+
+    def back():
+        if strokes:
+            strokes.pop()
+            save()
+
+    def clear():
+        strokes.clear()
+        save()
+
+    def swatch(color):
+        def draw_one(pen, w, h):
+            if pen_now["color"] == color:
+                pen.dot(w / 2, h / 2, 14, "#5b8def")
+                pen.dot(w / 2, h / 2, 12, "#14151a")
+            pen.dot(w / 2, h / 2, 10, color)
+        made = drawing(draw_one, 32, 32)
+        gtk_widget_set_hexpand(made, 0)
+        gtk_widget_set_vexpand(made, 0)
+
+        def pick(_, __):
+            pen_now["color"] = color
+            for one in swatches:
+                gtk_widget_queue_draw(one)
+        drags(made, pick, lambda x, y: None, lambda: None)
+        return made
+
+    def wide(width):
+        pen_now["width"] = width
+        for (_, one), made in zip(WIDTHS, widths):
+            (gtk_widget_add_css_class if one == width else gtk_widget_remove_css_class)(made, b"live")
+
+    swatches = [swatch(color) for color in COLORS]
+    widths = [button(name, lambda width=width: wide(width)) for name, width in WIDTHS]
+    wide(pen_now["width"])
+    drags(area, begin, move, save)
+    tools = box(*swatches, *widths, down=False, gap=6, css="tools")
+    return (box(tools, area, gap=0, grow=True),
+            box(said, button("絵を残す", save_picture, "main"), button("一つ戻す", back), button("まっさら", clear),
+                down=False))
+
+
+show("paint", "おえかき", build, 720, 520, ".tools { padding: 10px 14px; }")

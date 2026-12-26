@@ -1,0 +1,1185 @@
+# Steps that must stay in order. Checked by `xtask check boundary-policy`
+# (xtask/src/cmd/boundary_policy/step_order.rs).
+#
+#   file  source file
+#   in    the item that holds the steps; repeat it for a nested item
+#   why   what goes wrong when the order changes
+#   step  one piece of code; the function has exactly these, in this order
+#
+#   only  a text that may appear in the listed kernel files only
+#   why   what goes wrong when it appears elsewhere
+#   at    how often, and in which file
+#
+# An entry belongs here only when no type and no host test can hold the rule,
+# because the code changes hardware state. Comments and line breaks in the
+# source do not matter.
+
+# --- Memory of an ended process -------------------------------------------
+
+file kernel/src/arch/aarch64/paging.rs
+in fn detach_descriptors_infallible(
+why page pools reopen only after every core dropped the old translations
+step .begin_detach();
+step unsafe { (*low_l2).0[index] = 0 };
+step unsafe { (*parent).0[entry.index as usize] = 0 };
+step (*l3_bootinfo).0[base + page_index] = 0;
+step unsafe { (*l2_bootinfo).0[((BOOTINFO_UVA >> 21) & 0x1ff) as usize] = 0 };
+step let completion = unsafe { tlb_shootdown_inner_shareable_all_v1() };
+step drop(page_pool);
+step drop(block_pool);
+step drop(l3_state);
+step physical_exec_retirement.complete_known(physical_cutover);
+
+file kernel/src/arch/aarch64/paging.rs
+in fn reclaim_physical_infallible(
+why no core may run on a root, or on a table, that is already free again
+step if ttbr_base(unsafe { read_ttbr0() }) == plan.context.root_phys() && !install_permanent_parked_ttbr0() {
+step let mut l3_state = USERHI12_L3_STATE.lock();
+step if !revalidate_userhi_l3_reserved_returns_after_ack(
+step let mut block_pool = USER_BLOCK_POOL.lock();
+step let mut page_pool = USER_PAGE_POOL.lock();
+step ptr::write_bytes(table.cast::<u8>(), 0, core::mem::size_of::<PageTable>());
+step l3_state.free.push_unchecked(entry.pool_index as usize)
+step drop(page_pool);
+step drop(block_pool);
+step drop(l3_state);
+
+file kernel/src/proc/arch/aarch64.rs
+in impl PidRuntimeGenerationRetirementV1
+in fn commit_infallible(
+why an ended process loses its interrupts and its run queue entry before its memory returns
+step waitset.commit_infallible();
+step irq.commit_infallible();
+step hint.commit_infallible();
+step scheduler.commit_infallible();
+step .finish_after_terminal_infallible();
+step let res_pending = res_table.commit_release_terminal_infallible();
+step memory.reclaim_after_terminals_infallible(completion, res_pending);
+
+file kernel/src/proc/arch/aarch64.rs
+in fn release_transaction_guarded(
+why the page tables are detached, and the lease acknowledges it, before the process slot is reused
+step .detach(&teardown, resources)
+step runtime_retirement.detached_image_memory = Some(detached);
+step crate::memory::mapping_lease::complete_address_space_retirement_guarded(teardown);
+step runtime_retirement.closed_image_mapping_completion = Some(completion);
+
+file kernel/src/arch/aarch64/paging.rs
+in fn arm_reclaim_user_tables_and_bootinfo_state(
+why the exact tables are checked before any is reserved, and every core takes these locks in one order
+step PreparedRootRetirement::prepare(
+step let l3_state = USERHI12_L3_STATE.lock();
+step validate_userhi_l3_return_seal(
+step validate_user_page_table_leaf_mode(
+step let mut block_pool = USER_BLOCK_POOL.lock();
+step let mut page_pool = USER_PAGE_POOL.lock();
+
+file kernel/src/arch/aarch64/paging.rs
+in fn arm_user_allocator_return_batch_bound_exact(
+why every core takes these locks in one order
+step let mut block_pool = USER_BLOCK_POOL.lock();
+step let mut page_pool = USER_PAGE_POOL.lock();
+step drop(page_pool);
+step drop(block_pool);
+
+file kernel/src/proc/arch/aarch64.rs
+in fn prepare_pid_runtime_generation_retirement_with_preclaimed_release(
+why new uses of the process stop before its memory is counted, and no page is returned by two owners
+step crate::sched::execution_retirement::reserve_runtime_creation_admission_retirement(
+step Some(crate::cap::table::prepare_generation_terminal(members).map_err(|_| ProcError::Busy)?)
+step crate::sched::arch::arm_group_terminal_seal(members)
+step crate::arch::aarch64::irq::prepare_irq_owner_group_teardown(members)
+step let mut exit_locks = AarchPidExitLockCustodyV1::acquire(pid);
+step crate::arch::aarch64::usermode::context::arm_context_group_terminal_seal(members)
+step if !log.res_releases_are_composed(&res_table) {
+step Ok(cap_table) => cap_table.arm_terminal_commit(),
+
+file kernel/src/sched/config.rs
+in fn begin_runtime_generation_operation_with_rejected_probe(
+why an operation that starts while the process ends is either counted or refused, never missed
+step .compare_exchange_weak( active, active + 1, Ordering::SeqCst, Ordering::SeqCst,
+step CONFIG_SLOT_PHASE[index].load(Ordering::SeqCst)
+step operations.fetch_sub(1, Ordering::SeqCst)
+
+file kernel/src/sched/config.rs
+in pub(crate) fn release_generation(
+why an operation that starts while the process ends is either counted or refused, never missed
+step .compare_exchange( CONFIG_SLOT_ACTIVE, CONFIG_SLOT_COMMITTING, Ordering::SeqCst, Ordering::SeqCst,
+step CONFIG_ACTIVE_OPERATIONS[index].load(Ordering::SeqCst)
+
+file kernel/src/sched/config.rs
+in fn arm_group_closed_phase<
+why an operation that starts while the process ends is either counted or refused, never missed
+step .compare_exchange( CONFIG_SLOT_ACTIVE, closed_phase, Ordering::SeqCst, Ordering::SeqCst,
+step CONFIG_ACTIVE_OPERATIONS[index].load(Ordering::SeqCst)
+
+file kernel/src/sched/config.rs
+in pub(crate) fn runtime_generation_terminal_is_drained(
+why an operation that starts while the process ends is either counted or refused, never missed
+step && generation_owner_is_exact(pid)
+step && CONFIG_SLOT_PHASE[index].load(Ordering::SeqCst) == CONFIG_SLOT_COMMITTING
+step && CONFIG_ACTIVE_OPERATIONS[index].load(Ordering::SeqCst) == 0
+
+# --- Interrupts ------------------------------------------------------------
+
+file kernel/src/arch/aarch64/irq.rs
+in fn begin_irq_delivery(
+why an interrupt is written only into the ring of the process that owns it now
+step let sequence = IRQ_BINDING_SEQUENCE[index].load(Ordering::Acquire);
+step let owner_pid = IRQ_OWNER_PID[index].load(Ordering::Acquire);
+step crate::sched::config::begin_runtime_generation_operation(owner_pid)?;
+step IRQ_ACTIVE_DELIVERIES[index].fetch_add(1, Ordering::AcqRel);
+step if IRQ_BINDING_SEQUENCE[index].load(Ordering::Acquire) != sequence || IRQ_OWNER_PID[index].load(Ordering::Acquire) != owner_pid {
+step IRQ_ACTIVE_DELIVERIES[index].fetch_sub(1, Ordering::Release);
+
+file kernel/src/arch/aarch64/irq.rs
+in fn prepare_irq_binding_update(
+why a ring is replaced only while no interrupt is being written into it
+step crate::sched::config::begin_runtime_generation_operation(owner_pid)?;
+step if sequence & 1 != 0 {
+step .compare_exchange( sequence, updating_sequence,
+step let observed_owner = IRQ_OWNER_PID[index].load(Ordering::Acquire);
+step if IRQ_ACTIVE_DELIVERIES[index].load(Ordering::Acquire) != 0 {
+step .compare_exchange( updating_sequence, sequence,
+
+file kernel/src/arch/aarch64/irq.rs
+in fn commit_ring2<
+why the ring and the rights to it are in place before the line opens
+step IRQ_RING2_BINDINGS[self.index].update(IrqRing2BindingUpdate {
+step let committed_authority = commit_authority();
+step self.publish_owner_and_complete();
+step drop(committed_authority);
+
+file kernel/src/arch/aarch64/irq.rs
+in fn publish_owner_and_complete(
+why the line opens after its owner is set
+step if IRQ_OWNER_PID[self.index] .compare_exchange( self.observed_owner_pid, self.owner_pid,
+step if IRQ_BINDING_SEQUENCE[self.index] .compare_exchange( updating_sequence, next_sequence,
+
+file kernel/src/arch/aarch64/irq.rs
+in fn prepare_irq_owner_teardown_with(
+why a line is taken from an ending process only after its last interrupt was written
+step if !generation_is_terminal(pid) {
+step .compare_exchange( sequence, updating_sequence,
+step if IRQ_ACTIVE_DELIVERIES[index].load(Ordering::Acquire) != 0 {
+step Ok(seal)
+
+file kernel/src/arch/aarch64/irq.rs
+in impl IrqOwnerTeardownSealV1
+in fn commit_infallible(
+why a line opens again after the addresses and the owner of the ended process are gone
+step clear_irq_ring2_binding_storage(index);
+step line.owner.store(0, Ordering::Release);
+step line.sequence.store(next_sequence, Ordering::Release);
+step IRQ_OWNER_PID[index].store(0, Ordering::Release);
+step IRQ_BINDING_SEQUENCE[index].store(next_sequence, Ordering::Release);
+
+file kernel/src/arch/aarch64/syscall/entry_resume_alloc_handoff.rs
+in fn sys_exo_bind_irq2(
+why the interrupt goes to its owner only, and the ring is mapped before it is published
+step if !crate::cap::verify(&kernel_cap) {
+step if !rights.contains(crate::cap::Rights::X) {
+step crate::cap::table::ExactCapabilityMutationAuthorityV1::capture(&[capability_request])
+step if resource_meta.owner != owner_pid || !capability_authority.revalidate_capability(kernel_cap) {
+step let Some(binding_update) = prepare_irq_binding_update(irq_line, owner_pid) else {
+step if observed_irq_owner != 0 && observed_irq_owner != owner_pid {
+step binding_update.commit_ring2(
+step |root| root == owner_l0 && capability_authority.revalidate_all(),
+step allocations.commit_to_proc_mem();
+step if !capability_authority.revalidate_all() {
+step binding_update.commit_ring2(
+
+file kernel/src/arch/x86_64/syscall/handlers/ptcommit_irq.rs
+in fn sys_exo_bind_irq2(
+why the interrupt goes to its owner only
+step if !crate::cap::verify(&cap_raw) {
+step if !rights.contains(crate::cap::Rights::X) {
+step if resource_meta.owner != owner_pid || !capability_authority.revalidate_capability(cap_raw) {
+step let Some(binding_update) = prepare_irq_binding_update(irq_line, owner_pid) else {
+step if observed_irq_owner != 0 && observed_irq_owner != owner_pid {
+step binding_update.commit_ring2(
+step binding_update.commit_ring2(
+
+file kernel/src/event/arch/x86_64/ring.rs
+in fn force_rebind_keyboard_ring(
+why only the owner of the keyboard may move its ring, and only to memory it can write
+step if owner_pid != caller_pid {
+step let Some(binding_update) = prepare_irq_binding_update(IRQ_KEYBOARD, owner_pid) else {
+step if address_space.root() != owner_cr3 {
+step crate::arch::x86_64::paging::validate_user_writable_contiguous_span_guarded(
+step crate::arch::x86_64::paging::validate_user_writable_contiguous_span_guarded(
+step binding_update.commit_ring(ring, buf_kva, len, || ());
+
+# --- Page tables on x86_64 ----------------------------------------------------
+
+file kernel/src/arch/x86_64/paging/map.rs
+in impl Drop for MapLeafTransactionV1<'_, '_>
+in fn drop(
+why a page table is free again only after every core dropped the translations through it
+step (*mutation.entry).set_addr(mutation.original_addr, mutation.original_flags);
+step let _rollback_shootdown = self.shootdown_touched();
+step let _context_receipt = shootdown_context(authority.root, shared_kernel_mapping);
+step self.frame_allocator.free_frame(frame);
+
+file kernel/src/arch/x86_64/paging/map.rs
+in fn shootdown(
+why the caller goes on only after every other core answered
+step let topology_guard = crate::arch::x86_64::cpu::online_cpu_topology_read_v1();
+step TLB_SHOOTDOWN_ROOT[slot].store(root, Ordering::Relaxed);
+step TLB_SHOOTDOWN_VADDR[slot].store(vaddr.as_u64(), Ordering::Relaxed);
+step TLB_SHOOTDOWN_SCOPE[slot].store(scope, Ordering::Relaxed);
+step TLB_SHOOTDOWN_REQUEST[slot].store(sequence, Ordering::Release);
+step crate::arch::x86_64::lapic::fixed_ipi(
+step while TLB_SHOOTDOWN_ACK[slot].load(Ordering::Acquire) != sequence {
+step drop(topology_guard);
+
+file kernel/src/arch/x86_64/paging/map.rs
+in fn service_pending_tlb_shootdown_for_current_core(
+why a core answers after it dropped the translation
+step let request = TLB_SHOOTDOWN_REQUEST[slot].load(Ordering::Acquire);
+step flush_context_for_scope(root, scope & 1 != 0);
+step flush_page_for_scope(root, vaddr, scope & 1 != 0);
+step TLB_SHOOTDOWN_ACK[slot].store(request, Ordering::Release);
+
+file kernel/src/arch/x86_64/interrupts.rs
+in fn doorbell_interrupt_handler(
+why a core answers the others before it may switch to another process
+step crate::arch::x86_64::paging::service_pending_tlb_shootdown_for_current_core();
+step let armed = crate::arch::x86_64::syscall::HANDOFF_ARMED[core]
+
+file kernel/src/event/arch/x86_64/ring.rs
+in fn exo_reset_keyboard_ring(
+why only the owner of the keyboard may empty its ring
+step if operation.owner_pid != caller_pid {
+step if _address_space.root() != owner_cr3 {
+step if let Some(addr) = *KEYBOARD_RING.lock() {
+
+file kernel/src/arch/x86_64/cpu.rs
+in fn with_topology_writer<
+why the list of running cores never changes while another core reads it
+step if ONLINE_TOPOLOGY_READERS.load(Ordering::Acquire) != 0 {
+step .compare_exchange(sequence, sequence | 1, Ordering::AcqRel, Ordering::Acquire)
+step if ONLINE_TOPOLOGY_READERS.load(Ordering::Acquire) != 0 {
+step ONLINE_CPU_TOPOLOGY_SEQUENCE.store(sequence, Ordering::Release);
+step let result = update(sequence / 2 + 1);
+step let published_sequence = if result.is_ok() { sequence + 2 } else { sequence };
+step ONLINE_CPU_TOPOLOGY_SEQUENCE.store(published_sequence, Ordering::Release);
+
+# --- Address space of the caller -------------------------------------------
+
+only msr ttbr0_el1
+why  every change of the address space goes through code that checks its owner and flushes
+at   1 kernel/src/arch/aarch64/mmu.rs
+at   2 kernel/src/arch/aarch64/paging.rs
+
+file kernel/src/arch/aarch64/usermode/copy.rs
+in fn capture_detailed(
+why a copy checks the address space again after it holds every guard
+step crate::sched::prepare_execution_user_access_reader_detailed(
+step crate::memory::mapping_lease::acquire_mutation_guard_for_root(
+step super::context::pin_user_page_tables_for_pid(pid)
+step if ttbr_base(pinned_tables.tables().l0_phys) != root || pinned_tables.address_revision() != proc_identity.address_revision || !pinned_tables.revalidate() || ttbr_base(unsafe { read_ttbr0() }) != root
+step if permissions & required == 0 {
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn enter_ttbr0_for_pid(
+why the address space of another process is used only while both sides are pinned
+step let Some(target_pinned_tables) = pin_user_page_tables_for_pid(pid) else {
+step ScopedTtbr0PredecessorCustodyV1::capture(origin_core, ambient_current_pid)
+step if !scoped_ttbr0_install_prewrite_is_valid(
+step unsafe { install_ttbr0_with_full_barriers(installed_raw_ttbr0) };
+step if invalid_transition || unsafe { read_ttbr0() } != installed_raw_ttbr0 || crate::arch::aarch64::cpu::current_core_id() != origin_core || !target_pinned_tables.revalidate() || !predecessor.revalidate_held(ambient_current_pid) {
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in impl InstalledTtbr0ForPidV1
+in fn restore_infallible(
+why the previous address space is back before the borrowed one is released
+step if !scoped_ttbr0_restore_prewrite_is_valid(
+step || !predecessor.revalidate_held(self.ambient_current_pid) || !self.retained_current_address_is_current() {
+step unsafe { install_ttbr0_with_full_barriers(predecessor_raw) };
+step if invalid_transition || unsafe { read_ttbr0() } != predecessor_raw {
+step pinned_tables.release_infallible();
+step predecessor.release_after_exact_restore(self.ambient_current_pid)
+step self.finalized = true;
+step self.finalized = true;
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in impl Drop for InstalledTtbr0ForPidV1
+in fn drop(
+why a core that lost track of its address space stops instead of returning to a program
+step if !self.finalized {
+step self.poison_and_forget_authorities();
+step crate::proc::proc_group_exit_preclaimed_fail_stop();
+
+file kernel/src/log/arch/aarch64.rs
+in impl LogSinkUserAccessCustodyV1
+in fn capture(
+why the kernel writes a log only into pages the owner can write
+step crate::sched::prepare_execution_user_access_reader(
+step crate::memory::mapping_lease::acquire_mutation_guard_for_root(
+step crate::arch::aarch64::usermode::context::pin_user_page_tables_for_pid(owner_pid)
+step if !owner.revalidate() {
+step if permissions & required_permissions != required_permissions {
+
+# --- A process becomes visible ----------------------------------------------
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_shared_creating_infallible(
+why other cores find the process only when all its per-process tables are ready
+step address_identity.commit_infallible();
+step || !crate::sched::config::publish_generation(self.pid)
+step || !crate::sched::waitset::publish_pid(self.pid)
+step || !crate::cap::table::publish_generation(self.pid)
+step || !crate::sched::arch::pid_state_registration_ready_exact(self.pid)
+step if !table.publish_reserved_registration(self.pid, self.entry) {
+step crate::sched::arch::publish_pid_state_generation_infallible(self.pid);
+step .publish_infallible(self.entry.creation_phase);
+step self.root_membership.commit_after_proc_visible_infallible();
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_shared_owned(
+why a clone joins its root only while the root is not being replaced
+step || !crate::memory::mapping_lease::root_install_allowed(&lifecycle, entry.cr3_phys) {
+step let identity = mapping_lease_identity(entry).ok_or(ProcError::Busy)?;
+step crate::memory::mapping_lease::attach_shared_clone_pid(&lifecycle, pid, identity, source)
+step registration.publish_shared_creating_infallible();
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_committed_creation_phase<
+why the process entry is committed before the scheduler may run it
+step let result = mutate(&mut table);
+step crate::sched::execution_retirement::transition_creation_phase(
+step transition.commit();
+step poison_failed_committed_creation_publication(&mut table, pid, previous_phase);
+
+file kernel/src/proc/arch/aarch64.rs
+in fn transition_closed_creation_phase<
+why a refused change leaves the creation phase as it was
+step crate::sched::execution_retirement::transition_creation_phase(
+step let result = mutate(&mut table);
+step if result.is_ok() { transition.commit(); }
+
+file kernel/src/memory/mapping_lease.rs
+in fn attach_pid_with_gate<
+why user access to a root opens only after the root is registered
+step registry.prepare_attach_pid_identity(pid, identity)?;
+step let commit_gate = prepare_gate(expected_incarnation)?;
+step registry.commit_prepared_attach_identity_infallible(prepared);
+step commit_gate();
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_initial_creating_infallible(
+why other cores find the process only when its capabilities and tables are ready
+step address_identity.commit_infallible();
+step if !crate::arch::aarch64::usermode::context::publish_context_generation(self.pid)
+step || !crate::sched::config::publish_generation(self.pid)
+step || !crate::sched::waitset::publish_pid(self.pid)
+step .publish_initial_image_exact(self.pid)
+step if !crate::sched::arch::pid_state_registration_ready_exact(self.pid) {
+step if !table.publish_reserved_registration(self.pid, self.entry) {
+step crate::sched::arch::publish_pid_state_generation_infallible(self.pid);
+step .publish_infallible(self.entry.creation_phase);
+step self.root_membership.commit_after_proc_visible_infallible();
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_fresh_proc_address_space_generation_exact(
+why a new process starts with exactly the memory that was prepared for it
+step if memory.identity() != identity || !memory.revalidate_prepared_exact() {
+step crate::memory::mapping_lease::prepare_unpublished_pid_attach_exact(
+step cohort.commit_with_materializer(
+step receipt.integrity_is_exact()
+step && receipt.commit_identity() == commit_identity
+step && receipt.admissions()[0].identity() == identity
+step .handoff_all_to_runtime_exact(commit_identity)
+
+file kernel/src/proc/arch/aarch64.rs
+in fn release_inner(
+why the slot of an ended process is reused only after everything that names it is cleared
+step if runtime_retirement.is_some() && !slot.retirement_reserved {
+step retirement.retire_preempt_event_consumer_claims();
+step retirement.clear_creation_admission_before_proc_release();
+step slot.retirement_reserved = false;
+step slot.used = false;
+step self.snapshot_slots.vacate(idx);
+
+file kernel/src/memory/mapping_lease.rs
+in fn attach_shared_clone_pid(
+why a clone may use only the address space that was captured from its parent
+step .permits_attach(pid, identity.root, incarnation)
+step .then_some(|| ())
+
+file kernel/src/proc/unpublished_generation.rs
+in fn commit_with_materializer(
+why everything is prepared and checked before the one write that makes the processes visible
+step if !self.remains_commit_ready_exact() {
+step let writer_gate = GENERIC_COHORT_COMMIT_GATE_V1.lock();
+step if !self.remains_commit_ready_exact() {
+step materialize( self.resources
+step .materialize_hidden_before_selector_cas_infallible(commit_identity);
+step match prepared_record.publish_one_selector_cas() {
+
+file kernel/src/sched/execution_retirement.rs
+in fn begin_introduction(
+why a process that starts to end between the check and the count is noticed
+step if !creation_admission_cohort_is_current_exact(pid) {
+step .begin_introduction_for_creation_phase(pid, abi::proc::ENV_CREATION_PHASE_COMMITTED)?;
+step if !creation_admission_cohort_is_current_exact(pid) {
+step if !current_generation_allows_introduction_exact(pid) {
+
+file kernel/src/sched/execution_retirement.rs
+in fn begin_resource_mutation(
+why a process that starts to end between the check and the count is noticed
+step if !creation_admission_cohort_is_current_exact(pid) {
+step EXECUTION_RETIREMENT.begin_mutation_for_creation_phases(
+step if !creation_admission_cohort_is_current_exact(pid) || !current_generation_allows_introduction_exact(pid) {
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn drive_creator_events(
+why one message that does not fit stops every later start, so none is skipped
+step let result = syscall_creator_dequeue_v1();
+step if let Err(error) = self.enqueue_creator_event(event) {
+step self.poisoned = true;
+step return Err(error);
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn poll_permit(
+why a start goes on only with a permit made for it
+step decode_permit_event_with_progress_v1(&event, self.offer, |point| {
+step let permit = match decoded { Ok(permit) => permit, Err(_) => { poison_execution_lifecycle_production_v1();
+step self.permit = Some(permit);
+step self.phase = PendingEndpointBoundPhaseV1::AwaitCommit;
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn poll_admitted_receipt(
+why the process is published only after the Kernel knows its receipt was read
+step decode_admitted_receipt_event_v1(&event, self.offer, permit)
+step if acknowledge_creator_terminal_event_v1(
+step receipt.receipt_digest, ExecutionLifecycleCreatorAckKindV1::AdmittedReceipt, ) .is_err() { poison_execution_lifecycle_production_v1(); return Some(self.fail_closed(
+step Some(self.publish_after_admitted_ack(receipt))
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn publish_after_admitted_ack(
+why a program is reported as started only when it has its rights and really runs
+step if record_spawn_success_authority(self.flavor, pid, plan.plan.namespace_config()).is_err() {
+step .publish_exact()
+step kagiroi_rt::initial_image_activation::activate_once(&activation)
+step let active = activated && active_error.is_none();
+step if !active {
+
+# --- Events, resources and reservations --------------------------------------
+
+file kernel/src/event/tx.rs
+in fn begin_event_operation(
+why an event that is destroyed between the check and the count is noticed
+step if slot.phase.load(Ordering::Acquire) != SLOT_ACTIVE
+step || slot.generation.load(Ordering::Acquire) != generation as u32
+step begin_endpoint_generation_guards(source_pid, owner_pid, target_pid)?;
+step if !acquire_slot_operation(slot) {
+step if slot.phase.load(Ordering::Acquire) != SLOT_ACTIVE
+step || slot.generation.load(Ordering::Acquire) != generation as u32
+step || slot.source_pid.load(Ordering::Acquire) != source_pid
+step || slot.owner_pid.load(Ordering::Acquire) != owner_pid
+step || slot.target_pid.load(Ordering::Acquire) != target_pid
+step slot.active_operations.fetch_sub(1, Ordering::Release);
+
+file kernel/src/event/tx.rs
+in fn rollback_destroy_gate(
+why the event only becomes active again when the other operations have their original count
+step operation.finish();
+step .fetch_and(ACTIVE_OPERATION_MASK, Ordering::AcqRel);
+step if observed & OPERATION_GATE_CLOSED == 0
+step .compare_exchange( SLOT_RESERVED, SLOT_ACTIVE,
+
+file kernel/src/event/tx.rs
+in fn destroy_event_with_resource_guard(
+why no new operation may enter between checking the last user and releasing its resource
+step let mut operation = begin_event_operation(event_id).ok_or(EventTxError::NotFound)?;
+step .compare_exchange( SLOT_ACTIVE, SLOT_RESERVED,
+step .fetch_or(OPERATION_GATE_CLOSED, Ordering::AcqRel);
+step if observed != 1 { rollback_destroy_gate(slot, &mut operation);
+step let release_custody = resource_guard.commit_release_with_custody();
+step finish_destroy_after_res_release(operation, Ok(()))?;
+step Ok(release_custody)
+
+file kernel/src/event/tx.rs
+in fn finish_destroy_after_res_release(
+why a new event never sees the contents of the destroyed one
+step rollback_destroy_gate(slot, &mut operation);
+step operation.finish();
+step .compare_exchange( OPERATION_GATE_CLOSED, 0,
+step slot.clear_payload();
+step .compare_exchange( SLOT_RESERVED, reusable_phase,
+
+file kernel/src/cap/res_table.rs
+in fn pin_exact_meta(
+why the rights are checked again once the entry is locked
+step if self.meta[idx].load(Ordering::Acquire) != expected_meta {
+step .compare_exchange( original_slot, locked_slot,
+step if self.meta[idx].load(Ordering::Acquire) != expected_meta || self.incarnations[idx].load(Ordering::Acquire) != incarnation {
+step .compare_exchange( locked_slot, original_slot,
+
+file kernel/src/sched/reservation.rs
+in pub fn create(
+why a reservation is usable only when all its fields are set, under a new number
+step if next_slot_generation(slot.generation.load(Ordering::Acquire)).is_none() {
+step .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+step let Some(generation) = next_slot_generation(slot.generation.load(Ordering::Acquire)) else { slot.used.store(false, Ordering::Release); continue; };
+step slot.generation.store(generation as u32, Ordering::Release);
+step slot_lifecycle_word(generation, SLOT_LIFECYCLE_COMMIT_ARMED, 0),
+step match RES_TABLE.claim(res, owner_pid) {
+step slot.owner_pid.store(owner_pid, Ordering::Release);
+step if apply_spec(slot, spec, now).is_err() {
+step slot_lifecycle_word(generation, SLOT_LIFECYCLE_ACTIVE, 0),
+
+file kernel/src/cap/res_table.rs
+in impl<const N: usize> Drop for ResOwnerReadPinV1
+in fn drop(
+why a slot with changed metadata must not be reopened for use by another operation
+step if self.table.meta[self.idx].load(Ordering::Acquire) != self.raw_meta { res_owner_read_pin_fail_stop(); }
+step if self.table.incarnations[self.idx].load(Ordering::Acquire) != self.incarnation { res_owner_read_pin_fail_stop(); }
+step .compare_exchange( self.locked_slot, self.original_slot,
+
+file kernel/src/proc/arch/x86_64.rs
+in impl X86UnpublishedRuntimeGenerationClaimsV1
+in fn try_new(
+why all three claims must agree on the unpublished process before staging begins
+step X86ConfigGenerationClaimV1::try_new(full_pid)?;
+step X86WaitsetGenerationClaimV1::try_new(full_pid)?;
+step X86CapTableGenerationClaimV1::try_new(full_pid)?;
+step config_claim.bind_cohort_exact(identity)?;
+step waitset_claim.bind_cohort_exact(identity)?;
+step cap_table_claim.bind_cohort_exact(identity)?;
+
+file kernel/src/proc/arch/x86_64.rs
+in impl X86UnpublishedRuntimeGenerationClaimsV1
+in fn materialize_hidden_before_selector_cas_infallible(
+why all three resources must be staged before the selector exposes them
+step if !self.revalidate_exact() {
+step config.finish_hidden_staging_infallible();
+step waitset.finish_hidden_staging_infallible();
+step cap_table.finish_hidden_staging_infallible();
+step X86HiddenRuntimeGenerationClaimsV1 { full_pid,
+
+file kernel/src/proc/arch/x86_64.rs
+in impl X86HiddenRuntimeGenerationClaimsV1
+in fn enter_visible_retained_ownership_infallible(
+why the published process may keep only the resources checked under this selector
+step if !self.revalidate_exact() {
+step self.config.enter_visible_retained_ownership_infallible();
+step self.waitset.enter_visible_retained_ownership_infallible();
+step self.cap_table.enter_visible_retained_ownership_infallible();
+
+# --- Choosing the next process -----------------------------------------------
+
+file kernel/src/sched/arch/aarch64/selected_dispatch.rs
+in fn claim_dispatch_guards(
+why a process that is ending cannot be chosen
+step crate::sched::execution_retirement::begin_introduction(pid)
+step begin_pid_state_operation(pid)
+step match SELECTED_DISPATCH_LEDGER.try_claim(core_id, pid) {
+
+file kernel/src/sched/arch/aarch64/selected_dispatch.rs
+in fn capture_run_queue_front(
+why a queue entry is taken only by the core that already holds the process
+step match claim_dispatch_guards(pid, core_id) {
+step if !super::run_queue_core::take_selected_run_queue_front_exact(
+step Ok(RunQueueCaptureV1::Owned(SelectedDispatchV1 {
+
+file kernel/src/sched/arch/aarch64/selected_dispatch.rs
+in let mut inspect =
+why one process never runs on two cores
+step owner.check_selection_custody(1)?;
+step if !owner.peer_current_is_clear() {
+step match eligibility(pid, DispatchWaitSourceV1::RunQueue) {
+step !crate::sched::reservation::can_run(pid, core_id)
+step owner.check_selection_custody(2)?;
+step if !owner.peer_current_is_clear() {
+step Ok(Some(owner))
+
+file kernel/src/sched/arch/aarch64.rs
+in fn restore_inner_with_tail(
+why the queue entry is back before another core may choose the process
+step run_queue_core::defer_selected_run_queue_entry_exact(
+step if !self.ledger.release_exact() {
+step drop(self.wait_terminal.take());
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn prepare_selected_dispatch(
+why a core takes over a process only while everything it checked still holds
+step save_user_context(identity.expected_current_pid, tf)
+step capture_user_context_pinned(identity.pid)
+step crate::sched::prepare_execution_user_return_claim(
+step if !owner.revalidate_custody() || !owner.peer_current_is_clear() || !address_pin.revalidate()
+step || !context_pin.revalidate()
+step || !target_proc_generation_matches(
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn commit_selected_dispatch_frontier(
+why the registers, the address space and the reported PID change as one, and only then is the old process free
+step sealed.prepared.bookkeeping.account_before_frontier();
+step unsafe { activate_user_tables(context.target_tables) };
+step if !active_ttbr0_root_matches_exact(context.target_root) { direct_dispatch_fail_stop(); }
+step tf.set_regs(&context.target_context.regs);
+step pc = in(reg) context.target_context.elr_el1,
+step stage_fp_state_to_trapframe(tf, &context.target_context);
+step local_return.commit_at_dispatch_frontier_infallible();
+step crate::proc::publish_current_pid_exact_infallible( identity.core_id, identity.expected_current_pid, identity.pid, );
+step if let Err(queue_seal) = queue_seal.release_after_current_publication() { core::mem::forget(queue_seal); direct_dispatch_fail_stop(); }
+step let mut bookkeeping = bookkeeping.commit_after_frontier();
+step .publish_active_infallible();
+step bookkeeping.complete_after_current_publication_infallible();
+step .commit_after_current_publication_infallible(context.target_context.elr_el1);
+step bookkeeping.complete_after_source_release();
+step drop(context.context_pin);
+step drop(context.address_pin);
+step drop(context.owner);
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn wait_preserving_exception_return<
+why an interrupt taken while the core waits must not change where it returns to
+step elr = out(reg) elr,
+step spsr = out(reg) spsr,
+step if (daif & DAIF_I_BIT) == 0 {
+step crate::sched::arch::pause_cpu_time();
+step daif = in(reg) daif,
+step elr = in(reg) elr,
+step spsr = in(reg) spsr,
+step crate::sched::arch::resume_cpu_time();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in pub(crate) fn wait_for_wake_after(
+why an interrupt taken while the core waits must not change where it returns to
+step elr = out(reg) elr,
+step spsr = out(reg) spsr,
+step if (daif & DAIF_I_BIT) == 0 {
+step crate::sched::arch::pause_cpu_time();
+step if crate::arch::aarch64::uart::uart_drain_idle() { crate::sched::arch::resume_cpu_time(); return; }
+step crate::sched::arch::wait_wake_begin(core_id);
+step crate::sched::arch::wait_wake_end(core_id);
+step daif = in(reg) daif,
+step elr = in(reg) elr,
+step spsr = in(reg) spsr,
+step crate::sched::arch::resume_cpu_time();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in pub(crate) fn park_core_for_revoked_current(
+why a core leaves an ended process, and its address space, before it goes idle
+step save_user_context(pid, tf)
+step crate::proc::clear_current_pid();
+step if !crate::arch::aarch64::paging::install_parked_ttbr0_for_idle_core() {
+step crate::arch::aarch64::entry::arm_retirement_park(core)
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in pub(crate) fn switch_after_current_retirement(
+why a core never returns to the process that just ended
+step crate::proc::clear_current_pid();
+step if crate::arch::aarch64::paging::install_parked_ttbr0_for_idle_core() {
+step match switch_to_next_dispatch(tf) {
+step wait_for_interrupt_preserving_exception_return();
+
+file kernel/src/proc/arch/aarch64.rs
+in fn publish_current_pid_exact_infallible(
+why a core replaces only the PID it expected to find
+step compare_exchange_current_pid_for_core(core, expected_pid, target_pid).is_err()
+
+file kernel/src/sched/arch/aarch64.rs
+in fn publish_after_current_infallible(
+why the scheduler process reads a preempted PID and its number as a pair
+step PREEMPTED_PID[self.core_id].store(self.pid, Ordering::Release);
+step PREEMPTED_PUBLISHED_TOKEN[self.core_id].store(self.reservation_token, Ordering::Release);
+step if PREEMPTED_RESERVED_PID[self.core_id] .compare_exchange(
+step if PREEMPTED_RESERVATION[self.core_id] .compare_exchange(
+
+file kernel/src/sched/arch/aarch64.rs
+in pub(crate) fn ack_preempted_event(
+why only the process that was given an event may take it off the list
+step if !authority.matches(core_id, consumer_pid) {
+step PREEMPTED_STATE_LOCK.lock();
+step let claim = read_preempted_query_claim(core_id);
+step validate_preempt_event_ack_claim( claim, event, consumer_pid, ) .is_err() { return Err(-abi::errno::EPERM); }
+step match ack_preempted_published_identity_exact(
+step clear_preempted_query_claim(core_id);
+
+file kernel/src/arch/aarch64/syscall/prelude_sched.rs
+in fn sys_sched_preempt_event_query(
+why an event that could not be copied to its reader is offered again
+step crate::sched::acquire_preempt_event_consumer_authority(core_id, consumer_pid)
+step crate::sched::prepare_preempted_event_query(event, &authority)
+step if copy_bytes_to_user(out_ptr, bytes).is_err() { return -errno::EFAULT; }
+step if let Some(prepared) = prepared { prepared.commit(); }
+
+file kernel/src/sched/arch/aarch64.rs
+in pub(crate) fn arm_group_terminal_seal<
+why an ending process leaves the queue only when it runs on no other core
+step run_queue_core::close_idle_pid_phase(
+step run_queue_core::first_member_executing_on_peer_core(
+step match crate::sched::config::arm_group_terminal_seal(members) {
+step queue.retain(|queued| !members.contains(*queued));
+
+file kernel/src/sched/arch/aarch64.rs
+in fn abort_inner(&mut self)
+why a wake that arrives while an exit is taken back is not lost
+step self.config.abort_in_place();
+step .compare_exchange( PID_STATE_COMMITTING, PID_STATE_ACTIVE,
+step PENDING_WAKE_GROUPS.mark(restored_pending_groups);
+step PENDING_WAKE_ANY.store(true, Ordering::Release);
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn save_user_context_guarded(
+why saved registers change only under their revision, so a reader never keeps a torn copy
+step let mut ctxs = USER_CONTEXTS.lock();
+step let Some(revision_writer) = begin_user_context_write(pid, pid) else {
+step ctxs[idx] = ctx;
+step revision_writer.commit();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn write_saved_x0_admitted(
+why a late result is stored under the same revision
+step let mut ctxs = USER_CONTEXTS.lock();
+step let Some(revision_writer) = begin_user_context_write(pid, pid) else {
+step ctxs[idx] = ctx;
+step revision_writer.commit();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn clone_from_captured_parent_context(
+why a child gets the registers its parent had when it asked, and only in an empty slot
+step if revision != parent_context_revision {
+step let mut ctxs = USER_CONTEXTS.lock();
+step let revision_writer = begin_user_context_write(child_pid, child_pid).ok_or(-EPERM)?;
+step if ctxs[idx].valid || !ctxs[idx].bind_exact(child_pid) {
+step ctxs[idx] = child;
+step revision_writer.commit();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn load_user_context_guarded(
+why the first registers are written once, under their revision
+step if ctxs[idx].valid || !ctxs[idx].bind_exact(pid) {
+step let revision_writer = begin_user_context_write(pid, pid)?;
+step ctxs[idx] = ctx;
+step revision_writer.commit();
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn capture_user_context_pinned(
+why the target PID, register payload and revision must agree when the snapshot leaves the lock
+step crate::sched::config::begin_runtime_generation_operation(pid)?;
+step let contexts = USER_CONTEXTS.lock();
+step .pin_exact(crate::proc::pid_index(pid), pid)
+step if !context.is_valid_for(pid) || !pin.revalidate() { return None; }
+step drop(contexts);
+step Some((context, pin))
+
+only USER_CONTEXTS
+why a new path to the saved registers must use the same generation and revision protocol
+at 21 kernel/src/arch/aarch64/usermode/context.rs
+at 1 kernel/src/arch/aarch64/usermode/context_image_replacement.rs
+
+file kernel/src/arch/aarch64/usermode/context_image_replacement.rs
+in impl Drop for PreparedAarchImageContextReplacementV1
+in fn drop(
+why a successor cannot expose a new revision before its image and context are installed
+step if !self.committed {
+step if let Some(writer) = self.writer.take() {
+step if !self.contexts[crate::proc::pid_index(pid)].is_valid_for(pid) {
+step if self.materialized { writer.commit(); } else { drop(writer); }
+
+file kernel/src/sched/arch/aarch64.rs
+in pub(crate) fn prepare_preempted_event_query(
+why the query reserves only the event published to this consumer
+step if !authority.matches(core_id, consumer_pid) {
+step PREEMPTED_STATE_LOCK.lock();
+step if PREEMPTED_RESERVATION[core_id].load(Ordering::Acquire) != 0
+step Ok(Some(current)) if current == identity => {}
+step let current_claim = read_preempted_query_claim(core_id);
+step acquire_preempt_event_query_claim( current_claim, event, consumer_pid, )
+step store_preempted_query_claim(core_id, claim);
+step previous: current_claim, installed: claim, armed: true,
+
+file kernel/src/sched/arch/aarch64.rs
+in impl PreparedPreemptEventQueryV1
+in fn rollback_in_place(
+why a failed copy must never restore a claim on a different event
+step if !self.armed { return; }
+step PREEMPTED_STATE_LOCK.lock();
+step let current = read_preempted_query_claim(self.identity.core_id);
+step Ok(identity) => identity == Some(self.identity),
+step rollback_preempt_event_query_claim( current, self.installed, self.previous, event_still_published, )
+step store_preempted_query_claim(self.identity.core_id, restored);
+step self.armed = false;
+
+file kernel/src/sched/arch/aarch64.rs
+in impl Drop for PreparedPreemptEventQueryV1
+in fn drop(
+why returning on a failed copy must undo the claim
+step self.rollback_in_place();
+
+only publish_current_pid_exact_infallible(
+why only the prepared context may publish the current PID
+at 1 kernel/src/arch/aarch64/usermode/context.rs
+at 1 kernel/src/proc/arch/aarch64.rs
+
+only commit_selected_dispatch_frontier(
+why an unsealed selection cannot publish a current PID
+at 2 kernel/src/arch/aarch64/usermode/context.rs
+
+# --- Scheduler hints and core numbers ---------------------------------------
+
+only MAX_CORE - 1
+why a core number that is out of range must fail, not stand for the last core
+at 3 kernel/src/arch/aarch64/cpu.rs
+at 1 kernel/src/arch/aarch64/syscall/prelude_sched.rs
+
+file kernel/src/sched/hint.rs
+in pub fn set_next(
+why a hint never names a process that is ending or has been replaced
+step crate::sched::execution_retirement::begin_introduction(pid)
+step crate::sched::config::begin_runtime_generation_operation(pid)
+step NEXT_HINT.publish(core_id, pid)
+
+file kernel/src/sched/hint.rs
+in pub(crate) fn take_next_exact(
+why two cores never take hints for the same process at once
+step .compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire)
+step NEXT_HINT.take_exact(identity)
+step .compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire)
+
+file kernel/src/sched/hint.rs
+in impl ProductionHintTakeV1
+in fn consume(
+why the process only becomes available for another take after its hint is consumed
+step let _receipt = inner.consume();
+step self.release_pid_owner();
+
+file kernel/src/sched/hint.rs
+in impl Drop for ProductionHintTakeV1
+in fn drop(
+why the original hint is back before a competing take can succeed
+step if let Some(inner) = self.inner.take() { drop(inner); }
+step self.release_pid_owner();
+
+file kernel/src/sched/hint_core.rs
+in fn publish(
+why the PID is ready before its new hint number becomes available
+step let slot = self.slot(core_id)?;
+step .checked_add(1) .filter(|nonce| *nonce <= NONCE_MAX) .ok_or(HintMailboxErrorV1::NonceExhausted { core_id })?;
+step let publishing = control_word(nonce, HintPhaseV1::Publishing);
+step .compare_exchange(observed, publishing, Ordering::AcqRel, Ordering::Acquire)
+step slot.pid.store(pid, Ordering::Release);
+step .compare_exchange( publishing, control_word(nonce, HintPhaseV1::Available),
+
+file kernel/src/sched/hint_core.rs
+in fn peek(
+why the PID must be read between two observations of the same hint number
+step let before = slot.control.load(Ordering::Acquire);
+step let pid = slot.pid.load(Ordering::Acquire);
+step let after = slot.control.load(Ordering::Acquire);
+step if before != after || pid == 0 || identity.nonce == 0 {
+step HintPhaseV1::Publishing | HintPhaseV1::Taken | HintPhaseV1::RetirementSealed => {
+
+file kernel/src/sched/hint_core.rs
+in fn take_exact(
+why a competing publication cannot lend its new PID to an older reservation
+step if slot.pid.load(Ordering::Acquire) != identity.pid {
+step let available = control_word(identity.nonce, HintPhaseV1::Available);
+step let taken = control_word(identity.nonce, HintPhaseV1::Taken);
+step .compare_exchange(available, taken, Ordering::AcqRel, Ordering::Acquire)
+step if slot.pid.load(Ordering::Acquire) != identity.pid { hint_mailbox_fail_stop(); }
+step Ok(HintTakeV1 {
+
+file kernel/src/sched/hint_core.rs
+in fn restore_exact(
+why cancellation must restore only the same hint
+step .compare_exchange( control_word(self.identity.nonce, HintPhaseV1::Taken), control_word(self.identity.nonce, HintPhaseV1::Available),
+step hint_mailbox_fail_stop();
+step self.armed = false;
+
+file kernel/src/sched/hint_core.rs
+in fn consume(
+why consumption clears the PID before another publication may use the slot
+step let taken = control_word(self.identity.nonce, HintPhaseV1::Taken);
+step let publishing = control_word(self.identity.nonce, HintPhaseV1::Publishing);
+step .compare_exchange(taken, publishing, Ordering::AcqRel, Ordering::Acquire)
+step slot.pid.store(0, Ordering::Release);
+step .compare_exchange( publishing, control_word(self.identity.nonce, HintPhaseV1::Empty),
+
+file kernel/src/arch/x86_64/cpu.rs
+in fn online_cpu_topology_read_v1(
+why readers pin the same set of cores before and after copying the online bitmap
+step let before = ONLINE_CPU_TOPOLOGY_SEQUENCE.load(Ordering::Acquire);
+step if before & 1 != 0 {
+step let previous = ONLINE_TOPOLOGY_READERS.fetch_add(1, Ordering::Acquire);
+step if ONLINE_CPU_TOPOLOGY_SEQUENCE.load(Ordering::Acquire) != before {
+step let bitmap = u64::from(ONLINE_CPU_BITMAP.load(Ordering::Acquire));
+step if ONLINE_CPU_TOPOLOGY_SEQUENCE.load(Ordering::Acquire) == before {
+step return OnlineTopologyReadGuardV1 {
+
+file kernel/src/arch/x86_64/cpu.rs
+in fn with_topology_writer<
+why readers exclude updates and rejected changes preserve the original generation
+step if ONLINE_TOPOLOGY_READERS.load(Ordering::Acquire) != 0 {
+step let sequence = ONLINE_CPU_TOPOLOGY_SEQUENCE.load(Ordering::Acquire);
+step if sequence > u64::MAX - 2 {
+step .compare_exchange(sequence, sequence | 1, Ordering::AcqRel, Ordering::Acquire)
+step if ONLINE_TOPOLOGY_READERS.load(Ordering::Acquire) != 0 { ONLINE_CPU_TOPOLOGY_SEQUENCE.store(sequence, Ordering::Release); return Err(OnlineTopologyUpdateErrorV1::TopologyReadersActive); }
+step let result = update(sequence / 2 + 1);
+step let published_sequence = if result.is_ok() { sequence + 2 } else { sequence };
+step ONLINE_CPU_TOPOLOGY_SEQUENCE.store(published_sequence, Ordering::Release);
+
+# --- Current process on x86_64 ------------------------------------------------
+
+only Cr3::write(
+why  a core changes its page table only together with the PID it reports
+at   3 kernel/src/arch/x86_64/execution.rs
+
+file kernel/src/arch/x86_64/execution.rs
+in fn prepare_current_publication_internal_v1(
+why an ended process, or one that runs on another core, cannot become current
+step let target_claim = X86TargetPublicationClaimV1::acquire(target_pid)?;
+step if RETIRED_EXECUTION_PID[target_claim.slot].load(Ordering::Acquire) != 0 {
+step if (0..MAX_CORE).any(|slot| {
+step crate::sched::execution_retirement::begin_introduction(target_pid)
+step crate::arch::x86_64::paging::pin_live_page_table_root_identity_v1(target_pid)
+step if target_pin.root() != expected_target_root || !target_pin.revalidate() {
+step if target_entry.cr3_phys != target_pin.root() || !target_pin.revalidate() {
+step if CURRENT_PUBLICATION_OWNER[logical_slot] .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+
+file kernel/src/arch/x86_64/execution.rs
+in impl PreparedX86CurrentPublicationV1
+in pub(crate) fn commit(
+why the PID a core reports always belongs to the page table it runs on
+step if !self.revalidate_pre_frontier() {
+step if !self.revalidate_pre_frontier() || CURRENT_CONTROL[self.logical_slot] .compare_exchange(
+step Cr3::write(
+step if hardware_cr3() != self.target_root || !target_pin.revalidate() { current_execution_fail_stop(); }
+step let old_pin = current_pin.replace(target_pin);
+step CURRENT_ROOT[self.logical_slot].store(self.target_root, Ordering::Release);
+step CURRENT_ROOT_INCARNATION[self.logical_slot].store(self.target_root_incarnation, Ordering::Release);
+step CURRENT_ADDRESS_REVISION[self.logical_slot].store(self.target_address_revision, Ordering::Release);
+step CURRENT_TOPOLOGY_GENERATION[self.logical_slot].store(self.target_topology_generation, Ordering::Release);
+step CURRENT_PID[self.logical_slot].store(self.target_pid, Ordering::Release);
+step CURRENT_CONTROL[self.logical_slot].store(stable, Ordering::Release);
+step drop(old_pin);
+
+file kernel/src/arch/x86_64/syscall/handlers/resume_sched_memcpy.rs
+in fn sys_exo_set_resume(
+why nobody reads a resume address while it is being replaced
+step crate::arch::x86_64::execution::borrow_current_execution_v1()
+step let current = current_claim.observation();
+step if current.pid != crate::storage::DISPLAYOS_PID
+step if RESUME_CONTEXT_SEQUENCE .compare_exchange(
+step if RESUME_CONTEXT_READERS.load(AtomicOrdering::Acquire) != 0 || !current_claim.revalidate() {
+step RESUME_CONTEXT_SEQUENCE.store(sequence, AtomicOrdering::Release);
+step RESUME_ENTRY.store(entry as u64, AtomicOrdering::Relaxed);
+step RESUME_STACK.store(stack as u64, AtomicOrdering::Relaxed);
+step RESUME_CR3.store(current.root, AtomicOrdering::Relaxed);
+step RESUME_ROOT_INCARNATION.store(current.root_incarnation, AtomicOrdering::Relaxed);
+step RESUME_ADDRESS_REVISION.store(current.address_revision, AtomicOrdering::Relaxed);
+step RESUME_CONTEXT_SEQUENCE.store(published, AtomicOrdering::Release);
+
+file kernel/src/arch/x86_64/syscall/handlers/process_handoff.rs
+in fn sys_exit(
+why the exit is reported only after the core has left the ended process
+step prepare_current_execution_retirement_v1(source_pid)
+step prepare_current_publication_exact_v1(
+step crate::proc::exit_completion::prepare_x86_exit_status(
+step if !resume.revalidate() {
+step let Ok(_publication) = prepared.commit_for_no_return() else {
+step publish_exit();
+
+file kernel/src/arch/x86_64/syscall/handlers/wait_kill_alloc.rs
+in fn sys_exo_kill(
+why a kill is reported only for a process that runs on no core
+step crate::arch::x86_64::execution::prepare_absent_execution_retirement_v1(target_pid)
+step crate::proc::exit_completion::prepare_x86_exit_status(target_pid, KILL_STATUS, retirement)
+step publish_exit();
+
+file kernel/src/arch/x86_64/execution.rs
+in fn current_execution_observation_for_core_v1(
+why a reader must retry if the core changed identity while its PID and root were being read
+step let before = CURRENT_CONTROL[logical_slot].load(Ordering::Acquire);
+step let pid = CURRENT_PID[logical_slot].load(Ordering::Acquire);
+step let root = CURRENT_ROOT[logical_slot].load(Ordering::Acquire);
+step let root_incarnation = CURRENT_ROOT_INCARNATION[logical_slot].load(Ordering::Acquire);
+step let address_revision = CURRENT_ADDRESS_REVISION[logical_slot].load(Ordering::Acquire);
+step let topology_generation = CURRENT_TOPOLOGY_GENERATION[logical_slot].load(Ordering::Acquire);
+step let after = CURRENT_CONTROL[logical_slot].load(Ordering::Acquire);
+step if before != after { core::hint::spin_loop(); continue; }
+step return Some(X86CurrentExecutionObservationV1 {
+
+file kernel/src/arch/x86_64/syscall/handlers/resume_sched_memcpy.rs
+in fn get_resume_context(
+why a reader may use the resume address only under a stable publication sequence
+step let before = RESUME_CONTEXT_SEQUENCE.load(AtomicOrdering::Acquire);
+step if before == 0 || before & 1 != 0 {
+step let previous = RESUME_CONTEXT_READERS.fetch_add(1, AtomicOrdering::Acquire);
+step if RESUME_CONTEXT_SEQUENCE.load(AtomicOrdering::Acquire) != before {
+step let entry = RESUME_ENTRY.load(AtomicOrdering::Relaxed);
+step let root = RESUME_CR3.load(AtomicOrdering::Relaxed);
+step let after = RESUME_CONTEXT_SEQUENCE.load(AtomicOrdering::Acquire);
+step if before == after {
+
+file kernel/src/arch/x86_64/syscall/handlers/wait_kill_alloc.rs
+in fn sys_exo_alloc_and_map(
+why sealing and accounting refer to the caller while the kernel page table is active
+step crate::arch::x86_64::execution::borrow_kernel_cr3_temporarily_v1()
+step let Some(caller_pid) = kernel_cr3.caller_pid() else {
+step if kernel_cr3.caller_root() != parent_root {
+step is_sealed_for_root(parent_root, va64, 4096)
+step crate::memory::proc_mem::register_rootless_mapping( caller_pid,
+
+file kernel/src/exo/arch/x86_64.rs
+in fn is_sealed_for_current(
+why a seal lookup outside the kernel page table borrow checks the actual current root
+step is_sealed_for_root(current_cr3_phys(), start, len)
+
+# --- The first two services --------------------------------------------------
+
+file kernel/src/proc/arch/aarch64.rs
+in fn into_resident_owner_infallible(
+why both services are handed over together, or neither
+step || !member_markers.retained_exact(self.identities, nonce)
+step .finish_runtime_handoff_infallible(self.commit_receipt, retirement_authorities);
+step if !auxiliary.visible_retained_pair_exact(self.identities) {
+
+file kernel/src/proc/arch/aarch64.rs
+in fn install_published_infallible(
+why the pair is announced only when its owner is stored
+step published.into_resident_owner_infallible(
+step || !owner.resident_exact()
+step **guard = Some(owner);
+step slot.state.store(
+
+file kernel/src/proc/arch/x86_64.rs
+in fn into_resident_owner_infallible(
+why both services are handed over together, or neither
+step .finish_visible_retained_infallible(self.commit_receipt, retirement_authorities);
+step if !auxiliary.visible_retained_pair_exact(self.identities) {
+
+file kernel/src/proc/arch/x86_64.rs
+in fn install_published_infallible(
+why the pair is announced only when its owner is stored
+step published.into_resident_owner_infallible(self.origin_core, self.nonce);
+step || !owner.resident_exact() {
+step (*slot.owner.get()).write(owner);
+step slot.state.store(
+
+file kernel/src/sched/execution_lifecycle_syscall.rs
+in pub(crate) fn commit_infallible(
+why the end of a process is published after its own messages, and no others, are cleared
+step if !plan.matches_exact_cohort(exact_pids) {
+step if !pid_exit_wire_post_admission_clear_matches_projection_v1(
+step || !pid_exit_wire_invalidation_matches_projection_v1(
+step core.publish_prepared_pid_exit_cohort_infallible(exact_pids, &plan.actions, &plan.digests);
+step owner.armed = false;
+
+file libraryOS/linux_compat/src/process_lifecycle/descriptor_handoff.rs
+in pub(crate) fn serve_once(
+why programs start only after the two services agreed on one endpoint
+step if self.descriptor_completion.is_none() {
+step .stage_production_ack(&self.binding_owner, ack)
+step if let Err(error) = self.transport.complete_inbound(inbound) {
+step self.descriptor_ack_claim = Some(claim);
+step .complete_staged_production_ack(&self.binding_owner, claim)
+step self.descriptor_completion = Some(completion);
+step if self.descriptor_completion.is_none() {
+step .is_none_or(|completion| completion.descriptor() != self.binding_owner.descriptor())
+step drain_process_lifecycle_endpoint_nonblocking_v1(
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn drive_descriptor_handoff(
+why the other service hears that it is accepted only after its endpoint is bound
+step if !descriptor_matches_transport_v1(&handoff, context) {
+step self.bind_directory_bridge_before_ack_v1(&handoff, context, bind_linux_compat_peer_v1)?;
+step match transport.try_send(&ack_bytes) {
+step Ok(()) => transport.complete_inbound(inbound),
+step self.directory = directory_state_after_ack_publish_v1(handoff, ack_bytes);
+
+file libraryOS/orchestratoros/src/spawn_server/execution_lifecycle_production.rs
+in fn drive_pending_descriptor_ack_v1(
+why programs start only after the other service has read the answer
+step if progress.take_inbound().is_some() {
+step match descriptor_ack_delivery_decision_v1(handoff.directory_generation, facts) {
+step DescriptorAckDeliveryDecisionV1::Pending => Ok(()),
+step DescriptorAckDeliveryDecisionV1::EntryLive => {
+step self.directory = ExecutionLifecycleDirectoryStateV1::EntryLive { handoff };
+
+# --- Final kernel ELF -------------------------------------------------------
+
+file xtask/src/cmd/build.rs
+in pub async fn build_kernel_async(
+why the public async entry must return the inspected build result
+step { build_inspected_kernel_async(arch, release).await.map(drop) }
+
+file xtask/src/cmd/build.rs
+in pub fn build_kernel(
+why the public sync entry must return the inspected build result
+step { build_inspected_kernel(arch, release).map(drop) }
+
+file xtask/src/cmd/build.rs
+in mod kernel_elf
+in fn inspect(
+why the same AArch64 ELF must pass all three inspections before either builder can accept it
+step if !matches!(arch, TargetArch::Aarch64) { return Ok(Inspected(())); }
+step let kernel_elf = kernel_output_path(arch, release);
+step let profile = cargo_profile_dir(release);
+step let elf = aarch64_exception_return_inventory::verify_built_aarch64_kernel_exception_returns( &kernel_elf, profile, verification_origin, )?;
+step crate::cmd::aarch64_kernel_alias::verify_built(&elf, profile)?;
+step crate::cmd::kernel_terminal_park_inventory::verify_built(&elf, profile)?;
+step Ok(Inspected(()))
+
+file xtask/src/cmd/build.rs
+in fn build_inspected_kernel_async(
+why inspect cached files before return and newly built files before publishing them
+step verify_compat_rootfs_broker_projection()?;
+step if cache_hit(
+step revalidate_current_linux_compat_guest_producer_receipt(
+step let inspected = kernel_elf::inspect(arch, release, VerificationOriginV1::CacheHit)?;
+step verify_compat_rootfs_broker_projection()?;
+step return Ok(inspected);
+step if !status.success() {
+step revalidate_current_linux_compat_guest_producer_receipt(
+step verify_compat_rootfs_broker_projection()?;
+step let inspected = kernel_elf::inspect(arch, release, VerificationOriginV1::FreshBuild)?;
+step update_cache(
+step Ok(inspected)
+
+file xtask/src/cmd/build.rs
+in fn build_inspected_kernel(
+why inspect cached files before return and newly built files before publishing them
+step verify_compat_rootfs_broker_projection()?;
+step if cache_hit(
+step revalidate_current_linux_compat_guest_producer_receipt(
+step let inspected = kernel_elf::inspect(arch, release, VerificationOriginV1::CacheHit)?;
+step verify_compat_rootfs_broker_projection()?;
+step return Ok(inspected);
+step if !status.success() {
+step revalidate_current_linux_compat_guest_producer_receipt(
+step verify_compat_rootfs_broker_projection()?;
+step let inspected = kernel_elf::inspect(arch, release, VerificationOriginV1::FreshBuild)?;
+step update_cache(
+step Ok(inspected)
+
+# --- Linux processes ---------------------------------------------------------
+
+file libraryOS/linux_compat/src/process_lifecycle/descriptor_handoff.rs
+in fn prepare_thread_clone_registration_v1<
+why the plan sent to the kernel is built from facts that are still true
+step registry.clone_parent_facts(parsed.parent_pid()) else {
+step .begin_thread_registration(
+step .begin_fork_child_registration(
+step if registry.clone_parent_facts(parsed.parent_pid()) != Ok(facts) {
+step .to_mechanism_plan_payload(
+
+file kernel/src/proc/compat_service_binding.rs
+in pub(crate) fn bind(
+why the messages of the old Linux service are gone before the new one is named
+step try_lock_linux_terminal_completion_lifecycle()
+step if pid == 0 || !(alive(pid) || crate::proc::is_reserved_pid(pid)) {
+step if server() == pid {
+step GENERATION
+step reset();
+step SERVER.store(pid, Ordering::Release);
+
+file kernel/src/proc/compat_service_binding.rs
+in pub(crate) fn nominate(
+why only the two system services may name the Linux service
+step control_subject(caller).and_then(|()| bind(service as u32, crate::storage::workspace_runtime::reset))

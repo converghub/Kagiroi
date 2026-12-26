@@ -1,0 +1,94 @@
+{
+ "version": 1,
+ "steps": [
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "text",
+   "text": "notify ok build finished"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "text",
+   "text": "notify warn disk almost full"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "wait",
+   "ms": 9000
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "text",
+   "text": "notify list"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 700
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  },
+  {
+   "op": "text",
+   "text": "notify clear"
+  },
+  {
+   "op": "key",
+   "chord": [
+    "ret"
+   ]
+  },
+  {
+   "op": "wait",
+   "ms": 900
+  },
+  {
+   "op": "capture",
+   "count": 1,
+   "interval_ms": 0
+  }
+ ]
+}

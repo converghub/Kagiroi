@@ -1,0 +1,37 @@
+[package]
+name = "linux_compat_guest_app"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+abi = { path = "../../abi" }
+spin.workspace = true
+linux_compat = { path = "../linux_compat", features = ["linux-compat-server"] }
+ioos = { path = "../ioos", features = ["linux-libos"] }
+kagiroi_rt = { path = "../kagiroi_rt", features = ["service-heap"] }
+libos_common = { path = "../common" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+sha2.workspace = true
+
+[features]
+default = []
+linux-compat-guest = []
+resident-images = ["linux-compat-guest", "linux_compat/resident-images", "libos_common/resident-images"]
+resident-peer = ["resident-images"]
+self-build-workspace = ["linux-compat-guest"]
+dawn-browser-image = ["codex-guest-image", "ioos/dawn-browser-image"]
+codex-guest-image = ["linux-compat-guest", "ioos/codex-guest-image"]
+
+[[bin]]
+name = "linux_compat_guest"
+path = "src/main.rs"
+required-features = ["linux-compat-guest"]
+test = false
+bench = false

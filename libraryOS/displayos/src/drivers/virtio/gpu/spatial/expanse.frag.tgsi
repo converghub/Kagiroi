@@ -1,0 +1,122 @@
+FRAG
+DCL IN[0], GENERIC[0], CONSTANT
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+DCL IN[3], GENERIC[3], CONSTANT
+DCL OUT[0], COLOR
+DCL CONST[0..4]
+DCL TEMP[0..7]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 2.0}
+IMM[1] FLT32 {0.005, 0.012, 0.034, 0.24}                        # unlit wall, footprint floor
+IMM[2] FLT32 {4.0, 5.0, 0.31, 0.27}                             # rooms, half width and height of a window
+IMM[3] FLT32 {0.75487767, 0.56984029, 17.174, 1.35}
+IMM[4] FLT32 {1.0, 0.62, 0.28, 0.86}
+IMM[5] FLT32 {0.62, 0.9, 1.0, 0.45}
+IMM[6] FLT32 {0.62, 0.3, 0.34, 0.045}
+IMM[7] FLT32 {0.5, 6.0, 0.22, 2.6}                              # speed in gaps per second, sharpness, place and strength of a lane
+IMM[8] FLT32 {0.25, 0.42, 0.07, 0.0}                            # length of a gap, steady light, tint, -
+IMM[9] FLT32 {1.0, 0.4, 0.16, 0.0}                              # tail lights
+IMM[10] FLT32 {0.05, 0.34, 0.25, 3.0}                           # light between the trees, trees across a block
+IMM[11] FLT32 {0.95, -0.6, 0.334, 1.3}
+0: DDX TEMP[0].xy, IN[1].xyxy
+1: DDY TEMP[0].zw, IN[1].xyxy
+2: ABS TEMP[0], TEMP[0]
+3: ADD TEMP[0].xy, TEMP[0].xyxy, TEMP[0].zwzw                   # Footprint of a pixel on the face.
+4: MAX TEMP[0].xy, TEMP[0].xyxy, IMM[1].xxxx
+5: SUB TEMP[1].xy, IMM[0].yyyy, IN[1].xyxy
+6: MIN TEMP[1].xy, TEMP[1].xyxy, IN[1].xyxy
+7: DIV TEMP[1].xy, TEMP[1].xyxy, TEMP[0].xyxy
+8: MIN TEMP[1].z, TEMP[1].xxxx, TEMP[1].yyyy
+9: SUB_SAT TEMP[1].z, IMM[0].yyyy, TEMP[1].zzzz                 # Outline, one pixel wide whatever the distance.
+10: MAX TEMP[1].w, TEMP[0].xxxx, TEMP[0].yyyy
+11: MAD_SAT TEMP[1].w, -TEMP[1].wwww, IMM[10].wwww, IMM[0].yyyy
+12: MUL TEMP[1].z, TEMP[1].zzzz, TEMP[1].wwww
+13: IF IN[3].xxxx
+14:   MAX TEMP[4].w, TEMP[0].xxxx, TEMP[0].yyyy
+15:   SGE TEMP[2].x, IN[3].xxxx, IMM[0].wwww
+16:   IF TEMP[2].xxxx
+17:     MUL TEMP[2].xy, IN[1].xyxy, IMM[10].wwww                # A park: trees with a little light among them.
+18:     FRC TEMP[2].xy, TEMP[2].xyxy
+19:     SUB TEMP[2].xy, TEMP[2].xyxy, IMM[0].zzzz
+20:     DP2 TEMP[2].z, TEMP[2].xyxy, TEMP[2].xyxy
+21:     MAD_SAT TEMP[2].z, -TEMP[2].zzzz, IMM[2].yyyy, IMM[0].yyyy
+22:     MUL TEMP[2].z, TEMP[2].zzzz, TEMP[2].zzzz
+23:     MUL_SAT TEMP[2].w, TEMP[4].wwww, IMM[10].wwww
+24:     LRP TEMP[2].z, TEMP[2].wwww, IMM[8].xxxx, TEMP[2].zzzz
+25:     MAD TEMP[3].xyz, IMM[10], TEMP[2].zzzz, IMM[1]
+26:   ELSE
+27:     LRP TEMP[2].x, IN[3].wwww, IN[1].xxxx, IN[1].yyyy       # A street. Red lights leave on one side, white ones come on the other.
+28:     LRP TEMP[2].y, IN[3].wwww, IN[1].yyyy, IN[1].xxxx
+29:     SUB TEMP[2].y, TEMP[2].yyyy, IMM[0].zzzz
+30:     SGE TEMP[3].w, TEMP[2].yyyy, IMM[0].xxxx
+31:     ABS TEMP[2].z, TEMP[2].yyyy
+32:     SUB TEMP[2].z, TEMP[2].zzzz, IMM[7].zzzz
+33:     ABS TEMP[2].z, TEMP[2].zzzz
+34:     MUL TEMP[2].z, TEMP[2].zzzz, IMM[7].yyyy
+35:     SUB_SAT TEMP[2].z, IMM[0].yyyy, TEMP[2].zzzz
+36:     MUL_SAT TEMP[4].x, TEMP[4].wwww, IMM[0].wwww            # Far off, the lanes run together.
+37:     LRP TEMP[2].z, TEMP[4].xxxx, IMM[8].xxxx, TEMP[2].zzzz
+38:     ADD TEMP[2].x, TEMP[2].xxxx, IN[3].yyyy
+39:     MUL TEMP[2].x, TEMP[2].xxxx, IMM[8].xxxx
+40:     CMP TEMP[2].x, -TEMP[3].wwww, -TEMP[2].xxxx, TEMP[2].xxxx
+41:     MAD TEMP[2].x, CONST[4].xxxx, -IMM[7].xxxx, TEMP[2].xxxx
+42:     FRC TEMP[2].w, TEMP[2].xxxx
+43:     MUL TEMP[2].w, TEMP[2].wwww, TEMP[2].wwww
+44:     MUL TEMP[2].w, TEMP[2].wwww, TEMP[2].wwww
+45:     LRP TEMP[2].w, TEMP[4].xxxx, IMM[8].xxxx, TEMP[2].wwww
+46:     MAD TEMP[2].w, TEMP[2].wwww, IMM[7].wwww, IMM[8].yyyy
+47:     MUL TEMP[2].z, TEMP[2].zzzz, TEMP[2].wwww
+48:     LRP TEMP[5].xyz, TEMP[3].wwww, IMM[5], IMM[9]
+49:     MAD TEMP[3].xyz, IN[0], IMM[8].zzzz, IMM[1]
+50:     MAD TEMP[3].xyz, TEMP[5], TEMP[2].zzzz, TEMP[3]
+51:   ENDIF
+52: ELSE
+53:   IF IN[1].zzzz
+54:     MAD TEMP[2].x, IN[3].zzzz, IMM[6].yyyy, IMM[6].wwww     # A roof.
+55:     MAD TEMP[2].x, TEMP[1].zzzz, IMM[6].xxxx, TEMP[2].xxxx
+56:     MAD TEMP[3].xyz, IN[0], TEMP[2].xxxx, IMM[1]
+57:   ELSE
+58:     MAD TEMP[7].x, IN[3].zzzz, IMM[2].yyyy, IMM[2].xxxx     # Rows of rooms, some of them lit.
+59:     FLR TEMP[7].x, TEMP[7].xxxx
+60:     MUL TEMP[7].y, IN[0].wwww, TEMP[7].xxxx
+61:     MUL TEMP[7].y, TEMP[7].yyyy, IMM[11].xxxx
+62:     FLR TEMP[7].y, TEMP[7].yyyy
+63:     MAX TEMP[7].y, TEMP[7].yyyy, IMM[0].yyyy                # xy rooms across and up
+64:     MUL TEMP[4].xy, IN[1].xyxy, TEMP[7].xyxy
+65:     FLR TEMP[5].xy, TEMP[4].xyxy
+66:     FRC TEMP[4].xy, TEMP[4].xyxy
+67:     DP2 TEMP[5].x, TEMP[5].xyxy, IMM[3].xyxy
+68:     ADD TEMP[5].x, TEMP[5].xxxx, IN[1].wwww
+69:     FRC TEMP[5].x, TEMP[5].xxxx
+70:     ADD TEMP[5].y, TEMP[5].xxxx, IMM[3].zzzz
+71:     MUL TEMP[5].x, TEMP[5].xxxx, TEMP[5].yyyy
+72:     FRC TEMP[5].x, TEMP[5].xxxx                             # x the room's own number
+73:     SUB TEMP[4].xy, TEMP[4].xyxy, IMM[0].zzzz
+74:     ABS TEMP[4].xy, TEMP[4].xyxy
+75:     SUB TEMP[4].xy, IMM[2].zwzw, TEMP[4].xyxy
+76:     MUL TEMP[6].xy, TEMP[0].xyxy, TEMP[7].xyxy
+77:     DIV TEMP[4].xy, TEMP[4].xyxy, TEMP[6].xyxy
+78:     ADD_SAT TEMP[4].xy, TEMP[4].xyxy, IMM[0].zzzz
+79:     MUL TEMP[4].x, TEMP[4].xxxx, TEMP[4].yyyy
+80:     MAD TEMP[7].z, IN[1].wwww, IMM[11].yyyy, IMM[11].xxxx   # Some towers are awake, others asleep.
+81:     SGE TEMP[5].y, TEMP[5].xxxx, TEMP[7].zzzz
+82:     MUL TEMP[4].x, TEMP[4].xxxx, TEMP[5].yyyy
+83:     MAX TEMP[6].x, TEMP[6].xxxx, TEMP[6].yyyy               # Rooms smaller than a pixel become their average.
+84:     MUL_SAT TEMP[6].x, TEMP[6].xxxx, IMM[11].wwww
+85:     SUB TEMP[7].z, IMM[0].yyyy, TEMP[7].zzzz
+86:     MUL TEMP[7].z, TEMP[7].zzzz, IMM[11].zzzz
+87:     LRP TEMP[4].x, TEMP[6].xxxx, TEMP[7].zzzz, TEMP[4].xxxx
+88:     SGE TEMP[5].z, TEMP[5].xxxx, IMM[4].wwww
+89:     LRP TEMP[5].xyz, TEMP[5].zzzz, IMM[4], IMM[5]
+90:     LRP TEMP[5].xyz, IMM[5].wwww, TEMP[5], IN[0]
+91:     MUL TEMP[6].y, IN[1].yyyy, IN[1].yyyy
+92:     MAD TEMP[6].y, TEMP[6].yyyy, IMM[6].zzzz, IMM[6].wwww
+93:     MAD TEMP[3].xyz, IN[0], TEMP[6].yyyy, IMM[1]
+94:     MAD TEMP[3].xyz, TEMP[5], TEMP[4].xxxx, TEMP[3]
+95:     MUL TEMP[1].z, TEMP[1].zzzz, IMM[6].yyyy
+96:     MAD TEMP[3].xyz, IN[0], TEMP[1].zzzz, TEMP[3]
+97:   ENDIF
+98: ENDIF
+99: LRP OUT[0].xyz, IN[2].wwww, IN[2], TEMP[3]
+100: MOV OUT[0].w, IMM[0].yyyy
+101: END

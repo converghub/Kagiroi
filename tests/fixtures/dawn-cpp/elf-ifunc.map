@@ -1,0 +1,1 @@
+LETTERS_IFUNC { global: upper_letter; alphabet_shift; local: *; };

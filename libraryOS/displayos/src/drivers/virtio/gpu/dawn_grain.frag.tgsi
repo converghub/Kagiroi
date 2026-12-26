@@ -1,0 +1,47 @@
+FRAG
+DCL IN[0], GENERIC[0], CONSTANT
+DCL IN[1], GENERIC[1], CONSTANT
+DCL IN[2], GENERIC[2], LINEAR
+DCL OUT[0], COLOR
+DCL TEMP[0..2]
+IMM[0] FLT32 {1.00000000, 0.50000000, 255.00000000, 0.00392156862745}
+IMM[1] FLT32 {0.00000000, 0.01000000, 2.0, 0.00000000}
+IMM[2] FLT32 {2.0, 5.0, 1.4142, 2.2361}
+0: FLR TEMP[2].xy, IN[2].xyxy
+1: ADD TEMP[2].xy, TEMP[2].xyxy, IMM[0].yyyy
+2: SUB TEMP[2].xy, TEMP[2].xyxy, IN[0].xyxy
+3: DP2 TEMP[0].x, TEMP[2], TEMP[2]
+4: IF IN[1].wwww
+5: MUL TEMP[1].x, IN[0].zzzz, IN[0].zzzz
+6: RCP TEMP[1].x, TEMP[1].xxxx
+7: MAD_SAT TEMP[0].x, -TEMP[0].xxxx, TEMP[1].xxxx, IMM[0].xxxx
+8: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[0].xxxx
+9: ELSE
+10: SQRT TEMP[0].y, TEMP[0].xxxx
+11: SGE TEMP[1].z, IMM[2].xxxx, IN[0].zzzz
+12: IF TEMP[1].zzzz
+13: SEQ TEMP[1].xy, TEMP[0].xxxx, IMM[2].xyxy
+14: CMP TEMP[0].y, -TEMP[1].xxxx, IMM[2].zzzz, TEMP[0].yyyy
+15: CMP TEMP[0].y, -TEMP[1].yyyy, IMM[2].wwww, TEMP[0].yyyy
+16: ENDIF
+17: SUB TEMP[0].x, IN[0].zzzz, TEMP[0].yyyy
+18: ADD_SAT TEMP[0].x, TEMP[0].xxxx, IMM[0].yyyy
+19: ENDIF
+20: MUL TEMP[1].x, IN[0].wwww, IMM[0].zzzz
+21: SLT TEMP[1].y, IMM[1].zzzz, IN[0].zzzz
+22: IF TEMP[1].yyyy
+23: FLR TEMP[1].x, TEMP[1].xxxx
+24: ENDIF
+25: MUL TEMP[0].x, TEMP[0].xxxx, TEMP[1].xxxx
+26: FLR TEMP[0].x, TEMP[0].xxxx
+27: MUL TEMP[0].x, TEMP[0].xxxx, IMM[0].wwww
+28: SLT TEMP[1].xy, IN[2].xyxy, IN[2].zwzw
+29: SGE TEMP[2].xy, IN[2].xyxy, IMM[1].xxxx
+30: MUL TEMP[1].xy, TEMP[1].xyxy, TEMP[2].xyxy
+31: MUL TEMP[0].x, TEMP[1].xxxx, TEMP[0].xxxx
+32: MUL TEMP[0].x, TEMP[1].yyyy, TEMP[0].xxxx
+33: SLT TEMP[1].x, IMM[1].yyyy, IN[0].wwww
+34: MUL TEMP[0].x, TEMP[1].xxxx, TEMP[0].xxxx
+35: MOV OUT[0].xyz, IN[1]
+36: MOV OUT[0].w, TEMP[0].xxxx
+37: END

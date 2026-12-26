@@ -1,0 +1,68 @@
+#!/usr/bin/python3.11 -I
+"""A calculator that takes a whole line, and keeps what was reckoned."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from sums import reckon, shown
+from kagi_gtk import *
+
+NAME = "sums.json"
+ROWS = (("7", "8", "9", "÷"), ("4", "5", "6", "×"), ("1", "2", "3", "−"), ("0", ".", "%", "+"),
+        ("(", ")", "消す", "="))
+
+
+def build(window):
+    past = [tuple(line) for line in kept(NAME, [])][-6:]
+    lines = [label(css="soft") for _ in range(4)]
+    result = label("0", "big")
+    entry = gtk_entry_new()
+    gtk_entry_set_placeholder_text(entry, "例: (120 + 80) × 1.1".encode())
+    for part in [*lines, result]:
+        gtk_widget_set_halign(part, 2)
+
+    def history():
+        shown_now = [("", "")] * 4 + past
+        for part, (line, value) in zip(lines, shown_now[-4:]):
+            say(part, f"{line} = {value}" if line else "")
+
+    def text():
+        return gtk_editable_get_text(entry).decode()
+
+    def write(line):
+        gtk_editable_set_text(entry, line.encode())
+        gtk_editable_set_position(entry, -1)
+
+    def changed():
+        value = reckon(text())
+        say(result, shown(value) if value is not None else ("0" if not text() else "…"))
+
+    def done():
+        line, value = text(), reckon(text())
+        if value is None:
+            return
+        past.append((line, shown(value)))
+        del past[:-6]
+        keep(NAME, past)
+        history()
+        write(shown(value))
+
+    def press(word):
+        if word == "=":
+            done()
+        elif word == "消す":
+            write("")
+        else:
+            write(text() + word)
+
+    on(entry, "changed", changed)
+    on(entry, "activate", done)
+    # Typed, "=" does what the key of that name does.
+    keys(window, lambda key: key == "=" and (done(), True)[1], first=True)
+    history()
+    look = {"=": "main", "消す": "soft"}
+    pad = grid([[button(word, lambda word=word: press(word), look.get(word, "soft" if word in "()%" else ""))
+                 for word in row] for row in ROWS])
+    return box(box(*lines, gap=2), result, entry, pad, gap=12, css="pad", grow=True)
+
+
+show("sums", "電卓", build, 340, 560, "button { font-size: 18px; }")

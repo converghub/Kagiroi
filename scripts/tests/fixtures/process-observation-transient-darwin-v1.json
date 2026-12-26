@@ -1,0 +1,766 @@
+{
+  "acceptance_eligible": false,
+  "base_cases": {
+    "escaped-session-is-observed-with-its-new-session": false,
+    "getpgid-failed": false,
+    "getsid-failed": false,
+    "kinfo-absent": false,
+    "kinfo-microseconds-overflow": false,
+    "kinfo-negative-microseconds": false,
+    "kinfo-negative-start-seconds": false,
+    "kinfo-oversized-record": false,
+    "kinfo-pgid-differs-from-getpgid": false,
+    "kinfo-pid-differs": false,
+    "kinfo-short-record": false,
+    "kinfo-sysctl-failed": false,
+    "kinfo-sysctl-failed-with-eperm-libproc": false,
+    "kinfo-zero-start-seconds": false,
+    "libproc-corroborates-kinfo": false,
+    "libproc-disagrees-only-after": false,
+    "libproc-eperm-minus-one": false,
+    "libproc-eperm-setuid-member": false,
+    "libproc-esrch-live": false,
+    "libproc-esrch-with-kinfo-zombie": true,
+    "libproc-other-errno": false,
+    "libproc-pgid-disagrees": false,
+    "libproc-pid-disagrees": false,
+    "libproc-ppid-disagrees": true,
+    "libproc-readable-then-eperm-after-setuid-exec": false,
+    "libproc-sec-disagrees": false,
+    "libproc-short-read": false,
+    "libproc-short-read-with-eperm": false,
+    "libproc-usec-disagrees": false,
+    "libproc-zero-without-errno": false,
+    "session-changed-within-snapshot": false,
+    "snapshots-differ-in-birth": false,
+    "snapshots-differ-in-group": false,
+    "snapshots-differ-in-parent": true,
+    "snapshots-differ-in-session": false,
+    "zombie-corroborated": false,
+    "zombie-seen-only-by-kinfo-after": false,
+    "zombie-seen-only-by-libproc-before": false
+  },
+  "base_corpus": "process-birth-identity-darwin-v1.json",
+  "cases": [
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "exit-between-snapshots",
+      "pid": 4242,
+      "transient": true
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-between-snapshots-with-libproc-eperm",
+      "pid": 4242,
+      "transient": true
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-within-and-between-snapshots",
+      "pid": 4242,
+      "transient": true
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 4,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 4,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "stopped-between-snapshots-is-observed",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4101,
+        "sid_before": 4101
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-and-session-moved",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4201,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-and-group-moved",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231731
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231731
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-and-birth-changed",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 22,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-with-libproc-other-errno",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 64,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-with-libproc-short-read",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": -1,
+        "sid_before": -1
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "exit-with-getsid-failed",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": -1,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "exit-with-getpgid-failed",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "libproc-esrch-while-kinfo-live-after-reparent",
+      "pid": 4242,
+      "transient": false
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": -1,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "name": "reparent-with-kinfo-sysctl-failed",
+      "pid": 4242,
+      "transient": false
+    }
+  ],
+  "contract": "BuildProcessCustodianV1.ProcessIdentityV1",
+  "description": "Whether an unavailable Darwin observation has the transient shape: every read succeeds and agrees on the pid, the birth, the session and the group, and only ppid (between snapshots, or kinfo against libproc) or the process state differs; libproc may be unreadable only with EPERM, or with ESRCH while kinfo reports a zombie. The shape alone never makes a process observable; the custodian and the broker additionally require kill(pid, 0) to succeed without an observed exit before a bounded cleanup loop may observe again. base_cases holds the expectation for every case of the base corpus by name.",
+  "release_proof": false,
+  "role": "test_corpus",
+  "schema": "kagiroi.build_process_custodian.darwin_transient_corpus.v1"
+}

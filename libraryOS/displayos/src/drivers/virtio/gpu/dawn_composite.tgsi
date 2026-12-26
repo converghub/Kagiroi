@@ -1,0 +1,71 @@
+FRAG
+DCL IN[0], GENERIC[0], LINEAR
+DCL OUT[0], COLOR
+DCL SAMP[0]
+DCL SAMP[1]
+DCL SVIEW[0], 2D, FLOAT
+DCL SVIEW[1], 2D, FLOAT
+DCL TEMP[0..3]
+IMM[0] FLT32 {2.0, 0.0, 0.0625, 0.25}
+IMM[1] FLT32 {0.125, 0.0625, 0.0, 0.0}
+IMM[2] FLT32 {0.78, 1.0, 0.0, 0.0}
+0: SGE TEMP[0].x, IN[0].xxxx, IMM[0].xxxx
+1: IF TEMP[0].xxxx
+2: SUB TEMP[0], IN[0], IMM[0].xyyy
+3: TEX TEMP[1], TEMP[0], SAMP[0], 2D
+4: MUL TEMP[1], TEMP[1], IMM[0].wwww
+5: ADD TEMP[2], TEMP[0], IMM[0].zyyy
+6: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+7: MAD TEMP[1], TEMP[3], IMM[1].xxxx, TEMP[1]
+8: SUB TEMP[2], TEMP[0], IMM[0].zyyy
+9: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+10: MAD TEMP[1], TEMP[3], IMM[1].xxxx, TEMP[1]
+11: ADD TEMP[2], TEMP[0], IMM[0].yzyy
+12: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+13: MAD TEMP[1], TEMP[3], IMM[1].xxxx, TEMP[1]
+14: SUB TEMP[2], TEMP[0], IMM[0].yzyy
+15: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+16: MAD TEMP[1], TEMP[3], IMM[1].xxxx, TEMP[1]
+17: ADD TEMP[2], TEMP[0], IMM[0].zzyy
+18: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+19: MAD TEMP[1], TEMP[3], IMM[1].yyyy, TEMP[1]
+20: SUB TEMP[2], TEMP[0], IMM[0].zzyy
+21: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+22: MAD TEMP[1], TEMP[3], IMM[1].yyyy, TEMP[1]
+23: ADD TEMP[2], TEMP[0], IMM[0].zyyy
+24: SUB TEMP[2], TEMP[2], IMM[0].yzyy
+25: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+26: MAD TEMP[1], TEMP[3], IMM[1].yyyy, TEMP[1]
+27: SUB TEMP[2], TEMP[0], IMM[0].zyyy
+28: ADD TEMP[2], TEMP[2], IMM[0].yzyy
+29: TEX TEMP[3], TEMP[2], SAMP[0], 2D
+30: MAD TEMP[1], TEMP[3], IMM[1].yyyy, TEMP[1]
+31: IF IN[0].zzzz
+32: TEX TEMP[3], TEMP[0], SAMP[1], 2D
+33: MAX TEMP[2].x, TEMP[3].xxxx, TEMP[3].yyyy
+34: MAX TEMP[2].x, TEMP[2].xxxx, TEMP[3].zzzz
+35: ADD_SAT TEMP[2].x, TEMP[2].xxxx, IMM[2].xxxx
+36: SGE TEMP[2].y, IN[0].zzzz, IMM[0].xxxx
+37: MAX TEMP[2].x, TEMP[2].xxxx, TEMP[2].yyyy
+38: LRP TEMP[1].xyz, TEMP[2].xxxx, TEMP[3], TEMP[1]
+39: MUL TEMP[1].xyz, TEMP[1], IN[0].wwww
+40: MOV TEMP[1].w, IN[0].wwww
+41: ENDIF
+42: MOV OUT[0], TEMP[1]
+43: ELSE
+44: SLT TEMP[2].x, IN[0].xxxx, IMM[0].yyyy
+45: IF TEMP[2].xxxx
+46: ADD TEMP[0], IN[0], IMM[0].xyyy
+47: TEX TEMP[1], TEMP[0], SAMP[0], 2D
+48: MOV OUT[0].xyz, TEMP[1]
+49: MOV OUT[0].w, IMM[2].yyyy
+50: ELSE
+51: TEX TEMP[1], IN[0], SAMP[0], 2D
+52: MAX TEMP[2].x, TEMP[1].xxxx, TEMP[1].yyyy
+53: MAX TEMP[2].x, TEMP[2].xxxx, TEMP[1].zzzz
+54: ADD_SAT TEMP[2].x, TEMP[2].xxxx, IMM[2].xxxx
+55: MUL OUT[0].xyz, TEMP[1], TEMP[2].xxxx
+56: MOV OUT[0].w, TEMP[2].xxxx
+57: ENDIF
+58: ENDIF
+59: END

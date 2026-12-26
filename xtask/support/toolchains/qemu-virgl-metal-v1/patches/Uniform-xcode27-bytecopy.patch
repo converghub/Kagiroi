@@ -1,0 +1,13 @@
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/Uniform.cpp b/Source/ThirdParty/ANGLE/src/libANGLE/Uniform.cpp
+index 7e53113b..19de56db 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/Uniform.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/Uniform.cpp
+@@ -25,7 +25,7 @@ LinkedUniform::LinkedUniform(GLenum typeIn,
+     // arrays are always flattened, which means at most 1D array
+     ASSERT(arraySizesIn.size() <= 1);
+ 
+-    memset(this, 0, sizeof(*this));
++    memset(static_cast<void *>(this), 0, sizeof(*this));
+     SetBitField(pod.type, typeIn);
+     SetBitField(pod.precision, precisionIn);
+     pod.location = locationIn;

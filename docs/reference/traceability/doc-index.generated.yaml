@@ -1,0 +1,3753 @@
+- path: docs/README.md
+  doc_id: DOCS-PORTAL
+  doc_type: portal
+  status: active
+  owner:
+  - docs
+  version: 2026-12
+  source_of_truth: docs
+  applies_to:
+  - docs/**
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/autogenesis/**
+  - crates/autogenesis_core/**
+  - crates/kagiroi_proof/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: not-run
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/README.md
+  doc_id: DOCS-ARCH-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  - architecture
+  version: 2026-07-25
+  source_of_truth: docs
+  applies_to:
+  - docs/architecture/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending-phase-3-architecture-adrs
+    ci_job: not-run-phase-3-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/architecture.md
+  doc_id: ARCH-ASIS-SYSTEM
+  doc_type: architecture
+  status: active
+  owner:
+  - kernel
+  - architecture
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/**
+  - libraryOS/**
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes:
+  - docs/architecture.md
+  validated_at:
+    commit: 298e8d6520d4b46646fb5598c74f53b02f24e7dc
+    ci_job: local-source-review
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/network_ipc.md
+  doc_id: ARCH-ASIS-NETWORK-IPC
+  doc_type: architecture
+  status: active
+  owner:
+  - network
+  - orchestrator
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/networkos/src/**
+  - libraryOS/common/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/architecture/as-is/runtime_io.md
+  - docs/runtime_io.md
+  validated_at:
+    commit: 6a2e384412fc60f99152e0ed21b4876e41e6e82e
+    ci_job: manual-docs-runtime-io-bulk-migration-2026-03-12
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/observability.md
+  doc_id: ARCH-ASIS-OBSERVABILITY
+  doc_type: architecture
+  status: active
+  owner:
+  - diagnostics
+  - runtime
+  - abi
+  - kernel
+  version: 2026-07
+  source_of_truth: docs
+  applies_to:
+  - abi/src/log.rs
+  - abi/src/syscall.rs
+  - kernel/src/log/arch/**
+  - libraryOS/linux_compat/src/api.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - libraryOS/diagnosticsos/src/**
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - abi/src/log.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/architecture/as-is/runtime_io.md
+  - docs/runtime_io.md
+  validated_at:
+    commit: 6a2e384412fc60f99152e0ed21b4876e41e6e82e
+    ci_job: manual-docs-runtime-io-bulk-migration-2026-03-12
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/orchestrator.md
+  doc_id: ARCH-ASIS-ORCHESTRATOR
+  doc_type: architecture
+  status: active
+  owner:
+  - orchestrator
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/orchestratoros/src/**
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - libraryOS/orchestratoros/src/topology_loader.rs
+  supersedes:
+  - docs/orchestrator.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/remote_ops.md
+  doc_id: ARCH-ASIS-REMOTE-OPS
+  doc_type: architecture
+  status: active
+  owner:
+  - diagnostics
+  - orchestrator
+  version: 2026-07-25
+  source_of_truth: docs
+  applies_to:
+  - crates/remoteops_auth_protocol/src/**
+  - libraryOS/diagnosticsos/src/**
+  - xtask/src/cmd/remote_ops.rs
+  - xtask/src/cmd/app.rs
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/tests/remoteops_security_floor_cli.rs
+  supersedes:
+  - docs/architecture/as-is/runtime_io.md
+  - docs/runtime_io.md
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/runtime.md
+  doc_id: ARCH-ASIS-RUNTIME
+  doc_type: architecture
+  status: active
+  owner:
+  - runtime
+  - architecture
+  version: 2026-10-03
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  - abi/src/execution_creation.rs
+  - abi/src/proc.rs
+  - kernel/src/sched/execution_creation.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - kernel/src/proc/arch/aarch64.rs
+  - kernel/src/proc/arch/x86_64.rs
+  related_tests:
+  - libraryOS/kagiroi_rt/src/wait.rs
+  - xtask/src/cmd/doc_governance.rs
+  - abi/src/execution_creation.rs
+  - kernel/src/sched/execution_creation.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes:
+  - docs/architecture/as-is/runtime_io.md
+  - docs/runtime_io.md
+  validated_at:
+    commit: pending-execution-creation-foundation-b23a40
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/as-is/ui_display.md
+  doc_id: ARCH-ASIS-UI-DISPLAY
+  doc_type: architecture
+  status: active
+  owner:
+  - displayos
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/displayos/src/**
+  - abi/src/gsp.rs
+  - abi/src/gsp_v1.rs
+  related_tests:
+  - libraryOS/displayos/tests/support/shell_workbench_tests.rs
+  supersedes:
+  - docs/ui_display.md
+  validated_at:
+    commit: 298e8d6520d4b46646fb5598c74f53b02f24e7dc
+    ci_job: local-source-review
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/decisions/adr-evidence-derived-goal-facts-v1.md
+  doc_id: ADR-EVIDENCE-DERIVED-GOAL-FACTS-V1-2026-07-25
+  doc_type: architecture
+  status: design_frozen_implementation_pending
+  owner:
+  - architecture
+  - proof
+  - autogenesis
+  - remoteops
+  - lifecycle
+  - networkos
+  - codex_app
+  version: 2026-07-25
+  source_of_truth: docs/goal.md
+  applies_to:
+  - docs/goal.md
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/autogenesis/**
+  - apps/codex_app_server/src/**
+  - libraryOS/networkos/src/**
+  - libraryOS/diagnosticsos/src/**
+  - libraryOS/linux_compat/src/**
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/autogenesis/tests.rs
+  supersedes:
+  - direct-product-messaging-boolean-writes
+  - health-as-product-proof
+  - remoteops-response-as-product-proof
+  validated_at:
+    commit: pending-phase-3-architecture-adrs
+    ci_job: not-run-phase-3-docs-only
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/architecture/decisions/adr-execution-generation-cohort-v1.md
+  doc_id: ADR-EXECUTION-GENERATION-COHORT-V1-2026-07-25
+  doc_type: architecture
+  status: phase5_t0_t2_local_mechanism_complete_phase6_activation_pending
+  owner:
+  - architecture
+  - abi
+  - kernel
+  - orchestratoros
+  - libos
+  - proof
+  version: 2026-07-29
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/bootinfo.rs
+  - abi/src/cap.rs
+  - abi/src/execution_creation.rs
+  - abi/src/spawn.rs
+  - kernel/src/cap/**
+  - kernel/src/event/**
+  - kernel/src/memory/**
+  - kernel/src/proc/**
+  - libraryOS/common/src/**
+  - libraryOS/linux_compat/src/**
+  - libraryOS/orchestratoros/src/**
+  - libraryOS/displayos/src/**
+  - libraryOS/ioos/src/**
+  related_tests:
+  - abi/src/bootinfo.rs
+  - abi/src/spawn.rs
+  - kernel/src/mapping_lease_core_lib.rs
+  - libraryOS/orchestratoros/src/spawn_server/bootstrap_ring_transport.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 7e118b89d1314a1ba46f8f3ce04339df27da20e4
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/architecture/decisions/adr-flight-linearization-v1.md
+  doc_id: ADR-FLIGHT-LINEARIZATION-V1-2026-07-25
+  doc_type: architecture
+  status: design_frozen_implementation_pending
+  owner:
+  - build
+  - autogenesis
+  - proof
+  version: 2026-07-25
+  source_of_truth: docs/goal.md
+  applies_to:
+  - tools/kagiroi_broker/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/support/boundary-policy/kernel_cargo_resolved_authority_v2.txt
+  - .github/workflows/xtask-ci.yml
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-phase-3-architecture-adrs
+    ci_job: not-run-phase-3-docs-only
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/architecture/decisions/adr-remoteops-authenticated-channel-v2.md
+  doc_id: ADR-REMOTEOPS-AUTHENTICATED-CHANNEL-V2-2026-07-25
+  doc_type: architecture
+  status: design_frozen_implementation_pending
+  owner:
+  - architecture
+  - remoteops
+  - diagnosticsos
+  - qemu
+  - xtask
+  - mcp
+  - proof
+  version: 2026-07-25
+  source_of_truth: docs/goal.md
+  applies_to:
+  - crates/remoteops_auth_protocol/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - libraryOS/common/src/**
+  - kernel/src/cap/**
+  - tools/kagiroi_broker/**
+  - scripts/kagiroi_remote_ops_authority.py
+  - xtask/src/cmd/remote_ops.rs
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/autogenesis/**
+  - xtask/src/qemu/run_parts/**
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/tests/remoteops_security_floor_cli.rs
+  - tools/mcp_bridge/tests/probe_security_floor.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-phase-3-architecture-adrs
+    ci_job: not-run-phase-3-docs-only
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/architecture/target/application_substrate_v1.md
+  doc_id: ARCH-TARGET-APPLICATION-SUBSTRATE-V1
+  doc_type: design
+  status: draft
+  owner:
+  - architecture
+  - displayos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/architecture/target/**
+  - docs/specs/kagiroi_app_lifecycle.md
+  - docs/specs/kagiroi_capability_manifest_v1.md
+  - docs/specs/kagiroi_event_substrate_v1.md
+  - apps/kagiroi_native_window_probe/**
+  - crates/kagiroi_proof/**
+  - libraryOS/displayos/src/**
+  - libraryOS/orchestratoros/src/**
+  related_tests:
+  - libraryOS/displayos/tests/display_session_readiness_tests.rs
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/architecture_v2.md
+  doc_id: ARCH-TARGET-SYSTEM-V2
+  doc_type: design
+  status: draft
+  owner:
+  - architecture
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/**
+  - libraryOS/**
+  related_tests: []
+  supersedes:
+  - docs/design/architecture_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/capability_model_v2.md
+  doc_id: ARCH-TARGET-CAPABILITY-V2
+  doc_type: design
+  status: draft
+  owner:
+  - kernel
+  - abi
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/cap/**
+  - abi/src/**
+  related_tests: []
+  supersedes:
+  - docs/design/capability_model_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/future_os_v1.md
+  doc_id: ARCH-TARGET-FUTURE-OS-V1
+  doc_type: design
+  status: draft
+  owner:
+  - architecture
+  - orchestrator
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - docs/architecture/target/**
+  - docs/specs/**
+  - docs/ops/runbooks/**
+  - docs/reference/samples/**
+  - docs/plans/roadmap.md
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: 5e05d45adac8968f1b57f1d7ca59e70fdc6240aa
+    ci_job: manual-docs-governance-2026-03-15
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/ipc_spec_v2.md
+  doc_id: ARCH-TARGET-IPC-V2
+  doc_type: design
+  status: draft
+  owner:
+  - runtime
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/common/src/ipc/**
+  - abi/src/**
+  related_tests: []
+  supersedes:
+  - docs/design/ipc_spec_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/linux_personality_v2.md
+  doc_id: ARCH-TARGET-LINUX-PERSONALITY-V2
+  doc_type: design
+  status: draft
+  owner:
+  - linux_compat
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/linux_compat/**
+  - libraryOS/linux_libos/**
+  - abi/src/linux_entry.rs
+  - abi/src/linux_operation.rs
+  - kernel/src/proc/resident_call.rs
+  related_tests: []
+  supersedes:
+  - docs/design/linux_personality_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/observability_v2.md
+  doc_id: ARCH-TARGET-OBSERVABILITY-V2
+  doc_type: design
+  status: draft
+  owner:
+  - diagnostics
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/diagnosticsos/src/**
+  - tools/mcp_bridge/src/**
+  related_tests: []
+  supersedes:
+  - docs/design/observability_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/orchestrator_v2.md
+  doc_id: ARCH-TARGET-ORCHESTRATOR-V2
+  doc_type: design
+  status: draft
+  owner:
+  - orchestrator
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/orchestratoros/src/**
+  related_tests: []
+  supersedes:
+  - docs/design/orchestrator_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/resident_intelligence_v1.md
+  doc_id: ARCH-TARGET-RESIDENT-INTELLIGENCE-V1
+  doc_type: target
+  status: active
+  owner:
+  - architecture
+  - orchestratoros
+  - memoryos
+  - displayos
+  - proof
+  version: v1
+  source_of_truth: docs/architecture/target/resident_intelligence_v1.md
+  applies_to:
+  - docs/architecture/target/resident_intelligence_v1.md
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending-resident-intelligence-2.1-3.0-doc-pack
+    ci_job: pending-doc-governance
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/runtime_v2.md
+  doc_id: ARCH-TARGET-RUNTIME-V2
+  doc_type: design
+  status: draft
+  owner:
+  - runtime
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  related_tests: []
+  supersedes:
+  - docs/design/runtime_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/verification_strategy_v2.md
+  doc_id: ARCH-TARGET-VERIFICATION-V2
+  doc_type: design
+  status: draft
+  owner:
+  - xtask
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - xtask/src/**
+  - tests/**
+  related_tests: []
+  supersedes:
+  - docs/design/verification_strategy_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/architecture/target/windows_personality_v2.md
+  doc_id: ARCH-TARGET-WINDOWS-PERSONALITY-V2
+  doc_type: design
+  status: draft
+  owner:
+  - windows_compat
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/windows_compat/**
+  related_tests: []
+  supersedes:
+  - docs/design/windows_personality_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/goals/desktop-usable-20260927.md
+  doc_id: GOAL-KAGIROI-DESKTOP-USABLE-20260927
+  doc_type: goal
+  status: active
+  owner:
+  - architecture
+  - displayos
+  - kernel
+  - xtask
+  version: 2026-12-25
+  source_of_truth: docs/goals/desktop-usable-20260927.md
+  applies_to:
+  - kernel/src/**
+  - libraryOS/displayos/**
+  - libraryOS/orchestratoros/**
+  - libraryOS/storageos/**
+  - xtask/src/qemu/**
+  related_tests:
+  - kernel/tests/wait_dispatch_return.rs
+  - libraryOS/displayos/tests/wayland_dbus_activation_policy_tests.rs
+  - libraryOS/displayos/tests/wayland_window_ownership_tests.rs
+  - xtask/src/qemu/autoscript.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/README.md
+  doc_id: DOCS-OPS-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  - xtask
+  version: 2026-07
+  source_of_truth: docs
+  applies_to:
+  - docs/ops/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/policies/surface_matrix.md
+  doc_id: OPS-POLICY-SURFACE-MATRIX
+  doc_type: policy
+  status: active
+  owner:
+  - orchestrator
+  - diagnostics
+  version: 2026-07-25
+  source_of_truth: docs
+  applies_to:
+  - tools/mcp_bridge/src/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/src/cmd/remote_ops.rs
+  related_tests:
+  - tools/mcp_bridge/src/lib.rs
+  - tools/mcp_bridge/tests/probe_security_floor.rs
+  - xtask/tests/remoteops_security_floor_cli.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes:
+  - docs/design/surface_matrix.md
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: tools/mcp_bridge/src/lib.rs
+- path: docs/ops/runbooks/agent-contracts.md
+  doc_id: OPS-RUNBOOK-AGENT-CONTRACTS
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - docs
+  version: 2026-09-progressive-instructions-v1
+  source_of_truth: docs
+  applies_to:
+  - AGENTS.md
+  - docs/ops/runbooks/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-local-instruction-verification
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/autogenesis-xtask-cli.md
+  doc_id: OPS-RUNBOOK-AUTOGENESIS-XTASK-CLI
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - proof
+  - release
+  version: v3
+  source_of_truth: docs/ops/runbooks/autogenesis-xtask-cli.md
+  applies_to:
+  - docs/goal.md
+  - xtask/src/cmd/autogenesis/cli.rs
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending-v3-autogenesis-spec-pack-integration
+    ci_job: pending-doc-governance
+  replaced_by: null
+  generated_from: kagiroi_v3_autogenesis_reactor_spec_pack.zip:commands/xtask_autogenesis_cli.md
+- path: docs/ops/runbooks/build-and-run-runbook.md
+  doc_id: OPS-RUNBOOK-BUILD-AND-RUN
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - scripts
+  version: 2026-07
+  source_of_truth: docs
+  applies_to:
+  - xtask/src/**
+  - scripts/**
+  related_tests:
+  - scripts/tests/host_bootstrap_contract_test.py
+  - scripts/tests/measure_build_test.py
+  - scripts/tests/test_kagiroi_self_host_source_selection.py
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/observe_failure_tests.rs
+  supersedes: []
+  validated_at:
+    commit: working-tree
+    ci_job: local-required
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/claude-agent.md
+  doc_id: OPS-RUNBOOK-CLAUDE-AGENT
+  doc_type: runbook
+  status: active
+  owner:
+  - apps
+  - docs
+  version: 2026-11-claude-agent-v1
+  source_of_truth: docs
+  applies_to:
+  - crates/kagiroi_task_runtime/claude_sidecar/**
+  - crates/kagiroi_task_runtime/src/claude.rs
+  - apps/codex_app_server/src/host.rs
+  - apps/codex_app_server/src/host_main.rs
+  - apps/codex_app_server/src/resident_http.rs
+  - scripts/kagiroi_workbench.py
+  - tools/kagiroi_resident_client/resident_client.py
+  related_tests:
+  - crates/kagiroi_task_runtime/claude_sidecar/install_test.py
+  - crates/kagiroi_task_runtime/claude_sidecar/sidecar_check.mjs
+  - crates/kagiroi_task_runtime/src/claude_tests.rs
+  - crates/kagiroi_task_runtime/tests/agent_task.rs
+  - apps/codex_app_server/tests/resident_http.rs
+  - tools/kagiroi_resident_client/tests/resident_client_test.py
+  - scripts/tests/kagiroi_development_commands_test.py
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-claude-agent-runbook-drill-2026-11-12
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/dev-hotload.md
+  doc_id: OPS-RUNBOOK-DEV-HOTLOAD
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - kernel
+  version: 2026-05
+  source_of_truth: docs
+  applies_to:
+  - abi/src/dev_hotload.rs
+  - kernel/src/dev_hotload.rs
+  - kernel/build.rs
+  - xtask/src/cmd/dev_hotload.rs
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  - xtask/src/qemu/run_parts/aarch64_runner.rs
+  related_tests:
+  - kernel/build.rs
+  - abi/src/dev_hotload.rs
+  - xtask/src/cmd/dev_hotload.rs
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-docs-governance-2026-05-05
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/documentation.md
+  doc_id: OPS-RUNBOOK-DOCUMENTATION
+  doc_type: runbook
+  status: active
+  owner:
+  - docs
+  - devex
+  version: 2026-12-26
+  source_of_truth: docs/ops/runbooks/documentation.md
+  applies_to:
+  - docs/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/docs_audit.rs
+  - xtask/src/tests/ci_inputs.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: not-run
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/external-ai-reachability-probe.md
+  doc_id: OPS-RUNBOOK-EXTERNAL-AI-REACHABILITY-PROBE
+  doc_type: runbook
+  status: active
+  owner:
+  - apps
+  - security
+  - docs
+  version: 2026-11-external-ai-probe-v1
+  source_of_truth: docs
+  applies_to:
+  - tools/external_ai_probe/probe_server.py
+  - tools/external_ai_probe/results-template.json
+  - tools/external_ai_probe/tests/probe_server_test.py
+  - tools/kagiroi_resident_relay/relay_server.py
+  - tools/kagiroi_resident_relay/relay_client.py
+  related_tests:
+  - tools/external_ai_probe/tests/probe_server_test.py
+  - tools/kagiroi_resident_relay/tests/relay_test.py
+  - apps/codex_app_server/tests/resident_http.rs
+  supersedes: []
+  validated_at:
+    commit: pending-external-ai-probe-00a
+    ci_job: local-external-ai-probe-unittest-2026-11-23
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/github-actions-posture.md
+  doc_id: KAGIROI-GITHUB-ACTIONS-POSTURE
+  doc_type: runbook
+  status: active
+  owner:
+  - devex
+  - proof
+  - release
+  - xtask
+  version: 2026-12-25
+  source_of_truth: docs/ops/runbooks/github-actions-posture.md
+  applies_to:
+  - .github/workflows/**
+  - .github/dependabot.yml
+  - tools/kagiroi_broker/**
+  - xtask/src/cmd/autogenesis/**
+  - docs/ops/runbooks/workflow-gates.md
+  related_tests:
+  - xtask/src/tests/ci_inputs.rs
+  - scripts/tests/host_bootstrap_contract_test.py
+  supersedes: []
+  validated_at:
+    commit: local-working-tree
+    ci_job: pending-first-run
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/guest-codex-runtime-v1.md
+  doc_id: OPS-RUNBOOK-GUEST-CODEX-RUNTIME-V1
+  doc_type: runbook
+  status: active
+  owner:
+  - displayos
+  - xtask
+  version: 2026-12-guest-codex-v2
+  source_of_truth: docs/ops/runbooks/guest-codex-runtime-v1.md
+  applies_to:
+  - scripts/kagiroi_dawn_security_key.py
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  - xtask/fixtures/dawn/**
+  related_tests:
+  - scripts/tests/test_kagiroi_dawn_security_key.py
+  supersedes: []
+  validated_at:
+    commit: open-source-trim-2026-12-25
+    ci_job: doc-lint
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/issue195-admission-cutover.md
+  doc_id: OPS-RUNBOOK-ISSUE195-ADMISSION-CUTOVER
+  doc_type: runbook
+  status: active
+  owner:
+  - autogenesis
+  - xtask
+  version: 2026-11-16
+  source_of_truth: docs
+  applies_to:
+  - crates/kagiroi_host_admission/**
+  - scripts/kagiroi_hostslot_adapter.py
+  - scripts/kagiroi_admission_install.py
+  related_tests:
+  - crates/kagiroi_host_admission/src/managed/tests.rs
+  - crates/kagiroi_host_admission/src/migration.rs
+  - scripts/tests/test_kagiroi_hostslot_adapter.py
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-issue195-admission-fixture
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/ops.md
+  doc_id: OPS-RUNBOOK-INDEX
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - docs
+  version: 2026-07
+  source_of_truth: docs
+  applies_to:
+  - docs/ops/runbooks/**
+  - xtask/src/**
+  - scripts/**
+  related_tests:
+  - scripts/tests/host_bootstrap_contract_test.py
+  - scripts/tests/measure_build_test.py
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/ops.md
+  validated_at:
+    commit: working-tree
+    ci_job: local-required
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/qemu-input-runbook.md
+  doc_id: OPS-RUNBOOK-QEMU-INPUT
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - displayos
+  version: 2026-04
+  source_of_truth: docs
+  applies_to:
+  - xtask/src/**
+  - libraryOS/displayos/**
+  - docs/ops/runbooks/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-docs-governance-2026-04-29
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/qemu-virgl-metal-cli.md
+  doc_id: OPS-QEMU-VIRGL-METAL-CLI
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - displayos
+  version: 2026-12-26
+  source_of_truth: xtask/src/cmd/mac_graphics_workload.rs
+  applies_to:
+  - xtask/support/toolchains/qemu-virgl-metal-v1/source-lock.json
+  - xtask/support/toolchains/qemu-virgl-metal-native-v19/source-lock.json
+  - xtask/src/cmd/mac_graphics_workload.rs
+  - xtask/support/toolchains/qemu-virgl-metal-native-v19/prepare-fixed.py
+  - xtask/support/toolchains/qemu-virgl-metal-native-v19/build-fixed.py
+  - xtask/support/toolchains/native-provider-fixed-driver.py
+  - scripts/build_compat_rootfs.py
+  related_tests:
+  - libraryOS/displayos/tests/dawn_zero_contract_tests.rs
+  - scripts/tests/kagiroi_native_provider_fixed_driver_test.py
+  supersedes: []
+  validated_at:
+    commit: open-source-trim-2026-12-26
+    ci_job: doc-lint
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/release-publication.md
+  doc_id: OPS-RUNBOOK-RELEASE-PUBLICATION
+  doc_type: runbook
+  status: active
+  owner:
+  - docs
+  - release
+  version: 2026-12
+  source_of_truth: docs
+  applies_to:
+  - scripts/public_source/**
+  - .github/**
+  - CHANGELOG.md
+  - docs/plans/releases/product-0.0.4-release-notes.md
+  related_tests:
+  - scripts/tests/kagiroi_source_attribution_test.py
+  - scripts/tests/kagiroi_check_identity_test.py
+  supersedes: []
+  validated_at:
+    commit: working-tree
+    ci_job: local-required
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/remote-ops-runbook.md
+  doc_id: OPS-RUNBOOK-REMOTE-OPS
+  doc_type: runbook
+  status: active
+  owner:
+  - diagnostics
+  - remoteops
+  version: 2026-07-25
+  source_of_truth: docs/goal.md
+  applies_to:
+  - crates/remoteops_auth_protocol/src/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/src/cmd/remote_ops.rs
+  - xtask/src/cmd/app.rs
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/tests/remoteops_security_floor_cli.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/rollback-runbook.md
+  doc_id: OPS-RUNBOOK-ROLLBACK
+  doc_type: runbook
+  status: active
+  owner:
+  - docs
+  - release
+  version: 2026-04
+  source_of_truth: docs
+  applies_to:
+  - AGENTS.md
+  - docs/ops/runbooks/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-docs-governance-2026-04-29
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/sched-progress-debugging.md
+  doc_id: OPS-RUNBOOK-SCHED-PROGRESS-DEBUGGING
+  doc_type: runbook
+  status: active
+  owner:
+  - displayos
+  - kernel
+  - linux_compat
+  version: 2026-05
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/displayos/src/runtime/progress.rs
+  - libraryOS/displayos/src/runtime/tasks/wayland_runtime/**
+  - kernel/src/arch/*/syscall/**
+  related_tests:
+  - kernel/src/sched/handoff.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-sched-progress-refresh-2026-05-05
+  replaced_by: null
+  generated_from: null
+- path: docs/ops/runbooks/workflow-gates.md
+  doc_id: OPS-RUNBOOK-WORKFLOW-GATES
+  doc_type: runbook
+  status: active
+  owner:
+  - xtask
+  - docs
+  version: 2026-07-development-cycle-broker-v1
+  source_of_truth: docs
+  applies_to:
+  - AGENTS.md
+  - docs/ops/runbooks/**
+  - xtask/support/boundary-policy/**
+  - scripts/kagiroi_parallel_workspace.py
+  - scripts/kagiroi_storage_budget.py
+  - scripts/kagiroi_rustfmt_in_place.py
+  - scripts/kagiroi_storage_lifecycle.py
+  - scripts/kagiroi_task_lane_release.py
+  - scripts/kagiroi_host_python_bytecode_check.py
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - scripts/tests/kagiroi_parallel_workspace_test.py
+  - scripts/tests/kagiroi_storage_lifecycle_test.py
+  supersedes: []
+  validated_at:
+    commit: pending-development-cycle-broker-v1
+    ci_job: local-only-build-flight-broker
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/README.md
+  doc_id: DOCS-PLANS-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  - architecture
+  version: 2026-12
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: not-run
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/aarch64-global-counter-time.md
+  doc_id: PLAN-AARCH64-GLOBAL-COUNTER-TIME
+  doc_type: plan
+  status: active
+  owner:
+  - kernel
+  version: 2026-10-03
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/arch/aarch64/timer.rs
+  - kernel/src/arch/aarch64/irq.rs
+  - kernel/src/arch/aarch64/system_counter_core.rs
+  - kernel/src/arch/aarch64/mod.rs
+  - kernel/src/mapping_lease_core_lib.rs
+  - kernel/src/event/tx.rs
+  - libraryOS/displayos/src/orchestrator/native_clock.rs
+  - libraryOS/displayos/src/orchestrator/mod/prelude_state.rs
+  related_tests:
+  - kernel/src/arch/aarch64/system_counter_core.rs
+  - kernel/src/memory/mapping_lease/tests.rs
+  - kernel/src/event/tx.rs
+  - libraryOS/displayos/tests/frame_cadence_clock_contract_tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending-global-counter-time
+    ci_job: local-diagnostic-only
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/aarch64-high-half-kernel-layout-v1-20261024.md
+  doc_id: PLAN-AARCH64-HIGH-HALF-KERNEL-LAYOUT-V1-20261024
+  doc_type: design
+  status: draft
+  owner:
+  - kernel
+  - proof
+  - xtask
+  version: 2026-10-25.4
+  source_of_truth: docs
+  applies_to:
+  - kernel/linker-aarch64.ld
+  - kernel/src/arch/aarch64/mmu.rs
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/src/arch/aarch64/paging/kernel_alias_core.rs
+  - kernel/src/arch/aarch64/entry.rs
+  - kernel/src/arch/aarch64/exception.rs
+  - kernel/src/arch/aarch64/el1_stack_core.rs
+  - kernel/src/arch/aarch64/usermode/context.rs
+  - kernel/src/arch/aarch64/usermode/copy.rs
+  - kernel/src/aarch64_mmu_config_contract.rs
+  - crates/kagiroi_artifact_stream_host/src/lib.rs
+  - crates/kagiroi_artifact_stream_host/src/initial_export_authority.rs
+  - crates/kagiroi_artifact_stream_host/src/stop_verdict.rs
+  - xtask/src/qemu/run_parts/prelude_helpers.rs
+  - xtask/src/qemu/run_parts/mac_graphics_capture.rs
+  - docs/specs/abi.md
+  related_tests:
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/src/aarch64_mmu_config_contract.rs
+  - xtask/src/qemu/run_parts/prelude_helpers.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/address-space-mapping-transaction-v1.md
+  doc_id: PLAN-KAGIROI-ADDRESS-SPACE-MAPPING-TRANSACTION-V1
+  doc_type: plan
+  status: active
+  owner:
+  - kernel
+  - memory
+  - architecture
+  version: v1
+  source_of_truth: docs/goal.md
+  applies_to:
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - kernel/src/arch/aarch64/syscall/**
+  - kernel/src/memory/descriptor_mapping.rs
+  related_tests:
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/src/arch/aarch64/syscall/entry_resume_alloc_handoff.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-address-space-mapping-transaction-v1
+    ci_job: pending-build-flight-broker-gates
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/autogenesis/v3/pinned_mapping_lease_v1.md
+  doc_id: PLAN-AUTOGENESIS-V3-PINNED-MAPPING-LEASE-V1
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - abi
+  - displayos
+  - proof
+  version: v1
+  source_of_truth: docs/plans/autogenesis/v3/pinned_mapping_lease_v1.md
+  applies_to:
+  - abi/src/version.rs
+  - abi/src/syscall.rs
+  - abi/src/klog2.rs
+  - kernel/src/memory/**
+  - kernel/src/proc/arch/**
+  - libraryOS/common/src/**
+  - libraryOS/displayos/src/trace/klog2/**
+  related_tests:
+  - abi/src/version.rs
+  - kernel/src/memory/arch/x86_64/maptx.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - libraryOS/displayos/tests/artifact_stream_control_page_producer_tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending-pinned-mapping-lease-v1
+    ci_job: pending-brokered-mapping-lease-gates
+  replaced_by: null
+  generated_from: architecture-review-ArtifactStreamControlPageV1
+- path: docs/plans/boundary-policy-contained-entry-20261113.md
+  doc_id: PLAN-BOUNDARY-POLICY-CONTAINED-ENTRY-20261113
+  doc_type: plan
+  status: in_progress
+  owner:
+  - broker
+  - xtask
+  version: 2026-11-13
+  source_of_truth: docs
+  applies_to:
+  - tools/kagiroi_broker/src/**
+  - tools/strict_boundary_worker/**
+  - tools/mac_vz_execution_domain/containerization_controller/**
+  - xtask/src/cmd/boundary_policy/**
+  related_tests:
+  - tools/kagiroi_broker/src/containerization_projection/tests.rs
+  - tools/kagiroi_broker/src/native_guest/containerization_runtime/tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/build-broker-rust-redesign-v1-20261024.md
+  doc_id: PLAN-BUILD-BROKER-RUST-REDESIGN-V1-20261024
+  doc_type: design
+  status: active
+  owner:
+  - xtask
+  - proof
+  - devex
+  version: 2026-12-25.1
+  source_of_truth: docs
+  applies_to:
+  - tools/kagiroi_broker/**
+  - xtask/support/broker-policy.v1.json
+  - xtask/support/broker-conformance/**
+  - scripts/kagiroi_process_identity.py
+  - scripts/kagiroi_broker_install.py
+  - xtask/support/broker-entry.v1.json
+  - xtask/src/cmd/autogenesis/host_gate.rs
+  - xtask/src/cmd/autogenesis/gate_plan.rs
+  - xtask/src/paths/out_paths.rs
+  - crates/autogenesis_core/src/schema.rs
+  related_tests:
+  - tools/kagiroi_broker/tests/flight.rs
+  - tools/kagiroi_broker/tests/flight/completed_owner.rs
+  - tools/kagiroi_broker/tests/flight/prelaunch_recovery.rs
+  - tools/kagiroi_broker/tests/flight/lane_recovery.rs
+  - tools/kagiroi_broker/tests/flight/snapshot_witness.rs
+  - tools/kagiroi_broker/tests/flight/unknown_records.rs
+  - crates/kagiroi_contract_checks/tests/broker_policy_v1.rs
+  - xtask/src/cmd/tests/broker_binary_reader.rs
+  - scripts/tests/kagiroi_process_identity_test.py
+  - scripts/tests/kagiroi_broker_install_test.py
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/dma-registration-lifecycle-v1.md
+  doc_id: PLAN-DMA-REGISTRATION-LIFECYCLE-V1-2026-07-19
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - libos
+  - iommu
+  version: 2026-07-19
+  source_of_truth: docs/goal.md
+  applies_to:
+  - kernel/src/iommu/dma.rs
+  - libraryOS/common/src/dma.rs
+  - libraryOS/common/src/initial_image_registration.rs
+  - docs/goal.md
+  related_tests:
+  - kernel/src/iommu/dma.rs
+  - libraryOS/common/src/dma.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-dma-registration-lifecycle-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/execution-set-retirement-v1-2026-07-12.md
+  doc_id: PLAN-EXECUTION-SET-RETIREMENT-V1-2026-07-12
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - scheduler
+  - process
+  - memory
+  version: 2026-12-10
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/sched/**
+  - kernel/src/proc/arch/aarch64.rs
+  - kernel/src/arch/aarch64/irq.rs
+  - kernel/src/arch/aarch64/exception.rs
+  - kernel/src/arch/aarch64/usermode/context.rs
+  - kernel/src/arch/x86_64/ap.rs
+  - kernel/src/arch/x86_64/apic/lapic.rs
+  - kernel/src/arch/x86_64/cpu.rs
+  - kernel/src/arch/x86_64/entry.rs
+  - kernel/src/arch/x86_64/interrupts.rs
+  - kernel/src/arch/x86_64/paging/map.rs
+  - kernel/src/arch/x86_64/usermode/**
+  - kernel/src/event/arch/x86_64/ring.rs
+  - kernel/src/storage/queue.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - kernel/src/memory/arch/x86_64.rs
+  - kernel/src/proc/arch/x86_64.rs
+  - kernel/src/cap/res_table.rs
+  - kernel/src/proc/thread_exit.rs
+  - abi/src/proc.rs
+  - abi/src/execution_creation.rs
+  - abi/src/proc_event.rs
+  - libraryOS/common/src/proc_event.rs
+  - libraryOS/linux_compat/src/proc_control.rs
+  - libraryOS/linux_compat/src/process_lifecycle.rs
+  - libraryOS/linux_compat/src/server/mod.rs
+  - libraryOS/linux_compat/src/terminal_exit.rs
+  - docs/goal.md
+  related_tests:
+  - kernel/src/sched/execution_creation.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - kernel/src/mapping_lease_core_lib.rs
+  - libraryOS/linux_compat/src/terminal_exit.rs
+  - libraryOS/linux_compat/src/process_lifecycle.rs
+  - libraryOS/linux_compat/tests/server_fail_closed.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-execution-set-retirement-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/execution-user-access-gate-v1.md
+  doc_id: PLAN-KAGIROI-EXECUTION-USER-ACCESS-GATE-V1
+  doc_type: plan
+  status: active_entry_dispatch_cutover_partial
+  owner:
+  - kernel
+  - architecture
+  - memory
+  - scheduler
+  version: v1
+  source_of_truth: docs/goal.md
+  applies_to:
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/src/sched/execution_user_access_core.rs
+  - kernel/src/sched/execution_user_access_aarch64.rs
+  - kernel/src/arch/aarch64/exception.rs
+  - kernel/src/arch/aarch64/usermode/context.rs
+  - kernel/src/arch/aarch64/usermode/copy.rs
+  - kernel/src/memory/mapping_lease.rs
+  - kernel/src/memory/mapping_lease/registry.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - kernel/src/proc/arch/aarch64.rs
+  - kernel/src/proc/execution_address_identity.rs
+  - kernel/src/arch/aarch64/entry.rs
+  - kernel/src/arch/aarch64/syscall/stats_cap_iommu.rs
+  - kernel/src/memory/bounded_user_text.rs
+  - kernel/src/memory/io_copy.rs
+  - kernel/src/sched/arch/aarch64.rs
+  - kernel/src/sched/arch/aarch64/selected_dispatch.rs
+  related_tests:
+  - kernel/src/sched/execution_user_access_core.rs
+  - kernel/src/memory/mapping_lease/tests.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-build-flight-broker-gates
+  replaced_by: null
+  generated_from: execution_lifecycle_bind_mapping_custody_architecture_review_2026_07_20
+- path: docs/plans/exokernel-evolution-2026-09-05/exokernel-roadmap.md
+  doc_id: KAGIROI-EXOKERNEL-EVOLUTION-20260905-ROADMAP
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - runtime
+  version: 2026-12-25
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/exokernel-evolution-2026-09-05/exokernel-roadmap.md
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending-docs-only-validation
+    ci_job: not-run
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/external-ai-v5.1-implementation-instructions.md
+  doc_id: PLAN-EXTERNAL-AI-V51-IMPLEMENTATION
+  doc_type: design
+  status: active
+  owner:
+  - apps
+  - task_runtime
+  - security
+  version: v5.1
+  source_of_truth: docs
+  applies_to:
+  - crates/kagiroi_task_runtime/**
+  - apps/codex_app_server/**
+  - docs/specs/external_resident_v1.md
+  related_tests:
+  - crates/kagiroi_task_runtime/src/store_tests.rs
+  - apps/codex_app_server/tests/host_api.rs
+  supersedes: []
+  validated_at:
+    commit: pending-external-ai-v5.1-stage-00
+    ci_job: pending-local-validation
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/gtk-idle-dispatch162-20261023.md
+  doc_id: PLAN-GTK-IDLE-DISPATCH162-20261023
+  doc_type: design
+  status: active
+  owner:
+  - kernel
+  version: v1
+  source_of_truth: code-tests-and-structured-runtime-artifacts
+  applies_to:
+  - kernel/src/arch/aarch64/entry.rs
+  - kernel/src/arch/aarch64/irq.rs
+  - kernel/src/sched/arch/aarch64/selected_dispatch.rs
+  - abi/src/image_replacement_timing.rs
+  related_tests:
+  - kernel/src/arch/aarch64/secondary_dispatch_core.rs
+  - kernel/tests/wait_dispatch_return.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/guest-codex-runtime-linux-personality-burndown-2026-06-20.md
+  doc_id: PLAN-GUEST-CODEX-RUNTIME-LINUX-PERSONALITY-BURNDOWN-2026-06-20
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - linux_compat
+  - guest_codex_runtime
+  - xtask
+  version: 2026-06-20
+  source_of_truth: docs
+  applies_to:
+  - abi/src/net.rs
+  - abi/src/linux_entry.rs
+  - abi/src/linux_operation.rs
+  - libraryOS/linux_libos/src/image/**
+  - kernel/src/proc/resident_call.rs
+  - kernel/src/proc/compat_service_binding.rs
+  - kernel/src/arch/aarch64/syscall/trap_entry.rs
+  - libraryOS/common/src/spawn_policy.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - libraryOS/linux_compat/src/net/socket/**
+  - libraryOS/networkos/src/virtio/transport/socket.rs
+  - libraryOS/networkos/src/ipc_only.rs
+  - xtask/support/boundary-policy/**
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  - docs/goal.md
+  related_tests:
+  - abi/src/net.rs
+  - libraryOS/common/src/spawn_policy.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - libraryOS/linux_compat/src/net/socket/**
+  - libraryOS/networkos/src/virtio/transport/socket.rs
+  - libraryOS/networkos/src/ipc_only.rs
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - kernel/src/memory/mapping_lease/tests.rs
+  - xtask/support/boundary-policy/**
+  supersedes: []
+  validated_at:
+    commit: pending-guest-codex-runtime-linux-personality-burndown
+    ci_job: local-guest-codex-runtime-review-lineage
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/guest-native-self-build-s0.md
+  doc_id: PLAN-GUEST-NATIVE-SELF-BUILD-S0
+  doc_type: plan
+  status: active
+  owner:
+  - xtask
+  - linux_compat
+  version: 2026-11-18-v1
+  source_of_truth: docs/plans/guest-native-self-build-s0.md
+  applies_to:
+  - apps/hello_world/src/self_host_s0.rs
+  - xtask/src/cmd/initial_export/stream/hello_window.rs
+  related_tests:
+  - xtask/src/cmd/initial_export/stream/hello_window.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/input-path-unification-v1-20261110.md
+  doc_id: PLAN-INPUT-PATH-UNIFICATION-V1-20261110
+  doc_type: implementation-plan
+  status: in-progress
+  owner:
+  - orchestratoros
+  - diagnosticsos
+  - displayos
+  - xtask
+  version: v1
+  source_of_truth: code-tests-and-structured-runtime-artifacts
+  applies_to:
+  - libraryOS/orchestratoros/src/iommu_bootstrap.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/endpoint_witness.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/endpoint_receiver_queue.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/endpoint_receiver_refusal.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/endpoint_mmio_view.rs
+  - libraryOS/orchestratoros/src/bootinfo_lite/capability_delivery.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/input_target.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/input_lifecycle.rs
+  - libraryOS/diagnosticsos/src/input_receiver.rs
+  - libraryOS/diagnosticsos/src/input_bootstrap_export.rs
+  - libraryOS/displayos/src/drivers/input/virtio_input/bound_input_evidence.rs
+  - libraryOS/displayos/src/drivers/input/virtio_input/bound_input_no_observer.rs
+  - libraryOS/displayos/src/drivers/input/virtio_input/bound_input_init.rs
+  - libraryOS/displayos/src/drivers/input/virtio_input/bound_input_retirement.rs
+  - libraryOS/displayos/src/runtime/tasks/tls_power_surface.rs
+  - crates/kagiroi_artifact_stream_host/src/shell_keyboard_input.rs
+  - xtask/src/qemu/run_parts/fixed_key_input.rs
+  - libraryOS/displayos/src/shell/line_editor_observation.rs
+  - libraryOS/displayos/src/shell/line_editor_projection.rs
+  - libraryOS/displayos/src/drivers/input/virtio_input/input_path_observation.rs
+  - abi/src/klog2.rs
+  - libraryOS/displayos/src/trace/klog2.rs
+  - crates/kagiroi_artifact_stream_host/src/reader.rs
+  - libraryOS/displayos/src/trace/klog2/snapshot_freeze_request.rs
+  - libraryOS/displayos/src/shell/pointer_observation.rs
+  - libraryOS/displayos/src/ui/terminal/input.rs
+  related_tests:
+  - libraryOS/orchestratoros/src/iommu_bootstrap/endpoint_receiver_refusal.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap.rs
+  - libraryOS/orchestratoros/src/bootinfo_lite/capability_delivery.rs
+  - libraryOS/orchestratoros/src/spawn_server/native_bootstrap.rs
+  - libraryOS/orchestratoros/src/iommu_bootstrap/input_target_tests.rs
+  - libraryOS/diagnosticsos/src/input_bootstrap_export.rs
+  - crates/kagiroi_artifact_stream_host/src/shell_keyboard_input_tests.rs
+  - xtask/src/qemu/run_parts/fixed_key_input.rs
+  - libraryOS/displayos/tests/shell_input_batch_contract_tests.rs
+  - libraryOS/displayos/tests/bound_input_retirement_tests.rs
+  - libraryOS/displayos/tests/initial_export_adapter_tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-local-diagnostic
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/iommu-endpoint-domain-authority-v2.md
+  doc_id: PLAN-IOMMU-ENDPOINT-DOMAIN-AUTHORITY-V2-2026-07-19
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - orchestratoros
+  - proof
+  version: 2026-07-19
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/iommu.rs
+  - abi/src/endpoint_mmio.rs
+  - apps/endpoint_mmio_probe/Cargo.toml
+  - kernel/src/iommu/**
+  - libraryOS/orchestratoros/src/**
+  - docs/specs/abi.md
+  - docs/goal.md
+  related_tests:
+  - abi/src/endpoint_mmio.rs
+  - kernel/src/memory/endpoint_mmio_core.rs
+  - libraryOS/displayos/tests/wayland_dbus_activation_policy_tests.rs
+  - libraryOS/orchestratoros/src/spawn_server/endpoint_mmio_probe.rs
+  - xtask/src/cmd/initial_export/stream/mmio_window.rs
+  - kernel/src/iommu/backend.rs
+  - kernel/src/iommu/virtio_protocol.rs
+  - kernel/src/iommu/virtio_mapping.rs
+  - kernel/src/iommu/virtio_fault.rs
+  - kernel/src/iommu/dma.rs
+  - kernel/src/cap/res_table.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - tests/property/tests/boundary_oracles.rs
+  supersedes: []
+  validated_at:
+    commit: pending-iommu-endpoint-domain-authority-v2
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/linux-process-lifecycle-transport-v1.md
+  doc_id: PLAN-LINUX-PROCESS-LIFECYCLE-TRANSPORT-V1-2026-07-19
+  doc_type: plan
+  status: active_phase6_lifecycle_profile_atomic_activation_pending
+  owner:
+  - architecture
+  - abi
+  - kernel
+  - linux_compat
+  - orchestratoros
+  version: 2026-07-29
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/bootinfo.rs
+  - abi/src/cap.rs
+  - abi/src/syscall.rs
+  - abi/src/version.rs
+  - abi/src/waitset.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - kernel/src/proc/**
+  - kernel/src/cap/res_table.rs
+  - kernel/src/cap/resid.rs
+  - kernel/src/arch/*/syscall/**
+  - libraryOS/ioos/src/proc/**
+  - libraryOS/linux_compat/src/**
+  - libraryOS/displayos/src/trace/klog2.rs
+  - libraryOS/networkos/src/trace.rs
+  - libraryOS/orchestratoros/src/spawn_server/initial_image_cleanup.rs
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - docs/README.md
+  - docs/goal.md
+  - docs/specs/abi.md
+  - docs/plans/producer-isolated-spsc-transport-v1.md
+  related_tests:
+  - abi/src/cap.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - libraryOS/linux_compat/src/process_lifecycle.rs
+  - libraryOS/linux_compat/tests/server_fail_closed.rs
+  - kernel/src/proc/initial_image.rs
+  - libraryOS/orchestratoros/src/spawn_server/bootstrap_ring_transport.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 7e118b89d1314a1ba46f8f3ce04339df27da20e4
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/live-swap-v1-20261208.md
+  doc_id: PLAN-LIVE-SWAP-V1-20261208
+  doc_type: plan
+  status: draft
+  owner:
+  - architecture
+  - autogenesis
+  version: v1
+  source_of_truth: code-and-tests
+  applies_to:
+  - apps/live_swap/**
+  - apps/guest_service/**
+  related_tests:
+  - apps/live_swap/test_swapd.py
+  - apps/guest_service/test_supervisor.py
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-local-diagnostic
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/network-notification-rt06-20261113.md
+  doc_id: PLAN-NETWORK-NOTIFICATION-RT06-20261113
+  doc_type: plan
+  status: in_progress
+  owner:
+  - networkos
+  - linux_compat
+  - kernel
+  - xtask
+  version: 2026-11-13
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/networkos/src/**
+  - libraryOS/linux_compat/src/net/socket/**
+  - kernel/src/event/tx.rs
+  - libraryOS/linux_libos/src/image/inet.rs
+  related_tests:
+  - libraryOS/linux_compat/src/net/socket/api.rs
+  - libraryOS/networkos/src/ipc_only.rs
+  - kernel/src/event/tx.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/network-service-endpoint-xchan2-v2.md
+  doc_id: PLAN-NETWORK-SERVICE-ENDPOINT-XCHAN2-V2-2026-07-20
+  doc_type: plan
+  status: planned
+  owner:
+  - architecture
+  - orchestratoros
+  - networkos
+  - linux-compat
+  - proof
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - libraryOS/networkos/**
+  - libraryOS/linux_compat/src/net/socket/**
+  - libraryOS/orchestratoros/**
+  - apps/codex_app_server/**
+  - apps/net_socket_v1_demo/**
+  - abi/src/net.rs
+  related_tests:
+  - libraryOS/linux_compat/src/net/socket/**
+  - libraryOS/networkos/src/**
+  supersedes:
+  - net_socket_v1 fixed-slot transport
+  validated_at:
+    commit: pending-network-service-endpoint-xchan2-v2
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/networkos-irq-binding-lease-v1.md
+  doc_id: PLAN-NETWORKOS-IRQ-BINDING-LEASE-V1-2026-07-20
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - networkos
+  - proof
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/syscall.rs
+  - kernel/src/arch/aarch64/syscall/trap_entry.rs
+  - kernel/src/arch/x86_64/syscall/**
+  - libraryOS/networkos/src/virtio/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  - docs/goal.md
+  related_tests:
+  - libraryOS/networkos/src/virtio/queue.rs
+  - libraryOS/networkos/src/virtio/rx.rs
+  - libraryOS/networkos/src/virtio/tx.rs
+  - libraryOS/networkos/src/virtio/transport/mod.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-networkos-irq-binding-lease-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/observation-timeline-phase1-stdio-v1-20261024.md
+  doc_id: PLAN-OBSERVATION-TIMELINE-PHASE1-STDIO-V1-20261024
+  doc_type: design
+  status: draft
+  owner:
+  - kernel
+  - diagnosticsos
+  - displayos
+  - xtask
+  - proof
+  version: 2026-10-25.2
+  source_of_truth: docs
+  applies_to:
+  - abi/src/log.rs
+  - abi/src/klog2.rs
+  - abi/src/syscall.rs
+  - kernel/src/log/console_input.rs
+  - libraryOS/linux_libos/src/image/console.rs
+  - kernel/src/proc/resident_task.rs
+  - kernel/src/memory/io_copy.rs
+  - kernel/src/proc/thread_exit.rs
+  - kernel/src/sched/descriptor_wait_active.rs
+  - kernel/src/sched/descriptor_facts.rs
+  - kernel/src/proc/view_output.rs
+  - kernel/src/proc/descriptor_io.rs
+  - kernel/src/log/arch/aarch64.rs
+  - kernel/src/log/arch/x86_64.rs
+  - kernel/src/log/arch/mod.rs
+  - kernel/src/arch/aarch64/syscall/prelude_sched.rs
+  - kernel/src/arch/x86_64/syscall/handlers/prelude_io.rs
+  - libraryOS/diagnosticsos/src/lib.rs
+  - libraryOS/common/src/log_ring.rs
+  - libraryOS/common/src/artifact_stream.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/displayos/src/log/stdout_ring.rs
+  - libraryOS/displayos/src/log/output_capture.rs
+  - libraryOS/displayos/src/log/logsink.rs
+  - libraryOS/displayos/src/log/guest_command_output.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v1.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v2_inner.rs
+  - libraryOS/linux_compat/src/api.rs
+  - xtask/src/cmd/observe.rs
+  related_tests:
+  - abi/src/log.rs
+  - kernel/src/memory/mapping_lease/tests.rs
+  - libraryOS/displayos/src/log/output_capture.rs
+  - xtask/src/cmd/observe_tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/observation-timeline-v1-20261024.md
+  doc_id: PLAN-OBSERVATION-TIMELINE-V1-20261024
+  doc_type: design
+  status: draft
+  owner:
+  - proof
+  - xtask
+  - kernel
+  - displayos
+  - diagnosticsos
+  version: 2026-12-25.9
+  source_of_truth: docs
+  applies_to:
+  - abi/src/klog2.rs
+  - abi/src/log.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/common/src/artifact_stream.rs
+  - libraryOS/common/src/log_ring.rs
+  - libraryOS/displayos/src/trace/klog2.rs
+  - libraryOS/networkos/src/trace.rs
+  - libraryOS/diagnosticsos/src/lib.rs
+  - kernel/src/log/arch/aarch64.rs
+  - kernel/src/log/console_input.rs
+  - libraryOS/linux_libos/src/image/console.rs
+  - kernel/src/log/diagnostic_budget.rs
+  - kernel/src/drivers/log/mod.rs
+  - kernel/src/arch/aarch64/irq.rs
+  - crates/kagiroi_artifact_stream_host/src/reader.rs
+  - crates/kagiroi_artifact_stream_host/src/stop_verdict.rs
+  - xtask/src/cmd/klog2.rs
+  - xtask/src/cmd/logs.rs
+  - xtask/src/cmd/observe.rs
+  - xtask/src/cmd/observe_failure.rs
+  - libraryOS/linux_libos/src/refusal.rs
+  - libraryOS/linux_libos/src/refusal_ledger.rs
+  - libraryOS/linux_libos/src/image/refusal.rs
+  - xtask/src/qemu/run_parts/mac_graphics_capture.rs
+  - tools/kagiroi_broker/**
+  - docs/specs/klog2_binary_trace_v1.md
+  - docs/specs/artifact_transport_v1.md
+  related_tests:
+  - xtask/src/cmd/klog2_tests.rs
+  - xtask/src/cmd/observe_tests.rs
+  - xtask/src/cmd/observe_failure_tests.rs
+  - crates/kagiroi_artifact_stream_host/src/stop_verdict.rs
+  - libraryOS/common/src/trace/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/package-manager-p0-format-v1-20261208.md
+  doc_id: PLAN-PACKAGE-MANAGER-P0-FORMAT-V1-20261208
+  doc_type: plan
+  status: draft
+  owner:
+  - docs
+  - xtask
+  version: v1
+  source_of_truth: code-and-tests
+  applies_to:
+  - crates/kagiroi_pkg_format/**
+  - tools/kagiroi_pkg_tool/**
+  - libraryOS/displayos/src/shell/pkg.rs
+  - docs/reference/traceability/autogenesis-impact-manifest.json
+  related_tests:
+  - crates/kagiroi_pkg_format/src/format_tests.rs
+  - crates/kagiroi_pkg_format/src/tree.rs
+  - tools/kagiroi_pkg_tool/src/tests.rs
+  - libraryOS/displayos/tests/pkg_command_tests.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-local-diagnostic
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/process-exit-completion-v1.md
+  doc_id: PLAN-PROCESS-EXIT-COMPLETION-V1
+  doc_type: plan
+  status: draft
+  owner:
+  - kernel
+  version: 2026-11-06-v1
+  source_of_truth: code
+  applies_to:
+  - kernel/src/proc/exit_completion_core.rs
+  - kernel/src/proc/exit_completion.rs
+  - abi/src/waitset.rs
+  - libraryOS/kagiroi_rt/src/wait.rs
+  - kernel/src/proc/thread_exit.rs
+  - kernel/src/sched/wait_request.rs
+  - kernel/src/sched/waitset.rs
+  - kernel/src/sched/blocked_wait_dispatch_core.rs
+  - kernel/src/sched/arch/aarch64/selected_dispatch.rs
+  related_tests:
+  - kernel/src/proc/exit_completion_core.rs
+  - kernel/src/proc/child_completion.rs
+  - kernel/src/sched/waitset_registered_completion_tests.rs
+  - kernel/src/sched/blocked_wait_dispatch_core.rs
+  - kernel/tests/wait_dispatch_return.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending-broker-validation
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/producer-isolated-spsc-transport-v1.md
+  doc_id: PLAN-PRODUCER-ISOLATED-SPSC-TRANSPORT-V1-2026-07-24
+  doc_type: plan
+  status: phase5_t0_t2_local_mechanism_complete_phase6_activation_pending
+  owner:
+  - architecture
+  - abi
+  - kernel
+  - orchestratoros
+  - libos
+  - proof
+  version: 2026-07-29
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/bootinfo.rs
+  - abi/src/cap.rs
+  - abi/src/version.rs
+  - kernel/src/cap/**
+  - kernel/src/event/tx.rs
+  - kernel/src/memory/**
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  - libraryOS/orchestratoros/src/bootinfo_lite.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - libraryOS/linux_compat/src/**
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/ioos/src/proc/spawn_ring_client.rs
+  - docs/specs/abi.md
+  - docs/specs/spawn_kex.md
+  - docs/plans/linux-process-lifecycle-transport-v1.md
+  - docs/plans/spawn-producer-isolated-transport-v3.md
+  - docs/goal.md
+  related_tests:
+  - abi/src/bootinfo.rs
+  - kernel/src/cap/**
+  - kernel/src/event/tx.rs
+  - libraryOS/common/src/bootinfo.rs
+  - libraryOS/orchestratoros/src/bootinfo_lite.rs
+  - libraryOS/orchestratoros/src/spawn_server/bootstrap_ring_transport.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 7e118b89d1314a1ba46f8f3ce04339df27da20e4
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/releases/0.3.0-boundary-freeze-default.md
+  doc_id: PLAN-RELEASE-0-3-0
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - runtime
+  version: 0.3.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/support/boundary-policy/**
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: precommit-local-snapshot
+    ci_job: local-xtask-gates-precommit
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/0.4.0-strict-sandbox-mainline.md
+  doc_id: PLAN-RELEASE-0-4-0
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - diagnostics
+  - orchestrator
+  version: 0.4.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - libraryOS/common/src/spawn_request.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - crates/remoteops_auth_protocol/src/**
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/remote_ops.rs
+  - tools/mcp_bridge/src/**
+  - .github/workflows/xtask-ci.yml
+  related_tests:
+  - libraryOS/common/src/spawn_request.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v2.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v3.rs
+  - libraryOS/orchestratoros/src/spawn_server/spawn_plan_kex_import.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/remote_ops.rs
+  - tools/mcp_bridge/src/lib.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/0.5.0-pid1-sovereignty.md
+  doc_id: PLAN-RELEASE-0-5-0
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - orchestrator
+  - diagnostics
+  version: 0.5.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - docs/architecture/as-is/orchestrator.md
+  - docs/reference/samples/topology.sample.toml
+  - libraryOS/displayos/src/orchestrator/**
+  - libraryOS/displayos/src/runtime/orch_executor.rs
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  related_tests:
+  - libraryOS/orchestratoros/src/lib.rs
+  - libraryOS/orchestratoros/src/service_registry.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: precommit-local-snapshot
+    ci_job: local-xtask-gates-precommit
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/0.6.0-runtime-ipc-contract-closure.md
+  doc_id: PLAN-RELEASE-0-6-0
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - runtime
+  - diagnostics
+  version: 0.6.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - docs/architecture/as-is/runtime.md
+  - docs/architecture/as-is/network_ipc.md
+  - docs/architecture/as-is/observability.md
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  related_tests:
+  - libraryOS/kagiroi_rt/src/permit.rs
+  - libraryOS/common/src/ipc/shm_ring.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: precommit-local-snapshot
+    ci_job: local-xtask-gates-precommit
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/0.7.0-linux-personality-evidence-lane.md
+  doc_id: PLAN-RELEASE-0-7-0
+  doc_type: plan
+  status: complete
+  owner:
+  - architecture
+  - linux_compat
+  - xtask
+  version: 0.7.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - docs/architecture/as-is/architecture.md
+  - docs/architecture/as-is/orchestrator.md
+  - docs/architecture/target/linux_personality_v2.md
+  - docs/ops/runbooks/ops.md
+  - libraryOS/linux_compat/**
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - libraryOS/linux_compat/tests/compat_l0_contract.rs
+  - libraryOS/linux_compat/tests/compat_l1_contract.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: review-bundle-provenance
+    ci_job: historical-local-xtask-gates-pre-review
+  replaced_by: PLAN-LINUX-PROCESS-LIFECYCLE-TRANSPORT-V1-2026-07-19
+  generated_from: null
+- path: docs/plans/releases/0.8.0-wayland-session-contract.md
+  doc_id: PLAN-RELEASE-0-8-0
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - orchestrator
+  - xtask
+  version: 0.8.0
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - docs/architecture/as-is/orchestrator.md
+  - docs/reference/samples/topology.sample.toml
+  - docs/ops/runbooks/ops.md
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/logs.rs
+  - xtask/src/cmd/regen.rs
+  - xtask/src/cmd/verify.rs
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - libraryOS/orchestratoros/src/topology.rs
+  - libraryOS/orchestratoros/src/client.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: review-bundle-provenance
+    ci_job: local-xtask-gates-pre-review
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/0.8.2-wayland-ladder-app-substrate.md
+  doc_id: PLAN-RELEASE-0-8-2
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - displayos
+  - diagnostics
+  version: 0.8.2
+  source_of_truth: docs
+  applies_to:
+  - docs/plans/releases/**
+  - docs/reference/traceability/**
+  - docs/specs/wayland_minimal_ladder.md
+  - docs/specs/trace_event_schema_v1.md
+  - docs/specs/kagiroi_app_lifecycle.md
+  - docs/specs/kagiroi_capability_manifest_v1.md
+  - docs/architecture/target/application_substrate_v1.md
+  - docs/ops/runbooks/ops.md
+  - libraryOS/displayos/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/README.md
+  doc_id: DOCS-PLANS-RELEASES-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  - xtask
+  version: 2026-12
+  source_of_truth: docs/plans/releases/README.md
+  applies_to:
+  - docs/plans/releases/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: not-run
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/product-0.0.4-release-notes.md
+  doc_id: PLAN-RELEASE-PRODUCT-0-0-4-RELEASE-NOTES
+  doc_type: plan
+  status: active
+  owner:
+  - release
+  version: product-0.0.4
+  source_of_truth: docs/plans/releases/product-0.0.4-release-notes.md
+  applies_to:
+  - Cargo.toml
+  - package.json
+  - docs/plans/releases/product-versioning-policy.md
+  related_tests: []
+  supersedes: []
+  validated_at:
+    commit: pending-product-0.0.4-integration
+    ci_job: pending-doc-governance
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/releases/product-versioning-policy.md
+  doc_id: PLAN-RELEASE-PRODUCT-VERSIONING-POLICY
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - release
+  version: v1
+  source_of_truth: docs/plans/releases/product-versioning-policy.md
+  applies_to:
+  - Cargo.toml
+  - package.json
+  - package-lock.json
+  - Cargo.lock
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending-product-version-correction
+    ci_job: pending-doc-governance
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/remoteops-guest-opaque-resource-v1.md
+  doc_id: PLAN-REMOTEOPS-GUEST-OPAQUE-RESOURCE-V1-2026-07-20
+  doc_type: plan
+  status: proposed
+  owner:
+  - abi
+  - kernel
+  - orchestratoros
+  - diagnosticsos
+  - xtask
+  - remoteops
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - scripts/kagiroi_remote_ops_authority.py
+  - abi/src/bootinfo.rs
+  - abi/src/cap.rs
+  - abi/src/syscall.rs
+  - abi/src/version.rs
+  - kernel/src/arch/aarch64/entry.rs
+  - kernel/src/arch/x86_64/usermode/tests.rs
+  - kernel/src/iommu/arch/aarch64/fw_cfg.rs
+  - kernel/src/iommu/arch/x86_64/fw_cfg.rs
+  - kernel/src/exo/arch/aarch64.rs
+  - kernel/src/exo/arch/x86_64.rs
+  - libraryOS/common/src/bootinfo.rs
+  - libraryOS/orchestratoros/src/bootinfo_lite.rs
+  - libraryOS/orchestratoros/src/spawn_server/manifest_policy_grants.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v1.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v2_inner.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - scripts/kagiroi_remote_ops_authority.py
+  - xtask/src/qemu/run_parts/prelude_helpers.rs
+  - xtask/src/qemu/run_parts/run_entry.rs
+  - xtask/src/qemu/run_parts/aarch64_runner.rs
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - abi/src/bootinfo.rs
+  - kernel/src/iommu/arch/aarch64/fw_cfg.rs
+  - kernel/src/iommu/arch/x86_64/fw_cfg.rs
+  - kernel/src/exo/arch/aarch64.rs
+  - kernel/src/exo/arch/x86_64.rs
+  - libraryOS/orchestratoros/src/bootinfo_lite.rs
+  - libraryOS/orchestratoros/src/spawn_server/manifest_policy_grants.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/src/qemu/run_parts/**
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/remoteops-secret-file-authority-v1.md
+  doc_id: PLAN-REMOTEOPS-SECRET-FILE-AUTHORITY-V1-2026-07-20
+  doc_type: plan
+  status: foundation_complete_runtime_consumer_absent
+  owner:
+  - xtask
+  - remoteops
+  - autogenesis
+  - tooling
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - tools/kagiroi_broker/**
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/remote_ops.rs
+  - xtask/src/cmd/run_parts/run_command_impl.rs
+  - xtask/src/qemu/run_parts/**
+  - xtask/src/cmd/autogenesis/**
+  - tools/mcp_bridge/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - docs/architecture/as-is/remote_ops.md
+  - docs/ops/runbooks/remote-ops-runbook.md
+  related_tests:
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/autogenesis/tests.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/risk/risk_register_v2.md
+  doc_id: PLAN-RISK-REGISTER-V2
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  version: v2
+  source_of_truth: docs
+  applies_to:
+  - docs/**
+  - xtask/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/design/risk_register_v2.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/roadmap.md
+  doc_id: PLAN-ROADMAP
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  version: 2026-12
+  source_of_truth: docs
+  applies_to:
+  - docs/**
+  - xtask/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/roadmap.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/spawn-producer-isolated-transport-v3.md
+  doc_id: PLAN-SPAWN-PRODUCER-ISOLATED-TRANSPORT-V3-2026-07-19
+  doc_type: plan
+  status: active_contract_frozen_phase5_shared_mechanism_complete_phase6_lifecycle_precedes_spawn
+  owner:
+  - architecture
+  - orchestratoros
+  - libos
+  - proof
+  version: 2026-07-29
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/spawn.rs
+  - abi/src/bootinfo.rs
+  - abi/src/cap.rs
+  - libraryOS/kagiroi_rt/src/spawn.rs
+  - libraryOS/ioos/src/proc/spawn_ring_client.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/orchestratoros/src/spawn_server/bootstrap_ring_transport.rs
+  - docs/specs/spawn_kex.md
+  - docs/plans/producer-isolated-spsc-transport-v1.md
+  - docs/goal.md
+  related_tests:
+  - libraryOS/displayos/tests/shell_input_batch_contract_tests.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 7e118b89d1314a1ba46f8f3ce04339df27da20e4
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/storageos-exokernel-resource-cutover-v1.md
+  doc_id: PLAN-STORAGEOS-EXOKERNEL-RESOURCE-CUTOVER-V1-2026-07-20
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - kernel
+  - storageos
+  - orchestratoros
+  - proof
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - abi/src/storage.rs
+  - abi/src/syscall.rs
+  - kernel/src/storage/**
+  - kernel/src/iommu/**
+  - libraryOS/common/src/xchan2.rs
+  - libraryOS/orchestratoros/src/**
+  - libraryOS/storageos/src/**
+  - xtask/src/cmd/verify.rs
+  - docs/goal.md
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: pending-storageos-exokernel-resource-cutover-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/surfv2-owner-bound-read-lease-v1.md
+  doc_id: PLAN-SURFV2-OWNER-BOUND-READ-LEASE-V1-2026-07-20
+  doc_type: plan
+  status: planned
+  owner:
+  - architecture
+  - displayos
+  - proof
+  version: 2026-07-20
+  source_of_truth: docs/goal.md
+  applies_to:
+  - libraryOS/displayos/src/ui/**
+  - libraryOS/displayos/src/trace/klog2.rs
+  - docs/goal.md
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-surfv2-owner-bound-read-lease-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/plans/unified-primitives-inventory-v1-20261024.md
+  doc_id: PLAN-UNIFIED-PRIMITIVES-INVENTORY-V1-20261024
+  doc_type: design
+  status: draft
+  owner:
+  - kernel
+  - proof
+  - xtask
+  - displayos
+  version: 2026-10-25
+  source_of_truth: docs
+  applies_to:
+  - kernel/src/memory/mapping_lease/first_failure_observation.rs
+  - kernel/src/sched/execution_retirement.rs
+  - kernel/src/proc/arch/aarch64.rs
+  - kernel/src/proc/arch/x86_64.rs
+  - kernel/src/namespace/mod.rs
+  - kernel/src/drivers/log/mod.rs
+  - abi/src/image_replacement_timing.rs
+  - crates/kagiroi_artifact_stream_host/src/initial_export_authority.rs
+  - crates/autogenesis_core/src/schema.rs
+  - xtask/src/qemu/run_parts/mac_graphics_capture.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/autogenesis/host_gate.rs
+  - xtask/src/paths/out_paths.rs
+  - libraryOS/kagiroi_rt/src/wait.rs
+  - libraryOS/linux_compat/src/storage/wait.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/common/src/log_ring.rs
+  - libraryOS/common/src/artifact_stream.rs
+  - libraryOS/displayos/src/trace/klog2.rs
+  - libraryOS/networkos/src/trace.rs
+  - tools/kagiroi_broker/**
+  - docs/goal.md
+  related_tests:
+  - kernel/src/memory/mapping_lease/tests.rs
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/unified-stop-record-v1-20261024.md
+  doc_id: PLAN-UNIFIED-STOP-RECORD-V1-20261024
+  doc_type: design
+  status: implementation
+  owner:
+  - kernel
+  - proof
+  - xtask
+  version: 2026-10-25
+  source_of_truth: docs
+  applies_to:
+  - abi/src/stop_record.rs
+  - kernel/src/stop/mod.rs
+  - kernel/src/stop/mirror.rs
+  - kernel/src/stop/reason.rs
+  - kernel/src/sync.rs
+  - crates/kagiroi_artifact_stream_host/src/stop_verdict.rs
+  - xtask/src/cmd/stop_record.rs
+  - xtask/src/cmd/kernel_terminal_park_inventory.rs
+  - gen/kernel_stop_reasons.json
+  - kernel/src/sched/execution_retirement.rs
+  - kernel/src/proc/arch/aarch64.rs
+  - kernel/src/proc/arch/x86_64.rs
+  - kernel/src/memory/mapping_lease.rs
+  - kernel/src/sched/waitset.rs
+  - kernel/src/arch/aarch64/entry.rs
+  - kernel/src/arch/aarch64/exception.rs
+  - kernel/src/arch/x86_64/entry.rs
+  - abi/src/execution_rejection.rs
+  - abi/src/image_replacement_timing.rs
+  - xtask/src/qemu/run_parts/mac_graphics_capture.rs
+  related_tests:
+  - abi/src/stop_record.rs
+  - kernel/src/stop/mirror.rs
+  - kernel/src/sync.rs
+  - crates/kagiroi_artifact_stream_host/src/stop_verdict.rs
+  - xtask/src/cmd/kernel_terminal_park_inventory.rs
+  - kernel/src/proc/image_replacement_timing.rs
+  - kernel/src/memory/mapping_lease/fatal_page_fault_observation.rs
+  - abi/src/execution_rejection.rs
+  supersedes: []
+  validated_at:
+    commit: 5969f0bbb
+    ci_job: pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/virtio-gpu-endpoint-execution-v1.md
+  doc_id: PLAN-VIRTIO-GPU-ENDPOINT-EXECUTION-V1
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - orchestratoros
+  - displayos
+  - kernel
+  - abi
+  version: 2026-10-01
+  source_of_truth: docs
+  applies_to:
+  - xtask/src/qemu/gdb_capture.rs
+  - xtask/src/qemu/run_parts/aarch64_runner.rs
+  - xtask/src/cmd/run_parts/prelude_args.rs
+  - libraryOS/displayos/src/runtime/progress.rs
+  - libraryOS/kagiroi_rt/src/wait.rs
+  - kernel/src/sched/timer_wake_core.rs
+  - kernel/src/sched/waitset.rs
+  - kernel/src/sched/arch/aarch64.rs
+  - kernel/src/sched/arch/aarch64/run_queue_core.rs
+  - xtask/src/qemu/run_parts/gpu_failure_snapshot.rs
+  - abi/src/gpu_progress.rs
+  - abi/src/gpu_arm.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_armed.rs
+  - libraryOS/displayos/src/orchestrator/gpu_observation_channel.rs
+  - abi/src/gpu_parent_state.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_progress.rs
+  - xtask/src/qemu/run_parts/gpu_probe_dispatch.rs
+  - xtask/src/cmd/klog2/gpu_probe.rs
+  - xtask/src/cmd/initial_export/stream/gpu_window.rs
+  - libraryOS/displayos/src/runtime/tasks/gpu_probe.rs
+  - libraryOS/displayos/src/runtime/tasks/gpu_probe/guest.rs
+  - libraryOS/displayos/src/runtime/tasks/gpu_probe/parent_state.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - abi/src/klog2.rs
+  - apps/virtio_gpu_probe/src/main.rs
+  - apps/virtio_gpu_probe/src/command.rs
+  - apps/virtio_gpu_probe/src/scanout.rs
+  - apps/virtio_gpu_probe/src/cursor.rs
+  - apps/virtio_gpu_probe/src/negative.rs
+  - apps/virtio_gpu_probe/src/stage_wait.rs
+  - apps/virtio_gpu_probe/Cargo.toml
+  - libraryOS/common/src/virtio/gpu_probe.rs
+  - libraryOS/common/src/virtio/gpu_probe/completion.rs
+  - libraryOS/common/src/virtio/gpu_probe/scanout.rs
+  - libraryOS/common/src/virtio/gpu_probe/observation.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_guard.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_fault.rs
+  - libraryOS/common/src/virtio/gpu_probe/stage.rs
+  - abi/src/iommu_probe.rs
+  - abi/src/iommu_control.rs
+  - kernel/src/iommu/**
+  - kernel/src/memory/physical_access.rs
+  - kernel/src/memory/physical_access_core.rs
+  - kernel/src/memory/arch/aarch64.rs
+  - kernel/src/arch/aarch64/paging.rs
+  - kernel/linker-aarch64.ld
+  - kernel/src/arch/aarch64/paging/kernel_alias_core.rs
+  - xtask/src/cmd/aarch64_kernel_alias.rs
+  - kernel/src/memory/arch/aarch64_physical_fence.rs
+  - kernel/src/memory/ram_resource.rs
+  - kernel/src/protected_endpoint/initial_export/runtime.rs
+  - kernel/src/arch/aarch64/pci.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - libraryOS/displayos/src/drivers/virtio/gpu/**
+  related_tests:
+  - kernel/src/sched/execution_user_access_core.rs
+  - kernel/src/sched/execution_user_access_aarch64.rs
+  - kernel/src/sched/mod.rs
+  - kernel/src/memory/arch/aarch64_physical_fence.rs
+  - xtask/src/qemu/gdb_capture.rs
+  - libraryOS/displayos/tests/wayland_dbus_activation_policy_tests.rs
+  - libraryOS/kagiroi_rt/src/wait.rs
+  - xtask/src/qemu/run_parts/gpu_failure_snapshot.rs
+  - abi/src/gpu_progress.rs
+  - abi/src/gpu_parent_state.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_progress.rs
+  - xtask/src/qemu/run_parts/gpu_probe_dispatch.rs
+  - xtask/src/cmd/klog2/gpu_probe.rs
+  - xtask/src/cmd/initial_export/stream/gpu_window.rs
+  - libraryOS/displayos/tests/gpu_controlq_runtime_contract.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_endpoint/retirement.rs
+  - apps/virtio_gpu_probe/src/stage_wait.rs
+  - libraryOS/common/src/virtio/gpu_probe/stage.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_stage.rs
+  - libraryOS/common/src/virtio/gpu_probe/control.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_endpoint/probe.rs
+  - apps/virtio_gpu_probe/src/driver.rs
+  - libraryOS/common/src/virtio/gpu_probe.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_endpoint.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_config.rs
+  - abi/src/iommu_probe.rs
+  - kernel/src/memory/arch/aarch64_record.rs
+  - kernel/src/arch/aarch64/pci_controller_core.rs
+  - kernel/src/cap/table.rs
+  - abi/src/iommu_control.rs
+  - libraryOS/orchestratoros/src/spawn_server/gpu_ram.rs
+  - kernel/src/memory/physical_access_core.rs
+  - kernel/src/iommu/virtio_fault.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - kernel/src/arch/aarch64/paging/kernel_alias_core.rs
+  - xtask/src/cmd/aarch64_kernel_alias.rs
+  - kernel/src/memory/ram_resource.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-broker-verification-pending
+  replaced_by: null
+  generated_from: null
+- path: docs/plans/x86-current-execution-publication-v1-2026-07-14.md
+  doc_id: PLAN-X86-CURRENT-EXECUTION-PUBLICATION-V1-2026-07-14
+  doc_type: plan
+  status: active
+  owner:
+  - architecture
+  - scheduler
+  - process
+  - memory
+  version: 2026-07-14
+  source_of_truth: docs/goal.md
+  applies_to:
+  - kernel/src/arch/x86_64/**
+  - kernel/src/exo/arch/x86_64.rs
+  - kernel/src/log/arch/x86_64.rs
+  - kernel/src/proc/arch/x86_64.rs
+  - kernel/src/sched/arch/x86_64.rs
+  - kernel/src/sched/execution_retirement.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - docs/goal.md
+  related_tests:
+  - kernel/src/proc/arch/x86_64.rs
+  - kernel/src/arch/x86_64/paging/map.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: pending-x86-current-execution-publication-v1
+    ci_job: local-build-flight-broker
+  replaced_by: null
+  generated_from: docs/goal.md
+- path: docs/reference/README.md
+  doc_id: DOCS-REFERENCE-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/reference/generated/abi-docs.md
+  doc_id: REF-ABI-GENERATED
+  doc_type: reference
+  status: active
+  owner:
+  - abi
+  - xtask
+  version: generated
+  source_of_truth: docs
+  applies_to:
+  - abi/src/**
+  - xtask/src/cmd/abi_docs.rs
+  related_tests:
+  - xtask/src/cmd/abi_docs.rs
+  supersedes:
+  - docs/generated/abi-docs.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: cargo run --package xtask -- docgen abi
+- path: docs/reference/traceability/interface-governance-matrix.md
+  doc_id: DOCS-INTERFACE-GOVERNANCE-MATRIX
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - docs/**
+  - xtask/src/**
+  - xtask/support/boundary-policy/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: cargo run --package xtask -- docgen doc-index
+- path: docs/reference/traceability/klog2-event-registry.md
+  doc_id: REF-KLOG2-EVENT-REGISTRY
+  doc_type: reference
+  status: active
+  owner:
+  - diagnostics
+  - displayos
+  - xtask
+  version: klog2-v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  related_tests:
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: pending-klog2-closeout
+    ci_job: local-focused-klog2
+  replaced_by: null
+  generated_from: abi/src/klog2.rs
+- path: docs/reference/traceability/release-0.3.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-3-0-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  version: 0.3.0
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/support/boundary-policy/**
+  related_tests:
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: cargo run --package xtask -- docgen doc-index
+- path: docs/reference/traceability/release-0.4.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-4-0-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  - diagnostics
+  version: 0.4.0
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - libraryOS/common/src/**
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/remote_ops.rs
+  - tools/mcp_bridge/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - libraryOS/common/src/spawn_request.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v2.rs
+  - libraryOS/orchestratoros/src/spawn_server/request_v3.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - crates/remoteops_auth_protocol/src/tests.rs
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/remote_ops.rs
+  - tools/mcp_bridge/src/lib.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: cargo run --package xtask -- docgen doc-index
+- path: docs/reference/traceability/release-0.5.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-5-0-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  - orchestrator
+  version: 0.5.0
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - docs/architecture/as-is/orchestrator.md
+  - docs/reference/samples/topology.sample.toml
+  - libraryOS/displayos/src/orchestrator/**
+  - libraryOS/displayos/src/runtime/orch_executor.rs
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  related_tests:
+  - libraryOS/orchestratoros/src/lib.rs
+  - libraryOS/orchestratoros/src/service_registry.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: null
+- path: docs/reference/traceability/release-0.6.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-6-0-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  - runtime
+  version: 0.6.0
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - docs/architecture/as-is/runtime.md
+  - docs/architecture/as-is/network_ipc.md
+  - docs/architecture/as-is/observability.md
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  related_tests:
+  - libraryOS/kagiroi_rt/src/permit.rs
+  - libraryOS/common/src/ipc/shm_ring.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: null
+- path: docs/reference/traceability/release-0.7.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-7-0-ACCEPTANCE
+  doc_type: reference
+  status: retired
+  owner:
+  - docs
+  - architecture
+  - linux_compat
+  version: 0.7.0
+  source_of_truth: docs/plans/releases/0.7.0-linux-personality-evidence-lane.md
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - docs/architecture/target/linux_personality_v2.md
+  - docs/ops/runbooks/ops.md
+  - libraryOS/linux_compat/**
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - libraryOS/linux_compat/tests/compat_l0_contract.rs
+  - libraryOS/linux_compat/tests/compat_l1_contract.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: review-bundle-provenance
+    ci_job: historical-local-xtask-gates-pre-review
+  replaced_by: PLAN-LINUX-PROCESS-LIFECYCLE-TRANSPORT-V1-2026-07-19
+  generated_from: null
+- path: docs/reference/traceability/release-0.8.0-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-8-0-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  - orchestrator
+  version: 0.8.0
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - docs/architecture/as-is/orchestrator.md
+  - docs/reference/samples/topology.sample.toml
+  - docs/ops/runbooks/ops.md
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/app.rs
+  - xtask/src/cmd/logs.rs
+  - xtask/src/cmd/regen.rs
+  - xtask/src/cmd/verify.rs
+  - xtask/src/cmd/boundary_policy.rs
+  related_tests:
+  - libraryOS/orchestratoros/src/topology.rs
+  - libraryOS/orchestratoros/src/client.rs
+  - xtask/src/cmd/verify.rs
+  supersedes: []
+  validated_at:
+    commit: review-bundle-provenance
+    ci_job: local-xtask-gates-pre-review
+  replaced_by: null
+  generated_from: null
+- path: docs/reference/traceability/release-0.8.2-acceptance-matrix.md
+  doc_id: REF-RELEASE-0-8-2-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - architecture
+  - diagnostics
+  version: 0.8.2
+  source_of_truth: docs
+  applies_to:
+  - docs/reference/traceability/**
+  - docs/plans/releases/**
+  - docs/specs/wayland_minimal_ladder.md
+  - docs/specs/trace_event_schema_v1.md
+  - docs/specs/kagiroi_app_lifecycle.md
+  - docs/specs/kagiroi_capability_manifest_v1.md
+  - docs/architecture/target/application_substrate_v1.md
+  - docs/ops/runbooks/ops.md
+  - libraryOS/displayos/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/reference/traceability/release-klog2-acceptance-matrix.md
+  doc_id: REF-RELEASE-KLOG2-ACCEPTANCE
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  - diagnostics
+  - displayos
+  - xtask
+  version: klog2-v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/klog2_binary_trace_v1.md
+  - docs/reference/traceability/klog2-event-registry.md
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  related_tests:
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/displayos/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: docs/specs/klog2_binary_trace_v1.md
+- path: docs/reference/traceability/traceability-matrix.md
+  doc_id: DOCS-TRACEABILITY-MATRIX
+  doc_type: reference
+  status: active
+  owner:
+  - docs
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - docs/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: generated
+    ci_job: xtask-doc-index
+  replaced_by: null
+  generated_from: cargo run --package xtask -- docgen doc-index
+- path: docs/specs/README.md
+  doc_id: DOCS-SPECS-CATEGORY
+  doc_type: category
+  status: active
+  owner:
+  - docs
+  - abi
+  version: 2026-03
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/abi.md
+  doc_id: SPEC-ABI-V1
+  doc_type: spec
+  status: active
+  owner:
+  - abi
+  - kernel
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/**
+  - kernel/src/**
+  - xtask/src/cmd/abi_docs.rs
+  related_tests:
+  - abi/src/proc.rs
+  - abi/src/initial_image_export.rs
+  - abi/src/syscall.rs
+  - abi/src/execution_creation.rs
+  - kernel/src/sched/execution_creation.rs
+  - kernel/src/sched/execution_retirement_core.rs
+  - xtask/src/main.rs
+  - xtask/src/cmd/verify.rs
+  - xtask/src/cmd/boundary_policy.rs
+  supersedes:
+  - docs/abi.md
+  validated_at:
+    commit: 298e8d6520d4b46646fb5598c74f53b02f24e7dc
+    ci_job: local-source-review
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/artifact_transport_v1.md
+  doc_id: SPEC-ARTIFACT-TRANSPORT-V1
+  doc_type: spec
+  status: active
+  owner:
+  - diagnostics
+  - networkos
+  - displayos
+  - proof
+  - autogenesis
+  - xtask
+  version: artifact-transport-v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/klog2.rs
+  - crates/autogenesis_core/src/schema.rs
+  - libraryOS/common/src/xchan2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/displayos/src/log/guest_command_output.rs
+  - libraryOS/networkos/src/net/**
+  - xtask/src/cmd/klog2.rs
+  related_tests:
+  - abi/src/klog2.rs
+  - crates/autogenesis_core/src/schema.rs
+  - libraryOS/networkos/src/net/**
+  - xtask/src/cmd/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/commit_tx_cert_v1.md
+  doc_id: SPEC-COMMIT-TX-CERT-V1
+  doc_type: spec
+  status: active
+  owner:
+  - abi
+  - kernel
+  - runtime
+  version: 2026-05-07
+  source_of_truth: docs
+  applies_to:
+  - abi/src/commit.rs
+  - kernel/src/arch/x86_64/syscall/handlers/iommu_commit.rs
+  related_tests: []
+  supersedes: []
+  validated_at:
+    commit: local-eck-s1-proof-commit
+    ci_job: local-eck-s1-proof-commit
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/declarative_episode_v1.md
+  doc_id: SPEC-DECLARATIVE-EPISODE-V1
+  doc_type: spec
+  status: draft
+  owner:
+  - improvementd
+  - diagnostics
+  - remoteops
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - tools/improvementd/src/episode.rs
+  - tools/improvementd/src/mcp.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - tools/mcp_bridge/src/**
+  related_tests:
+  - tools/improvementd/src/episode.rs
+  - tools/improvementd/src/mcp.rs
+  supersedes: []
+  validated_at:
+    commit: local-eck-b3-declarative-episode
+    ci_job: local-eck-b3-declarative-episode
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/dev_hotload_v2.md
+  doc_id: SPEC-DEV-HOTLOAD-V2
+  doc_type: spec
+  status: active
+  owner:
+  - abi
+  - xtask
+  version: 2026-06
+  source_of_truth: docs
+  applies_to:
+  - abi/src/dev_hotload.rs
+  - xtask/src/cmd/dev_hotload.rs
+  related_tests:
+  - abi/src/dev_hotload.rs
+  - xtask/src/cmd/dev_hotload.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-eco-p1-service-hotload-abi-v2-host-v1
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/evidence_store_v1.md
+  doc_id: SPEC-EVIDENCE-STORE-V1
+  doc_type: spec
+  status: active
+  owner:
+  - abi
+  - proof
+  - storageos
+  - xtask
+  version: 2026-06-15-p5-evidence-store
+  source_of_truth: docs/specs/evidence_store_v1.md
+  applies_to:
+  - abi/src/storage_commit.rs
+  - libraryOS/storageos/src/evidence_store/mod.rs
+  related_tests:
+  - abi/src/storage_commit.rs
+  - libraryOS/storageos/src/evidence_store/mod.rs
+  supersedes: []
+  validated_at:
+    commit: local-working-tree
+    ci_job: manual-p5-evidence-store-2026-06-15
+  replaced_by: null
+  generated_from: docs/goal.md#p5-verified-evidence-store
+- path: docs/specs/external_resident_v1.md
+  doc_id: SPEC-EXTERNAL-RESIDENT-V1
+  doc_type: spec
+  status: active
+  owner:
+  - apps
+  - task_runtime
+  - security
+  version: v1
+  source_of_truth: docs/specs/external_resident_v1.md
+  applies_to:
+  - crates/kagiroi_task_runtime/**
+  - apps/codex_app_server/**
+  - docs/plans/external-ai-v5.1-implementation-instructions.md
+  related_tests:
+  - crates/kagiroi_task_runtime/src/store_tests.rs
+  - apps/codex_app_server/tests/host_api.rs
+  supersedes: []
+  validated_at:
+    commit: pending-external-ai-v5.1-stage-00
+    ci_job: pending-local-validation
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/fs_cow.md
+  doc_id: SPEC-FS-COW-V1
+  doc_type: spec
+  status: active
+  owner:
+  - storageos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/**
+  - kernel/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/fs_cow.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/gpu_service_protocol.md
+  doc_id: SPEC-GPU-SERVICE-PROTOCOL-V1
+  doc_type: spec
+  status: active
+  owner:
+  - displayos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/displayos/src/**
+  - abi/src/gsp.rs
+  - abi/src/gsp_v1.rs
+  related_tests: []
+  supersedes:
+  - docs/gpu_service_protocol.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/kagiroi_app_lifecycle.md
+  doc_id: SPEC-KAGIROI-APP-LIFECYCLE-V1
+  doc_type: spec
+  status: active
+  owner:
+  - architecture
+  - orchestrator
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  - docs/architecture/target/application_substrate_v1.md
+  - apps/kagiroi_native_window_probe/**
+  - crates/kagiroi_proof/**
+  - libraryOS/orchestratoros/src/**
+  - libraryOS/displayos/src/**
+  related_tests:
+  - libraryOS/displayos/tests/display_session_readiness_tests.rs
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/kagiroi_capability_manifest_v1.md
+  doc_id: SPEC-KAGIROI-CAPABILITY-MANIFEST-V1
+  doc_type: spec
+  status: active
+  owner:
+  - architecture
+  - orchestrator
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  - docs/architecture/target/application_substrate_v1.md
+  - libraryOS/orchestratoros/src/**
+  - libraryOS/displayos/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/kagiroi_event_substrate_v1.md
+  doc_id: SPEC-KAGIROI-EVENT-SUBSTRATE-V1
+  doc_type: spec
+  status: draft
+  owner:
+  - architecture
+  - linux_compat
+  - runtime
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  - docs/architecture/target/application_substrate_v1.md
+  - libraryOS/linux_compat/**
+  - libraryOS/common/src/ipc/**
+  related_tests:
+  - libraryOS/linux_compat/tests/event_substrate_contract.rs
+  - xtask/src/cmd/doc_governance.rs
+  supersedes: []
+  validated_at:
+    commit: working-tree
+    ci_job: local-v0.8.3-ws5-event-substrate-governance
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/kagiroi_extension_interface_model_v1.md
+  doc_id: SPEC-KEIM-V1
+  doc_type: spec
+  status: draft
+  owner:
+  - improvementd
+  - runtime
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - tools/improvementd/**
+  - libraryOS/kagiroi_rt/src/**
+  - docs/specs/kagiroi_extension_interface_model_v1.md
+  related_tests:
+  - tools/improvementd/src/keim.rs
+  supersedes: []
+  validated_at:
+    commit: local-eck-s4-keim
+    ci_job: local-eck-s4-keim
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/klog2_binary_trace_v1.md
+  doc_id: SPEC-KLOG2-BINARY-TRACE-V1
+  doc_type: spec
+  status: active
+  owner:
+  - diagnostics
+  - displayos
+  - xtask
+  version: klog2-v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  - docs/reference/traceability/klog2-event-registry.md
+  related_tests:
+  - abi/src/klog2.rs
+  - libraryOS/common/src/trace/klog2.rs
+  - xtask/src/cmd/klog2.rs
+  supersedes:
+  - docs/specs/trace_event_schema_v1.md
+  validated_at:
+    commit: pending-remoteops-channel-v2-canonicalization
+    ci_job: not-run-docs-only
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/linux_process_registry_v1.md
+  doc_id: SPEC-LINUX-PROCESS-REGISTRY-V1
+  doc_type: spec
+  status: active
+  owner:
+  - linux_compat
+  - displayos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/common/src/process_identity.rs
+  - libraryOS/linux_compat/src/process_registry.rs
+  - libraryOS/displayos/src/runtime/tasks/wayland_runtime/**
+  related_tests:
+  - libraryOS/common/src/process_identity.rs
+  - libraryOS/linux_compat/src/process_registry.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-sched-progress-refresh-2026-05-05
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/perf_protocol_v1.md
+  doc_id: SPEC-PERF-PROTOCOL-V1
+  doc_type: spec
+  status: active
+  owner:
+  - diagnostics
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/diagnosticsos/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/perf_protocol_v1.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/progress_engine_v1.md
+  doc_id: SPEC-PROGRESS-ENGINE-V1
+  doc_type: spec
+  status: active
+  owner:
+  - displayos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - libraryOS/displayos/src/runtime/progress.rs
+  - libraryOS/displayos/src/runtime/service_kick.rs
+  related_tests:
+  - kernel/src/sched/handoff.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-sched-progress-refresh-2026-05-05
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/remoteops_governance_v1.md
+  doc_id: SPEC-REMOTEOPS-GOVERNANCE-V1
+  doc_type: spec
+  status: draft
+  owner:
+  - remoteops
+  - orchestrator
+  - proof
+  - xtask
+  version: 2026-07-22
+  source_of_truth: docs/specs/remoteops_governance_v1.md
+  applies_to:
+  - docs/architecture/as-is/remote_ops.md
+  - crates/remoteops_auth_protocol/src/**
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - tools/mcp_bridge/src/**
+  - xtask/src/cmd/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/remote_ops.rs
+  - xtask/tests/remoteops_security_floor_cli.rs
+  - tools/mcp_bridge/tests/probe_security_floor.rs
+  supersedes: []
+  validated_at:
+    commit: pending-0.14.0-release-closeout
+    ci_job: pending
+  replaced_by: null
+  generated_from: local docs/goal.md
+- path: docs/specs/scheduler_handoff_v1.md
+  doc_id: SPEC-SCHEDULER-HANDOFF-V1
+  doc_type: spec
+  status: active
+  owner:
+  - kernel
+  - abi
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/syscall.rs
+  - kernel/src/arch/*/syscall/**
+  - kernel/src/sched/**
+  - libraryOS/kagiroi_rt/src/process.rs
+  related_tests:
+  - kernel/src/sched/handoff.rs
+  supersedes: []
+  validated_at:
+    commit: pending
+    ci_job: local-sched-progress-refresh-2026-05-05
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/scheduling_reservation_v1.md
+  doc_id: SPEC-SCHED-RESERVATION-V1
+  doc_type: spec
+  status: active
+  owner:
+  - runtime
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/**
+  - libraryOS/common/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/scheduling_reservation_v1.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/spawn_kex.md
+  doc_id: SPEC-SPAWN-KEX-V1
+  doc_type: spec
+  status: active
+  owner:
+  - orchestrator
+  - abi
+  - displayos
+  version: v1.2-producer-isolated-spsc-contract
+  source_of_truth: docs
+  applies_to:
+  - abi/src/**
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  - libraryOS/ioos/src/proc/spawn_ring_client.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/linux_compat/src/api.rs
+  - libraryOS/orchestratoros/src/**
+  related_tests:
+  - abi/src/log.rs
+  - abi/src/spawn.rs
+  - libraryOS/displayos/src/orchestrator/spawn.rs
+  - libraryOS/orchestratoros/src/spawn_server/**
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/spawn_kex.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/spec_codegen.md
+  doc_id: SPEC-CODEGEN-V1
+  doc_type: spec
+  status: active
+  owner:
+  - xtask
+  - abi
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - kernel/build.rs
+  - xtask/src/cmd/regen.rs
+  - crates/kagiroi_kxps/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/spec_codegen.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/storage_evidence_v1.md
+  doc_id: SPEC-STORAGE-EVIDENCE-V1
+  doc_type: spec
+  status: draft
+  owner:
+  - storageos
+  - abi
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/storage.rs
+  - libraryOS/storageos/src/core/evidence.rs
+  - libraryOS/storageos/src/core/swap.rs
+  related_tests:
+  - abi/src/storage.rs
+  - libraryOS/storageos/src/core/evidence.rs
+  - libraryOS/storageos/src/core/swap.rs
+  supersedes: []
+  validated_at:
+    commit: local-eck-a2-storage-evidence
+    ci_job: local-eck-a2-storage-evidence
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/test_strategy_v1.md
+  doc_id: SPEC-TEST-STRATEGY-V1
+  doc_type: spec
+  status: active
+  owner:
+  - docs
+  - xtask
+  - verification
+  version: test-strategy-v1
+  source_of_truth: docs
+  applies_to:
+  - AGENTS.md
+  - docs/specs/**
+  - docs/ops/runbooks/workflow-gates.md
+  - xtask/src/cmd/**
+  - libraryOS/common/src/trace/klog2.rs
+  - libraryOS/diagnosticsos/src/remote_ops.rs
+  - libraryOS/networkos/src/net/**
+  - tools/improvementd/src/**
+  related_tests:
+  - xtask/src/cmd/klog2.rs
+  - xtask/src/cmd/boundary_policy.rs
+  - tools/improvementd/src/episode.rs
+  supersedes: []
+  validated_at:
+    commit: pending-test-strategy-v1
+    ci_job: local-docs-governance
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/trace_event_schema_v1.md
+  doc_id: SPEC-TRACE-EVENT-SCHEMA-V1
+  doc_type: spec
+  status: active
+  owner:
+  - diagnostics
+  - displayos
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  - docs/reference/traceability/**
+  - crates/kagiroi_proof/**
+  - libraryOS/diagnosticsos/src/**
+  - libraryOS/displayos/src/**
+  - libraryOS/orchestratoros/src/**
+  - xtask/src/cmd/klog2.rs
+  related_tests:
+  - crates/kagiroi_proof/src/presentable_surface.rs
+  - libraryOS/diagnosticsos/src/trace_event.rs
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/waitset_v1.md
+  doc_id: SPEC-WAITSET-V1
+  doc_type: spec
+  status: active
+  owner:
+  - runtime
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - abi/src/**
+  - libraryOS/common/src/**
+  - libraryOS/kagiroi_rt/src/**
+  related_tests:
+  - xtask/src/cmd/doc_governance.rs
+  supersedes:
+  - docs/waitset_v1.md
+  validated_at:
+    commit: fa485c93a2aafd8e594a7712a01aaeb7543d30fc
+    ci_job: manual-docs-governance-2026-03-08
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/wayland_minimal_ladder.md
+  doc_id: SPEC-WAYLAND-MINIMAL-LADDER-V1
+  doc_type: spec
+  status: active
+  owner:
+  - displayos
+  - diagnostics
+  version: v1
+  source_of_truth: docs
+  applies_to:
+  - docs/specs/**
+  - docs/reference/traceability/**
+  - abi/src/klog2.rs
+  - crates/kagiroi_proof/src/presentable_surface.rs
+  - libraryOS/displayos/src/**
+  - xtask/src/cmd/klog2.rs
+  - xtask/src/cmd/logs.rs
+  related_tests:
+  - crates/kagiroi_proof/src/presentable_surface.rs
+  - xtask/src/cmd/doc_governance.rs
+  - xtask/src/cmd/klog2.rs
+  supersedes: []
+  validated_at:
+    commit: 10f83919dcd7738c2d3f05692af1b52b8d665dcf
+    ci_job: local-v0.8.2-docs-preflight
+  replaced_by: null
+  generated_from: null
+- path: docs/specs/xchan2_unified_dataplane_v1.md
+  doc_id: SPEC-XCHAN2-UNIFIED-DATAPLANE-V1
+  doc_type: spec
+  status: active
+  owner:
+  - abi
+  - runtime
+  - networkos
+  - storageos
+  - diagnosticsos
+  - xtask
+  version: 2026-06-15-p4-xchan2-unified-dataplane
+  source_of_truth: docs/specs/xchan2_unified_dataplane_v1.md
+  applies_to:
+  - abi/src/xchan2.rs
+  - libraryOS/kagiroi_rt/src/xchan2.rs
+  - libraryOS/kagiroi_rt/src/xchan2/profile.rs
+  - libraryOS/common/src/xchan2.rs
+  - libraryOS/common/src/xchan2/registry.rs
+  - libraryOS/networkos/src/xchan2.rs
+  - libraryOS/storageos/src/xchan2.rs
+  - libraryOS/diagnosticsos/src/klog3_xchan.rs
+  related_tests:
+  - abi/src/xchan2.rs
+  - libraryOS/kagiroi_rt/src/xchan2.rs
+  supersedes: []
+  validated_at:
+    commit: local-working-tree
+    ci_job: manual-p4-xchan2-unified-dataplane-2026-06-15
+  replaced_by: null
+  generated_from: docs/goal.md#p4-xchan2-unified-evidence-dataplane

@@ -1,0 +1,58 @@
+[package]
+name = "kagiroi_strict_boundary_worker"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/converghub/Kagiroi"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "kagiroi_strict_boundary_worker"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+abi = { path = "../../abi" }
+anyhow = "1.0"
+glob = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "=0.10.8"
+toml = "0.8"
+libc = "0.2"
+serde_yaml = { package = "serde_norway", version = "0.9.42" }
+humantime = "2.1"
+kagiroi_broker = { path = "../kagiroi_broker" }
+tar = "=0.4.46"
+
+# This static checker uses the Rust toolchain's musl CRT. The broker shares
+# its BLAKE3 dependency here without requiring a target-specific C compiler.
+[target.'cfg(all(target_arch = "aarch64", target_env = "musl"))'.dependencies]
+blake3 = { version = "1.8", features = ["pure"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[profile.dev]
+panic = "abort"
+incremental = false
+
+[profile.release]
+panic = "abort"
+
+# This standalone workspace builds a single-use static VM checker. Keep the
+# checker optimized, but avoid optimizing the entire host broker and planner
+# ahead of it. Release assertions, overflow settings and panic mode are inherited.
+[profile.release.package.kagiroi_strict_boundary_worker]
+opt-level = 1
+codegen-units = 64
+
+[profile.release.package.kagiroi_broker]
+opt-level = 0
+codegen-units = 64
+
+[profile.release.package.autogenesis_core]
+opt-level = 0
+codegen-units = 64

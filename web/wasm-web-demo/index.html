@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kagiroi Web WASM Demo</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:," />
+</head>
+<body>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">Kagiroi exokernel · wasm preview</p>
+      <h1>Wasm Policy Demo</h1>
+      <p class="lede">Kagiroi のスケジューリング方針を Wasm で試せます。描画を始めたら、キーを押したりキャンバスに触れたりして、入力の回数と種類を確認してください。</p>
+      <div class="cta-row">
+        <button id="start-btn">Start demo</button>
+        <button id="pause-btn" class="ghost">Pause</button>
+        <button id="reset-btn" class="ghost">Reset input</button>
+      </div>
+      <p id="status-line" class="status">status: idle</p>
+    </div>
+    <div class="pill">
+      <span>Canvas</span>
+      <span id="fps">0 fps</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <p class="eyebrow">Framebuffer</p>
+          <h2>Canvas bridge</h2>
+        </div>
+        <div class="chip" id="fb-meta">320×180 RGBA</div>
+      </div>
+      <canvas id="fb" width="320" height="180"></canvas>
+      <div class="small-row">
+        <span>input count: <strong id="input-count">0</strong></span>
+        <span>last: <span id="input-last">-</span></span>
+        <span>storage cache: <span id="storage-state">cold</span></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <p class="eyebrow">Policy</p>
+          <h2>SchedPlanV1</h2>
+        </div>
+        <button disabled id="save-plan" class="ghost">Save to storage</button>
+      </div>
+      <pre id="plan-view" class="code-block">loading...</pre>
+    </section>
+
+  </main>
+
+  <section class="footnote">
+    <div>
+      <p class="eyebrow">Safety rails</p>
+      <ul>
+        <li>描画の間隔が2秒を超えると一時停止します</li>
+        <li>フェッチは AbortController で 5s タイムアウト</li>
+        <li>ローカルストレージへの書き込みサイズを 32 KiB 以内に制限</li>
+      </ul>
+    </div>
+    <div>
+      <p class="eyebrow">How to try</p>
+      <ol>
+        <li>「Start demo」を押すと wasm を読み込み、キャンバス描画が始まります</li>
+        <li>キー入力やクリックで input counter が増えます</li>
+        <li>「Save to storage」で plan.json を localStorage に保存できます</li>
+      </ol>
+    </div>
+  </section>
+
+  <script type="module" src="loader.js"></script>
+</body>
+</html>

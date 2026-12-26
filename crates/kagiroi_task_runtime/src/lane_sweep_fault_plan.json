@@ -1,0 +1,166 @@
+{
+  "schema": "kagiroi.task_runtime.fault_matrix_plan.v2",
+  "note": "#160 E11a review 9/11/13/14/18 (DESIGN.md \u00a720.4, \u00a721.3, \u00a723.4a, \u00a724.8, \u00a728.2): per dedicated gate (whole_lane_a, whole_lane_b, payload_partial, payload_once), per test of the fault-injection matrix, how many combinations it plans and the digest of their identities (sorted, one per line), and the digest of the gate's subset; per gate, the repeats of persisting faults no later pass reached (\u00a729.1: SHA-256 of the sorted `<test>\\t<case>\\t<repeats>` lines of the combinations that left any, and their total). The gates (autogenesis_core::fault_matrix_gate) compare each run with their subset; a changed matrix changes this file in the same commit.",
+  "gates": {
+    "whole_lane_a": {
+      "sha256": "sha256:f339686f22aaacfec4fbc4c23875b196f4bf7c7bc47a33c4145469558e3815de",
+      "tests": {
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::a_child_is_recorded_as_never_run_only_when_none_of_it_is_left": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::a_child_stopped_at_its_real_deadline_settles": {
+          "cases": 2,
+          "sha256": "sha256:56b2a663e653c334334ba9fe06614c185b724c7832a30a11364de5d4477b9ada"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::a_fault_at_a_point_never_reached_fails": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::a_second_fault_after_the_first_settles": {
+          "cases": 42,
+          "sha256": "sha256:bb72b8cf04de4708d7fe1d9af83313a15b72d858984ce07ed84bed9e787a3b38"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::every_fault_record_point_settles": {
+          "cases": 32,
+          "sha256": "sha256:5e3c521e29d924bca135069d67317d95699f529ab547197ca5394ee5978f2977"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::every_point_of_recording_a_lane_gone_settles": {
+          "cases": 22,
+          "sha256": "sha256:1919961b71af56e4d5508fd93402a4447f923e0578c15b3b17282793c0e6aa5b"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::separate_process_pass": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::the_chain_is_started_anew_only_when_it_does_not_verify": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::the_real_helper_stopped_inside_settles": {
+          "cases": 8,
+          "sha256": "sha256:5aa9199acf7d2785d37c97b56c8c9c134b65a3c5d9b468ab3ccbefae0f82ab3b"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::a::the_release_tool_stopped_while_starting_the_chain_anew_settles": {
+          "cases": 4,
+          "sha256": "sha256:7edcb45793644aa82b2d71ac016747662ab3bf56a9a3e51a7d37f48ce672a0da"
+        }
+      },
+      "repeats_unreached": {
+        "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "total": 0
+      }
+    },
+    "whole_lane_b": {
+      "sha256": "sha256:ce51461bf0f58c1ca1c8be1e66104a2dc6e3ba7cf5ddc1b1d19982102aff20e9",
+      "tests": {
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::a_child_orphaned_by_a_killed_runtime_and_supervisor_settles": {
+          "cases": 6,
+          "sha256": "sha256:17a12ca7bc030963a51fc13c58b5479b7a004c2dba89bc32c284bfae8048fc3b"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::a_lane_gone_under_another_lanes_root_is_not_retired": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::an_orphans_work_outlives_a_pass_that_makes_no_attempt": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::every_point_of_a_release_settles": {
+          "cases": 24,
+          "sha256": "sha256:bab190551ecf0739496d60b952472d4025fc6a6dd39f2a1925eb872f06bfbd9f"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::every_point_of_releasing_an_unverifiable_hold_settles": {
+          "cases": 24,
+          "sha256": "sha256:e5ea6dac11b4da14a73ba40a47525cf6716400d9898fee547adf5d5a470ef8f4"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::every_point_of_taking_in_an_orphan_keeps_its_records": {
+          "cases": 23,
+          "sha256": "sha256:aa037a0464f38f732dd86cce9189fad8b9e20bb486c785235deee1517bc38bce"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::every_point_stopped_by_a_runtime_crash_settles": {
+          "cases": 99,
+          "sha256": "sha256:5053d835eaa213e890140c8781e4544b0cf0cd71d007db46381722cbcfe99e32"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::every_stage_stopped_every_way_settles": {
+          "cases": 89,
+          "sha256": "sha256:62ae686cfd558463394b87a3e91de650143d017206ef10d207dfc3f64aeba249"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::whole::b::the_lane_lock_keeps_a_new_apply_off_while_an_orphan_runs": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "repeats_unreached": {
+        "sha256": "sha256:a7f76819cf4bf23a2b4e0959916873d993c0e7d501e080a96b0aa0ca9f9513f6",
+        "total": 16
+      }
+    },
+    "payload_partial": {
+      "sha256": "sha256:00aae8ef36c93b9b631bcea0d8b838c62acd120f05a0a6cfbc6c9c8e5400b903",
+      "tests": {
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::a_payload_child_orphaned_by_a_killed_runtime_and_supervisor_settles": {
+          "cases": 6,
+          "sha256": "sha256:74971a1410de2d4aaf6143434b2bcb67ad6b4ac40e28813b417740ad20f51c73"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::a_second_payload_fault_after_the_first_settles": {
+          "cases": 42,
+          "sha256": "sha256:7395b0c6dced37c990e4dd57fb9b6c6976e8e5a8fbece44161caf3ed251b88c6"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::every_payload_fault_record_point_settles": {
+          "cases": 32,
+          "sha256": "sha256:408d1b2394be3c9c42ea8f04d93539e1aca536398cae01758df1a4c31f4dba81"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::every_payload_point_of_a_release_settles": {
+          "cases": 24,
+          "sha256": "sha256:94efb23d299269493b213072419afec9cdb727b5d088a4ad9d39e85c8f6f7114"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::every_payload_point_stopped_by_a_runtime_crash_settles": {
+          "cases": 99,
+          "sha256": "sha256:756d2d43f62e7ec73a50eba5de914efa79f094b16e8546cc4183bebb4df16312"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::partial::every_payload_stage_stopped_every_way_settles": {
+          "cases": 89,
+          "sha256": "sha256:243b3a63582acee8a4c96dbfbd43345cbc685d7f326ad3743cc45d4226c6a95c"
+        }
+      },
+      "repeats_unreached": {
+        "sha256": "sha256:6131376fd1b0f739d88b7c894ad3b2d828263d1d39b8fefe0624d06ede7f89b2",
+        "total": 15
+      }
+    },
+    "payload_once": {
+      "sha256": "sha256:4da59164097f4c89f22a5e8f103cf787097d549245da433e894a3bb5674748c4",
+      "tests": {
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::a_payload_child_orphaned_by_a_killed_runtime_and_supervisor_settles": {
+          "cases": 6,
+          "sha256": "sha256:9d9d6d2f3d2fa4ed13068f3c4dffd5c8ab69e3d9a50e50fc65ddb488c7a6e688"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::a_second_payload_fault_after_the_first_settles": {
+          "cases": 22,
+          "sha256": "sha256:8d08ce10a602b69f140553c23f09ec60237efb3d7a804606fbdd836eb5ff094a"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::a_whole_lane_child_that_removed_the_lane_before_the_runtime_crashed_settles": {
+          "cases": 0,
+          "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::every_payload_fault_record_point_settles": {
+          "cases": 74,
+          "sha256": "sha256:614cdd2438506d530ab575a8e8c0059e246a226b20ae36ead6f9a07325568bc7"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::every_payload_point_stopped_by_a_runtime_crash_settles": {
+          "cases": 85,
+          "sha256": "sha256:0e7718e4dc2738e49815b6d75dbe0e3c1bf70a7bef183b841452098e936ec5f3"
+        },
+        "runner::canonical_verify::lane_sweep::tests::fault::payload::once::every_payload_stage_stopped_every_way_settles": {
+          "cases": 65,
+          "sha256": "sha256:fa09cf1c71854f44516c863a1717c4bfe8c7cf9b602eff67e5ad3dfeedcd8c4c"
+        }
+      },
+      "repeats_unreached": {
+        "sha256": "sha256:f3e0f7cacf002457e6adfdb385946c989962076c1ca3793ac05bd675612ec016",
+        "total": 15
+      }
+    }
+  }
+}

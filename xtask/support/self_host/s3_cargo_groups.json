@@ -1,0 +1,131 @@
+{
+  "legacy_manifests_sha256": "eb84e4aa4ba42cb4e9809db225e27cdfd6ea0ff098e38fdb8ee652e59903ae78",
+  "shared_orchestrator_manifests_sha256": "ded0613ceee865a38f31f2616cd3c9d769cbf355f1e32ab372e46ad817f66123",
+  "native_build_abi_manifests_sha256": "d6421e8436f7b7475df3d623847e239d79270e7ec898337e287d3ce31669c7cc",
+  "manifests_sha256": "bbec0931309d90df5c85f0dedb87291b1e4101530a7513f765f90a1069cc16b0",
+  "effective_manifests_sha256": "4cf0d0ede99976b236f1b12b46c4ec13b5f44497492b44e4413ba82bacf197dd",
+  "previous_linux_libos_manifests_sha256": [
+    "944425ce84c659fe8182d28adfbc7921456a8491be00af8346cc71c9666ec676",
+    "62271e91500971488ae2aa50d18808c2fe113e8a37a7aabcb9b1f78bf3500129",
+    "dad7970b2fdf0a71db06e54a19741d052a48f94f56cb773b1661ec56d6c0f92e",
+    "0d005009359dbcb09597cca884aa6002f416e77c76d936f460c9bddd99bc3a12",
+    "8140c922039fe08f4e7b1200422bd20c6a280842b5befdd907c38b1ca299c4a5",
+    "f2524509cd7008533beb5f34b04d6cf724d45ec1f079c279b692175578a39815",
+    "c348dc347f4ea1b719ed84cdd4f61880885c9af256264a45ede2b07014a1e040",
+    "b56e2a4222c599030890893b43016e35d2efe430c0cd59c0591f9f5d19d2b8d6",
+    "fc42fdf52aa4a7dfb3788b9165e67e1994133ce4f18f50ed272cac77612c4390",
+    "0a06606e8d68e30d379d80e75c8b05d08cd46d16324bb82e1e66a9028857dc8e",
+    "e2669e12fedc835bc4afcd8acda889e18ce45524c07cf1615a7153d917cfa5f8",
+    "1d78345ddec1db10b18f40dd22265981a97ffc29a9f70fdb1bd14d62460dded0",
+    "7c0f537bd5943e35d834fc0de5760051820134a93cc4566af527f142334150c2",
+    "fede4748c6d39bed50183cc2f89da950c33a4cdb21044d1d1f3f73ad2f7b13ee",
+    "73e6c83211f9842fd9b7816cb65b44a5c1a657b4ce0a3f1211afa2b0037eb673",
+    "ca678c0f24970b2cabe8051cae98d194e212ff2845c8b33eadcfec93377369ef",
+    "01ad48664f58fc093e37a65e7e1e99f407972dc8bebafc5311d74047c575e3fb",
+    "e45673c0d39a2fb094352745032d92d9feb09a0272f8c35ccf708513940216c0",
+    "ddbc14fdb8b3afc9a0d13011dd7ca505879083c93d4deeda7c2eecb0a5ef59db",
+    "c85d6178a65ee51e39a8e119151a3dca65ad7ddd6ace220b4adf956a69125eee",
+    "68f8bea20a8e334eca8abd215380bcc3b5002d38b5ed84bf74d457301eced5bc",
+    "e634d307d4ea5c6fb5a0d61319099a96474575b9f72684fe7d10bfa696c4a8d2",
+    "d06fd60e7e9c001238ec68c1a84e03964abd51b6508add25b3e3047ab27ef514",
+    "9c4db6a5facbae99e0453c4acb810604245e872bec7e375bad7deb544fa92ec9",
+    "9f6d60979dd46bd4e94069102eea4d9425bcfab2401a67d627dff35703b98f98",
+    "9956c8d484e27afbc6986c722a5312932edb4ad3c7a02eb0338fe3dc4d0e0aaa",
+    "31e9ed4ab547a0d54553fd68cbccf365197a17ef351c8726ac361546cc29f459",
+    "e634eb3ef9b809fff7e6e0cc3db894ccb62e5afe99546d84e1f21b9062ee0a47",
+    "f1965aa278bd7e4d734566dd0ae8e55c44aa8aead28d30b0775f0cca087d5dd2",
+    "32d63b298d43c0a551fada9db94b2e2c57a3ab899d8e7eee5f439b88523347fd",
+    "fd2e0d85f24960f2b91f40fa8160c665bfadadbed3626d711cf8045215d1708a",
+    "12e4e7fcecc178c9cdf3e54c194f49e7f03248db89a4907b4ef56e950da05143",
+    "689cf31a2df0e08a25e40625f24383833d0f08d4696434145b578d20c0ba6c4c",
+    "a607cf41ac61ffbde1c41c3a6b3de8c4e0c50466db9cc9e7a69bc18f57c0dfac",
+    "1d28581bcb1740ee6daf85844bbf9777c9f095a9cb29d857e5d8a74fd9e3b498",
+    "b56e2a4222c599030890893b43016e35d2efe430c0cd59c0591f9f5d19d2b8d6"
+  ],
+  "previous_base_manifests_sha256": [
+    "6d61646229cd58c35490af606305c2bb5a93fa0cb8148f1d0c1956d881775f57",
+    "747964ea52b896deaf5b11028c5f1d7c49997b65a835817dc91b731cc9afbe27",
+    "c67ed6b9c0e7c0b3a42e52862b097346fa197df3427fd40fee7b03435b372c82"
+  ],
+  "previous_manifests_sha256": [
+    "a492b553fd29717b78c27a277a04765d088ad3e68df60973cc6f49fd9b12811b",
+    "44363458916c30cb087640afac2d3825f2afdf4cedb491c566eb2d9292d04e4c",
+    "7c9ae26f5982a170a0cfb533d4af1d71514572b0b6c2a81f39a30ff281593661",
+    "d6421e8436f7b7475df3d623847e239d79270e7ec898337e287d3ce31669c7cc",
+    "5655606cfe66f8f24d7c0663aeda1e07c579d074412a816ce3d72b37950fe0da",
+    "4ceeb7aaae47522664e78754606e8e88c95da2c8706462f8ff5d53a5752e1ead",
+    "b8b958fb10266e6edd0b783eaed46b0d643cffd2b6ed4b4e929270d07ef637ed",
+    "b5935f4aeb3d36f437456aba086dae9f3ac58e04d0fa3f866d9afacdc7cd74b7",
+    "0c25b7e6a5866647fe3e2244a55e8ebb9f3b51d6c57cefabe7dabd49853f124a",
+    "a015bd0416998fb1ddfbba8feb85678653265a2d9e8f82753b14019273a546bc"
+  ],
+  "jobs": 2,
+  "base_group": {
+    "jobs": 4,
+    "programs": [
+      "hello_world",
+      "busy_loop",
+      "yield_ping",
+      "spin_nosyscall",
+      "proc_ipc_demo",
+      "net_socket_v1_demo",
+      "codex_app_server",
+      "win_hello",
+      "kagiroi_native_window_probe",
+      "endpoint_mmio_probe",
+      "virtio_gpu_probe",
+      "wayland_probe_xdg_toplevel",
+      "storageos",
+      "networkos",
+      "diagnosticsos"
+    ],
+    "service_packages": [
+      "storageos",
+      "networkos",
+      "diagnosticsos"
+    ],
+    "features": {
+      "hello_world": [
+        "self-host-s2a-probe",
+        "self-host-s3-probe"
+      ],
+      "wayland_probe_xdg_toplevel": [
+        "default"
+      ],
+      "storageos": [
+        "default",
+        "self-host-image-volume",
+        "self-host-workspace-mount"
+      ],
+      "networkos": [
+        "default"
+      ],
+      "diagnosticsos": [
+        "default"
+      ]
+    }
+  },
+  "groups": [
+    [
+      "busy_loop",
+      "yield_ping",
+      "spin_nosyscall",
+      "proc_ipc_demo",
+      "net_socket_v1_demo",
+      "codex_app_server"
+    ],
+    [
+      "win_hello",
+      "kagiroi_native_window_probe",
+      "endpoint_mmio_probe",
+      "virtio_gpu_probe",
+      "wayland_probe_xdg_toplevel"
+    ]
+  ],
+  "features": {
+    "wayland_probe_xdg_toplevel": [
+      "default"
+    ]
+  },
+  "package_version": "0.0.4"
+}

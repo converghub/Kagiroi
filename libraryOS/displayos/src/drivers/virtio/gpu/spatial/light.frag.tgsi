@@ -1,0 +1,22 @@
+FRAG
+DCL IN[0], GENERIC[0], LINEAR
+DCL IN[1], GENERIC[1], LINEAR
+DCL IN[2], GENERIC[2], CONSTANT
+DCL OUT[0], COLOR
+DCL TEMP[0]
+IMM[0] FLT32 {-7.2135, -73.58, 0.53, 1.01}
+IMM[1] FLT32 {-3.6, 1.9584, 0.88, 1.0}
+0: DP2 TEMP[0].z, IN[1], IN[1]                                  # Broad halo and fine core. Adjust width and energy together so movement between sample centres stays smooth.
+1: MUL TEMP[0].xy, TEMP[0].zzzz, IMM[0].xyxy
+2: MUL TEMP[0].xy, TEMP[0].xyxy, IN[2].xyxy
+3: EX2 TEMP[0].x, TEMP[0].xxxx
+4: EX2 TEMP[0].y, TEMP[0].yyyy
+5: MUL TEMP[0].xy, TEMP[0].xyxy, IN[2].xyxy
+6: DP2 TEMP[0].x, TEMP[0].xyxy, IMM[0].zwzw
+7: MAD_SAT TEMP[0].y, TEMP[0].zzzz, IMM[1].xxxx, IMM[1].yyyy    # Ink dots use an opaque core. Night signals add emitted light.
+8: MUL TEMP[0].y, TEMP[0].yyyy, IMM[1].zzzz
+9: LRP TEMP[0].x, IN[1].zzzz, TEMP[0].yyyy, TEMP[0].xxxx
+10: MUL TEMP[0].x, TEMP[0].xxxx, IN[0].wwww
+11: MUL OUT[0].xyz, IN[0], TEMP[0].xxxx
+12: MUL OUT[0].w, TEMP[0].xxxx, IN[1].zzzz
+13: END

@@ -1,0 +1,6 @@
+Kagiroi Japanese input dictionary.
+The project's own words, readings, classes and costs (words/*.tsv) and the
+connection costs (scripts/kagiroi_ime_dictionary.py) were written for
+this project; no entry of them was copied from another dictionary, word list
+or corpus. Words that come from elsewhere are named below, each with its
+notice; when nothing is named below there are none.

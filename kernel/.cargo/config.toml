@@ -1,0 +1,19 @@
+[build]
+target = "x86_64-unknown-none"
+
+[unstable]
+build-std = ["core", "compiler_builtins", "alloc"]
+build-std-features = ["compiler-builtins-mem"]
+
+[target.x86_64-unknown-none]
+rustflags = [
+    "-C", "link-arg=-T../kernel/linker.ld",
+    "-C", "link-arg=-no-pie",
+    "-C", "relocation-model=static",
+    "-C", "code-model=kernel"
+]
+
+runner = "qemu-system-x86_64 -nographic -no-reboot -no-shutdown -drive format=raw,file=target/x86_64-unknown-none/debug/bootimage-kagiroi_kernel.bin"
+
+[target.'cfg(target_os = "none")']
+runner = "bootimage runner" 

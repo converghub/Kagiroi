@@ -1,0 +1,14 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -1850,8 +1850,11 @@
+ {
+     NSWindow *window = cocoaView.window;
+     if (cocoa_startup_window_front_once(&startupWindowPending, window != nil)) {
+         [window makeKeyAndOrderFront:self];
++        /* Show this owned display even when best-effort activation is denied.
++         * This one-shot does not change key/main ownership or window level. */
++        [window orderFrontRegardless];
+     }
+ }
+ #endif
+ 

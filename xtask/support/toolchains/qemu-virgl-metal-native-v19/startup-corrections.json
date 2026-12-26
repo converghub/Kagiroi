@@ -1,0 +1,26 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "base": "v16 postimages",
+  "patches": [
+    {
+      "path": "0016-cocoa-owned-startup-window-activation.patch",
+      "sha256": "2a23002c4a7c7e9b71812f7918ab5b5f2b38ef139a0f586fd9102455f00fcf0f"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "new_file": false,
+      "preimage_sha256": "3168c620d423ee35e3f7c121d341774a47fd40b6fb62ebe9ac1866331405a13b",
+      "postimage_sha256": "553904fe2fd6c25e7c21fd96c842dfc6362e05a7d2461b51732f14dab8ce7078"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-startup-window.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "5537a733c0fa7afaf431e6078f55998c7459570747a634084ff88fe5b9ff831e"
+    }
+  ]
+}

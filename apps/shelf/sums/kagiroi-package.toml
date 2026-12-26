@@ -1,0 +1,20 @@
+format = "kagiroi-package-v1"
+name = "sums"
+version = "1.0"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+about = "式のまま打てる電卓。計算の跡も残ります"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/sums"
+command = "sums"
+app = "電卓"
+
+[caps]
+display = true

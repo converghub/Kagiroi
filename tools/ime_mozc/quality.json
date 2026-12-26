@@ -1,0 +1,131 @@
+{
+ "schema": "kagiroi.ime_mozc_sizes.v1",
+ "sizes": [
+  {
+   "limits_shifted_by": -900,
+   "entries": 87019,
+   "size_in_the_dictionary_block": 1684129,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 175,
+    "phrases": 778,
+    "phrases_right": 751,
+    "sentence_accuracy": 0.875,
+    "phrase_accuracy": 0.9653
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 185,
+    "phrases": 603,
+    "phrases_right": 564,
+    "sentence_accuracy": 0.8447,
+    "phrase_accuracy": 0.9353
+   }
+  },
+  {
+   "limits_shifted_by": -600,
+   "entries": 109863,
+   "size_in_the_dictionary_block": 2127026,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 175,
+    "phrases": 778,
+    "phrases_right": 750,
+    "sentence_accuracy": 0.875,
+    "phrase_accuracy": 0.964
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 187,
+    "phrases": 603,
+    "phrases_right": 568,
+    "sentence_accuracy": 0.8539,
+    "phrase_accuracy": 0.942
+   }
+  },
+  {
+   "limits_shifted_by": -300,
+   "entries": 137703,
+   "size_in_the_dictionary_block": 2665940,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 177,
+    "phrases": 778,
+    "phrases_right": 753,
+    "sentence_accuracy": 0.885,
+    "phrase_accuracy": 0.9679
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 191,
+    "phrases": 603,
+    "phrases_right": 572,
+    "sentence_accuracy": 0.8721,
+    "phrase_accuracy": 0.9486
+   }
+  },
+  {
+   "limits_shifted_by": 0,
+   "entries": 172043,
+   "size_in_the_dictionary_block": 3327384,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 177,
+    "phrases": 778,
+    "phrases_right": 753,
+    "sentence_accuracy": 0.885,
+    "phrase_accuracy": 0.9679
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 192,
+    "phrases": 603,
+    "phrases_right": 574,
+    "sentence_accuracy": 0.8767,
+    "phrase_accuracy": 0.9519
+   }
+  },
+  {
+   "limits_shifted_by": 300,
+   "entries": 214322,
+   "size_in_the_dictionary_block": 4155159,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 177,
+    "phrases": 778,
+    "phrases_right": 753,
+    "sentence_accuracy": 0.885,
+    "phrase_accuracy": 0.9679
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 193,
+    "phrases": 603,
+    "phrases_right": 575,
+    "sentence_accuracy": 0.8813,
+    "phrase_accuracy": 0.9536
+   }
+  },
+  {
+   "limits_shifted_by": 600,
+   "entries": 267455,
+   "size_in_the_dictionary_block": 5208469,
+   "everyday200.tsv": {
+    "sentences": 200,
+    "sentences_right": 178,
+    "phrases": 778,
+    "phrases_right": 755,
+    "sentence_accuracy": 0.89,
+    "phrase_accuracy": 0.9704
+   },
+   "dev.tsv": {
+    "sentences": 219,
+    "sentences_right": 193,
+    "phrases": 603,
+    "phrases_right": 575,
+    "sentence_accuracy": 0.8813,
+    "phrase_accuracy": 0.9536
+   }
+  }
+ ]
+}

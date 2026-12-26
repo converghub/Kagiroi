@@ -1,0 +1,3 @@
+# Empty baseline for DisplayOS storage speculative registration regressions.
+# Any new hotspot under libraryOS/displayos/src/storage/bootstrap containing
+# `spawn_post_hint`, `assume_alive`, or `preseed_storage_pid_cache(` fails CI.

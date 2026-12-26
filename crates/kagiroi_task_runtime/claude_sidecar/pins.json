@@ -1,0 +1,31 @@
+{
+  "schema": "kagiroi.claude_sidecar.pins.v1",
+  "host": {"os": "macos", "arch": "arm64"},
+  "sdk": {
+    "name": "@anthropic-ai/claude-agent-sdk",
+    "version": "0.3.319",
+    "integrity": "sha512-7X+sh4uZv/u4OL4I4cQvMr9N3NM6FDiuyk829hFylgbrnNwVyiGElWEDWGuO26zwMIxmgpKdPoDILoFIHh1uwA=="
+  },
+  "zod": {
+    "version": "4.6.7",
+    "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
+  },
+  "node_modules_tree_sha256": "37e3000d74cd95c2c7644b7d62a2a481413c85aee242db6e27b357e9ff0940c9",
+  "claude_code": {
+    "version": "2.1.319",
+    "home_relative_path": ".local/share/claude/versions/2.1.319",
+    "sha256": "1f53587e92dee8e089fa349188a4cda64fa34ace6e7b0ca2ee278ddaa3cc2ebd",
+    "bytes": 321995200
+  },
+  "node": {
+    "version": "22.23.3",
+    "path": "/opt/homebrew/Cellar/node@22/22.23.3_3/bin/node",
+    "sha256": "13aa3c6293e09b7983c5629c56ba7e33f5495844ff99b964cc58cee1ef6d84be",
+    "libraries": [
+      {
+        "path": "/opt/homebrew/Cellar/node@22/22.23.3_3/lib/libnode.127.dylib",
+        "sha256": "41dd8f430b2686286aafcab9912c90bd6a5393fec2f2cfb9190241388767f086"
+      }
+    ]
+  }
+}

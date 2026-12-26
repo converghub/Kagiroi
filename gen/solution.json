@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "spec_hash_hex": "092e9b0de431d620db84e12239fc37975717e426c5afe5b61919880e85858711",
+  "kirx": {
+    "principals": [
+      {
+        "id": 0,
+        "name": "diagnosticsos",
+        "pid": 5
+      },
+      {
+        "id": 1,
+        "name": "displayos",
+        "pid": 2
+      },
+      {
+        "id": 2,
+        "name": "networkos",
+        "pid": 4
+      },
+      {
+        "id": 3,
+        "name": "orchestratoros",
+        "pid": 1
+      },
+      {
+        "id": 4,
+        "name": "storageos",
+        "pid": 3
+      }
+    ],
+    "pools": [],
+    "devices": [],
+    "channels": [
+      {
+        "id": 0,
+        "name": "diagnostics_to_display",
+        "from": 0,
+        "to": 1,
+        "shm_pages": 4,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8,
+        "doorbell_governor": {
+          "min_writes_between_signals": 8,
+          "max_writes_no_signal": 64,
+          "signal_threshold_permille": 200
+        }
+      },
+      {
+        "id": 1,
+        "name": "display_to_network",
+        "from": 1,
+        "to": 2,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8,
+        "doorbell_governor": {
+          "min_writes_between_signals": 8,
+          "max_writes_no_signal": 64,
+          "signal_threshold_permille": 200
+        }
+      },
+      {
+        "id": 2,
+        "name": "display_to_storage",
+        "from": 1,
+        "to": 4,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8,
+        "doorbell_governor": {
+          "min_writes_between_signals": 8,
+          "max_writes_no_signal": 64,
+          "signal_threshold_permille": 200
+        }
+      },
+      {
+        "id": 3,
+        "name": "network_to_display",
+        "from": 2,
+        "to": 1,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8,
+        "doorbell_governor": {
+          "min_writes_between_signals": 8,
+          "max_writes_no_signal": 64,
+          "signal_threshold_permille": 200
+        }
+      },
+      {
+        "id": 4,
+        "name": "storage_to_display",
+        "from": 4,
+        "to": 1,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8,
+        "doorbell_governor": {
+          "min_writes_between_signals": 8,
+          "max_writes_no_signal": 64,
+          "signal_threshold_permille": 200
+        }
+      }
+    ],
+    "influence": [
+      {
+        "from": 0,
+        "to": 0,
+        "kind": "dma"
+      },
+      {
+        "from": 1,
+        "to": 1,
+        "kind": "dma"
+      },
+      {
+        "from": 2,
+        "to": 2,
+        "kind": "dma"
+      },
+      {
+        "from": 3,
+        "to": 3,
+        "kind": "dma"
+      },
+      {
+        "from": 4,
+        "to": 4,
+        "kind": "dma"
+      },
+      {
+        "from": 0,
+        "to": 1,
+        "kind": "signal"
+      },
+      {
+        "from": 0,
+        "to": 2,
+        "kind": "signal"
+      },
+      {
+        "from": 0,
+        "to": 3,
+        "kind": "signal"
+      },
+      {
+        "from": 0,
+        "to": 4,
+        "kind": "signal"
+      },
+      {
+        "from": 1,
+        "to": 0,
+        "kind": "signal"
+      },
+      {
+        "from": 1,
+        "to": 2,
+        "kind": "signal"
+      },
+      {
+        "from": 1,
+        "to": 3,
+        "kind": "signal"
+      },
+      {
+        "from": 1,
+        "to": 4,
+        "kind": "signal"
+      },
+      {
+        "from": 2,
+        "to": 0,
+        "kind": "signal"
+      },
+      {
+        "from": 2,
+        "to": 1,
+        "kind": "signal"
+      },
+      {
+        "from": 2,
+        "to": 3,
+        "kind": "signal"
+      },
+      {
+        "from": 2,
+        "to": 4,
+        "kind": "signal"
+      },
+      {
+        "from": 3,
+        "to": 0,
+        "kind": "signal"
+      },
+      {
+        "from": 3,
+        "to": 1,
+        "kind": "signal"
+      },
+      {
+        "from": 3,
+        "to": 2,
+        "kind": "signal"
+      },
+      {
+        "from": 3,
+        "to": 4,
+        "kind": "signal"
+      },
+      {
+        "from": 4,
+        "to": 0,
+        "kind": "signal"
+      },
+      {
+        "from": 4,
+        "to": 1,
+        "kind": "signal"
+      },
+      {
+        "from": 4,
+        "to": 2,
+        "kind": "signal"
+      },
+      {
+        "from": 4,
+        "to": 3,
+        "kind": "signal"
+      }
+    ]
+  },
+  "solution": {
+    "quotas": [],
+    "bindings": [],
+    "channels": [
+      {
+        "channel_id": 0,
+        "shm_pages": 4,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8
+      },
+      {
+        "channel_id": 1,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8
+      },
+      {
+        "channel_id": 2,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8
+      },
+      {
+        "channel_id": 3,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8
+      },
+      {
+        "channel_id": 4,
+        "shm_pages": 2,
+        "doorbell_rate": 1,
+        "doorbell_burst": 8
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+workspace_id: ws_sample_codex_ci
+episode_id: ep_sample_codex_ci
+repo:
+  repo_url: git@github.com:org/Kagiroi.git
+  revision: 5e05d45adac8968f1b57f1d7ca59e70fdc6240aa
+  branch: agent/codex-ci
+  worktree_path: out/workspaces/ws_sample_codex_ci/repo
+mounts:
+  - path: /repo
+    mode: ReadWrite
+  - path: /cache
+    mode: Scratch
+  - path: /toolchain
+    mode: ReadOnly
+secrets:
+  - secret_id: github_pat
+    scope: Repo
+    required: true
+network:
+  profile_id: ci-readonly
+  allow:
+    - github.com:443
+    - api.openai.com:443
+  deny:
+    - 0.0.0.0/0:25
+allowed_paths:
+  - docs/**
+  - xtask/src/**
+evidence_root: out/workspaces/ws_sample_codex_ci/evidence
+mutation_mode: ObservePropose

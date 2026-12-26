@@ -1,0 +1,22 @@
+{
+  "schema": "kagiroi.bignum.comparison_policy.v1",
+  "recorded_on": "2026-12-03",
+  "consumer": "release hello_world verification KEX",
+  "primary": "buffer preparation + checked call, three paired observations per length, median nanoseconds per call",
+  "secondary": "function only with previously prepared buffers and the same indirect-call boundary",
+  "orders": [
+    "Rust/AWS",
+    "AWS/Rust",
+    "Rust/AWS"
+  ],
+  "lengths": [
+    2,
+    32
+  ],
+  "iterations": {
+    "2": 8192,
+    "32": 2048
+  },
+  "direction": "A directional result requires all three paired differences in the same direction and absolute median paired gain >=0.03. Otherwise report the actual medians and leave the direction unresolved.",
+  "adoption": "No production selection while the only consumer is the verification KEX."
+}

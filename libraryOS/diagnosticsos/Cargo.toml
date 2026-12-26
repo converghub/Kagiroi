@@ -1,0 +1,46 @@
+[package]
+name = "diagnosticsos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+cfg-if = "1.0"
+
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+libos_common = { path = "../common" }
+abi = { path = "../../abi" }
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+kagiroi_rt = { path = "../kagiroi_rt", features = ["service-heap"] }
+remoteops_auth_protocol = { path = "../../crates/remoteops_auth_protocol" }
+linked_list_allocator = "0.10"
+
+[target.'cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+
+[features]
+default = []
+resident-images = ["libos_common/resident-images"]
+input-bootstrap-export = []
+mac-graphics-workload = ["input-bootstrap-export"]
+mac-graphics-interaction12 = ["mac-graphics-workload"]
+gtk-cold-search119 = ["mac-graphics-interaction12"]
+gio-proxy-diagnostic = ["input-bootstrap-export"]
+logfs-replay = ["kagiroi_compat_rt/logfs-replay", "libos_common/logfs-replay"]
+
+[[bin]]
+name = "diagnosticsos"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "diagnosticsos-next"
+path = "src/next.rs"
+required-features = ["resident-images"]
+test = false
+bench = false

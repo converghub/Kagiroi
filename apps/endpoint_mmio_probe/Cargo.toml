@@ -1,0 +1,22 @@
+[package]
+name = "endpoint_mmio_probe"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+abi = { path = "../../abi" }
+kagiroi_rt = { path = "../../libraryOS/kagiroi_rt" }
+linux_compat = { path = "../../libraryOS/linux_compat" }
+
+[[bin]]
+name = "endpoint_mmio_probe"
+path = "src/main.rs"
+test = false
+bench = false

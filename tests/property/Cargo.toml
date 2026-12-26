@@ -1,0 +1,17 @@
+[package]
+name = "property-tests"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+[dependencies]
+abi = { path = "../../abi" }
+
+[dev-dependencies]
+proptest = "1.4"
+libos_common = { path = "../../libraryOS/common" }
+kagiroi_rt = { path = "../../libraryOS/kagiroi_rt" }

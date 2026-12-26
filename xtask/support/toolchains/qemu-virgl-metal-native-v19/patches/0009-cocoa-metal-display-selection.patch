@@ -1,0 +1,37 @@
+diff --git a/ui/egl-helpers.c b/ui/egl-helpers.c
+--- a/ui/egl-helpers.c
++++ b/ui/egl-helpers.c
+@@ -525,11 +525,13 @@
+     return 0;
+ }
+ 
++#include "cocoa-native-display-selection.h"
++
+ int qemu_egl_init_dpy_cocoa(DisplayGLMode mode)
+ {
+-    EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    EGLDisplay dpy = cocoa_native_metal_display(eglGetPlatformDisplayEXT);
+     if (dpy == EGL_NO_DISPLAY) {
+-        error_report("egl: eglGetDisplay failed");
++        error_report("egl: ANGLE Metal platform display failed");
+         return -1;
+     }
+ 
+diff --git a/ui/cocoa-native-display-selection.h b/ui/cocoa-native-display-selection.h
+new file mode 100644
+--- /dev/null
++++ b/ui/cocoa-native-display-selection.h
+@@ -0,0 +1,13 @@
++/* Dedicated Cocoa native provider: select Metal explicitly, never default. */
++#ifndef QEMU_COCOA_NATIVE_DISPLAY_SELECTION_H
++#define QEMU_COCOA_NATIVE_DISPLAY_SELECTION_H
++
++static inline EGLDisplay cocoa_native_metal_display(PFNEGLGETPLATFORMDISPLAYEXTPROC get_display)
++{
++    const EGLint attributes[] = {
++        EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE,
++        EGL_NONE,
++    };
++    return get_display(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, attributes);
++}
++#endif

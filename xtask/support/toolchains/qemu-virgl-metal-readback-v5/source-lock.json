@@ -1,0 +1,145 @@
+{
+  "schema": "kagiroi.toolchain.qemu_virgl_metal_readback_source_lock.v1",
+  "role": "local_dependency_provision",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "qemu_source": {
+    "url": "https://github.com/utmapp/qemu.git",
+    "commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305"
+  },
+  "dependency_source_lock": {
+    "path": "xtask/support/toolchains/qemu-virgl-metal-v1/source-lock.json",
+    "sha256": "sha256:3768a676f6b1582c36e780216cb9f241c6450e6fb815e9835aa20fa11e982554"
+  },
+  "patch": {
+    "path": "xtask/support/toolchains/qemu-virgl-metal-readback-v5/patches/qemu-cocoa-scanout-readback.patch",
+    "sha256": "sha256:085809da6a672306d6eae901037e629c47ec5467a7bdef9669c0710f38bc5364",
+    "files": [
+      {
+        "path": "include/ui/console.h",
+        "preimage_sha256": "sha256:d907b67c399b4c5b5092f0f681ec98e5386fa910c26f8f41c59f57f2256b769b",
+        "post_sha256": "sha256:87793a0201ce52968224274de84dd0d159aae722739fda46fbf4dbb932fb038a"
+      },
+      {
+        "path": "ui/cocoa.m",
+        "preimage_sha256": "sha256:1924b6069e19a2e1b58fa2ccf586fe2188b0910f7e0d70abba202f1535841cf9",
+        "post_sha256": "sha256:d76da02072da1bd7e37c0c28f5b21efd5f85ab33a4e22c8a72efdcb4858b67c7"
+      },
+      {
+        "path": "ui/console.c",
+        "preimage_sha256": "sha256:5f7405a341f830dbe58be6fbd9d9202c9a5fcca1edb1b472d4a777a743a55bda",
+        "post_sha256": "sha256:d41c0b8f8970d74378699cac6b571e999e7c88ec51f4bd4895dc8c2ae46da9fe"
+      },
+      {
+        "path": "ui/ui-qmp-cmds.c",
+        "preimage_sha256": "sha256:50830d0c49f69adb688138a4ac119873adf1328cf6d9274106b02efb4afd4fdb",
+        "post_sha256": "sha256:4d0f9b402fe858d8d63b4a8afe21688c2adf52dc96552dc1d43b8f326a17358b"
+      },
+      {
+        "path": "ui/console-gl.c",
+        "preimage_sha256": "sha256:d722463bd0ec718549242a3312d7aff942d7877c5b5bebbd0cd858ef3a966b34",
+        "post_sha256": "sha256:48c200db078d405311ea3113c58e3aeeb088ae51d102975483bada7fadb9f156"
+      }
+    ]
+  },
+  "executable": {
+    "path": "out/toolchains/qemu-virgl-metal-readback-v5/prefix/bin/qemu-system-aarch64",
+    "sha256": "sha256:7b33a6f9b64077a2fd7338cc836331c772f703b5475c9a61862484be09759224"
+  },
+  "unchanged_runtime_libraries": {
+    "angle_egl": {
+      "path": "out/toolchains/qemu-virgl-metal-v1/prefix/ANGLE.xcarchive/Products/usr/local/lib/libEGL.dylib",
+      "sha256": "sha256:b93c5bd448f2fda21b36420f3169c349d3e87c87ab2357ee5d461fc015b08241"
+    },
+    "angle_gles": {
+      "path": "out/toolchains/qemu-virgl-metal-v1/prefix/ANGLE.xcarchive/Products/usr/local/lib/libGLESv2.dylib",
+      "sha256": "sha256:c59a2c7dfbd607e9b3f53627a24140a0df6bfa3d5f4f94e75c19888c9fd9b67b"
+    },
+    "epoxy": {
+      "path": "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libepoxy.0.dylib",
+      "sha256": "sha256:fd3138decc94b6e2572b5ae1db0e4aa36198650c42b7e14e5f3a6e9b18eba9c9"
+    },
+    "virglrenderer": {
+      "path": "out/toolchains/qemu-virgl-metal-v1/prefix/lib/libvirglrenderer.1.dylib",
+      "sha256": "sha256:5b6f904fe690795ef8adec5cab894d1a2cfa1f0dbeca103be68e632fca113f2b"
+    }
+  },
+  "features": {
+    "virgl": true,
+    "egl_angle_metal": true,
+    "cocoa": true,
+    "hvf": true,
+    "host_gtk": false
+  },
+  "guest_profile_changed": false,
+  "host_descendant_containment_claim": false,
+  "build_provenance": {
+    "source_directory": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu",
+    "build_directory": "out/toolchains/qemu-virgl-metal-readback-v2/build/qemu",
+    "terminal_path": "out/run/build-broker/owner-artifacts-v2/2902900fc2c12c20c81766e10657951db69d1d600b161791a343031c2443ff2b/5145.b222c5807fdda672c135951fd61b4aa1522e518f2c682b0b8ea7280c940e154f/terminal.json",
+    "terminal_sha256": "sha256:8e3e957efa75e8f07e74c31cf6fe7e2f780c1f664c754f89dd25db0ff05007b1",
+    "input_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-16/qemu-build-input.json",
+    "input_sha256": "sha256:ee2236796e667b7ff292053fb923a87c9ba182bf619ae172087d6262e3ed873b",
+    "installed_by_exact_copy": true,
+    "executable_sha256": "sha256:7b33a6f9b64077a2fd7338cc836331c772f703b5475c9a61862484be09759224"
+  },
+  "retained_pre_orientation_host_diagnostics": {
+    "host_probe": {
+      "input_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-14/probe-input.json",
+      "input_sha256": "sha256:7920800e13fd432862140c25d64db66b51eb4660628eb3f7f715b8601248912c",
+      "terminal_path": "out/run/build-broker/owner-artifacts-v2/74a0dd6c9368399591ee5a64f5eb9cbc494a00c54420a995c85c4001642f9fea/5108.bcb91dcbf08d38f3679d9b3f09920510daf55c803f754ca3af91d04f017723c0/terminal.json",
+      "terminal_sha256": "sha256:4fdf5a62dcc97e117ff9f3f0b4204686846fbbf2c74e506b48003a23ddf8eef2",
+      "result_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-14/probe-result.json",
+      "result_sha256": "sha256:a2227591d1ea0035f34defbb7ea09ab9aff518f8ddd73f15d675c82ca529b5e1",
+      "guest_execution": false,
+      "acceptance_eligible": false,
+      "release_proof": false,
+      "requested_es_version": 3,
+      "qemu_view_requested_es_version": 2,
+      "guest_context_actual_version_verified": false
+    },
+    "host_es2_requested_probe": {
+      "input_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-14/es2-positive-probe-input.json",
+      "input_sha256": "sha256:b10c2fd9772b3c9d75afc4367f9736534c2adf3f0f72aff24613d6e36c791d11",
+      "terminal_path": "out/run/build-broker/owner-artifacts-v2/3ecb290e1af04bc53fcc159b84e7535c46cac45f57b202c2a681498205d59abc/5115.ac47550db64bd44160e8c4f2da07ba80c343695b920753ac5e36353d4c9527ed/terminal.json",
+      "terminal_sha256": "sha256:0bf3c4cb21fa64475e24581fcf2bf7e2d03b7296acc9f742e592f090b13452df",
+      "result_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-14/es2-positive-probe-result.json",
+      "result_sha256": "sha256:a12b66947f3c300528f68a4b248a8227f59df4f2ccce32071d6c0e7a67bee711",
+      "requested_es_version": 2,
+      "actual_gl_version": "OpenGL ES 3.0.0 (ANGLE 2.1.22300 git hash: ab992c3efe0f)",
+      "guest_execution": false,
+      "acceptance_eligible": false,
+      "release_proof": false
+    },
+    "host_surface_upload_comparison": {
+      "input_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-15/probe-fixed-dispatch-input.json",
+      "input_sha256": "sha256:805b9efb373e0154883e9325d17ebc43f23b23e424d6b9b805c59598cf449b7b",
+      "terminal_path": "out/run/build-broker/owner-artifacts-v2/2ca1aac32d64219ac233829341c83b299079540653b2b0c7c320eacc56ccee87/5129.a09b965035c3eb322c7a1f73fd68296b824e1365c6fdffda0e9986dd3827c6cf/terminal.json",
+      "terminal_sha256": "sha256:96505d862dcce096a4b355405b5b902063dce13f789cbd6290b6d15e57b6e3cf",
+      "result_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-15/probe-fixed-dispatch-result.json",
+      "result_sha256": "sha256:df182a6a4ea6054a19219297f1602b6f0a8d2689ceebf19d83298a8442baa0ee",
+      "exact_old_helper_gl_error": 1280,
+      "fixed_helper_gl_error": 0,
+      "actual_epoxy_dispatch": true,
+      "guest_execution": false,
+      "acceptance_eligible": false,
+      "release_proof": false
+    }
+  },
+  "host_orientation_shader_comparison": {
+    "input_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-16/probe-input.json",
+    "input_sha256": "sha256:f5eefea9a94223307c904efbc159a7464c3c8c688560c1d27fe6331bf68b0e8a",
+    "terminal_path": "out/run/build-broker/owner-artifacts-v2/d7b6dbb6f8de7341e3c6d65cb7b8661fb72fc50b462852b9c39ee885cfbac8b8/5144.a910a0ab59c60142190dcc73206591ec969bdd2897f36ad589e22aa989459fc7/terminal.json",
+    "terminal_sha256": "sha256:fede5dfe3694d5c86213663b7e5e1ca7bfa5d9c33ac995504e9a746d8ee85f2c",
+    "result_path": "out/review/dma-input-goal-20261005/mac-graphics-workload-20261010/readback-candidate-16/probe-result.json",
+    "result_sha256": "sha256:298da6702783f62448f9e1060bc5f9fd232ebefc92e8000e5c71fdea059f44ea",
+    "actual_pinned_shader_draw": true,
+    "old_callback_matches_draw": false,
+    "candidate_callback_matches_draw": true,
+    "both_y0_flags_and_crop": true,
+    "guest_execution": false,
+    "acceptance_eligible": false,
+    "release_proof": false
+  }
+}

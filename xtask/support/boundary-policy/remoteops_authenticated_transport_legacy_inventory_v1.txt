@@ -1,0 +1,8 @@
+schema=kagiroi.remoteops.authenticated_transport.legacy_inventory.v1
+phase=R1
+enforcement=static_subset_verified
+role=migration_only
+acceptance_eligible=false
+release_proof=false
+
+# category|path|ceiling|role|acceptance_eligible|release_proof

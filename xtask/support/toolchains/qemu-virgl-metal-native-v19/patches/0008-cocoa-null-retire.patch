@@ -1,0 +1,13 @@
+diff --git a/ui/cocoa-native-context-ledger.h b/ui/cocoa-native-context-ledger.h
+--- a/ui/cocoa-native-context-ledger.h
++++ b/ui/cocoa-native-context-ledger.h
+@@ -55,6 +55,9 @@
+ static inline void cocoa_native_ledger_retire(CocoaNativeContextLedger *ledger,
+                                               void *ctx)
+ {
++    /* An uncreated context owns no resource and cannot retire custody. */
++    if (!ctx)
++        return;
+     for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
+         if (ledger->contexts[i].live && ledger->contexts[i].handle == ctx) {
+             ledger->contexts[i].live = false;

@@ -1,0 +1,532 @@
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], CONSTANT
+DCL IN[2], GENERIC[2], PERSPECTIVE
+DCL IN[3], GENERIC[3], CONSTANT
+DCL IN[4], GENERIC[4], CONSTANT
+DCL OUT[0], COLOR
+DCL CONST[0..4]
+DCL TEMP[0..15]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 2.0}
+IMM[1] FLT32 {0.11797, 0.1708, -0.97822, -128.0}
+IMM[2] FLT32 {0.0000001, 0.426, 0.485, 3.0}
+IMM[3] FLT32 {0.111, 0.385, 0.614, 0.0}
+IMM[4] FLT32 {0.034, 0.347, 0.502, 0.0}
+IMM[5] FLT32 {0.855, 0.576, 0.26, 0.0}
+IMM[6] FLT32 {1.095, 0.701, 0.329, 8.0}
+IMM[7] FLT32 {0.232, 0.212, 0.253, 1.23}
+IMM[8] FLT32 {0.747, 0.891, 0.951, 0.473}
+IMM[9] FLT32 {0.47, 0.306, 0.153, 0.797}
+IMM[10] FLT32 {1.125, 0.768, 0.436, 0.219}
+IMM[11] FLT32 {38.0, 0.175, 0.77, 13.0}
+IMM[12] FLT32 {1.0, 0.745, 0.434, 0.97}
+IMM[13] FLT32 {1.0, 0.719, 0.351, 0.208}
+IMM[14] FLT32 {0.03, 0.107, 0.16, 0.49}
+IMM[15] FLT32 {0.322, 0.488, 0.641, 1.0}
+IMM[16] FLT32 {1.39, 0.489, 0.142, 0.91}
+IMM[17] FLT32 {0.063, 0.945, 1.06, 0.41}
+IMM[18] FLT32 {1.04, 0.676, 0.248, 0.61}
+IMM[19] FLT32 {0.0154, 0.0102, 7.4, 1.12}
+IMM[20] FLT32 {-4.3, -0.76, 7.3, 10.0}
+IMM[21] FLT32 {2.21, 0.2824858757062147, 0.37037037037037035, -1.44269504089}
+IMM[22] FLT32 {0.067, 0.224, 0.371, 0.0}
+IMM[23] FLT32 {0.568, 0.741, 0.821, 0.0}
+IMM[24] FLT32 {1.046, 0.841, 0.679, 9.0}
+IMM[25] FLT32 {0.058, 0.476, 0.62, 0.394}
+IMM[26] FLT32 {0.635, 0.741, 0.825, 0.708}
+IMM[27] FLT32 {0.532, 0.553, 0.967, 0.073}
+IMM[28] FLT32 {7.55, 7.35, 5.0, 6.0}
+IMM[29] FLT32 {0.031, 0.053, 0.165, 0.71}
+IMM[30] FLT32 {0.87, 0.694, 0.14, 0.66}
+IMM[31] FLT32 {0.022, 0.111, 0.214, 0.078}
+IMM[32] FLT32 {1.338, 0.928, 0.431, 0.941}
+IMM[33] FLT32 {0.872, 0.632, 0.343, 0.464}
+IMM[34] FLT32 {0.068, 0.118, 0.166, 0.071}
+IMM[35] FLT32 {0.357, 0.227, 0.162, 0.251}
+IMM[36] FLT32 {0.012, 0.054, 0.046, 0.57}
+IMM[37] FLT32 {3.28, -1.81, 0.68, 0.34}
+IMM[38] FLT32 {0.735, 0.412, 0.178, 0.411}
+IMM[39] FLT32 {1.0, 0.706, 0.295, 0.414}
+IMM[40] FLT32 {0.139, 0.085, 0.219, 0.053}
+IMM[41] FLT32 {1.33, 2.19, 11.0, 0.26}
+IMM[42] FLT32 {0.904, 0.093, 0.187, 0.83}
+IMM[43] FLT32 {0.092, 0.021, 0.008, 0.28}
+IMM[44] FLT32 {2.33, 3.67, 0.973, 0.04}
+IMM[45] FLT32 {0.008, 0.012, 0.113, 0.02}
+IMM[46] FLT32 {0.151, 0.149, 0.115, 0.061}
+IMM[47] FLT32 {0.1031, 0.103, 0.0973, 33.33}
+IMM[48] FLT32 {0.69, 0.774, 1.41, 0.38}
+IMM[49] FLT32 {0.1, 0.84, 0.304, 0.05}
+IMM[50] FLT32 {4.1667, 0.008, 0.68, 10.0}
+IMM[51] FLT32 {0.194, 0.981, 0.474, 0.659}
+IMM[52] FLT32 {0.408, 0.485, 0.31, 1.71}
+IMM[53] FLT32 {1.056, 0.701, 0.243, 0.908}
+IMM[54] FLT32 {0.128, 0.628, 0.372, 0.753}
+IMM[55] FLT32 {0.275, 0.631, 1.26, 1.19}
+IMM[56] FLT32 {0.5, 1.65, 3.0, 0.25}
+IMM[57] FLT32 {0.347, -0.392, 0.142, 0.513}
+IMM[58] FLT32 {0.036, 0.096, 0.43, 0.325}
+IMM[59] FLT32 {0.671, 0.574, 0.386, 0.526}
+IMM[60] FLT32 {17.0, 0.121, 0.612, 0.174}
+IMM[61] FLT32 {0.103, 0.173, 0.145, 0.353}
+IMM[62] FLT32 {5.81, 1.133, 0.98, 0.631}
+IMM[63] FLT32 {0.141, 0.167, 0.202, 0.227}
+IMM[64] FLT32 {0.076, 0.094, 0.143, 0.077}
+IMM[65] FLT32 {0.011, 0.013, 0.24, 0.181}
+IMM[66] FLT32 {0.047, 0.044, 0.143, 0.174}
+IMM[67] FLT32 {0.194, -0.981, 0.485, 0.003}
+IMM[68] FLT32 {0.099, -16.0, 18.0, 0.013}
+IMM[69] FLT32 {48.0, 0.094, 0.046, 0.787}
+IMM[70] FLT32 {0.0067, 0.441, 0.287, 0.042}
+IMM[71] FLT32 {0.034, 0.008, 13.0, 0.283}
+IMM[72] FLT32 {0.51, 0.294, 0.023, 0.977}
+IMM[73] FLT32 {0.476, 0.27, 0.831, 0.129}
+IMM[74] FLT32 {0.398, 0.127, 0.784, 0.378}
+IMM[75] FLT32 {3.0, 9.0, 36.0, 0.033}
+IMM[76] FLT32 {0.87, 0.831, 0.87, 0.207}
+IMM[77] FLT32 {0.168, 0.256, 0.699, 0.813}
+IMM[78] FLT32 {0.76, 0.41, 0.283, 0.808}
+IMM[79] FLT32 {0.646, 0.799, 0.835, 0.612}
+IMM[80] FLT32 {0.752, 3.19, 0.39, 0.813}
+IMM[81] FLT32 {1.13, -3.91, 0.174, 0.045}
+IMM[82] FLT32 {0.117, 0.032, 0.044, 0.085}
+IMM[83] FLT32 {6.3, 3.49, -7.199, 11.67}
+IMM[84] FLT32 {0.034, 0.072, -27.2, -139.0}
+IMM[85] FLT32 {0.595, 0.469, 0.357, 0.53}
+IMM[86] FLT32 {0.722, 0.951, 1.045, 0.11}
+IMM[87] FLT32 {0.244, 0.618, 0.998, 0.172}
+IMM[88] FLT32 {0.498, 0.368, 0.187, 0.162}
+IMM[89] FLT32 {0.355, 0.215, 0.073, 0.194}
+IMM[90] FLT32 {0.147, -1.0, 0.237, 0.948}
+IMM[91] FLT32 {0.187, 0.322, 0.751, 0.28}
+IMM[92] FLT32 {0.374, 0.763, 1.05, 5.5}
+IMM[93] FLT32 {0.985, 0.734, 0.436, 0.31}
+IMM[94] FLT32 {0.056, 0.194, 0.283, 0.212}
+IMM[95] FLT32 {0.455, 0.144, 0.044, 3.6}
+IMM[96] FLT32 {0.824, 0.784, 0.592, 0.29}
+0: MUL TEMP[0].xyz, CONST[0], CONST[0].wwww                   # Recover the eye from the orthonormal camera. Reflection is view-dependent.
+1: MAD TEMP[0].xyz, CONST[1], CONST[1].wwww, TEMP[0]
+2: MAD TEMP[0].xyz, CONST[2], CONST[2].wwww, TEMP[0]
+3: MAD TEMP[0].xyz, TEMP[0], IMM[1].wwww, -IN[0]
+4: DP3 TEMP[0].w, TEMP[0], TEMP[0]
+5: MAX TEMP[0].w, TEMP[0].wwww, IMM[2].xxxx
+6: RSQ TEMP[1].w, TEMP[0].wwww
+7: MUL TEMP[0].xyz, TEMP[0], TEMP[1].wwww
+8: RCP TEMP[0].w, TEMP[1].wwww
+9: DP3 TEMP[1].w, IN[1], TEMP[0]
+10: CMP TEMP[1].xyz, TEMP[1].wwww, -IN[1], IN[1]
+11: CMP TEMP[5].y, TEMP[1].wwww, IN[4].yyyy, IN[4].xxxx
+12: MAD TEMP[5].y, TEMP[5].yyyy, IMM[54].zzzz, IMM[54].yyyy
+13: MOV TEMP[14].x, IN[0].wwww    # UV over a single panel, aligned to its true four corners.
+14: MAD TEMP[14].y, IN[2].wwww, IMM[0].wwww, -IMM[0].yyyy
+15: DDX TEMP[11].xy, TEMP[14]
+16: DDY TEMP[12].xy, TEMP[14]
+17: ABS TEMP[11].xy, TEMP[11]
+18: ABS TEMP[12].xy, TEMP[12]
+19: ADD TEMP[11].xy, TEMP[11], TEMP[12]
+20: MAD_SAT TEMP[14].zw, TEMP[11].xyxy, IMM[81].yyyy, IMM[81].xxxx
+21: MUL TEMP[14].xy, TEMP[14], TEMP[14].zwzw
+22: MUL TEMP[11].xy, TEMP[14], TEMP[14]                     # A gently curved glaze. Edge turns into the gold reveal.
+23: MAD TEMP[11].xy, TEMP[11], IMM[81].zwzw, IMM[82].zyzy
+24: MUL TEMP[11].xy, TEMP[11], TEMP[14]
+25: SLT TEMP[11].w, IN[2].zzzz, IMM[92].wwww
+26: MUL TEMP[11].xy, TEMP[11], TEMP[11].wwww
+27: MUL TEMP[11].z, TEMP[11].yyyy, TEMP[1].yyyy
+28: MAD TEMP[12].xyz, -TEMP[11].zzzz, TEMP[1], TEMP[1]
+29: MAD TEMP[12].x, TEMP[11].xxxx, -TEMP[1].zzzz, TEMP[12].xxxx
+30: MAD TEMP[12].z, TEMP[11].xxxx, TEMP[1].xxxx, TEMP[12].zzzz
+31: ADD TEMP[12].y, TEMP[12].yyyy, TEMP[11].yyyy
+32: DP3 TEMP[11].z, TEMP[12], TEMP[12]
+33: MAX TEMP[11].z, TEMP[11].zzzz, IMM[2].xxxx
+34: RSQ TEMP[11].z, TEMP[11].zzzz
+35: MUL TEMP[1].xyz, TEMP[12], TEMP[11].zzzz
+36: DP3_SAT TEMP[1].w, TEMP[1], TEMP[0]
+37: MUL TEMP[2].w, IMM[0].wwww, TEMP[1].wwww
+38: MAD TEMP[2].xyz, TEMP[1], TEMP[2].wwww, -TEMP[0]
+39: DP3_SAT TEMP[5].x, TEMP[2], IMM[1]
+40: DP3_SAT TEMP[4].x, TEMP[1], IMM[1]
+41: POW TEMP[4].y, TEMP[5].xxxx, IMM[11].xxxx
+42: SUB_SAT TEMP[2].w, IMM[0].yyyy, TEMP[1].wwww
+43: POW TEMP[4].z, TEMP[2].wwww, IMM[2].wwww
+44: MAD_SAT TEMP[4].w, TEMP[1].yyyy, IMM[0].zzzz, IMM[0].zzzz
+45: MAD_SAT TEMP[2].w, TEMP[2].yyyy, IMM[0].zzzz, IMM[0].zzzz
+46: LRP TEMP[3].xyz, TEMP[2].wwww, IMM[4], IMM[3]
+47: DP2 TEMP[11].x, TEMP[2].xzxz, IMM[83]                    # The cloud shelf in the mirror. Broad lobes only.
+48: DP2 TEMP[11].y, TEMP[2].xzxz, IMM[83].zwzw
+49: SIN TEMP[11].x, TEMP[11].xxxx
+50: SIN TEMP[11].y, TEMP[11].yyyy
+51: MAD TEMP[11].z, IN[0].yyyy, IMM[82].yyyy, TEMP[2].yyyy
+52: MAD TEMP[11].z, TEMP[11].xxxx, IMM[84].yyyy, TEMP[11].zzzz
+53: MAD TEMP[11].z, TEMP[11].yyyy, IMM[84].xxxx, TEMP[11].zzzz
+54: ADD TEMP[11].z, TEMP[11].zzzz, IMM[82].wwww
+55: MUL TEMP[11].w, TEMP[11].zzzz, TEMP[11].zzzz
+56: MUL TEMP[11].w, TEMP[11].wwww, IMM[84].zzzz
+57: EX2 TEMP[11].w, TEMP[11].wwww
+58: LRP TEMP[12].xyz, TEMP[5].xxxx, IMM[5], IMM[85]
+59: MAD TEMP[3].xyz, TEMP[11].wwww, TEMP[12], TEMP[3]
+60: POW TEMP[7].x, TEMP[5].xxxx, IMM[6].wwww
+61: MUL TEMP[7].x, TEMP[7].xxxx, CONST[4].wwww
+62: MAD TEMP[3].xyz, IMM[6], TEMP[7].xxxx, TEMP[3]
+63: POW TEMP[7].x, TEMP[4].wwww, IMM[7].wwww
+64: LRP TEMP[6].xyz, TEMP[7].xxxx, IMM[8], IMM[7]
+65: MAX TEMP[7].x, -TEMP[1].yyyy, IMM[0].xxxx
+66: MAD TEMP[6].xyz, TEMP[7].xxxx, IMM[9], TEMP[6]
+67: MAD TEMP[7].x, CONST[4].wwww, IMM[2].zzzz, IMM[2].yyyy
+68: MUL TEMP[7].x, TEMP[7].xxxx, TEMP[5].yyyy
+69: MUL TEMP[6].xyz, TEMP[6], TEMP[7].xxxx
+70: MOV TEMP[5].z, IN[4].zzzz
+71: MUL_SAT TEMP[7].x, TEMP[4].xxxx, IMM[0].wwww
+72: MUL TEMP[7].x, TEMP[7].xxxx, TEMP[5].zzzz
+73: MUL TEMP[7].x, TEMP[7].xxxx, IMM[10].wwww
+74: MAD TEMP[7].x, TEMP[4].xxxx, IMM[9].wwww, TEMP[7].xxxx
+75: MUL TEMP[7].x, TEMP[7].xxxx, TEMP[5].zzzz
+76: MUL TEMP[7].x, TEMP[7].xxxx, CONST[4].wwww
+77: MAD TEMP[6].xyz, TEMP[7].xxxx, IMM[10], TEMP[6]
+78: MUL TEMP[6].xyz, TEMP[6], IN[3]
+79: DDX TEMP[8].xy, IN[2]                                     # Pixel footprint before divergent control flow.
+80: DDY TEMP[9].xy, IN[2]
+81: ABS TEMP[8].xy, TEMP[8]
+82: ABS TEMP[9].xy, TEMP[9]
+83: ADD TEMP[8].xy, TEMP[8], TEMP[9]
+84: MAX TEMP[8].xy, TEMP[8], IMM[2].xxxx
+85: ADD TEMP[14].w, IN[2].zzzz, IMM[0].zzzz                 # Round the constant tag after perspective interpolation.
+86: FLR TEMP[14].w, TEMP[14].wwww
+87: SEQ TEMP[15].x, TEMP[14].wwww, IMM[0].yyyy
+88: SEQ TEMP[15].y, TEMP[14].wwww, IMM[28].zzzz
+89: SEQ TEMP[15].z, TEMP[14].wwww, IMM[0].xxxx
+90: LRP TEMP[7].xy, TEMP[15].zzzz, IMM[44], IMM[28]              # Stone joints follow the slabs. Gold and glass share the bay grid.
+91: LRP TEMP[7].zw, TEMP[15].zzzz, IMM[45].xyxy, IMM[29].xyxy
+92: MUL TEMP[9].xy, IN[2], TEMP[7]
+93: MUL TEMP[8].zw, TEMP[8].xyxy, TEMP[7].xyxy
+94: FRC TEMP[9].zw, TEMP[9].xyxy
+95: SUB TEMP[9].zw, IMM[0].zzzz, TEMP[9]
+96: ABS TEMP[9].zw, TEMP[9]
+97: SUB TEMP[9].zw, IMM[0].zzzz, TEMP[9]
+98: MUL TEMP[7].xy, TEMP[7].zwzw, IMM[0].wwww                 # Two clipped ramps integrate a strip across one pixel.
+99: SUB TEMP[10].zw, TEMP[9], TEMP[7]
+100: DIV TEMP[10].zw, TEMP[10], TEMP[8]
+101: SUB_SAT TEMP[10].zw, IMM[0].zzzz, TEMP[10]
+102: DIV_SAT TEMP[11].xy, TEMP[7], TEMP[8].zwzw
+103: MIN TEMP[10].zw, TEMP[10], TEMP[11].xyxy
+104: MAD_SAT TEMP[11].xy, -TEMP[8].zwzw, IMM[56].yyyy, IMM[55].wwww
+105: LRP TEMP[9].zw, TEMP[11].xyxy, TEMP[10], TEMP[7].xyxy
+106: ADD TEMP[10].x, TEMP[8].zzzz, TEMP[8].wwww
+107: MAD_SAT TEMP[10].x, -TEMP[10].xxxx, IMM[55].zzzz, IMM[55].wwww
+108: DP2_SAT TEMP[10].y, TEMP[9].zwzw, IMM[30]
+109: IF TEMP[15].xxxx                                   # Recessed windows. Offset the room but keep the joinery fixed.
+110:   MUL TEMP[11].x, TEMP[0].xxxx, TEMP[1].zzzz
+111:   MAD TEMP[11].x, -TEMP[0].zzzz, TEMP[1].xxxx, TEMP[11].xxxx
+112:   MOV TEMP[11].y, TEMP[0].yyyy
+113:   MAD TEMP[11].xy, TEMP[11], IMM[57], TEMP[9]
+114:   FLR TEMP[12].xy, TEMP[9]
+115:   MUL TEMP[12].xyz, TEMP[12].xyxx, IMM[47]
+116:   FRC TEMP[12].xyz, TEMP[12]
+117:   ADD TEMP[13].xyz, TEMP[12].yzxx, IMM[47].wwww
+118:   DP3 TEMP[12].w, TEMP[12], TEMP[13]
+119:   ADD TEMP[12].xyz, TEMP[12], TEMP[12].wwww
+120:   ADD TEMP[13].x, TEMP[12].xxxx, TEMP[12].yyyy
+121:   MUL TEMP[13].x, TEMP[13].xxxx, TEMP[12].zzzz
+122:   FRC TEMP[13].x, TEMP[13].xxxx
+123:   MAD TEMP[13].y, TEMP[13].xxxx, IMM[62].xxxx, IMM[62].yyyy
+124:   MAD TEMP[13].y, CONST[4].xxxx, IMM[60].zzzz, TEMP[13].yyyy
+125:   SIN TEMP[13].y, TEMP[13].yyyy
+126:   MAD TEMP[13].x, TEMP[13].yyyy, IMM[72].zzzz, TEMP[13].xxxx
+127:   SUB TEMP[13].x, TEMP[13].xxxx, IMM[0].zzzz
+128:   MAD TEMP[13].x, TEMP[13].xxxx, TEMP[10].xxxx, IMM[57].wwww
+129:   MAD TEMP[13].z, TEMP[13].xxxx, IMM[32].wwww, IMM[31].wwww
+130:   LRP TEMP[12].xyz, TEMP[13].zzzz, IMM[32], IMM[31]
+131:   MUL TEMP[11].x, TEMP[11].xxxx, IMM[0].wwww              # Glass doors and the warm cove under each ceiling.
+132:   ADD TEMP[11].y, TEMP[11].yyyy, IMM[57].zzzz
+133:   FRC TEMP[11].xy, TEMP[11]
+134:   SUB TEMP[11].xy, IMM[0].zzzz, TEMP[11]
+135:   ABS TEMP[11].xy, TEMP[11]
+136:   SUB TEMP[11].xy, IMM[0].zzzz, TEMP[11]
+137:   SUB TEMP[11].xy, TEMP[11], IMM[58]
+138:   DIV TEMP[11].xy, TEMP[11], TEMP[8].zwzw
+139:   MUL TEMP[11].x, TEMP[11].xxxx, IMM[0].zzzz
+140:   SUB_SAT TEMP[11].xy, IMM[0].zzzz, TEMP[11]
+141:   MUL TEMP[11].xy, TEMP[11], TEMP[10].xxxx
+142:   MAD TEMP[11].z, -TEMP[11].xxxx, IMM[58].zzzz, IMM[0].yyyy
+143:   ADD TEMP[11].w, TEMP[13].xxxx, IMM[56].wwww
+144:   MUL TEMP[11].w, TEMP[11].wwww, TEMP[11].yyyy
+145:   MAD TEMP[12].xyz, TEMP[11].wwww, IMM[59], TEMP[12]
+146:   MUL TEMP[12].xyz, TEMP[12], TEMP[11].zzzz
+147:   MAD_SAT TEMP[11].y, TEMP[13].xxxx, IMM[37].xxxx, IMM[37].yyyy  # A warm pool behind the brightest panes.
+148:   MAD TEMP[12].xyz, TEMP[11].yyyy, IMM[89], TEMP[12]
+149:   MUL TEMP[11].x, TEMP[14].yyyy, TEMP[14].yyyy             # Recessed glass falls into teal shade under the eaves.
+150:   MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].xxxx
+151:   MAD TEMP[11].x, -TEMP[11].xxxx, IMM[91].wwww, IMM[0].yyyy
+152:   MUL TEMP[12].xyz, TEMP[12], TEMP[11].xxxx
+153:   MAD TEMP[11].x, TEMP[5].yyyy, IMM[92].xxxx, IMM[92].yyyy
+154:   MUL TEMP[12].xyz, TEMP[12], TEMP[11].xxxx
+155:   MUL TEMP[11].z, TEMP[2].xxxx, IMM[60].xxxx
+156:   COS TEMP[11].z, TEMP[11].zzzz
+157:   MAD TEMP[11].z, TEMP[11].zzzz, IMM[60].yyyy, IMM[35].yyyy
+158:   MAD_SAT TEMP[11].z, TEMP[2].yyyy, IMM[35].xxxx, TEMP[11].zzzz
+159:   MAD TEMP[11].z, TEMP[11].zzzz, IMM[35].xxxx, IMM[35].wwww
+160:   MAD_SAT TEMP[11].z, TEMP[4].zzzz, IMM[58].wwww, TEMP[11].zzzz
+161:   LRP TEMP[12].xyz, TEMP[11].zzzz, TEMP[3], TEMP[12]
+162:   SUB_SAT TEMP[11].z, TEMP[14].yyyy, IMM[95].zzzz        # Floor-to-ceiling reflection over the room, behind its frame.
+163:   MUL TEMP[11].z, TEMP[11].zzzz, TEMP[11].zzzz
+164:   MAD TEMP[11].z, TEMP[11].zzzz, IMM[95].xxxx, IMM[95].yyyy
+165:   MAD TEMP[13].xyz, TEMP[3], IMM[94].wwww, IMM[94]
+166:   LRP TEMP[12].xyz, TEMP[11].zzzz, TEMP[13], TEMP[12]
+167:   ADD TEMP[12].xyz, TEMP[12], IMM[36]
+168:   SUB_SAT TEMP[11].w, IMM[33].wwww, TEMP[2].zzzz
+169:   LRP TEMP[11].xyz, TEMP[11].wwww, IMM[33], IMM[34]
+170:   LRP TEMP[6].xyz, TEMP[10].yyyy, TEMP[11], TEMP[12]
+171:   MAD TEMP[13].y, TEMP[9].wwww, IMM[61].wwww, IMM[61].xxxx
+172:   MUL TEMP[13].y, TEMP[13].yyyy, TEMP[4].xxxx
+173:   MAD TEMP[6].xyz, TEMP[13].yyyy, IMM[61], TEMP[6]
+174: ELSE
+175:   IF TEMP[15].yyyy
+176:     MAD TEMP[10].x, TEMP[2].yyyy, IMM[83].wwww, TEMP[2].xxxx
+177:     MAD TEMP[10].x, TEMP[14].xxxx, IMM[91].yyyy, TEMP[10].xxxx
+178:     SIN TEMP[10].x, TEMP[10].xxxx
+179:     MAD_SAT TEMP[10].x, TEMP[10].xxxx, IMM[0].zzzz, IMM[0].zzzz
+180:     MUL TEMP[10].x, TEMP[10].xxxx, TEMP[10].xxxx
+181:     MUL TEMP[10].x, TEMP[10].xxxx, TEMP[10].xxxx
+182:     MUL TEMP[10].y, TEMP[14].xxxx, TEMP[14].xxxx
+183:     MUL TEMP[10].y, TEMP[10].yyyy, TEMP[10].yyyy
+184:     MUL TEMP[10].y, TEMP[10].yyyy, TEMP[10].yyyy
+185:     MUL TEMP[12].xyz, TEMP[3], IN[3]                      # Sky reflecting in the copper and blue steel.
+186:     LRP TEMP[6].xyz, IMM[90].zzzz, TEMP[12], TEMP[6]
+187:     MAD TEMP[11].x, TEMP[10].xxxx, IMM[38].yyyy, IMM[38].xxxx
+188:     MAD TEMP[11].x, TEMP[4].zzzz, IMM[38].zzzz, TEMP[11].xxxx
+189:     MUL TEMP[6].xyz, TEMP[6], TEMP[11].xxxx
+190:     MUL TEMP[11].y, TEMP[10].xxxx, IMM[39].wwww
+191:     MAD TEMP[11].y, TEMP[10].yyyy, IMM[38].wwww, TEMP[11].yyyy
+192:     ADD TEMP[10].z, TEMP[9].zzzz, TEMP[9].wwww
+193:     MAD TEMP[11].y, TEMP[10].zzzz, IMM[40].zzzz, TEMP[11].yyyy
+194:     MAD TEMP[6].xyz, IMM[39], TEMP[11].yyyy, TEMP[6]
+195:     MAD TEMP[6].xyz, IMM[40].xxxx, TEMP[12], TEMP[6]
+196:     MAD TEMP[6].xyz, IMM[40].yyyy, TEMP[3], TEMP[6]
+197:     MUL TEMP[13].x, TEMP[14].yyyy, TEMP[14].yyyy          # Satin crown with a streak of amber under its lip.
+198:     MUL TEMP[13].x, TEMP[13].xxxx, TEMP[13].xxxx
+199:     MUL TEMP[13].x, TEMP[13].xxxx, TEMP[13].xxxx
+200:     MAD_SAT TEMP[13].x, TEMP[13].xxxx, IMM[96].wwww, IMM[95].zzzz
+201:     MUL TEMP[13].x, TEMP[13].xxxx, CONST[4].wwww
+202:     MAD TEMP[6].xyz, TEMP[13].xxxx, IMM[93], TEMP[6]
+203:   ELSE
+204:     IF TEMP[15].zzzz                             # Porcelain. Grazing light on a raised lip, cool contact beneath it.
+205:       MAD TEMP[11].x, IN[1].wwww, IMM[44].wwww, IMM[44].zzzz
+206:       MAD TEMP[11].x, -TEMP[10].yyyy, IMM[65].wwww, TEMP[11].xxxx
+207:       MUL TEMP[6].xyz, TEMP[6], TEMP[11].xxxx
+208:       MAX TEMP[11].x, TEMP[2].yyyy, IMM[0].xxxx
+209:       MAD TEMP[11].x, TEMP[11].xxxx, IMM[54].xxxx, IMM[46].wwww
+210:       MAD TEMP[6].xyz, TEMP[11].xxxx, TEMP[3], TEMP[6]
+211:       ADD TEMP[11].xy, TEMP[9], -IMM[65]
+212:       FRC TEMP[11].xy, TEMP[11]
+213:       SUB TEMP[11].xy, TEMP[11], IMM[0].zzzz
+214:       ABS TEMP[11].xy, TEMP[11]
+215:       SUB TEMP[11].xy, IMM[0].zzzz, TEMP[11]
+216:       SUB TEMP[11].xy, TEMP[11], IMM[45]
+217:       DIV TEMP[11].xy, TEMP[11], TEMP[8].zwzw
+218:       SUB_SAT TEMP[11].xy, IMM[0].zzzz, TEMP[11]
+219:       DP2 TEMP[11].z, TEMP[11], IMM[73]
+220:       MUL TEMP[11].z, TEMP[11].zzzz, TEMP[10].xxxx
+221:       MAD TEMP[6].xyz, IMM[46], TEMP[11].zzzz, TEMP[6]
+222:       MUL TEMP[11].x, CONST[4].wwww, TEMP[5].yyyy
+223:       MAD TEMP[11].x, TEMP[11].xxxx, IMM[72].xxxx, IMM[72].yyyy
+224:       MUL TEMP[11].y, TEMP[1].xxxx, -TEMP[1].xxxx
+225:       MAD_SAT TEMP[11].y, TEMP[11].yyyy, IMM[73].zzzz, IMM[0].yyyy
+226:       MAD TEMP[11].y, TEMP[11].yyyy, IMM[74].wwww, IMM[74].zzzz
+227:       MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+228:       MUL TEMP[11].x, TEMP[11].xxxx, IN[3].yyyy
+229:       MAD_SAT TEMP[11].y, -TEMP[1].yyyy, IMM[80].zzzz, IMM[0].yyyy
+230:       MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+231:       MAD TEMP[6].xyz, TEMP[11].xxxx, IMM[63], TEMP[6]
+232:       MUL TEMP[11].z, TEMP[4].zzzz, CONST[4].wwww
+233:       MAD TEMP[6].xyz, TEMP[11].zzzz, IMM[64], TEMP[6]
+234:       MUL TEMP[11].xy, TEMP[14], TEMP[14]                  # Dark lips below the reveal. Gold glances along the opposite rim.
+235:       MUL TEMP[12].xy, TEMP[11], TEMP[11]
+236:       MUL TEMP[12].xy, TEMP[12], TEMP[12]
+237:       MAD TEMP[13].x, -TEMP[12].xxxx, IMM[87].xxxx, IMM[0].yyyy
+238:       MAD TEMP[13].x, -TEMP[12].yyyy, IMM[87].wwww, TEMP[13].xxxx
+239:       MUL TEMP[6].xyz, TEMP[6], TEMP[13].xxxx
+240:       MUL TEMP[13].x, TEMP[1].zzzz, -IMM[1].xxxx
+241:       MAD TEMP[13].x, TEMP[1].xxxx, IMM[1].zzzz, TEMP[13].xxxx
+242:       MAD_SAT TEMP[13].x, TEMP[13].xxxx, TEMP[14].xxxx, IMM[90].xxxx
+243:       MUL TEMP[13].x, TEMP[13].xxxx, TEMP[11].xxxx
+244:       MUL TEMP[13].x, TEMP[13].xxxx, CONST[4].wwww
+245:       MAD TEMP[6].xyz, TEMP[13].xxxx, IMM[88], TEMP[6]
+246:       MAD TEMP[12].z, TEMP[4].zzzz, IMM[91].xxxx, IMM[86].wwww
+247:       MAD TEMP[12].z, TEMP[12].xxxx, IMM[91].xxxx, TEMP[12].zzzz
+248:       MUL TEMP[12].xyz, TEMP[3], TEMP[12].zzzz
+249:       MAD TEMP[6].xyz, TEMP[12], IMM[86], TEMP[6]
+250:       MUL TEMP[13].y, TEMP[11].xxxx, TEMP[11].xxxx
+251:       SUB TEMP[13].z, IMM[0].yyyy, TEMP[13].yyyy
+252:       MUL TEMP[13].y, TEMP[13].yyyy, TEMP[13].zzzz
+253:       MAD TEMP[13].x, TEMP[13].xxxx, IMM[95].wwww, IMM[93].wwww
+254:       MUL TEMP[13].x, TEMP[13].xxxx, TEMP[13].yyyy
+255:       MAD TEMP[6].xyz, TEMP[13].xxxx, IMM[96], TEMP[6]
+256:     ENDIF
+257:   ENDIF
+258: ENDIF
+259: SEQ TEMP[15].x, TEMP[14].wwww, IMM[28].wwww
+260: IF TEMP[15].xxxx                                 # A train of packets, fixed traces and copper edges on the bus.
+261:   MUL TEMP[10].z, IN[2].xxxx, IMM[41].xxxx
+262:   MAD TEMP[10].z, -CONST[4].xxxx, IMM[41].yyyy, TEMP[10].zzzz
+263:   COS TEMP[10].z, TEMP[10].zzzz
+264:   MAX TEMP[10].z, IMM[0].xxxx, TEMP[10].zzzz
+265:   POW TEMP[10].z, TEMP[10].zzzz, IMM[41].zzzz
+266:   MUL TEMP[12].xy, IN[2], IMM[75]
+267:   FLR TEMP[13].x, TEMP[12].xxxx
+268:   MAD TEMP[13].x, TEMP[13].xxxx, IMM[73].zzzz, IMM[75].wwww
+269:   FRC TEMP[13].x, TEMP[13].xxxx
+270:   MUL TEMP[13].x, TEMP[13].xxxx, TEMP[10].xxxx
+271:   FRC TEMP[12].xy, TEMP[12]
+272:   SUB TEMP[12].xy, TEMP[12], IMM[0].zzzz
+273:   ABS TEMP[12].xy, TEMP[12]
+274:   SUB TEMP[12].xy, IMM[0].zzzz, TEMP[12]
+275:   SUB TEMP[12].xy, TEMP[12], IMM[66]
+276:   MUL TEMP[11].xy, TEMP[8], IMM[75]
+277:   DIV TEMP[12].xy, TEMP[12], TEMP[11]
+278:   SUB_SAT TEMP[12].xy, IMM[0].zzzz, TEMP[12]
+279:   DP2_SAT TEMP[13].y, TEMP[12], IMM[72]
+280:   MAD_SAT TEMP[13].z, TEMP[8].yyyy, -IMM[75].zzzz, IMM[55].wwww
+281:   MUL TEMP[13].y, TEMP[13].yyyy, TEMP[13].zzzz
+282:   ADD TEMP[13].x, TEMP[13].xxxx, TEMP[13].yyyy
+283:   MAD TEMP[10].w, TEMP[10].zzzz, IMM[41].wwww, IMM[42].xxxx
+284:   MAD TEMP[10].w, TEMP[13].xxxx, IMM[77].xxxx, TEMP[10].wwww
+285:   MAD TEMP[10].y, TEMP[13].xxxx, IMM[42].zzzz, IMM[42].yyyy
+286:   MAD TEMP[6].xyz, IN[3], TEMP[10].wwww, TEMP[10].yyyy
+287: ENDIF
+288: SEQ TEMP[15].x, TEMP[14].wwww, IMM[6].wwww
+289: IF TEMP[15].xxxx
+290:   MAD TEMP[10].x, TEMP[4].xxxx, IMM[43].wwww, IMM[42].wwww
+291:   MAD TEMP[6].xyz, TEMP[10].xxxx, IN[3], IMM[43]
+292: ENDIF
+293: SEQ TEMP[15].x, TEMP[14].wwww, IMM[50].wwww
+294: IF TEMP[15].xxxx
+295:   MAD TEMP[10].x, TEMP[10].yyyy, IMM[49].zzzz, IMM[48].yyyy
+296:   MUL TEMP[6].xyz, IN[3], TEMP[10].xxxx
+297: ENDIF
+298: SEQ TEMP[15].x, TEMP[14].wwww, IMM[41].zzzz
+299: IF TEMP[15].xxxx                                 # Repeated ginkgo fans in the coordinates of the red silk.
+300:   FRC TEMP[11].y, IN[2].yyyy
+301:   MOV TEMP[11].x, IN[2].xxxx
+302:   SUB TEMP[11].xy, TEMP[11], IMM[51].zwzw
+303:   DP2 TEMP[10].x, TEMP[11], IMM[51].yxyx
+304:   DP2 TEMP[10].y, TEMP[11], IMM[67]
+305:   DP2 TEMP[10].z, TEMP[10], TEMP[10]
+306:   SQRT TEMP[10].z, TEMP[10].zzzz
+307:   MAX TEMP[10].w, TEMP[10].zzzz, IMM[69].zzzz
+308:   DIV TEMP[11].x, TEMP[10].xxxx, TEMP[10].wwww
+309:   ABS TEMP[11].y, TEMP[11].xxxx
+310:   MUL TEMP[11].y, TEMP[11].yyyy, IMM[68].yyyy
+311:   EX2 TEMP[11].y, TEMP[11].yyyy
+312:   MUL TEMP[11].z, TEMP[11].xxxx, IMM[68].zzzz
+313:   SIN TEMP[11].z, TEMP[11].zzzz
+314:   SUB TEMP[12].x, TEMP[10].zzzz, IMM[52].xxxx
+315:   MAD TEMP[12].x, TEMP[11].yyyy, IMM[68].xxxx, TEMP[12].xxxx
+316:   MAD TEMP[12].x, TEMP[11].zzzz, IMM[68].wwww, TEMP[12].xxxx
+317:   ABS TEMP[12].y, TEMP[10].xxxx
+318:   MAD TEMP[12].y, TEMP[12].yyyy, IMM[67].zzzz, -TEMP[10].yyyy
+319:   MAX TEMP[12].x, TEMP[12].xxxx, TEMP[12].yyyy
+320:   MAX TEMP[12].y, TEMP[8].xxxx, TEMP[8].yyyy
+321:   MAX TEMP[12].y, TEMP[12].yyyy, IMM[67].wwww
+322:   DIV TEMP[12].x, TEMP[12].xxxx, TEMP[12].yyyy
+323:   SUB_SAT TEMP[12].x, IMM[0].zzzz, TEMP[12].xxxx
+324:   MUL TEMP[11].z, TEMP[11].xxxx, IMM[69].xxxx            # Fine veins vanish first at a distance and near the stem.
+325:   COS TEMP[11].z, TEMP[11].zzzz
+326:   SUB_SAT TEMP[11].z, TEMP[11].zzzz, IMM[69].wwww
+327:   DIV TEMP[11].w, TEMP[12].yyyy, TEMP[10].wwww
+328:   MAD_SAT TEMP[11].w, -TEMP[11].wwww, IMM[71].zzzz, IMM[0].yyyy
+329:   MUL TEMP[11].z, TEMP[11].zzzz, TEMP[11].wwww
+330:   MAD TEMP[12].x, -TEMP[11].zzzz, TEMP[12].xxxx, TEMP[12].xxxx
+331:   MUL TEMP[13].x, TEMP[10].yyyy, TEMP[10].yyyy
+332:   MAD TEMP[13].x, -TEMP[13].xxxx, IMM[70].yyyy, TEMP[10].xxxx
+333:   ABS TEMP[13].x, TEMP[13].xxxx
+334:   SUB TEMP[13].x, TEMP[13].xxxx, IMM[70].xxxx
+335:   SUB TEMP[13].y, -TEMP[10].yyyy, IMM[70].zzzz
+336:   MAX TEMP[13].x, TEMP[13].xxxx, TEMP[13].yyyy
+337:   MAX TEMP[13].x, TEMP[13].xxxx, TEMP[10].yyyy
+338:   DIV TEMP[13].x, TEMP[13].xxxx, TEMP[12].yyyy
+339:   SUB_SAT TEMP[13].x, IMM[0].zzzz, TEMP[13].xxxx
+340:   DIV_SAT TEMP[13].y, IMM[65].yyyy, TEMP[12].yyyy
+341:   MUL TEMP[13].x, TEMP[13].xxxx, TEMP[13].yyyy
+342:   MAX TEMP[12].x, TEMP[12].xxxx, TEMP[13].xxxx
+343:   SUB TEMP[11].x, IN[2].xxxx, IMM[0].zzzz
+344:   ABS TEMP[11].x, TEMP[11].xxxx
+345:   SUB TEMP[11].x, IMM[0].zzzz, TEMP[11].xxxx
+346:   SUB TEMP[11].x, TEMP[11].xxxx, IMM[71].xxxx
+347:   ABS TEMP[11].x, TEMP[11].xxxx
+348:   SUB TEMP[11].x, TEMP[11].xxxx, IMM[71].yyyy
+349:   DIV TEMP[11].x, TEMP[11].xxxx, TEMP[8].xxxx
+350:   SUB_SAT TEMP[11].x, IMM[0].zzzz, TEMP[11].xxxx
+351:   DIV_SAT TEMP[11].y, IMM[45].wwww, TEMP[8].xxxx
+352:   MUL TEMP[11].x, TEMP[11].xxxx, TEMP[11].yyyy
+353:   MAX TEMP[11].x, TEMP[12].xxxx, TEMP[11].xxxx
+354:   MUL TEMP[11].x, TEMP[11].xxxx, IMM[53].wwww
+355:   MUL TEMP[11].w, TEMP[2].yyyy, IMM[71].zzzz
+356:   SIN TEMP[11].w, TEMP[11].wwww
+357:   MAD TEMP[11].w, TEMP[11].wwww, IMM[70].wwww, IMM[71].wwww
+358:   MAD TEMP[6].xyz, IN[3], TEMP[11].wwww, TEMP[6]
+359:   LRP TEMP[6].xyz, TEMP[11].xxxx, IMM[53], TEMP[6]
+360: ENDIF
+361: SLT TEMP[15].x, TEMP[14].wwww, IMM[28].wwww
+362: IF TEMP[15].xxxx
+363:   MUL TEMP[11].x, TEMP[4].yyyy, CONST[4].wwww
+364:   MUL TEMP[11].x, TEMP[11].xxxx, TEMP[5].zzzz
+365:   MAD TEMP[6].xyz, IMM[12], TEMP[11].xxxx, TEMP[6]
+366:   MUL TEMP[11].x, TEMP[4].zzzz, IMM[11].yyyy
+367:   MAD TEMP[6].xyz, TEMP[3], TEMP[11].xxxx, TEMP[6]
+368:   SUB TEMP[12].xyz, TEMP[6], IMM[80].xxxx                   # Preserve hue on the bright slopes of the glaze.
+369:   MAX TEMP[12].xyz, TEMP[12], IMM[0].xxxx
+370:   MAD TEMP[13].xyz, TEMP[12], IMM[80].yyyy, IMM[0].yyyy
+371:   DIV TEMP[12].xyz, TEMP[12], TEMP[13]
+372:   MIN TEMP[6].xyz, TEMP[6], IMM[80].xxxx
+373:   ADD TEMP[6].xyz, TEMP[6], TEMP[12]
+374: ENDIF
+375: DP3_SAT TEMP[12].x, -TEMP[0], IMM[1]
+376: POW TEMP[12].y, TEMP[12].xxxx, IMM[11].wwww
+377: MUL TEMP[12].y, TEMP[12].yyyy, CONST[4].wwww
+378: MUL TEMP[12].y, TEMP[12].yyyy, IMM[13].wwww
+379: MAD TEMP[6].xyz, TEMP[12].yyyy, IMM[13], TEMP[6]
+380: MAD TEMP[12].xyz, TEMP[6], IMM[15], IMM[14]
+381: SUB TEMP[12].w, IMM[0].yyyy, CONST[4].wwww
+382: MUL TEMP[12].w, TEMP[12].wwww, IMM[14].wwww
+383: LRP TEMP[6].xyz, TEMP[12].wwww, TEMP[12], TEMP[6]
+384: ABS TEMP[6].w, IN[3].wwww
+385: CMP TEMP[7].xyz, IN[3].wwww, IMM[16], IMM[17]
+386: MUL_SAT TEMP[7].w, TEMP[6].wwww, IMM[16].wwww
+387: LRP TEMP[6].xyz, TEMP[7].wwww, TEMP[7], TEMP[6]
+388: MAD TEMP[7].w, TEMP[6].wwww, IMM[18].wwww, IMM[17].wwww
+389: MUL TEMP[7].w, TEMP[7].wwww, TEMP[6].wwww
+390: MAD TEMP[6].xyz, TEMP[7].wwww, IMM[18], TEMP[6]
+391: SUB TEMP[12].x, TEMP[0].wwww, IMM[19].zzzz               # Two heights. Keep the blue glass visible under the cloud.
+392: MAX TEMP[12].x, TEMP[12].xxxx, IMM[0].xxxx
+393: SUB TEMP[12].y, IN[0].yyyy, IMM[20].zzzz
+394: SUB TEMP[12].z, IMM[20].yyyy, IN[0].yyyy
+395: MUL_SAT TEMP[12].yz, TEMP[12], IMM[21].xzyx
+396: MUL TEMP[13].xy, TEMP[12].yzyz, TEMP[12].yzyz
+397: MAD TEMP[12].yz, -TEMP[12], IMM[0].wwww, IMM[56].zzzz
+398: MUL TEMP[12].yz, TEMP[12], TEMP[13].xxyy
+399: MAD TEMP[13].x, -TEMP[12].yyyy, IMM[19].yyyy, IMM[19].xxxx
+400: MUL TEMP[13].x, TEMP[13].xxxx, TEMP[12].xxxx
+401: MUL TEMP[13].x, TEMP[13].xxxx, IMM[19].wwww
+402: MAD TEMP[12].x, TEMP[12].zzzz, IMM[21].xxxx, TEMP[13].xxxx
+403: MUL TEMP[12].x, TEMP[12].xxxx, IMM[21].wwww
+404: EX2 TEMP[12].x, TEMP[12].xxxx
+405: LRP TEMP[13].xyz, CONST[4].wwww, IMM[23], IMM[22]
+406: MUL TEMP[13].w, TEMP[12].zzzz, CONST[4].wwww
+407: MUL TEMP[13].w, TEMP[13].wwww, IMM[26].wwww
+408: LRP TEMP[13].xyz, TEMP[13].wwww, IMM[26], TEMP[13]
+409: MAD_SAT TEMP[13].w, -TEMP[12].xxxx, IMM[56].yyyy, IMM[78].wwww
+410: MUL TEMP[13].w, TEMP[13].wwww, CONST[4].wwww
+411: MUL TEMP[13].w, TEMP[13].wwww, IMM[78].yyyy
+412: LRP TEMP[13].xyz, TEMP[13].wwww, IMM[79], TEMP[13]
+413: DP3_SAT TEMP[12].z, -TEMP[0], IMM[1]
+414: POW TEMP[12].z, TEMP[12].zzzz, IMM[24].wwww
+415: MUL TEMP[12].z, TEMP[12].zzzz, CONST[4].wwww
+416: MUL TEMP[12].z, TEMP[12].zzzz, IMM[76].xxxx
+417: LRP TEMP[13].xyz, TEMP[12].zzzz, IMM[24], TEMP[13]
+418: MUL TEMP[12].y, TEMP[12].yyyy, IMM[25].wwww
+419: LRP TEMP[13].xyz, TEMP[12].yyyy, IMM[25], TEMP[13]
+420: LRP TEMP[6].xyz, TEMP[12].xxxx, TEMP[6], TEMP[13]
+421: MUL TEMP[12].z, TEMP[12].zzzz, IMM[27].wwww
+422: MAD TEMP[6].xyz, TEMP[12].zzzz, IMM[13], TEMP[6]
+423: MUL OUT[0].xyz, TEMP[6], IMM[27].zzzz
+424: MOV OUT[0].w, IMM[0].yyyy
+425: END

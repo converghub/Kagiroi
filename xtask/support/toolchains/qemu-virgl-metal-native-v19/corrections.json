@@ -1,0 +1,17 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0003-qapi-native-field-docs.patch",
+      "sha256": "42c6c0cd656ee7acef673f0b74f972833a50a40ebe23d7eaaf791c156f40e0cc"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "preimage_sha256": "b9dc2ad4cc2377bf2defc1c4340277d5765158209870f695f626a72110e11ea4",
+      "postimage_sha256": "f07e2af474355dcb2e625375eba1225b559aa6cdf28f636884d0f8a54b1f9df8"
+    }
+  ]
+}

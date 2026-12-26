@@ -1,0 +1,112 @@
+# Local configuration and developer state
+/.agents
+.cargo-local/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+**/out/run/remote_ops_token.txt
+
+# Workspace outputs
+/bin/
+/build/
+/dist/
+/out/
+/temp/
+/tmp/
+tools/improvementd/out/
+
+# Cargo outputs and the two source directories also named target
+target/
+!/docs/architecture/target/
+!/xtask/src/cmd/autogenesis/target/
+*.rs.bk
+
+# Compiled objects, firmware and disk images
+*.o
+*.obj
+*.exe
+*.dll
+*.pdb
+*.so
+*.so.*
+*.dylib
+*.a
+*.lib
+*.iso
+*.img
+*.elf
+*.sys
+OVMF*.fd
+
+# Deterministic KXPS compile inputs are tracked so a fresh checkout can build
+# xtask and libOS crates before `xtask regen` is available. Heavy/generated
+# runtime trees such as gen/kex remain ignored.
+/gen/*
+!/gen/spec_hash.hex
+!/gen/kernel_spec_hash.rs
+!/gen/kernel_resource_quotas.rs
+!/gen/kernel_bindings.rs
+!/gen/kernel_caps_init.rs
+!/gen/kernel_influence.rs
+!/gen/kernel_namespace_acl.rs
+!/gen/libos_xchan.rs
+!/gen/orch_topology.toml
+!/gen/solution.json
+!/gen/explain.json
+!/gen/model.smt2
+# Reviewed stop-reason dictionary bound to kernel/src/stop/reason.rs.
+!/gen/kernel_stop_reasons.json
+
+# Local logs and temporary files. Keep reviewed Wayland fixtures visible.
+*.log
+!/xtask/fixtures/wayland_audit/b7_*.log
+serial.log*
+serial.swaptest_failed
+*.tmp
+*.temp
+*.bak
+*.backup
+/core
+/core.*
+
+# Python environments and bytecode. xtask/src/env is Rust source.
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+!/xtask/src/env/
+
+# Node and Playwright.
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+/.playwright-cli
+
+# Editors and host operating systems
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.iml
+*.ipr
+*.iws
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.nfs*
+Thumbs.db
+ehthumbs.db
+desktop.ini

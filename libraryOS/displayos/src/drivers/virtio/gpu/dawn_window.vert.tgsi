@@ -1,0 +1,20 @@
+VERT
+DCL IN[0]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL CONST[0..3]
+DCL TEMP[0..1]
+IMM[0] FLT32 {0.5, 1.0, -1.0, 0.0}
+0: MAD TEMP[0].x, IN[0].xxxx, IMM[0].xxxx, IMM[0].xxxx
+1: MAD TEMP[0].y, -IN[0].yyyy, IMM[0].xxxx, IMM[0].xxxx
+2: MUL TEMP[1].xy, CONST[3].yyyy, IMM[0].yyyy
+3: ADD TEMP[1].xy, TEMP[1], TEMP[1]
+4: ADD TEMP[1].xy, TEMP[1], CONST[0].zwzw
+5: MAD OUT[1].xy, TEMP[0], TEMP[1], -CONST[3].yyyy
+6: MAD TEMP[0].xy, TEMP[0], TEMP[1], -CONST[3].yyyy
+7: ADD TEMP[0].xy, TEMP[0], CONST[0].xyxy
+8: MAD OUT[0].x, TEMP[0].xxxx, CONST[2].xxxx, IMM[0].zzzz
+9: MAD OUT[0].y, -TEMP[0].yyyy, CONST[2].yyyy, IMM[0].yyyy
+10: MOV OUT[0].z, IMM[0].wwww
+11: MOV OUT[0].w, IMM[0].yyyy
+12: END

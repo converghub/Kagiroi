@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/trybuild/task_permit/compile_fail_permit_new.rs:4:22
+  |
+4 |     let _p = Permit::new();
+  |                      ^^^ private associated function
+  |
+ ::: $WORKSPACE/libraryOS/kagiroi_rt/src/permit.rs
+  |
+  |     pub(crate) fn new() -> Self {
+  |     --------------------------- private associated function defined here

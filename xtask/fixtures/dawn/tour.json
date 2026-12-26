@@ -1,0 +1,673 @@
+{
+"version": 1,
+"steps": [
+{
+"op": "wait",
+"ms": 7000
+},
+{
+"op": "move",
+"x": 24,
+"y": 110
+},
+{
+"op": "wait",
+"ms": 250
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 1490
+},
+{
+"op": "move",
+"x": 200,
+"y": 150
+},
+{
+"op": "wait",
+"ms": 1060
+},
+{
+"op": "move",
+"x": 200,
+"y": 150
+},
+{
+"op": "wait",
+"ms": 250
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 1390
+},
+{
+"op": "move",
+"x": 134,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 910
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 3300
+},
+{
+"op": "move",
+"x": 215,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 250
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 3300
+},
+{
+"op": "move",
+"x": 80,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 1980
+},
+{
+"op": "text",
+"text": "shell show"
+},
+{
+"op": "key",
+"chord": [
+"ret"
+]
+},
+{
+"op": "wait",
+"ms": 1490
+},
+{
+"op": "move",
+"x": 150,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 1650
+},
+{
+"op": "move",
+"x": 231,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 250
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 1820
+},
+{
+"op": "move",
+"x": 150,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 400,
+"y": 200
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 700,
+"y": 300
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 890,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 3300
+},
+{
+"op": "move",
+"x": 231,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 450,
+"y": 300
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 700,
+"y": 560
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 700,
+"y": 650
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 3300
+},
+{
+"op": "move",
+"x": 80,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 990
+},
+{
+"op": "text",
+"text": "shell show"
+},
+{
+"op": "key",
+"chord": [
+"ret"
+]
+},
+{
+"op": "wait",
+"ms": 1650
+},
+{
+"op": "move",
+"x": 488,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 300
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 440,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 400,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 350,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2970
+},
+{
+"op": "move",
+"x": 231,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 500,
+"y": 150
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 700,
+"y": 200
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2970
+},
+{
+"op": "move",
+"x": 150,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 190,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 330
+},
+{
+"op": "move",
+"x": 232,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2310
+},
+{
+"op": "move",
+"x": 231,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 450,
+"y": 400
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 640,
+"y": 706
+},
+{
+"op": "wait",
+"ms": 1290
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2970
+},
+{
+"op": "move",
+"x": 150,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 150
+},
+{
+"op": "move",
+"x": 200,
+"y": 300
+},
+{
+"op": "wait",
+"ms": 660
+},
+{
+"op": "move",
+"x": 200,
+"y": 360
+},
+{
+"op": "wait",
+"ms": 960
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2640
+},
+{
+"op": "move",
+"x": 189,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 960
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "wait",
+"ms": 2970
+},
+{
+"op": "move",
+"x": 80,
+"y": 20
+},
+{
+"op": "wait",
+"ms": 200
+},
+{
+"op": "button",
+"button": "left",
+"down": true
+},
+{
+"op": "wait",
+"ms": 120
+},
+{
+"op": "button",
+"button": "left",
+"down": false
+},
+{
+"op": "text",
+"text": "shell fps"
+},
+{
+"op": "key",
+"chord": [
+"ret"
+]
+},
+{
+"op": "wait",
+"ms": 2120
+},
+{
+"op": "capture",
+"count": 1,
+"interval_ms": 0
+}
+]
+}

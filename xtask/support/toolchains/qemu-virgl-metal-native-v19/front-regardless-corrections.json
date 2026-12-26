@@ -1,0 +1,21 @@
+{
+  "schema": "kagiroi.native_provider.front_regardless_corrections.v1",
+  "patches": [
+    {
+      "path": "0018-cocoa-own-window-order-front-regardless.patch",
+      "sha256": "3eef23a8b369d4d8c4002e651b475b5857c13be53de7dbfe9eda3ee6ef4b78d5"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "preimage_sha256": "677617ece2907acae67b9bbc9fa708cf3b04bd58ae67f712a9b5ac1fcb136ffe",
+      "postimage_sha256": "d7233c9d291bb8f121cf92bd98dc07ee931463a050dd0a34bc7228cc1922958b"
+    }
+  ],
+  "guest_started": false,
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false
+}

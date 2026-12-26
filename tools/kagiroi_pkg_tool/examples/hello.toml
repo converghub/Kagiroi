@@ -1,0 +1,11 @@
+format = "kagiroi-package-v1"
+name = "hello-data"
+version = "1.0"
+kind = "data"
+arch = "any"
+runtime = "none"
+apply = "next-launch"
+layout = "fhs"
+
+[source]
+type = "local-dev"

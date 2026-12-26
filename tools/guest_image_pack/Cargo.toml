@@ -1,0 +1,37 @@
+[package]
+name = "kagiroi_guest_image_pack"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+kagiroi_pqc.workspace = true
+hex = "0.4"
+sha2.workspace = true
+
+[features]
+codegen = ["dep:kagiroi_kxps", "dep:serde", "dep:serde_json"]
+
+[dependencies.kagiroi_kxps]
+path = "../../crates/kagiroi_kxps"
+optional = true
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+optional = true
+
+[dependencies.serde_json]
+version = "1"
+optional = true
+
+[[bin]]
+name = "kagiroi_guest_codegen"
+path = "src/bin/kagiroi_guest_codegen.rs"
+required-features = ["codegen"]
+
+[dev-dependencies]
+abi = { path = "../../abi" }

@@ -1,0 +1,13 @@
+[package]
+name = "kagiroi_pqc"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+
+[features]
+pkcs8 = ["ml-dsa/pkcs8"]

@@ -1,0 +1,20 @@
+[package]
+name = "kagiroi_rt"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+abi = { path = "../../abi" }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+
+spin = { workspace = true, optional = true }
+linked_list_allocator = { version = "0.10", default-features = false, optional = true }
+
+[features]
+default = []
+service-heap = ["dep:spin", "dep:linked_list_allocator"]

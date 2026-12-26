@@ -1,0 +1,284 @@
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -67,6 +67,7 @@
+ 
+ #ifdef USE_METAL
+ #include <Metal/Metal.h>
++#include "ui/cocoa-metal-scanout.h"
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ #include "cocoa-window-present-blocks.h"
+ #include "ui/cocoa-window-content.h"
+@@ -128,6 +129,8 @@
+     id<MTLTexture> texture;
+     MTLOrigin origin;
+     MTLSize size;
++    uint32_t backing_width, backing_height;
++    bool y0_top;
+     uint32_t present_ordinal;
+     uint32_t content_ordinal;
+     uint64_t present_generation;
+@@ -524,6 +527,10 @@
+     int mouseX;
+     int mouseY;
+     bool mouseOn;
++#ifdef USE_METAL
++    id<MTLRenderPipelineState> scanoutPipeline;
++    MTLPixelFormat scanoutPipelineFormat;
++#endif
+ }
+ 
+ #ifdef CONFIG_OPENGL
+@@ -652,6 +659,7 @@
+     [_glLayer release];
+ #endif
+ #ifdef USE_METAL
++    [scanoutPipeline release];
+     [_commandQueue release];
+     [_metalLayer release];
+ #endif
+@@ -1608,19 +1616,37 @@
+         }
+ 
+         id<MTLCommandBuffer> commandBuffer = [self.commandQueue commandBuffer];
+-        id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+-
+-        [blit copyFromTexture:read->texture
+-                  sourceSlice:0
+-                  sourceLevel:0
+-                 sourceOrigin:read->origin
+-                   sourceSize:read->size
+-                    toTexture:drawable.texture
+-             destinationSlice:0
+-             destinationLevel:0
+-            destinationOrigin:(MTLOrigin){0,0,0}];
+-
+-        [blit endEncoding];
++        MTLPixelFormat format = drawable.texture.pixelFormat;
++        if (!scanoutPipeline || scanoutPipelineFormat != format) {
++            [scanoutPipeline release];
++            scanoutPipeline = cocoa_metal_scanout_pipeline(self.metalLayer.device,
++                                                          format, NULL);
++            scanoutPipelineFormat = format;
++        }
++        /* The owned IO-thread descriptor fixes texture, full backing and Y
++         * origin together. Never read a later SET_SCANOUT's global flag here. */
++        if (read->texture.width != read->backing_width ||
++            read->texture.height != read->backing_height ||
++            read->origin.z != 0 || read->size.depth != 1 ||
++            read->size.width != drawable.texture.width ||
++            read->size.height != drawable.texture.height ||
++            !cocoa_metal_scanout_encode(commandBuffer, scanoutPipeline,
++                read->texture, drawable.texture, read->origin.x, read->origin.y,
++                read->y0_top)) {
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++            cocoa_present_lock_init();
++            qemu_mutex_lock(&cocoa_present_lock);
++            if (read->content_ordinal) {
++                cocoa_content_fail(&cocoa_content_state, read->content_ordinal,
++                                   COCOA_CONTENT_IMAGE);
++            }
++            cocoa_present_unavailable(&cocoa_present_state, read->present_ordinal,
++                                      read->present_generation);
++            qemu_mutex_unlock(&cocoa_present_lock);
++#endif
++            cocoa_gl_read_done(read);
++            return;
++        }
+ 
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+         NSWindow *window = self.window;
+@@ -2891,6 +2917,8 @@
+ static id<MTLTexture> gl_scanout_src;
+ static MTLOrigin gl_scanout_origin;
+ static MTLSize gl_scanout_size;
++static uint32_t gl_metal_backing_width, gl_metal_backing_height;
++static bool gl_metal_y0_top;
+ static bool gl_read_inflight;
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ /* IO thread fields are copied into each owned read before main-thread dispatch. */
+@@ -2992,6 +3020,9 @@
+     read->texture = [gl_scanout_src retain];
+     read->origin = gl_scanout_origin;
+     read->size = gl_scanout_size;
++    read->backing_width = gl_metal_backing_width;
++    read->backing_height = gl_metal_backing_height;
++    read->y0_top = gl_metal_y0_top;
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+     read->present_ordinal = gl_present_ordinal;
+     read->content_ordinal = gl_content_ordinal;
+@@ -3008,7 +3039,9 @@
+ }
+ 
+ static void cocoa_gl_scanout_set(id<MTLTexture> texture,
+-                                 MTLOrigin origin, MTLSize size)
++                                 MTLOrigin origin, MTLSize size,
++                                 uint32_t backing_width, uint32_t backing_height,
++                                 bool y0_top)
+ {
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+     cocoa_present_lock_init();
+@@ -3022,6 +3055,9 @@
+     gl_scanout_src = [texture retain];
+     gl_scanout_origin = origin;
+     gl_scanout_size = size;
++    gl_metal_backing_width = backing_width;
++    gl_metal_backing_height = backing_height;
++    gl_metal_y0_top = y0_top;
+ }
+ #endif
+ 
+@@ -3103,7 +3139,8 @@
+ {
+     gl_scanout_id = 0;
+ #ifdef USE_METAL
+-    cocoa_gl_scanout_set(nil, MTLOriginMake(0, 0, 0), MTLSizeMake(0, 0, 0));
++    cocoa_gl_scanout_set(nil, MTLOriginMake(0, 0, 0), MTLSizeMake(0, 0, 0),
++                         0, 0, false);
+ #endif
+     qatomic_set(&gl_dirty, true);
+     dispatch_async(dispatch_get_main_queue(), ^{
+@@ -3128,7 +3165,8 @@
+         id<MTLTexture> mtlTexture = [(id<MTLTexture>)native.handle retain];
+         MTLOrigin mtlOrigin = MTLOriginMake(x, y, 0);
+         MTLSize mtlSize = MTLSizeMake(w, h, 1);
+-        cocoa_gl_scanout_set(mtlTexture, mtlOrigin, mtlSize);
++        cocoa_gl_scanout_set(mtlTexture, mtlOrigin, mtlSize,
++                             backing_width, backing_height, backing_y_0_top);
+         dispatch_async(dispatch_get_main_queue(), ^{
+             [cocoaView scanoutMetalTexture:mtlTexture size:mtlSize];
+             [mtlTexture release];
+diff --git a/ui/cocoa-metal-scanout.h b/ui/cocoa-metal-scanout.h
+new file mode 100644
+--- /dev/null
++++ b/ui/cocoa-metal-scanout.h
+@@ -0,0 +1,117 @@
++/* Shared integer-pixel scanout mapping: no filtering, CPU copy or readback. */
++#ifndef COCOA_METAL_SCANOUT_H
++#define COCOA_METAL_SCANOUT_H
++#include <stdint.h>
++#include <stdbool.h>
++
++typedef struct CocoaMetalScanoutParams {
++    uint32_t x, y, source_height, y0_top;
++} CocoaMetalScanoutParams;
++_Static_assert(sizeof(CocoaMetalScanoutParams) == 16, "Metal uint4 ABI");
++static inline bool cocoa_metal_scanout_bounds(uint64_t source_width,
++    uint64_t source_height, uint64_t x, uint64_t y, uint64_t width, uint64_t height)
++{
++    return source_width && source_height && width && height &&
++        source_width <= UINT32_MAX && source_height <= UINT32_MAX &&
++        x <= source_width && y <= source_height &&
++        width <= source_width - x && height <= source_height - y;
++}
++static inline bool cocoa_metal_scanout_coordinate(CocoaMetalScanoutParams p,
++    uint32_t col, uint32_t row, uint32_t *x, uint32_t *y)
++{
++    if (!x || !y || !p.source_height || p.y0_top > 1 ||
++        col > UINT32_MAX - p.x || row >= p.source_height ||
++        p.y >= p.source_height - row) {
++        return false;
++    }
++    *x = p.x + col;
++    *y = p.y0_top ? p.source_height - 1 - (p.y + row) : p.y + row;
++    return true;
++}
++#ifdef __OBJC__
++#import <Metal/Metal.h>
++static const char cocoa_metal_scanout_shader[] =
++    "#include <metal_stdlib>\n"
++    "using namespace metal;\n"
++    "struct ScanoutVertex { float4 position [[position]]; };\n"
++    "vertex ScanoutVertex cocoa_scanout_vertex(uint id [[vertex_id]]) {\n"
++    "  const float2 p[3] = {float2(-1,-1),float2(3,-1),float2(-1,3)};\n"
++    "  return {float4(p[id],0,1)};\n"
++    "}\n"
++    "fragment float4 cocoa_scanout_fragment(float4 pos [[position]],\n"
++    " texture2d<float,access::read> source [[texture(0)]],\n"
++    " constant uint4 &p [[buffer(0)]]) {\n"
++    "  uint x = p.x + uint(pos.x);\n"
++    "  uint row = p.y + uint(pos.y);\n"
++    "  uint y = p.w ? p.z - 1 - row : row;\n"
++    "  return source.read(uint2(x,y));\n"
++    "}\n";
++
++/* Returned state is retained; the view caches it by actual device/format. */
++static inline id<MTLRenderPipelineState> cocoa_metal_scanout_pipeline(
++    id<MTLDevice> device, MTLPixelFormat format, NSError **error)
++{
++    if (!device || format == MTLPixelFormatInvalid) {
++        return nil;
++    }
++    id<MTLLibrary> library = [device newLibraryWithSource:
++        [NSString stringWithUTF8String:cocoa_metal_scanout_shader] options:nil error:error];
++    if (!library) {
++        return nil;
++    }
++    id<MTLFunction> vertex = [library newFunctionWithName:@"cocoa_scanout_vertex"];
++    id<MTLFunction> fragment = [library newFunctionWithName:@"cocoa_scanout_fragment"];
++    if (!vertex || !fragment) {
++        [vertex release];
++        [fragment release];
++        [library release];
++        return nil;
++    }
++    MTLRenderPipelineDescriptor *descriptor = [[MTLRenderPipelineDescriptor alloc] init];
++    descriptor.vertexFunction = vertex;
++    descriptor.fragmentFunction = fragment;
++    descriptor.colorAttachments[0].pixelFormat = format;
++    descriptor.colorAttachments[0].blendingEnabled = NO;
++    id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:descriptor error:error];
++    [descriptor release];
++    [vertex release];
++    [fragment release];
++    [library release];
++    return state;
++}
++static inline bool cocoa_metal_scanout_encode(id<MTLCommandBuffer> command,
++    id<MTLRenderPipelineState> pipeline, id<MTLTexture> source,
++    id<MTLTexture> destination, uint64_t x, uint64_t y, bool y0_top)
++{
++    if (!command || !pipeline || !source || !destination ||
++        command.device.registryID != source.device.registryID ||
++        pipeline.device.registryID != source.device.registryID ||
++        source.device.registryID != destination.device.registryID ||
++        source.textureType != MTLTextureType2D ||
++        destination.textureType != MTLTextureType2D ||
++        source.sampleCount != 1 || destination.sampleCount != 1 ||
++        source.pixelFormat != destination.pixelFormat ||
++        !cocoa_metal_scanout_bounds(source.width, source.height, x, y,
++                                   destination.width, destination.height)) {
++        return false;
++    }
++    CocoaMetalScanoutParams p = {x, y, source.height, y0_top};
++    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
++    pass.colorAttachments[0].texture = destination;
++    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
++    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++    id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
++    if (!encoder) {
++        return false;
++    }
++    [encoder setRenderPipelineState:pipeline];
++    [encoder setViewport:(MTLViewport){0,0,destination.width,destination.height,0,1}];
++    [encoder setCullMode:MTLCullModeNone];
++    [encoder setFragmentTexture:source atIndex:0];
++    [encoder setFragmentBytes:&p length:sizeof(p) atIndex:0];
++    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++    [encoder endEncoding];
++    return true;
++}
++#endif
++#endif
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -1230,7 +1230,7 @@
+ 
+ cocoa = dependency('appleframeworks',
+                    modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore',
+-                             'ScreenCaptureKit', 'ImageIO'],
++                             'ScreenCaptureKit', 'ImageIO', 'Metal'],
+                    required: get_option('cocoa'))
+ 
+ vmnet = dependency('appleframeworks', modules: 'vmnet', required: get_option('vmnet'))

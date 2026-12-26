@@ -1,0 +1,3515 @@
+--- a/configure
++++ b/configure
+@@ -4541,7 +4541,7 @@
+
+
+
+-dlldir=\${libdir}/wine
++dlldir=\${libdir}
+
+ fontdir=\${datadir}/wine/fonts
+
+@@ -11714,10 +11714,7 @@
+     CFLAGS=$saved_CFLAGS
+ done
+
+-if test $HOST_ARCH = aarch64 -a "x$PE_ARCHS" = x
+-then
+-    as_fn_error $? "PE cross-compilation is required for ARM64, please install clang/llvm-dlltool/lld, or llvm-mingw." "$LINENO" 5
+-fi
++
+
+ if test "x$PE_ARCHS" = "x"
+ then :
+@@ -19495,7 +19492,7 @@
+
+ case "$HOST_ARCH,$PE_ARCHS" in
+   x86_64,*i386*) wine_binary="wine" ;;
+-  x86_64,*) wine_binary="wine64" ;;
++  x86_64,*|aarch64,*) wine_binary="wine64" ;;
+   *) wine_binary="wine" ;;
+ esac
+ WINELOADER_PROGRAMS="$wine_binary"
+--- a/dlls/advapi32/Makefile.in
++++ b/dlls/advapi32/Makefile.in
+@@ -1,4 +1,4 @@
+-EXTRADEFS = -D_ADVAPI32_
++EXTRADEFS = -D_ADVAPI32_ -DWINE_BOOKWORM_CRT
+ MODULE    = advapi32.dll
+ IMPORTLIB = advapi32
+ IMPORTS   = kernelbase sechost msvcrt
+--- a/dlls/bcrypt/Makefile.in
++++ b/dlls/bcrypt/Makefile.in
+@@ -1,3 +1,4 @@
++EXTRADEFS = -DWINE_BOOKWORM_CRT
+ MODULE    = bcrypt.dll
+ IMPORTS   = advapi32
+ IMPORTLIB = bcrypt
+--- a/dlls/crypt32/Makefile.in
++++ b/dlls/crypt32/Makefile.in
+@@ -1,4 +1,4 @@
+-EXTRADEFS = -D_CRYPT32_
++EXTRADEFS = -D_CRYPT32_ -DWINE_BOOKWORM_CRT
+ MODULE    = crypt32.dll
+ UNIXLIB   = crypt32.so
+ IMPORTLIB = crypt32
+--- a/dlls/gdi32/Makefile.in
++++ b/dlls/gdi32/Makefile.in
+@@ -1,4 +1,4 @@
+-EXTRADEFS = -D_GDI32_
++EXTRADEFS = -D_GDI32_ -DWINE_BOOKWORM_CRT
+ MODULE    = gdi32.dll
+ IMPORTLIB = gdi32
+ IMPORTS   = user32 advapi32 win32u
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -381,6 +381,7 @@
+ @ stdcall -arch=x86_64 DequeueUmsCompletionListItems(ptr long ptr)
+ @ stdcall DeviceIoControl(long long ptr long ptr long ptr ptr) KERNEL32_DeviceIoControl
+ @ stdcall -import DisableThreadLibraryCalls(long)
++@ stdcall -import DiscardVirtualMemory(ptr long)
+ @ stdcall -import DisconnectNamedPipe(long)
+ @ stdcall DnsHostnameToComputerNameA (str ptr ptr)
+ @ stdcall DnsHostnameToComputerNameW (wstr ptr ptr)
+@@ -1184,6 +1185,8 @@
+ # @ stub QueryIdleProcessorCycleTime
+ # @ stub QueryIdleProcessorCycleTimeEx
+ @ stdcall QueryInformationJobObject(long long ptr long ptr)
++@ stdcall -import QueryInterruptTime(ptr)
++@ stdcall -import QueryInterruptTimePrecise(ptr)
+ @ stdcall -import QueryMemoryResourceNotification(ptr ptr)
+ @ stub QueryNumberOfEventLogRecords
+ @ stub QueryOldestEventLogRecord
+@@ -1196,6 +1199,7 @@
+ @ stdcall -import QueryThreadpoolStackInformation(ptr ptr)
+ @ stdcall -arch=x86_64 QueryUmsThreadInformation(ptr long ptr long ptr)
+ @ stdcall -import QueryUnbiasedInterruptTime(ptr)
++@ stdcall -import QueryUnbiasedInterruptTimePrecise(ptr)
+ @ stub QueryWin31IniFilesMappedToRegistry
+ @ stdcall -import QueueUserAPC(ptr long long)
+ @ stdcall -import QueueUserWorkItem(ptr ptr long)
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -40,7 +40,7 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(process);
+
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++#define user_shared_data WINE_KAGIROI_SHARED_DATA
+
+ typedef struct
+ {
+--- a/dlls/kernel32/sync.c
++++ b/dlls/kernel32/sync.c
+@@ -42,7 +42,7 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++#define user_shared_data WINE_KAGIROI_SHARED_DATA
+
+
+ static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nameW,
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -44,6 +44,7 @@
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(file);
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
+
+ /* info structure for FindFirstFile handle */
+ typedef struct
+@@ -831,6 +832,9 @@
+                            get_nt_file_options( attributes ), NULL, 0 );
+     if (status)
+     {
++        if (creation == OPEN_EXISTING && (access & (GENERIC_READ | GENERIC_WRITE | DELETE)) ==
++            (GENERIC_READ | GENERIC_WRITE | DELETE))
++            TRACE_(wsk)( "open flags %x share %x status %08x\n", attributes, sharing, (unsigned int)status );
+         if (vxd_name && vxd_name[0])
+         {
+             static HANDLE (*vxd_open)(LPCWSTR,DWORD,SECURITY_ATTRIBUTES*);
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -269,7 +269,7 @@
+ @ stdcall DisablePredefinedHandleTableInternal(long)
+ @ stdcall DisableThreadLibraryCalls(long)
+ @ stdcall DisassociateCurrentThreadFromCallback(ptr) ntdll.TpDisassociateCallback
+-# @ stub DiscardVirtualMemory
++@ stdcall DiscardVirtualMemory(ptr long)
+ @ stdcall DisconnectNamedPipe(long)
+ @ stdcall DnsHostnameToComputerNameExW(wstr ptr ptr)
+ # @ stub DsBindWithSpnExW
+@@ -1234,8 +1234,8 @@
+ @ stdcall QueryFullProcessImageNameW(ptr long ptr ptr)
+ # @ stub QueryIdleProcessorCycleTime
+ # @ stub QueryIdleProcessorCycleTimeEx
+-# @ stub QueryInterruptTime
+-# @ stub QueryInterruptTimePrecise
++@ stdcall QueryInterruptTime(ptr)
++@ stdcall QueryInterruptTimePrecise(ptr)
+ @ stdcall QueryMemoryResourceNotification(ptr ptr)
+ # @ stub QueryOptionalDelayLoadedAPI
+ @ stdcall QueryPerformanceCounter(ptr) ntdll.RtlQueryPerformanceCounter
+@@ -1250,7 +1250,7 @@
+ @ stdcall QueryThreadCycleTime(long ptr)
+ @ stdcall QueryThreadpoolStackInformation(ptr ptr)
+ @ stdcall QueryUnbiasedInterruptTime(ptr) ntdll.RtlQueryUnbiasedInterruptTime
+-# @ stub QueryUnbiasedInterruptTimePrecise
++@ stdcall QueryUnbiasedInterruptTimePrecise(ptr)
+ @ stdcall QueryVirtualMemoryInformation(long ptr long ptr long ptr)
+ @ stdcall QueryWorkingSet(long ptr long)
+ @ stdcall QueryWorkingSetEx(long ptr long)
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -40,6 +40,7 @@
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(heap);
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
+ WINE_DECLARE_DEBUG_CHANNEL(virtual);
+ WINE_DECLARE_DEBUG_CHANNEL(globalmem);
+
+@@ -231,6 +232,7 @@
+     if ((status = NtMapViewOfSection( handle, GetCurrentProcess(), &addr, 0, 0, &offset,
+                                       &count, ViewShare, 0, protect )) < 0)
+     {
++        TRACE_(wsk)( "size %s protect %x status %08x\n", wine_dbgstr_longlong(count), protect, (unsigned int)status );
+         SetLastError( RtlNtStatusToDosError(status) );
+         addr = NULL;
+     }
+@@ -330,6 +332,20 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFileEx( void *addr, ULONG flags )
+ {
+     return set_ntstatus( NtUnmapViewOfSectionEx( GetCurrentProcess(), addr, flags ));
++}
++
++
++/***********************************************************************
++ *             DiscardVirtualMemory   (kernelbase.@)
++ */
++DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
++{
++    MEMORY_RANGE_ENTRY range = {addr, size};
++    NTSTATUS status;
++
++    status = NtSetInformationVirtualMemory( GetCurrentProcess(), WineVmDiscardInformation,
++                                            1, &range, NULL, 0 );
++    return RtlNtStatusToDosError( status );
+ }
+
+
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -40,8 +40,9 @@
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+-
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
++
++#define user_shared_data WINE_KAGIROI_SHARED_DATA
+
+ /* check if current version is NT or Win95 */
+ static inline BOOL is_version_nt(void)
+@@ -202,6 +203,28 @@
+     while (high != user_shared_data->u.TickCount.High2Time);
+     /* note: we ignore TickCountMultiplier */
+     return (ULONGLONG)high << 32 | low;
++}
++
++
++/* Wine's server and NtQueryPerformanceCounter use the same boot-relative
++ * monotonic clock in 100 ns units. The guest has no suspend bias. Read the
++ * counter directly for precise queries, without waiting for a server tick. */
++void WINAPI QueryInterruptTime( ULONGLONG *time )
++{
++    RtlQueryUnbiasedInterruptTime( time );
++}
++
++void WINAPI QueryInterruptTimePrecise( ULONGLONG *time )
++{
++    LARGE_INTEGER counter;
++
++    NtQueryPerformanceCounter( &counter, NULL );
++    *time = counter.QuadPart;
++}
++
++void WINAPI QueryUnbiasedInterruptTimePrecise( ULONGLONG *time )
++{
++    QueryInterruptTimePrecise( time );
+ }
+
+
+@@ -938,6 +961,8 @@
+     get_create_object_attributes( &attr, &nameW, sa, name );
+
+     status = NtCreateSection( &ret, access, &attr, &size, protect, sec_type, file );
++    if (status < 0)
++        TRACE_(wsk)( "size %s protect %x status %08x\n", wine_dbgstr_longlong(size.QuadPart), protect, (unsigned int)status );
+     if (status == STATUS_OBJECT_NAME_EXISTS)
+         SetLastError( ERROR_ALREADY_EXISTS );
+     else
+--- a/dlls/nsiproxy.sys/ndis.c
++++ b/dlls/nsiproxy.sys/ndis.c
+@@ -15,24 +15,25 @@
+  * Lesser General Public License for more details.
+  *
+  * You should have received a copy of the GNU Lesser General Public
+  * License along with this library; if not, write to the Free Software
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ #if 0
+ #pragma makedep unix
+ #endif
+
+ #include "config.h"
+
++#include <errno.h>
+ #include <stdarg.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
+ #include <sys/ioctl.h>
+ #include <unistd.h>
+
+ #ifdef HAVE_NET_IF_H
+ #include <net/if.h>
+ #endif
+
+ #ifdef HAVE_NET_IF_ARP_H
+ #include <net/if_arp.h>
+@@ -277,29 +278,36 @@
+     entry->if_luid.Info.Reserved = 0;
+     entry->if_luid.Info.NetLuidIndex = index;
+     entry->if_luid.Info.IfType = entry->if_type;
+
+     memset( &entry->if_guid, 0, sizeof(entry->if_guid) );
+     entry->if_guid.Data1 = index;
+     memcpy( entry->if_guid.Data4 + 2, "NetDev", 6 );
+
+     list_add_tail( &if_list, &entry->entry );
+     return entry;
+ }
+
+-static unsigned int update_if_table( void )
++/* Return the number of new interfaces. Set the caller's failure status
++ * only when enumeration itself failed, preserving a normal lookup miss. */
++static unsigned int update_if_table( NTSTATUS *error )
+ {
+     struct if_nameindex *indices = if_nameindex(), *entry;
+     unsigned int append_count = 0;
+
++    if (!indices)
++    {
++        if (error) *error = (errno == ENOMEM || errno == ENOBUFS) ? STATUS_NO_MEMORY : STATUS_NOT_SUPPORTED;
++        return 0;
++    }
+     for (entry = indices; entry->if_index; entry++)
+     {
+         if (!find_entry_from_index( entry->if_index ) && add_entry( entry->if_index, entry->if_name ))
+             ++append_count;
+     }
+
+     if_freenameindex( indices );
+     return append_count;
+ }
+
+ static void if_counted_string_init( IF_COUNTED_STRING *str, const WCHAR *value )
+ {
+@@ -469,25 +477,30 @@
+                                       void *static_data, UINT static_size, UINT_PTR *count )
+ {
+     struct if_entry *entry;
+     UINT num = 0;
+     NTSTATUS status = STATUS_SUCCESS;
+     BOOL want_data = key_size || rw_size || dynamic_size || static_size;
+
+     TRACE( "%p %d %p %d %p %d %p %d %p\n", key_data, key_size, rw_data, rw_size,
+            dynamic_data, dynamic_size, static_data, static_size, count );
+
+     pthread_mutex_lock( &if_list_lock );
+
+-    update_if_table();
++    update_if_table( &status );
++    if (status)
++    {
++        pthread_mutex_unlock( &if_list_lock );
++        return status;
++    }
+
+     LIST_FOR_EACH_ENTRY( entry, &if_list, struct if_entry, entry )
+     {
+         if (num < *count)
+         {
+             ifinfo_fill_entry( entry, key_data, rw_data, dynamic_data, static_data );
+             key_data = (BYTE *)key_data + key_size;
+             rw_data = (BYTE *)rw_data + rw_size;
+             dynamic_data = (BYTE *)dynamic_data + dynamic_size;
+             static_data = (BYTE *)static_data + static_size;
+         }
+         num++;
+@@ -506,25 +519,25 @@
+                                            void *static_data, UINT static_size )
+ {
+     struct if_entry *entry;
+     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+     TRACE( "%p %d %p %d %p %d %p %d\n", key, key_size, rw_data, rw_size,
+            dynamic_data, dynamic_size, static_data, static_size );
+
+     pthread_mutex_lock( &if_list_lock );
+
+     if (!(entry = find_entry_from_luid( (const NET_LUID *)key )))
+     {
+-        update_if_table();
++        update_if_table( &status );
+         entry = find_entry_from_luid( (const NET_LUID *)key );
+     }
+     if (entry)
+     {
+         ifinfo_fill_entry( entry, NULL, rw_data, dynamic_data, static_data );
+         status = STATUS_SUCCESS;
+     }
+
+     pthread_mutex_unlock( &if_list_lock );
+
+     return status;
+ }
+@@ -570,25 +583,25 @@
+ static NTSTATUS ifinfo_get_parameter( const void *key, UINT key_size, UINT param_type,
+                                       void *data, UINT data_size, UINT data_offset )
+ {
+     struct if_entry *entry;
+     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+     TRACE( "%p %d %d %p %d %d\n", key, key_size, param_type, data, data_size, data_offset );
+
+     pthread_mutex_lock( &if_list_lock );
+
+     if (!(entry = find_entry_from_luid( (const NET_LUID *)key )))
+     {
+-        update_if_table();
++        update_if_table( &status );
+         entry = find_entry_from_luid( (const NET_LUID *)key );
+     }
+     if (entry)
+     {
+         switch (param_type)
+         {
+         case NSI_PARAM_TYPE_RW:
+             status = ifinfo_get_rw_parameter( entry, data, data_size, data_offset );
+             break;
+         case NSI_PARAM_TYPE_STATIC:
+             status = ifinfo_get_static_parameter( entry, data, data_size, data_offset );
+             break;
+@@ -606,25 +619,25 @@
+     struct if_entry *entry;
+     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+     TRACE( "%p %d %d %p %d %d\n", key, key_size, param_type, data, data_size, data_offset );
+
+     if (param_type != NSI_PARAM_TYPE_STATIC || data_size != sizeof(NET_LUID) || data_offset != 0)
+         return STATUS_INVALID_PARAMETER;
+
+     pthread_mutex_lock( &if_list_lock );
+
+     if (!(entry = find_entry_from_index( *(UINT *)key )))
+     {
+-        update_if_table();
++        update_if_table( &status );
+         entry = find_entry_from_index( *(UINT *)key );
+     }
+     if (entry)
+     {
+         *(NET_LUID *)data = entry->if_luid;
+         status = STATUS_SUCCESS;
+     }
+     pthread_mutex_unlock( &if_list_lock );
+     return status;
+ }
+
+ BOOL convert_unix_name_to_luid( const char *unix_name, NET_LUID *luid )
+@@ -637,25 +650,25 @@
+
+     do
+     {
+         LIST_FOR_EACH_ENTRY( entry, &if_list, struct if_entry, entry )
+         {
+             if (!strcmp( entry->if_unix_name, unix_name ))
+             {
+                 *luid = entry->if_luid;
+                 ret = TRUE;
+                 goto done;
+             }
+         }
+-    } while (!updated++ && update_if_table());
++    } while (!updated++ && update_if_table( NULL ));
+
+ done:
+     pthread_mutex_unlock( &if_list_lock );
+
+     return ret;
+ }
+
+ BOOL convert_luid_to_unix_name( const NET_LUID *luid, const char **unix_name )
+ {
+     struct if_entry *entry;
+     BOOL ret = FALSE;
+     int updated = 0;
+@@ -664,25 +677,25 @@
+
+     do
+     {
+         LIST_FOR_EACH_ENTRY( entry, &if_list, struct if_entry, entry )
+         {
+             if (entry->if_luid.Value == luid->Value)
+             {
+                 *unix_name = entry->if_unix_name;
+                 ret = TRUE;
+                 goto done;
+             }
+         }
+-    } while (!updated++ && update_if_table());
++    } while (!updated++ && update_if_table( NULL ));
+
+ done:
+     pthread_mutex_unlock( &if_list_lock );
+
+     return ret;
+ }
+
+ static const struct module_table tables[] =
+ {
+     {
+         NSI_NDIS_IFINFO_TABLE,
+         {
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -44,6 +44,7 @@
+ WINE_DECLARE_DEBUG_CHANNEL(snoop);
+ WINE_DECLARE_DEBUG_CHANNEL(loaddll);
+ WINE_DECLARE_DEBUG_CHANNEL(imports);
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
+
+ #ifdef _WIN64
+ #define DEFAULT_SECURITY_COOKIE_64  (((ULONGLONG)0x00002b99 << 32) | 0x2ddfa232)
+@@ -1968,6 +1969,13 @@
+         }
+     }
+
++    if (ret && TRACE_ON(wsk))
++    {
++        WINE_MODREF *wm = get_modref( module );
++        TRACE_(wsk)( "%s %s ordinal %u status %08x\n",
++                     wm ? debugstr_us( &wm->ldr.BaseDllName ) : "<unloaded>",
++                     name ? debugstr_an( name->Buffer, name->Length ) : "<ordinal>", ord, (unsigned int)ret );
++    }
+     RtlLeaveCriticalSection( &loader_section );
+     return ret;
+ }
+@@ -2037,7 +2045,10 @@
+     if (nt->OptionalHeader.SectionAlignment < page_size)
+         return STATUS_SUCCESS;
+
+-    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL) && NtCurrentTeb()->Peb->ImageBaseAddress)
++    /* A relocated main executable needs fixups before imports and TLS.
++       Preserve Wine's rule for additional executables opened as data. */
++    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL) && NtCurrentTeb()->Peb->ImageBaseAddress &&
++        module != NtCurrentTeb()->Peb->ImageBaseAddress)
+         return STATUS_SUCCESS;
+
+     relocs = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+@@ -2065,7 +2076,7 @@
+                                 &size, PAGE_READWRITE, &protect_old[i] );
+     }
+
+-    TRACE( "relocating from %p-%p to %p-%p\n",
++    TRACE_(loaddll)( "relocating from %p-%p to %p-%p\n",
+            base, base + len, module, (char *)module + len );
+
+     rel = get_rva( module, relocs->VirtualAddress );
+@@ -2923,8 +2934,21 @@
+
+     if (!is_prefix_bootstrap)
+     {
+-        /* 16-bit files can't be loaded from the prefix */
+-        if (!name[1] || wcscmp( name + wcslen(name) - 2, L"16" )) return status;
++        /* A bare import that is missing from the writable prefix can
++           still name a packaged ARM64 module. Try only the immutable
++           distribution directory, after the normal DLL search failed. */
++        static const WCHAR installed[] = L"\\??\\unix\\usr\\lib\\aarch64-linux-gnu\\wine\\aarch64-windows\\";
++        SIZE_T n = wcslen( name );
++        if (n < 5 || n > 255 || wcspbrk( name, L"/\\:" )) return status;
++        new_name->MaximumLength = sizeof(installed) + n * sizeof(WCHAR);
++        if (!(new_name->Buffer = RtlAllocateHeap( GetProcessHeap(), 0, new_name->MaximumLength )))
++            return STATUS_NO_MEMORY;
++        wcscpy( new_name->Buffer, installed );
++        for (i = 0; i < n; i++) new_name->Buffer[ARRAY_SIZE(installed) - 1 + i] = RtlDowncaseUnicodeChar( name[i] );
++        new_name->Buffer[ARRAY_SIZE(installed) - 1 + n] = 0;
++        new_name->Length = new_name->MaximumLength - sizeof(WCHAR);
++        status = open_dll_file( new_name, pwm, mapping, image_info, id );
++        goto done;
+     }
+
+     if (!get_env_var( L"WINEBUILDDIR", 20 + 2 * wcslen(name) + wcslen(pe_dir), new_name ))
+@@ -3221,6 +3245,7 @@
+     *hModule = (wm) ? wm->ldr.DllBase : NULL;
+
+     RtlLeaveCriticalSection( &loader_section );
++    if (nts) TRACE_(wsk)( "%s status %08x\n", debugstr_us( libname ), (unsigned int)nts );
+     RtlFreeHeap( GetProcessHeap(), 0, dllname );
+     return nts;
+ }
+--- a/dlls/ntdll/ntdll_misc.h
++++ b/dlls/ntdll/ntdll_misc.h
+@@ -87,7 +87,7 @@
+
+ extern void (FASTCALL *pBaseThreadInitThunk)(DWORD,LPTHREAD_START_ROUTINE,void *) DECLSPEC_HIDDEN;
+
+-extern struct _KUSER_SHARED_DATA *user_shared_data DECLSPEC_HIDDEN;
++#define user_shared_data WINE_KAGIROI_SHARED_DATA
+
+ extern int CDECL NTDLL__vsnprintf( char *str, SIZE_T len, const char *format, va_list args ) DECLSPEC_HIDDEN;
+ extern int CDECL NTDLL__vsnwprintf( WCHAR *str, SIZE_T len, const WCHAR *format, va_list args ) DECLSPEC_HIDDEN;
+--- a/dlls/ntdll/signal_arm64.c
++++ b/dlls/ntdll/signal_arm64.c
+@@ -39,6 +39,7 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(seh);
+ WINE_DECLARE_DEBUG_CHANNEL(threadname);
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
+
+ TEB * (* WINAPI __wine_current_teb)(void) = NULL;
+
+@@ -1500,8 +1501,37 @@
+  */
+ USHORT WINAPI RtlCaptureStackBackTrace( ULONG skip, ULONG count, PVOID *buffer, ULONG *hash )
+ {
+-    FIXME( "(%ld, %ld, %p, %p) stub!\n", skip, count, buffer, hash );
+-    return 0;
++    /* The Windows ARM64 FP chain consists of {previous FP, saved LR}.
++     * Walking it needs no heap or loader lock, even from an error path.
++     * Stop at a foreign stack, a broken link, or the end of this thread. */
++    ULONG_PTR limit = (ULONG_PTR)NtCurrentTeb()->Tib.StackLimit;
++    ULONG_PTR top = (ULONG_PTR)NtCurrentTeb()->Tib.StackBase;
++    ULONG_PTR frame = (ULONG_PTR)__builtin_frame_address( 0 );
++    ULONG value = 0;
++    USHORT captured = 0;
++
++    if (count > 0xffff) count = 0xffff;
++    while (buffer && captured < count && frame && frame >= limit && frame < top &&
++           !(frame & 7) && top - frame >= 2 * sizeof(ULONG_PTR))
++    {
++        ULONG_PTR *record = (ULONG_PTR *)frame;
++        ULONG_PTR next = record[0], pc = record[1];
++
++        if (!pc || (pc & 3)) break;
++        if (skip) --skip;
++        else
++        {
++            buffer[captured++] = (void *)pc;
++            if (hash) value = (value * 16777619u) ^ (ULONG)pc ^ (ULONG)(pc >> 32);
++        }
++        if (next <= frame) break;
++        frame = next;
++    }
++    if (hash) *hash = value;
++    if (TRACE_ON(wsk) && captured >= 8)
++        TRACE_(wsk)( "frames %u %p %p %p %p %p %p %p %p\n", captured, buffer[0], buffer[1],
++                     buffer[2], buffer[3], buffer[4], buffer[5], buffer[6], buffer[7] );
++    return captured;
+ }
+
+ /***********************************************************************
+--- a/dlls/ntdll/thread.c
++++ b/dlls/ntdll/thread.c
+@@ -37,7 +37,6 @@
+ WINE_DECLARE_DEBUG_CHANNEL(pid);
+ WINE_DECLARE_DEBUG_CHANNEL(timestamp);
+
+-struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x7ffe0000;
+
+ struct debug_info
+ {
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -1418,6 +1418,31 @@
+ }
+
+
++/* The first directory lookup can precede the drive cache. RtlSetCurrentDirectory
++ * strips an NT prefix, so an unqualified Unix device path would be inherited
++ * as a relative "unix\..." by the first child. Translate it only when this
++ * prefix's existing Z: link actually names the guest root. */
++static size_t initial_drive_directory( WCHAR *path, size_t len )
++{
++    static const WCHAR prefix[] = {'\\','?','?','\\','u','n','i','x','\\'};
++    static const char suffix[] = "/dosdevices/z:";
++    char *link, target[2];
++    size_t n;
++    ssize_t bytes;
++    if (len < ARRAY_SIZE(prefix) || memcmp( path, prefix, sizeof(prefix) )) return len;
++    n = strlen( config_dir );
++    if (!(link = malloc( n + sizeof(suffix) ))) return len;
++    memcpy( link, config_dir, n );
++    memcpy( link + n, suffix, sizeof(suffix) );
++    bytes = readlink( link, target, sizeof(target) );
++    free( link );
++    if (bytes != 1 || target[0] != '/') return len;
++    path[4] = 'Z';
++    path[5] = ':';
++    memmove( path + 6, path + 8, (len - 7) * sizeof(*path) );
++    return len - 2;
++}
++
+ /*************************************************************************
+  *		get_initial_directory
+  *
+@@ -1460,7 +1485,7 @@
+     {
+         if (!unix_to_nt_file_name( pwd, &ret ))
+         {
+-            ULONG len = wcslen( ret );
++            ULONG len = initial_drive_directory( ret, wcslen( ret ) );
+             if (len && ret[len - 1] != '\\')
+             {
+                 /* add trailing backslash */
+@@ -1939,6 +1964,8 @@
+     if (status)  /* try launching it through start.exe */
+     {
+         static const char *args[] = { "start.exe", "/exec" };
++        if (getenv( "KAGIROI_WINE_TRACE" ))
++            MESSAGE( "wine: main image failed %08x, falling back to start.exe\n", status );
+         free( image );
+         if (*module) NtUnmapViewOfSection( GetCurrentProcess(), *module );
+         load_start_exe( &image, module );
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -340,6 +340,7 @@
+     case EBADF:     return STATUS_INVALID_HANDLE;
+     case EBUSY:     return STATUS_DEVICE_BUSY;
+     case ENOSPC:    return STATUS_DISK_FULL;
++    case ENOSYS:    return STATUS_NOT_IMPLEMENTED;
+     case EPERM:
+     case EROFS:
+     case EACCES:    return STATUS_ACCESS_DENIED;
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -1762,10 +1762,13 @@
+         *module = NULL;
+         status = NtMapViewOfSection( mapping, NtCurrentProcess(), module, 0, 0, NULL, &size,
+                                      ViewShare, 0, PAGE_EXECUTE_READ );
+-        if (!status)
++        /* The native service's VA window can exclude a PE preferred
++           address. The section is already mapped on this informational
++           return. build_main_module will apply its base relocations. */
++        if (status == STATUS_SUCCESS || status == STATUS_IMAGE_NOT_AT_BASE)
+         {
+-            NtQuerySection( mapping, SectionImageInformation, info, sizeof(*info), NULL );
+-            if (info->u.s.ComPlusNativeReady) info->Machine = native_machine;
++            status = NtQuerySection( mapping, SectionImageInformation, info, sizeof(*info), NULL );
++            if (!status && info->u.s.ComPlusNativeReady) info->Machine = native_machine;
+         }
+         NtClose( mapping );
+     }
+@@ -1781,6 +1784,9 @@
+         status = dlopen_dll( unix_name, &nt_name, module, &pe_info, FALSE );
+         if (!status) virtual_fill_image_information( &pe_info, info );
+     }
++    if (getenv( "KAGIROI_WINE_TRACE" ))
++        MESSAGE( "wine: mapping %s status=%08x machine=%04x\n", debugstr_w(image), status,
++                 status ? 0 : info->Machine );
+     free( unix_name );
+     return status;
+ }
+@@ -2092,7 +2098,8 @@
+     if (p___wine_main_wargv) *p___wine_main_wargv = main_wargv;
+     *(ULONG_PTR *)&peb->CloudFileFlags = get_image_address();
+     set_load_order_app_name( main_wargv[0] );
+-    init_thread_stack( teb, 0, 0, 0 );
++    if (init_thread_stack( teb, 0, 0, 0 ) != STATUS_SUCCESS)
++        fatal_error( "cannot allocate initial thread stack\n" );
+     NtCreateKeyedEvent( &keyed_event, GENERIC_READ | GENERIC_WRITE, NULL, 0 );
+     load_ntdll();
+     if (main_image_info.Machine != current_machine) load_wow64_ntdll( main_image_info.Machine );
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -957,6 +957,9 @@
+     SERVER_END_REQ;
+     if (self)
+     {
++        if (getenv( "KAGIROI_WINE_TRACE" ))
++            MESSAGE( "wine: process %04x %s status=%08x\n", GetCurrentProcessId(),
++                     !handle ? "detaching" : "terminating", (unsigned int)exit_code );
+         if (!handle) process_exiting = TRUE;
+         else if (process_exiting) exit_process( exit_code );
+         else abort_process( exit_code );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -397,6 +397,11 @@
+             result->virtual_alloc.status = NtAllocateVirtualMemory( NtCurrentProcess(), &addr, bits, &size,
+                                                                     call->virtual_alloc.op_type,
+                                                                     call->virtual_alloc.prot );
++            if (!result->virtual_alloc.status && call->virtual_alloc.initial && !call->virtual_alloc.addr &&
++                call->virtual_alloc.prot == PAGE_READWRITE && (call->virtual_alloc.op_type & MEM_COMMIT) &&
++                !(call->virtual_alloc.op_type & ~(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN)) &&
++                call->virtual_alloc.size <= STARTUP_DATA_LIMIT)
++                virtual_mark_startup_data( addr, call->virtual_alloc.size );
+             result->virtual_alloc.addr = wine_server_client_ptr( addr );
+             result->virtual_alloc.size = size;
+         }
+@@ -659,7 +664,14 @@
+             SERVER_END_REQ;
+
+             if (ret != STATUS_KERNEL_APC) break;
+-            invoke_system_apc( &call, &result, FALSE );
++            if (call.type == APC_STARTUP_DATA)
++            {
++                memset( &result, 0, sizeof(result) );
++                result.type = call.type;
++                result.startup.status = virtual_receive_startup_data( apc_handle, wine_server_get_ptr( call.startup.base ),
++                                                                      call.startup.size );
++            }
++            else invoke_system_apc( &call, &result, FALSE );
+
+             /* don't signal multiple times */
+             if (size >= sizeof(select_op->signal_and_wait) && select_op->op == SELECT_SIGNAL_AND_WAIT)
+@@ -740,7 +752,8 @@
+ /***********************************************************************
+  *           server_queue_process_apc
+  */
+-unsigned int server_queue_process_apc( HANDLE process, const apc_call_t *call, apc_result_t *result )
++static unsigned int queue_process_apc( HANDLE process, const apc_call_t *call, apc_result_t *result,
++                                       const void *startup_data )
+ {
+     for (;;)
+     {
+@@ -752,6 +765,7 @@
+         {
+             req->handle = wine_server_obj_handle( process );
+             req->call = *call;
++            if (startup_data) wine_server_add_data( req, startup_data, call->startup.size );
+             if (!(ret = wine_server_call( req )))
+             {
+                 handle = wine_server_ptr_handle( reply->handle );
+@@ -780,6 +794,26 @@
+         }
+         return ret;
+     }
++}
++
++
++unsigned int server_queue_process_apc( HANDLE process, const apc_call_t *call, apc_result_t *result )
++{
++    return queue_process_apc( process, call, result, NULL );
++}
++
++unsigned int server_send_startup_data( HANDLE process, void *base, const void *data, data_size_t size )
++{
++    apc_call_t call = { 0 };
++    apc_result_t result;
++    unsigned int status;
++
++    call.startup.type = APC_STARTUP_DATA;
++    call.startup.size = size;
++    call.startup.base = wine_server_client_ptr( base );
++    status = queue_process_apc( process, &call, &result, data );
++    if (status) return status;
++    return result.type == APC_STARTUP_DATA ? result.startup.status : STATUS_ACCESS_DENIED;
+ }
+
+
+@@ -1277,6 +1311,73 @@
+ }
+
+
++/* The codepage and collation tables from the immutable Wine image are
++   identical across prefixes. Only populate an empty, private drive.
++   SetupAPI still verifies the data and handles any missing links. */
++static void link_installed_nls(void)
++{
++    static const char dir[] = "/usr/share/wine/nls";
++    static const char sorting[] = "drive_c/windows/globalization/sorting";
++    const char *dest;
++    struct dirent *entry;
++    struct stat st;
++    char src[512], dst[512];
++    DIR *d;
++    int have_sorting;
++
++    if (!(d = opendir( dir ))) return;
++    have_sorting = !mkdir( "drive_c/windows/globalization", 0700 ) && !mkdir( sorting, 0700 );
++    while ((entry = readdir( d )))
++    {
++        const char *name = entry->d_name, *ext = strrchr( name, '.' );
++        if (!ext || ext == name || strcmp( ext, ".nls" ) || strchr( name, '\\' )) continue;
++        if (!strcmp( name, "sortdefault.nls" ))
++        {
++            if (!have_sorting) continue;
++            dest = sorting;
++        }
++        else dest = "drive_c/windows/system32";
++        if (snprintf( src, sizeof(src), "%s/%s", dir, name ) >= sizeof(src) ||
++            snprintf( dst, sizeof(dst), "%s/%s", dest, name ) >= sizeof(dst)) continue;
++        if (!lstat( src, &st ) && S_ISREG(st.st_mode) && st.st_size > 0) symlink( src, dst );
++    }
++    closedir( d );
++}
++
++
++/* Only populate a new private drive. System modules stay in the
++   immutable Bookworm image. SetupAPI still checks and registers them. */
++static void link_installed_modules(void)
++{
++    static const char dir[] = "/usr/lib/aarch64-linux-gnu/wine/aarch64-windows";
++    struct dirent *ent;
++    struct stat st;
++    char src[512], dst[512];
++    DIR *d;
++
++    if (mkdir( "drive_c/windows", 0700 ) || mkdir( "drive_c/windows/system32", 0700 )) return;
++    link_installed_nls();
++    if (!(d = opendir( dir ))) return;
++    while ((ent = readdir( d )))
++    {
++        const char *ext = strrchr( ent->d_name, '.' );
++        if (!ext || (strcmp( ext, ".dll" ) && strcmp( ext, ".tlb" ))) continue;
++        if (snprintf( src, sizeof(src), "%s/%s", dir, ent->d_name ) >= sizeof(src) ||
++            snprintf( dst, sizeof(dst), "drive_c/windows/system32/%s", ent->d_name ) >= sizeof(dst)) continue;
++        if (!lstat( src, &st ) && S_ISREG(st.st_mode) && st.st_size >= 262144)
++            symlink( src, dst );
++    }
++    closedir( d );
++    if (!mkdir( "drive_c/windows/resources", 0700 ) &&
++        !mkdir( "drive_c/windows/resources/themes", 0700 ) &&
++        !mkdir( "drive_c/windows/resources/themes/light", 0700 ))
++    {
++        snprintf( src, sizeof(src), "%s/light.msstyles", dir );
++        if (!lstat( src, &st ) && S_ISREG(st.st_mode))
++            symlink( src, "drive_c/windows/resources/themes/light/light.msstyles" );
++    }
++}
++
+ /***********************************************************************
+  *           setup_config_dir
+  *
+@@ -1300,7 +1401,7 @@
+                              config_dir );
+             *p = '/';
+         }
+-        mkdir( config_dir, 0777 );
++        mkdir( config_dir, 0700 );
+         if (chdir( config_dir ) == -1) fatal_perror( "chdir to %s", config_dir );
+         MESSAGE( "wine: created the configuration directory '%s'\n", config_dir );
+     }
+@@ -1312,7 +1413,7 @@
+
+     if (!mkdir( "dosdevices", 0777 ))
+     {
+-        mkdir( "drive_c", 0777 );
++        if (!mkdir( "drive_c", 0700 )) link_installed_modules();
+         symlink( "../drive_c", "dosdevices/c:" );
+         symlink( "/", "dosdevices/z:" );
+     }
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1050,6 +1050,24 @@
+ }
+
+
++/* AArch64 Windows binaries can query CurrentEL before they decide
++   whether to read processor features from KUSER_SHARED_DATA.  At EL0
++   the register itself traps. Do not expose any privileged registers. */
++static BOOL emulate_current_el( ucontext_t *ctx )
++{
++    ULONG insn;
++    unsigned int dest;
++
++    if ((PSTATE_sig(ctx) & 0x1f) || (PC_sig(ctx) & 3)) return FALSE;
++    if (virtual_uninterrupted_read_memory( (void *)PC_sig(ctx), &insn, sizeof(insn) ) != sizeof(insn))
++        return FALSE;
++    if ((insn & 0xffffffe0) != 0xd5384240) return FALSE;
++    dest = insn & 31;
++    if (dest != 31) REGn_sig(dest,ctx) = 0;
++    PC_sig(ctx) += 4;
++    return TRUE;
++}
++
+ /**********************************************************************
+  *		segv_handler
+  *
+@@ -1080,6 +1098,7 @@
+ {
+     EXCEPTION_RECORD rec = { EXCEPTION_ILLEGAL_INSTRUCTION };
+
++    if (siginfo->si_code > 0 && emulate_current_el( sigcontext )) return;
+     setup_exception( sigcontext, &rec );
+ }
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -851,7 +851,22 @@
+     }
+
+     fcpu_list = fopen("/sys/devices/system/cpu/online", "r");
+-    if (!fcpu_list) return STATUS_NOT_IMPLEMENTED;
++    if (!fcpu_list)
++    {
++        /* The guest exports the online vCPU count but has no sysfs
++           topology. Each vCPU is one logical core in the virtual package. */
++        num_cpus = min( peb->NumberOfProcessors, MAXIMUM_PROCESSORS );
++        for (i = 0; i < num_cpus; i++)
++        {
++            ULONG_PTR bit = (ULONG_PTR)1 << i;
++            if (!logical_proc_info_add_by_id( RelationProcessorPackage, 0, bit ) ||
++                !logical_proc_info_add_by_id( RelationProcessorCore, i, bit )) return STATUS_NO_MEMORY;
++            all_cpus_mask |= bit;
++        }
++        if (!logical_proc_info_add_numa_node( all_cpus_mask, 0 ) ||
++            !logical_proc_info_add_group( num_cpus, all_cpus_mask )) return STATUS_NO_MEMORY;
++        return STATUS_SUCCESS;
++    }
+
+     while (!feof(fcpu_list))
+     {
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -66,6 +66,7 @@
+     PRTL_THREAD_START_ROUTINE start;  /* thread entry point */
+     void              *param;         /* thread entry point parameter */
+     void              *jmp_buf;       /* setjmp buffer for exception handling */
++    void              *shared_page;   /* relocated read-only KUSER_SHARED_DATA */
+ };
+
+ C_ASSERT( sizeof(struct ntdll_thread_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+@@ -167,6 +168,11 @@
+                                    timeout_t abs_timeout, context_t *context, user_apc_t *user_apc ) DECLSPEC_HIDDEN;
+ extern unsigned int server_wait( const select_op_t *select_op, data_size_t size, UINT flags,
+                                  const LARGE_INTEGER *timeout ) DECLSPEC_HIDDEN;
++extern unsigned int server_send_startup_data( HANDLE process, void *base, const void *data,
++                                              data_size_t size ) DECLSPEC_HIDDEN;
++extern void virtual_mark_startup_data( void *base, SIZE_T size ) DECLSPEC_HIDDEN;
++extern unsigned int virtual_receive_startup_data( obj_handle_t handle, void *base,
++                                                  data_size_t size ) DECLSPEC_HIDDEN;
+ extern unsigned int server_queue_process_apc( HANDLE process, const apc_call_t *call,
+                                               apc_result_t *result ) DECLSPEC_HIDDEN;
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+@@ -190,8 +196,10 @@
+ extern NTSTATUS send_debug_event( EXCEPTION_RECORD *rec, CONTEXT *context, BOOL first_chance ) DECLSPEC_HIDDEN;
+ extern NTSTATUS set_thread_context( HANDLE handle, const void *context, BOOL *self, USHORT machine ) DECLSPEC_HIDDEN;
+ extern NTSTATUS get_thread_context( HANDLE handle, void *context, BOOL *self, USHORT machine ) DECLSPEC_HIDDEN;
++/* Shared Unix marshaller for NT objects and win32u window objects. */
++#define alloc_object_attributes wine_server_alloc_object_attributes
+ extern unsigned int alloc_object_attributes( const OBJECT_ATTRIBUTES *attr, struct object_attributes **ret,
+-                                             data_size_t *ret_len ) DECLSPEC_HIDDEN;
++                                             data_size_t *ret_len );
+ extern NTSTATUS system_time_precise( void *args ) DECLSPEC_HIDDEN;
+
+ extern void *anon_mmap_fixed( void *start, size_t size, int prot, int flags ) DECLSPEC_HIDDEN;
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -26,6 +26,7 @@
+
+ #include <assert.h>
+ #include <errno.h>
++#include <stdint.h>
+ #include <fcntl.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+@@ -69,12 +70,14 @@
+ #include "windef.h"
+ #include "winnt.h"
+ #include "winternl.h"
++#include "ddk/wdm.h"
+ #include "wine/list.h"
+ #include "wine/rbtree.h"
+ #include "unix_private.h"
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(virtual);
++WINE_DECLARE_DEBUG_CHANNEL(wsk);
+ WINE_DECLARE_DEBUG_CHANNEL(module);
+
+ struct preload_info
+@@ -109,6 +112,8 @@
+     struct wine_rb_entry entry;  /* entry in global view tree */
+     void         *base;          /* base address */
+     size_t        size;          /* size in bytes */
++    enum { PLACEHOLDER_NONE, PLACEHOLDER_FREE, PLACEHOLDER_PRIVATE } placeholder;
++    size_t        startup_size;     /* capacity for one initial data packet */
+     unsigned int  protect;       /* protection for all pages at allocation time and SEC_* flags */
+ };
+
+@@ -174,7 +179,9 @@
+ static void *working_set_limit   = (void *)0x7fff0000;
+ #endif
+
+-struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x7ffe0000;
++/* Populated once per process. The public Windows address aliases guest
++   physical RAM and cannot be a user mapping on Kagiroi. */
++struct _KUSER_SHARED_DATA *user_shared_data;
+
+ /* TEB allocation blocks */
+ static void *teb_block;
+@@ -550,12 +557,8 @@
+
+ #else
+
+-    if (preload_info) return;
+-    /* if we don't have a preloader, try to reserve the space now */
+-    reserve_area( (void *)0x000000010000, (void *)0x000068000000 );
+-    reserve_area( (void *)0x00007ff00000, (void *)0x00007fff0000 );
+-    reserve_area( (void *)0x7ffffe000000, (void *)0x7fffffff0000 );
+-
++    /* No low DOS/WoW band or high-address preloader on Kagiroi. */
++    (void)preload_info;
+ #endif
+ }
+
+@@ -803,8 +806,29 @@
+ {
+     void *view_base = ROUND_ADDR( view->base, granularity_mask );
+     void *view_end = ROUND_ADDR( (char *)view->base + view->size + granularity_mask, granularity_mask );
+-    struct range_entry *range = free_ranges_lower_bound( view_base );
+-    struct range_entry *next = range + 1;
++    struct range_entry *range, *next;
++
++    /* A placeholder may be split on page boundaries. Only put a 64K
++     * granule back when no adjacent fragment still uses any of it. */
++    if (view->placeholder != PLACEHOLDER_NONE)
++    {
++        struct wine_rb_entry *entry = rb_prev( &view->entry );
++        struct file_view *other;
++        if (entry)
++        {
++            other = WINE_RB_ENTRY_VALUE( entry, struct file_view, entry );
++            if ((char *)other->base + other->size > (char *)view_base)
++                view_base = (char *)view_base + granularity_mask + 1;
++        }
++        if ((entry = rb_next( &view->entry )))
++        {
++            other = WINE_RB_ENTRY_VALUE( entry, struct file_view, entry );
++            if (other->base < view_end) view_end = ROUND_ADDR( other->base, granularity_mask );
++        }
++        if (view_base >= view_end) return;
++    }
++    range = free_ranges_lower_bound( view_base );
++    next = range + 1;
+
+     /* It's possible to use AT_ROUND_TO_PAGE on 32bit with NtMapViewOfSection to force 4kB alignment,
+      * and this breaks our assumptions. Look at the views around to check if the range is still in use. */
+@@ -997,7 +1021,7 @@
+  *
+  * Allocate the page protection bytes for a given range.
+  */
+-static BOOL alloc_pages_vprot( const void *addr, size_t size )
++static BOOL alloc_pages_vprot( const void *addr, size_t size, BOOL *all_new )
+ {
+ #ifdef _WIN64
+     size_t idx = (size_t)addr >> page_shift;
+@@ -1005,10 +1029,15 @@
+     size_t i;
+     void *ptr;
+
++    *all_new = TRUE;
+     assert( end <= pages_vprot_size << pages_vprot_shift );
+     for (i = idx >> pages_vprot_shift; i < (end + pages_vprot_mask) >> pages_vprot_shift; i++)
+     {
+-        if (pages_vprot[i]) continue;
++        if (pages_vprot[i])
++        {
++            *all_new = FALSE;
++            continue;
++        }
+         if ((ptr = anon_mmap_alloc( pages_vprot_mask + 1, PROT_READ | PROT_WRITE )) == MAP_FAILED)
+             return FALSE;
+         pages_vprot[i] = ptr;
+@@ -1561,6 +1590,7 @@
+  */
+ static NTSTATUS create_view( struct file_view **view_ret, void *base, size_t size, unsigned int vprot )
+ {
++    BOOL all_new = FALSE;
+     struct file_view *view;
+     int unix_prot = get_unix_prot( vprot );
+
+@@ -1579,7 +1609,7 @@
+         delete_view( view );
+     }
+
+-    if (!alloc_pages_vprot( base, size )) return STATUS_NO_MEMORY;
++    if (!alloc_pages_vprot( base, size, &all_new )) return STATUS_NO_MEMORY;
+
+     /* Create the view structure */
+
+@@ -1591,8 +1621,12 @@
+
+     view->base    = base;
+     view->size    = size;
++    view->startup_size = 0;
+     view->protect = vprot;
+-    set_page_vprot( base, size, vprot );
++    view->placeholder = PLACEHOLDER_NONE;
++    /* Fresh anonymous protection tables already describe a no-access
++     * reservation. Do not dirty one byte per 4 KiB across a new arena. */
++    if (vprot || !all_new) set_page_vprot( base, size, vprot );
+
+     wine_rb_put( &views_tree, view->base, &view->entry );
+     if (mmap_is_in_reserved_area( view->base, view->size ))
+@@ -1724,6 +1758,7 @@
+ {
+     int unix_prot = get_unix_prot(vprot);
+
++    view->startup_size = 0;
+     if (view->protect & VPROT_WRITEWATCH)
+     {
+         /* each page may need different protections depending on write watch flag */
+@@ -1907,6 +1942,45 @@
+     return STATUS_SUCCESS;
+ }
+
++/* Kagiroi naturally aligns large power-of-two PROT_NONE mappings.
++ * Use this only for unconstrained, uncommitted reservations. A miss or
++ * misalignment falls through to Wine's existing padded allocator. */
++static void *map_aligned_reservation( size_t size, size_t align_mask )
++{
++    void *ptr;
++    if (size < (1ull << 30) || (size & (size - 1))) return MAP_FAILED;
++    ptr = anon_mmap_alloc( size, PROT_NONE );
++    if (ptr == MAP_FAILED) return MAP_FAILED;
++    if ((UINT_PTR)ptr >= (UINT_PTR)address_space_start && !((UINT_PTR)ptr & align_mask) &&
++        !is_beyond_limit( ptr, size, user_space_limit )) return ptr;
++    munmap( ptr, size );
++    return MAP_FAILED;
++}
++
++/* For a naturally aligned free span, a padded allocation followed by
++ * release and retry can otherwise select the very same subrange forever.
++ * On a retry of the same unrestricted size, use the neighbouring valid
++ * alignment within the previous span. Never replace a live mapping.
++ * The virtual mutex protects both fields. Fixed requests never come here. */
++static void *last_padded_base;
++static size_t last_padded_size;
++
++static int padded_reservation( size_t size, size_t mask )
++{
++    size_t span = size + mask + 1;
++    return mask == granularity_mask && span > size && span >= (1ull << 30) && !(span & (span - 1));
++}
++
++static void *retry_padded_reservation( size_t size, size_t mask )
++{
++    void *hint;
++    if (!last_padded_base || last_padded_size != size || !padded_reservation( size, mask )) return MAP_FAILED;
++    hint = (char *)last_padded_base + mask + 1;
++    if (is_beyond_limit( hint, size, user_space_limit )) return MAP_FAILED;
++    last_padded_base = NULL;
++    return anon_mmap_tryfixed( hint, size, PROT_NONE, 0 );
++}
++
+ /***********************************************************************
+  *           map_view
+  *
+@@ -1956,6 +2030,12 @@
+                 return STATUS_NO_MEMORY;
+             TRACE( "got mem with map_free_area %p-%p\n", ptr, (char *)ptr + size );
+             goto done;
++        }
++
++        if (!vprot && !top_down)
++        {
++            if ((ptr = map_aligned_reservation( size, align_mask )) != MAP_FAILED) goto done;
++            if ((ptr = retry_padded_reservation( size, align_mask )) != MAP_FAILED) goto done;
+         }
+
+         for (;;)
+@@ -1971,6 +2051,12 @@
+             else break;
+         }
+         ptr = unmap_extra_space( ptr, view_size, size, align_mask );
++        if (!vprot && !top_down && padded_reservation( size, align_mask ) &&
++            !((UINT_PTR)ptr & (view_size - 1)))
++        {
++            last_padded_base = ptr;
++            last_padded_size = size;
++        }
+     }
+ done:
+     status = create_view( view_ret, ptr, size, vprot );
+@@ -1979,6 +2065,41 @@
+ }
+
+
++/* A guest read can stop at a transfer boundary. Unaligned PE sections
++   use this path, including their absolute TLS pointers and imports.
++   Only zero the padding beyond an observed final partial page. */
++static int read_view_bytes( int fd, void *ptr, size_t size, off_t offset, size_t alignment )
++{
++    size_t done = 0;
++    struct stat st;
++
++    if (offset < 0 || size > INT64_MAX - (uint64_t)offset) return 0;
++    while (done < size)
++    {
++        ssize_t n = pread( fd, (char *)ptr + done, min( size - done, 1048576 ), offset + done );
++        if (n == -1 && errno == EINTR) continue;
++        if (n < 0) return 0;
++        if (!n)
++        {
++            if (!done || !alignment || fstat( fd, &st ) || st.st_size != offset + (off_t)done ||
++                size - done > (alignment - st.st_size % alignment) % alignment) return 0;
++            memset( (char *)ptr + done, 0, size - done );
++            break;
++        }
++        done += n;
++    }
++    return 1;
++}
++
++/* A read-only file view can use private pages on a guest mount without
++ * shared file mapping support. Keep the exact protections on the same fd.
++ * Permission errors and write sharing never take this path. */
++static int immutable_file_view( int error, unsigned int vprot, int prot, unsigned int flags )
++{
++    return error == EOPNOTSUPP && (vprot & SEC_FILE) && (flags & MAP_SHARED) &&
++           (prot == PROT_READ || prot == (PROT_READ | PROT_EXEC));
++}
++
+ /***********************************************************************
+  *           map_file_into_view
+  *
+@@ -1986,7 +2107,7 @@
+  * virtual_mutex must be held by caller.
+  */
+ static NTSTATUS map_file_into_view( struct file_view *view, int fd, size_t start, size_t size,
+-                                    off_t offset, unsigned int vprot, BOOL removable )
++                                    off_t offset, unsigned int vprot, BOOL removable, size_t alignment )
+ {
+     void *ptr;
+     int prot = get_unix_prot( vprot | VPROT_COMMITTED /* make sure it is accessible */ );
+@@ -2003,11 +2124,16 @@
+     }
+
+     /* only try mmap if media is not removable (or if we require write access) */
+-    if (!removable || (flags & MAP_SHARED))
++    if ((!removable && !(offset & page_mask)) || (flags & MAP_SHARED))
+     {
+         if (mmap( (char *)view->base + start, size, prot, flags, fd, offset ) != MAP_FAILED)
+             goto done;
+
++        /* The installed file mount supports private file pages but has no
++           shared backing for immutable read-only file sections. */
++        if (immutable_file_view( errno, vprot, prot, flags ) &&
++            mmap( (char *)view->base + start, size, prot, MAP_PRIVATE | MAP_FIXED, fd, offset ) != MAP_FAILED)
++            goto done;
+         switch (errno)
+         {
+         case EINVAL:  /* file offset is not page-aligned, fall back to read() */
+@@ -2035,12 +2161,28 @@
+         }
+     }
+
+-    /* Reserve the memory with an anonymous mmap */
+-    ptr = anon_mmap_fixed( (char *)view->base + start, size, PROT_READ | PROT_WRITE, 0 );
+-    if (ptr == MAP_FAILED) return STATUS_NO_MEMORY;
++    /* A fresh, unaligned PE section has private anonymous backing already.
++     * Reuse it for a bounded pread rather than replacing the entire section.
++     * The header and any aligned/shared mappings remain separate. */
++    ptr = (char *)view->base + start;
++    if (!(view->protect & SEC_IMAGE) || (flags & MAP_SHARED) || !(offset & page_mask) ||
++        (start & page_mask) || size < 0x4000000 ||
++        mprotect( ptr, size, PROT_READ | PROT_WRITE ))
++        ptr = anon_mmap_fixed( ptr, size, PROT_READ | PROT_WRITE, 0 );
++    if (ptr == MAP_FAILED)
++    {
++        if (getenv( "KAGIROI_WINE_TRACE" )) MESSAGE( "wine: section map %p size=%#lx errno=%d\n",
++                                                      (char *)view->base + start, size, errno );
++        return STATUS_NO_MEMORY;
++    }
+     /* Now read in the file */
+-    pread( fd, ptr, size, offset );
+-    if (prot != (PROT_READ|PROT_WRITE)) mprotect( ptr, size, prot );  /* Set the right protection */
++    if (!read_view_bytes( fd, ptr, size, offset, alignment ))
++    {
++        if (getenv( "KAGIROI_WINE_TRACE" )) MESSAGE( "wine: section read offset=%#lx size=%#lx errno=%d\n",
++                                                      (long)offset, size, errno );
++        return STATUS_IN_PAGE_ERROR;
++    }
++    if (prot != (PROT_READ|PROT_WRITE) && mprotect( ptr, size, prot )) return STATUS_ACCESS_DENIED;
+ done:
+     set_page_vprot( (char *)view->base + start, size, vprot );
+     return STATUS_SUCCESS;
+@@ -2101,6 +2243,7 @@
+     if (!size) size = view->size;
+     if (anon_mmap_fixed( (char *)view->base + start, size, PROT_NONE, 0 ) != MAP_FAILED)
+     {
++        view->startup_size = 0;
+         set_page_vprot_bits( (char *)view->base + start, size, 0, VPROT_COMMITTED );
+         return STATUS_SUCCESS;
+     }
+@@ -2191,10 +2334,43 @@
+         }
+         *removable = TRUE;
+     }
+-    pread( fd, ptr, size, 0 );
++    if (!read_view_bytes( fd, ptr, size, 0, 0 )) return STATUS_INVALID_IMAGE_FORMAT;
+     return STATUS_SUCCESS;  /* page protections will be updated later */
+ }
+
++
++/* Relocate the ARM64 Windows processor-feature read in the private
++   image, before enabling execute access. Only a MOVZ + LDRB pair that
++   overwrites its address register and reads ProcessorFeatures is eligible.
++   Read the pointer through the Windows thread register so DLLs beyond
++   ADRP range see the same page. Do not change the byte load or value. */
++#define SHARED_TEB_OFFSET (offsetof(TEB,GdiTebBatch) + offsetof(struct ntdll_thread_data,shared_page))
++C_ASSERT( !(SHARED_TEB_OFFSET & 7) && SHARED_TEB_OFFSET / 8 < 4096 );
++
++static BOOL relocate_feature_reads( ULONG *code, SIZE_T size, unsigned int teb_offset,
++                                    unsigned int first, unsigned int count )
++{
++    SIZE_T i;
++    BOOL changed = FALSE;
++
++    if ((teb_offset & 7) || teb_offset / 8 >= 4096 || ((ULONG_PTR)code & 3)) return FALSE;
++    for (i = 0; i + 1 < size / sizeof(*code); i++)
++    {
++        unsigned int reg, load, offset;
++
++        if ((code[i] & 0x7fffffe0) != 0x52afffc0) continue;
++        reg = code[i] & 31;
++        load = code[i+1];
++        if (reg == 31 || reg == 18 || (load & 0xffc003ff) != (0x39400000 | (reg << 5) | reg)) continue;
++        offset = (load >> 10) & 4095;
++        if (offset < first || offset - first >= count) continue;
++        /* LDR Xreg,[X18,#teb_offset] */
++        code[i] = 0xf9400000u | ((teb_offset / 8) << 10) | (18 << 5) | reg;
++        __builtin___clear_cache( (char *)&code[i], (char *)&code[i+1] );
++        changed = TRUE;
++    }
++    return changed;
++}
+
+ /***********************************************************************
+  *           map_image_into_view
+@@ -2252,7 +2428,7 @@
+
+         total_size = min( total_size, ROUND_SIZE( 0, st.st_size ));
+         if (map_file_into_view( view, fd, 0, total_size, 0, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY,
+-                                removable ) != STATUS_SUCCESS) return status;
++                                removable, page_size ) != STATUS_SUCCESS) return status;
+
+         /* check that all sections are loaded at the right offset */
+         if (nt->OptionalHeader.FileAlignment != nt->OptionalHeader.SectionAlignment) return status;
+@@ -2263,7 +2439,8 @@
+         }
+
+         /* set the image protections */
+-        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );
++        if (!set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC ))
++            return STATUS_ACCESS_DENIED;
+
+         /* no relocations are performed on non page-aligned binaries */
+         return STATUS_SUCCESS;
+@@ -2304,7 +2481,7 @@
+                             (int)sec->PointerToRawData, (int)pos, file_size, map_size,
+                             (int)sec->Characteristics );
+             if (map_file_into_view( view, shared_fd, sec->VirtualAddress, map_size, pos,
+-                                    VPROT_COMMITTED | VPROT_READ | VPROT_WRITE, FALSE ) != STATUS_SUCCESS)
++                                    VPROT_COMMITTED | VPROT_READ | VPROT_WRITE, FALSE, page_size ) != STATUS_SUCCESS)
+             {
+                 ERR_(module)( "Could not map %s shared section %.8s\n", debugstr_w(filename), sec->Name );
+                 return status;
+@@ -2320,7 +2497,7 @@
+                 if (end > base)
+                     map_file_into_view( view, shared_fd, base, end - base,
+                                         pos + (base - sec->VirtualAddress),
+-                                        VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE );
++                                        VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE, page_size );
+             }
+             pos += map_size;
+             continue;
+@@ -2342,12 +2519,21 @@
+             end < file_start ||
+             map_file_into_view( view, fd, sec->VirtualAddress, file_size, file_start,
+                                 VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY,
+-                                removable ) != STATUS_SUCCESS)
++                                removable, sector_align + 1 ) != STATUS_SUCCESS)
+         {
+             ERR_(module)( "Could not map %s section %.8s, file probably truncated\n",
+                           debugstr_w(filename), sec->Name );
+             return status;
+         }
++
++        if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_ARM64 &&
++            (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) && (sec->Characteristics & IMAGE_SCN_CNT_CODE) &&
++            !(sec->Characteristics & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_SHARED)) &&
++            sec->PointerToRawData == file_start &&
++            relocate_feature_reads( (ULONG *)(ptr + sec->VirtualAddress), min(file_size,sec->SizeOfRawData),
++                                    SHARED_TEB_OFFSET, offsetof(struct _KUSER_SHARED_DATA,ProcessorFeatures),
++                                    sizeof(user_shared_data->ProcessorFeatures) ) && getenv( "KAGIROI_WINE_TRACE" ))
++            MESSAGE( "wine: relocated ARM64 feature reads in %s\n", debugstr_w(filename) );
+
+         if (file_size & page_mask)
+         {
+@@ -2362,7 +2548,8 @@
+
+     /* set the image protections */
+
+-    set_vprot( view, ptr, ROUND_SIZE( 0, header_size ), VPROT_COMMITTED | VPROT_READ );
++    if (!set_vprot( view, ptr, ROUND_SIZE( 0, header_size ), VPROT_COMMITTED | VPROT_READ ))
++        return STATUS_ACCESS_DENIED;
+
+     sec = sections;
+     for (i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++)
+@@ -2379,9 +2566,11 @@
+         if (sec->Characteristics & IMAGE_SCN_MEM_WRITE)   vprot |= VPROT_WRITECOPY;
+         if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) vprot |= VPROT_EXEC;
+
+-        if (!set_vprot( view, ptr + sec->VirtualAddress, size, vprot ) && (vprot & VPROT_EXEC))
+-            ERR( "failed to set %08x protection on %s section %.8s, noexec filesystem?\n",
+-                 (int)sec->Characteristics, debugstr_w(filename), sec->Name );
++        if (size && !set_vprot( view, ptr + sec->VirtualAddress, size, vprot ))
++        {
++            ERR( "failed to protect %s section %.8s errno=%d\n", debugstr_w(filename), sec->Name, errno );
++            return STATUS_ACCESS_DENIED;
++        }
+     }
+
+ #ifdef VALGRIND_LOAD_PDB_DEBUGINFO
+@@ -2477,6 +2666,8 @@
+         status = map_view( &view, base, size, alloc_type & MEM_TOP_DOWN, vprot, get_zero_bits_mask( zero_bits ), 0 );
+
+     if (status) status = map_view( &view, NULL, size, alloc_type & MEM_TOP_DOWN, vprot, get_zero_bits_mask( zero_bits ), 0 );
++    if (size >= 67108864 && getenv( "KAGIROI_WINE_TRACE" ))
++        MESSAGE( "wine: image view size=%#lx status=%08x\n", size, status );
+     if (status) goto done;
+
+     status = map_image_into_view( view, filename, unix_fd, base, image_info->header_size,
+@@ -2603,7 +2794,7 @@
+     if (res) goto done;
+
+     TRACE( "handle=%p size=%lx offset=%s\n", handle, size, wine_dbgstr_longlong(offset.QuadPart) );
+-    res = map_file_into_view( view, unix_handle, 0, size, offset.QuadPart, vprot, needs_close );
++    res = map_file_into_view( view, unix_handle, 0, size, offset.QuadPart, vprot, needs_close, page_size );
+     if (res == STATUS_SUCCESS)
+     {
+         SERVER_START_REQ( map_view )
+@@ -2617,7 +2808,7 @@
+         }
+         SERVER_END_REQ;
+     }
+-    else ERR( "mapping %p %lx %s failed\n", view->base, size, wine_dbgstr_longlong(offset.QuadPart) );
++    else ERR( "mapping %p %lx %s failed: %08x (errno=%d flags=%x)\n", view->base, size, wine_dbgstr_longlong(offset.QuadPart), res, errno, vprot );
+
+     if (NT_SUCCESS(res))
+     {
+@@ -2937,6 +3128,7 @@
+     teb->StaticUnicodeString.Buffer = teb->StaticUnicodeBuffer;
+     teb->StaticUnicodeString.MaximumLength = sizeof(teb->StaticUnicodeBuffer);
+     thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
++    thread_data->shared_page = user_shared_data;
+     thread_data->request_fd = -1;
+     thread_data->reply_fd   = -1;
+     thread_data->wait_fd[0] = -1;
+@@ -2967,13 +3159,28 @@
+         exit(1);
+     }
+
+-    NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, is_win64 ? 0x7fffffff : 0, &total,
+-                             MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE );
++    /* Native ARM64 TEB and PEB pointers are full-width. This build has
++       no 32-bit personality. The process allocator selects the address. */
++    status = NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, 0, &total,
++                                      MEM_RESERVE, PAGE_READWRITE );
++    if (status)
++    {
++        ERR( "wine: failed to reserve the first TEB block: %08x\n", status );
++        exit(1);
++    }
+     teb_block_pos = 30;
+     ptr = (char *)teb_block + 30 * block_size;
+     data_size = 2 * block_size;
+-    NtAllocateVirtualMemory( NtCurrentProcess(), (void **)&ptr, 0, &data_size, MEM_COMMIT, PAGE_READWRITE );
++    status = NtAllocateVirtualMemory( NtCurrentProcess(), &ptr, 0, &data_size, MEM_COMMIT, PAGE_READWRITE );
++    if (status)
++    {
++        ERR( "wine: failed to commit the first TEB and PEB: %08x\n", status );
++        exit(1);
++    }
+     peb = (PEB *)((char *)teb_block + 31 * block_size + (is_win64 ? 0 : page_size));
++    /* This native Wine build has no CSRSS shared section. Its builtins
++       consult the same read-only view through the process environment. */
++    peb->ReadOnlySharedMemoryBase = user_shared_data;
+     teb = init_teb( ptr, FALSE );
+     pthread_key_create( &teb_key, NULL );
+     pthread_setspecific( teb_key, teb );
+@@ -3206,7 +3413,7 @@
+     if ((res = server_get_unix_fd( section, 0, &fd, &needs_close, NULL, NULL )) ||
+         (user_shared_data != mmap( user_shared_data, page_size, PROT_READ, MAP_SHARED|MAP_FIXED, fd, 0 )))
+     {
+-        ERR( "failed to remap the process USD: %d\n", res );
++        ERR( "failed to remap the process USD: %d (errno=%d)\n", res, errno );
+         exit(1);
+     }
+     if (needs_close) close( fd );
+@@ -3742,6 +3949,97 @@
+ }
+
+
++/* An untouched placeholder is one inaccessible reservation. Its boundaries
++ * live in the view tree, not in page data. Keep the host reservation and
++ * free-range accounting intact across splits and merges. virtual_mutex held. */
++static void retire_view_node( struct file_view *view )
++{
++    *(struct file_view **)view = next_free_view;
++    next_free_view = view;
++}
++
++static void add_placeholder_tail( struct file_view *view, void *base, SIZE_T size )
++{
++    view->base = base;
++    view->size = size;
++    view->protect = 0;
++    view->placeholder = PLACEHOLDER_FREE;
++    view->startup_size = 0;
++    wine_rb_put( &views_tree, base, &view->entry );
++}
++
++static NTSTATUS preserve_placeholder( struct file_view *view, char *base, SIZE_T size )
++{
++    char *start = view->base;
++    size_t before = base - start, after = view->size - before - size;
++    struct file_view *middle = NULL, *tail = NULL;
++    if (!size || ((UINT_PTR)base & page_mask) || (size & page_mask)) return STATUS_INVALID_PARAMETER;
++    if (view->placeholder == PLACEHOLDER_PRIVATE)
++    {
++        NTSTATUS status;
++        if (before || after) return STATUS_CONFLICTING_ADDRESSES;
++        /* Discard all committed data before the range becomes available again. */
++        if ((status = decommit_pages( view, 0, size ))) return status;
++        set_page_vprot( base, size, 0 );
++        view->protect = 0;
++        view->placeholder = PLACEHOLDER_FREE;
++        return STATUS_SUCCESS;
++    }
++    if (view->placeholder != PLACEHOLDER_FREE || (!before && !after)) return STATUS_INVALID_PARAMETER;
++    /* Allocate every node before changing any boundaries. */
++    if (before && !(middle = alloc_view())) return STATUS_NO_MEMORY;
++    if (after && !(tail = alloc_view()))
++    {
++        if (middle) retire_view_node( middle );
++        return STATUS_NO_MEMORY;
++    }
++    view->size = before ? before : size;
++    if (middle) add_placeholder_tail( middle, base, size );
++    if (tail) add_placeholder_tail( tail, base + size, after );
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS coalesce_placeholders( char *base, SIZE_T size )
++{
++    struct file_view *first = find_view( base, 0 ), *next;
++    SIZE_T pos;
++    int reserved;
++    if (!first || first->base != base || first->placeholder != PLACEHOLDER_FREE ||
++        size <= first->size || base >= (char *)user_space_limit ||
++        size > (UINT_PTR)user_space_limit - (UINT_PTR)base ||
++        (reserved = mmap_is_in_reserved_area( base, size )) < 0)
++        return STATUS_INVALID_PARAMETER;
++
++    /* A hole, occupied region or partial last view rejects the entire request. */
++    for (pos = first->size; pos < size; pos += next->size)
++    {
++        next = find_view( base + pos, 0 );
++        if (!next || next->base != base + pos || next->placeholder != PLACEHOLDER_FREE ||
++            next->size > size - pos || mmap_is_in_reserved_area( next->base, next->size ) != reserved)
++            return STATUS_CONFLICTING_ADDRESSES;
++    }
++    while (first->size < size)
++    {
++        next = find_view( base + first->size, 0 );
++        wine_rb_remove( &views_tree, &next->entry );
++        first->size += next->size;
++        retire_view_node( next );
++    }
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS replace_placeholder( struct file_view **result, void *base, SIZE_T size, unsigned int vprot )
++{
++    struct file_view *view = find_view( base, size );
++    if (!view || view->base != base || view->size != size || view->placeholder != PLACEHOLDER_FREE)
++        return STATUS_CONFLICTING_ADDRESSES;
++    if (!set_vprot( view, base, size, vprot )) return STATUS_ACCESS_DENIED;
++    view->protect = vprot;
++    view->placeholder = PLACEHOLDER_PRIVATE;
++    *result = view;
++    return STATUS_SUCCESS;
++}
++
+ /***********************************************************************
+  *             allocate_virtual_memory
+  *
+@@ -3758,13 +4056,22 @@
+     SIZE_T size = *size_ptr;
+     NTSTATUS status = STATUS_SUCCESS;
+
++    BOOL placeholder = !!(type & MEM_RESERVE_PLACEHOLDER);
++    BOOL replace = !!(type & MEM_REPLACE_PLACEHOLDER);
++
++    if (placeholder && ((type & ~MEM_TOP_DOWN) != (MEM_RESERVE | MEM_RESERVE_PLACEHOLDER) ||
++                        protect != PAGE_NOACCESS)) return STATUS_INVALID_PARAMETER;
++    if (replace && (!*ret || ((UINT_PTR)*ret & page_mask) || (size & page_mask) ||
++                    (type & ~MEM_COMMIT) != (MEM_RESERVE | MEM_REPLACE_PLACEHOLDER) || align || limit))
++        return STATUS_INVALID_PARAMETER;
++
+     /* Round parameters to a page boundary */
+
+     if (is_beyond_limit( 0, size, working_set_limit )) return STATUS_WORKING_SET_LIMIT_RANGE;
+
+     if (*ret)
+     {
+-        if (type & MEM_RESERVE) /* Round down to 64k boundary */
++        if ((type & MEM_RESERVE) && !replace) /* Round down to 64k boundary */
+             base = ROUND_ADDR( *ret, granularity_mask );
+         else
+             base = ROUND_ADDR( *ret, page_mask );
+@@ -3789,7 +4096,8 @@
+     /* Compute the alloc type flags */
+
+     if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET)) ||
+-        (type & ~(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_RESET)))
++        (type & ~(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_RESET |
++                  MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER)))
+     {
+         WARN("called with wrong alloc type flags (%08x) !\n", (int)type);
+         return STATUS_INVALID_PARAMETER;
+@@ -3808,21 +4116,29 @@
+             if (protect & PAGE_NOCACHE) vprot |= SEC_NOCACHE;
+
+             if (vprot & VPROT_WRITECOPY) status = STATUS_INVALID_PAGE_PROTECTION;
++            else if (replace) status = replace_placeholder( &view, base, size, vprot );
++            else if (is_dos_memory && placeholder) status = STATUS_INVALID_PARAMETER;
+             else if (is_dos_memory) status = allocate_dos_memory( &view, vprot );
+             else status = map_view( &view, base, size, type & MEM_TOP_DOWN, vprot, limit,
+                                     align ? align - 1 : granularity_mask );
+
+-            if (status == STATUS_SUCCESS) base = view->base;
++            if (status == STATUS_SUCCESS)
++            {
++                if (placeholder) view->placeholder = PLACEHOLDER_FREE;
++                base = view->base;
++            }
+         }
+     }
+     else if (type & MEM_RESET)
+     {
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
++        else if (view->placeholder == PLACEHOLDER_FREE) status = STATUS_CONFLICTING_ADDRESSES;
+         else madvise( base, size, MADV_DONTNEED );
+     }
+     else  /* commit the pages */
+     {
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
++        else if (view->placeholder == PLACEHOLDER_FREE) status = STATUS_CONFLICTING_ADDRESSES;
+         else if (view->protect & SEC_FILE) status = STATUS_ALREADY_COMMITTED;
+         else if (!(status = set_protection( view, base, size, protect )) && (view->protect & SEC_RESERVE))
+         {
+@@ -3841,6 +4157,11 @@
+
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+
++    if (size >= (1ull << 30))
++        TRACE_(wsk)( "range %p size %#lx alignment %#lx status %08x\n", base, size, align, status );
++    if (size >= 67108864 && getenv( "KAGIROI_WINE_TRACE" ))
++        MESSAGE( "wine: VM base=%p bytes=%#lx type=%x protect=%x status=%08x\n",
++                 base, size, type, protect, status );
+     if (status == STATUS_SUCCESS)
+     {
+         *ret = base;
+@@ -3861,7 +4182,8 @@
+
+     TRACE("%p %p %08lx %x %08x\n", process, *ret, *size_ptr, (int)type, (int)protect );
+
+-    if (!*size_ptr) return STATUS_INVALID_PARAMETER;
++    if (!*size_ptr || (type & (MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER)))
++        return STATUS_INVALID_PARAMETER;
+     if (zero_bits > 21 && zero_bits < 32) return STATUS_INVALID_PARAMETER_3;
+     if (zero_bits > 32 && zero_bits < granularity_mask) return STATUS_INVALID_PARAMETER_3;
+ #ifndef _WIN64
+@@ -3885,6 +4207,8 @@
+         status = server_queue_process_apc( process, &call, &result );
+         if (status != STATUS_SUCCESS) return status;
+
++        if (result.virtual_alloc.status)
++            TRACE_(wsk)( "allocation status %08x\n", result.virtual_alloc.status );
+         if (result.virtual_alloc.status == STATUS_SUCCESS)
+         {
+             *ret      = wine_server_get_ptr( result.virtual_alloc.addr );
+@@ -3942,6 +4266,7 @@
+             }
+             r = (MEM_ADDRESS_REQUIREMENTS *)parameters[i].Pointer;
+
++            if ((type & MEM_REPLACE_PLACEHOLDER) && r->LowestStartingAddress) return STATUS_INVALID_PARAMETER;
+             if (r->LowestStartingAddress)
+                 FIXME( "Not supported requirements LowestStartingAddress %p, Alignment %p.\n",
+                        r->LowestStartingAddress, (void *)r->Alignment );
+@@ -4049,15 +4374,34 @@
+         if (addr == (void *)1 && !size && type == MEM_RELEASE) virtual_release_address_space();
+         else status = STATUS_INVALID_PARAMETER;
+     }
++    else if ((type == (MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) ||
++              type == (MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) &&
++             (base != addr || size != *size_ptr || !size))
++        status = STATUS_INVALID_PARAMETER;
++    else if (type == (MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS))
++        status = coalesce_placeholders( base, size );
+     else if (!(view = find_view( base, size )) || !is_view_valloc( view ))
+     {
+         status = STATUS_INVALID_PARAMETER;
+     }
++    else if (type == (MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
++        status = preserve_placeholder( view, base, size );
+     else if (type == MEM_RELEASE)
+     {
+-        /* Free the pages */
+-
+-        if (size) status = STATUS_INVALID_PARAMETER;
++        /* Releasing part of an untouched placeholder must leave both
++         * neighbours reserved. All nodes are prepared before removing it. */
++        if (size && view->placeholder == PLACEHOLDER_FREE)
++        {
++            if (base != view->base || size != view->size)
++                status = preserve_placeholder( view, base, size );
++            if (!status)
++            {
++                *addr_ptr = base;
++                *size_ptr = size;
++                delete_view( find_view( base, size ) );
++            }
++        }
++        else if (size) status = STATUS_INVALID_PARAMETER;
+         else if (base != view->base) status = STATUS_FREE_VM_NOT_AT_BASE;
+         else
+         {
+@@ -4066,7 +4410,7 @@
+             delete_view( view );
+         }
+     }
+-    else if (type == MEM_DECOMMIT)
++    else if (type == MEM_DECOMMIT && view->placeholder != PLACEHOLDER_FREE)
+     {
+         if (!size && base != view->base) status = STATUS_FREE_VM_NOT_AT_BASE;
+         else status = decommit_pages( view, base - (char *)view->base, size );
+@@ -4915,13 +5259,27 @@
+     }
+
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+-    if (!(view = find_view( addr, *size_ptr ))) status = STATUS_INVALID_PARAMETER;
++    if (!(view = find_view( *addr_ptr, *size_ptr ))) status = STATUS_INVALID_PARAMETER;
+     else
+     {
+-        if (!*size_ptr) *size_ptr = view->size;
++        SIZE_T offset = (const char *)*addr_ptr - (const char *)view->base;
++        SIZE_T delta = (const char *)*addr_ptr - (const char *)addr;
++        if (!*size_ptr) *size_ptr = view->size - offset;
+         *addr_ptr = addr;
++        if ((view->protect & (SEC_FILE | SEC_IMAGE)) == SEC_FILE)
++        {
++            SERVER_START_REQ( flush_data_view )
++            {
++                req->base = wine_server_client_ptr( view->base );
++                req->offset = offset;
++                req->size = *size_ptr;
++                status = wine_server_call( req );
++            }
++            SERVER_END_REQ;
++        }
+ #ifdef MS_ASYNC
+-        if (msync( addr, *size_ptr, MS_ASYNC )) status = STATUS_NOT_MAPPED_DATA;
++        *size_ptr += delta;
++        if (!status && msync( addr, *size_ptr, MS_ASYNC )) status = STATUS_NOT_MAPPED_DATA;
+ #endif
+     }
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+@@ -5003,6 +5361,50 @@
+ }
+
+
++/* Only the receiving process populates its new, private RW data buffer.
++ * No shared, executable, existing, offset or already-consumed destination
++ * is eligible. The server also checks the creator and both handle rights. */
++void virtual_mark_startup_data( void *base, SIZE_T size )
++{
++    struct file_view *view;
++    sigset_t sigset;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    if ((view = find_view( base, size )) && view->base == base &&
++        view->protect == (VPROT_READ | VPROT_WRITE | VPROT_COMMITTED))
++        view->startup_size = size;
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++}
++
++unsigned int virtual_receive_startup_data( obj_handle_t handle, void *base, data_size_t size )
++{
++    unsigned int status = STATUS_ACCESS_DENIED;
++    struct file_view *view;
++    sigset_t sigset;
++    size_t offset;
++
++    if (!size || size > STARTUP_DATA_LIMIT) return STATUS_INVALID_PARAMETER;
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    view = find_view( base, size );
++    if (!view || view->base != base || size > view->startup_size ||
++        view->protect != (VPROT_READ | VPROT_WRITE | VPROT_COMMITTED)) goto done;
++    view->startup_size = 0;
++    for (offset = 0; offset < size; offset += page_size)
++        if (get_page_vprot( (char *)base + offset ) != (VPROT_COMMITTED | VPROT_READ | VPROT_WRITE)) goto done;
++    SERVER_START_REQ( receive_startup_data )
++    {
++        req->handle = handle;
++        wine_server_set_reply( req, base, size );
++        status = wine_server_call( req );
++        if (!status && wine_server_reply_size( reply ) != size) status = STATUS_PARTIAL_COPY;
++    }
++    SERVER_END_REQ;
++done:
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return status;
++}
++
++
+ /***********************************************************************
+  *             NtReadVirtualMemory   (NTDLL.@)
+  *             ZwReadVirtualMemory   (NTDLL.@)
+@@ -5028,6 +5430,7 @@
+         status = STATUS_ACCESS_VIOLATION;
+         size = 0;
+     }
++    if (status) TRACE_(wsk)( "status %08x\n", status );
+     if (bytes_read) *bytes_read = size;
+     return status;
+ }
+@@ -5044,7 +5447,16 @@
+
+     if (virtual_check_buffer_for_read( buffer, size ))
+     {
+-        SERVER_START_REQ( write_process_memory )
++        const char *headless = getenv( "KAGIROI_WSK_HEADLESS" );
++
++        if (process != NtCurrentProcess() && size && size <= STARTUP_DATA_LIMIT &&
++            headless && !strcmp( headless, "1" ))
++        {
++            status = server_send_startup_data( process, addr, buffer, size );
++            TRACE_(wsk)( "startup packet size %lu status %08x\n", size, status );
++            if (status) size = 0;
++        }
++        else SERVER_START_REQ( write_process_memory )
+         {
+             req->handle     = wine_server_obj_handle( process );
+             req->addr       = wine_server_client_ptr( addr );
+@@ -5058,6 +5470,7 @@
+         status = STATUS_PARTIAL_COPY;
+         size = 0;
+     }
++    if (status) TRACE_(wsk)( "status %08x\n", status );
+     if (bytes_written) *bytes_written = size;
+     return status;
+ }
+@@ -5104,6 +5517,35 @@
+ }
+
+
++/* Unlike MEM_RESET, validate the entire writable range under the VM lock
++ * and report a failed discard. Never decommit, split, or replace a view. */
++static NTSTATUS discard_private_pages( void *addr, SIZE_T size )
++{
++    struct file_view *view;
++    sigset_t sigset;
++    NTSTATUS status = STATUS_INVALID_PARAMETER;
++    SIZE_T offset;
++
++    if (!addr || !size || (((UINT_PTR)addr | size) & page_mask) ||
++        (UINT_PTR)addr >= (UINT_PTR)address_space_limit ||
++        size > (UINT_PTR)address_space_limit - (UINT_PTR)addr) return status;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    view = find_view( addr, size );
++    if (!view || !is_view_valloc( view ) || (view->protect & (VPROT_SYSTEM | SEC_NOCACHE))) goto done;
++
++    for (offset = 0; offset < size; offset += page_size)
++    {
++        BYTE flags = get_page_vprot( (char *)addr + offset );
++        if ((flags & ~VPROT_WRITEWATCH) != (VPROT_COMMITTED | VPROT_READ | VPROT_WRITE)) goto done;
++    }
++    if (!madvise( addr, size, MADV_DONTNEED )) status = STATUS_SUCCESS;
++    else status = errno == ENOMEM ? STATUS_NO_MEMORY : STATUS_NOT_SUPPORTED;
++done:
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return status;
++}
++
+ static NTSTATUS prefetch_memory( HANDLE process, ULONG_PTR count,
+                                  PMEMORY_RANGE_ENTRY addresses, ULONG flags )
+ {
+@@ -5149,6 +5591,11 @@
+
+     switch (info_class)
+     {
++    case WineVmDiscardInformation:
++        if (process != NtCurrentProcess() || count != 1 || !addresses || ptr || size)
++            return STATUS_INVALID_PARAMETER;
++        return discard_private_pages( addresses->VirtualAddress, addresses->NumberOfBytes );
++
+     case VmPrefetchInformation:
+         if (!ptr) return STATUS_INVALID_PARAMETER_5;
+         if (size != sizeof(ULONG)) return STATUS_INVALID_PARAMETER_6;
+--- a/dlls/rsaenh/Makefile.in
++++ b/dlls/rsaenh/Makefile.in
+@@ -1,3 +1,4 @@
++EXTRADEFS = -DWINE_BOOKWORM_CRT
+ MODULE    = rsaenh.dll
+ IMPORTLIB = rsaenh
+ IMPORTS   = bcrypt crypt32 advapi32
+--- a/dlls/setupapi/Makefile.in
++++ b/dlls/setupapi/Makefile.in
+@@ -1,3 +1,6 @@
++# Bookworm's ELF ucrtbase was built with GCC and takes an AAPCS64
++# va_list. Match it in this ELF consumer only, preserving the PE ABI.
++EXTRADEFS = -DWINE_BOOKWORM_CRT
+ MODULE    = setupapi.dll
+ IMPORTLIB = setupapi
+ IMPORTS   = uuid version advapi32 rpcrt4 kernelbase
+--- a/dlls/setupapi/fakedll.c
++++ b/dlls/setupapi/fakedll.c
+@@ -887,6 +887,33 @@
+     if (FAILED(hr)) ERR( "failed to register %s: %lx\n", debugstr_w(name), hr );
+ }
+
++/* Do not truncate an installed system module. Verify the entire
++   object before treating it as installed, including on a later update. */
++static BOOL same_builtin( const WCHAR *name, const void *data, SIZE_T size )
++{
++    BYTE buffer[8192];
++    LARGE_INTEGER length;
++    DWORD count;
++    SIZE_T offset;
++    HANDLE h;
++    BOOL ret = FALSE;
++
++    if (size < 262144) return FALSE;
++    h = CreateFileW( name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++    if (h == INVALID_HANDLE_VALUE) return FALSE;
++    if (!GetFileSizeEx( h, &length ) || length.QuadPart != size) goto out;
++    for (offset = 0; offset < size; offset += count)
++    {
++        DWORD want = min( size - offset, sizeof(buffer) );
++        if (!ReadFile( h, buffer, want, &count, NULL ) || !count ||
++            memcmp( buffer, (const BYTE *)data + offset, count )) goto out;
++    }
++    ret = TRUE;
++out:
++    CloseHandle( h );
++    return ret;
++}
++
+ /* copy a fake dll file to the dest directory */
+ static int install_fake_dll( WCHAR *dest, WCHAR *file, BOOL delete, struct list *delay_copy )
+ {
+@@ -910,7 +937,9 @@
+     destname[len] = 0;
+     if (!add_handled_dll( destname )) ret = -1;
+
+-    if (ret != -1)
++    if (ret == 1 && !delete && same_builtin( dest, data, size ))
++        register_fake_dll( dest, data, size, delay_copy );
++    else if (ret != -1)
+     {
+         HANDLE h = create_dest_file( dest, delete );
+
+@@ -1069,10 +1098,17 @@
+
+     add_handled_dll( filename );
+
++    buffer = delete ? NULL : load_fake_dll( source, &size );
++    if (buffer && same_builtin( name, buffer, size ))
++    {
++        register_fake_dll( name, buffer, size, &delay_copy );
++        delay_copy_files( &delay_copy );
++        return TRUE;
++    }
+     if (!(h = create_dest_file( name, delete ))) return TRUE;  /* not a fake dll */
+     if (h == INVALID_HANDLE_VALUE) return FALSE;
+
+-    if ((buffer = load_fake_dll( source, &size )))
++    if (buffer)
+     {
+         DWORD written;
+
+--- a/dlls/setupapi/queue.c
++++ b/dlls/setupapi/queue.c
+@@ -1009,6 +1009,48 @@
+     return ret;
+ }
+
++/* Wine's CopyFiles queue normally replaces the destination. For an
++   installed NLS table, first prove that every byte is already there. */
++static BOOL installed_nls( const WCHAR *source, const WCHAR *target )
++{
++    static const WCHAR dir[] = L"\\\\?\\unix\\usr\\share\\wine\\nls\\";
++    static const WCHAR drive[] = L"\\\\?\\Z:\\usr\\share\\wine\\nls\\";
++    const WCHAR *name, *base;
++    HANDLE in, out;
++    LARGE_INTEGER a, b;
++    DWORD count, got;
++    BYTE left[8192], right[8192];
++    BOOL ret = FALSE;
++
++    if (!wcsncmp( source, dir, ARRAY_SIZE(dir) - 1 )) name = source + ARRAY_SIZE(dir) - 1;
++    else if (!wcsncmp( source, drive, ARRAY_SIZE(drive) - 1 )) name = source + ARRAY_SIZE(drive) - 1;
++    else return FALSE;
++    if (wcslen(name) <= 4 || wcspbrk( name, L"\\/:" ) || wcscmp( name + wcslen(name) - 4, L".nls" ))
++        return FALSE;
++    base = !wcscmp( name, L"sortdefault.nls" ) ? L"C:\\windows\\globalization\\sorting\\" : L"C:\\windows\\system32\\";
++    if (wcsnicmp( target, base, wcslen(base) ) || wcscmp( target + wcslen(base), name )) return FALSE;
++    in = CreateFileW( source, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++    if (in == INVALID_HANDLE_VALUE) return FALSE;
++    out = CreateFileW( target, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++    if (out != INVALID_HANDLE_VALUE)
++    {
++        if (GetFileSizeEx( in, &a ) && GetFileSizeEx( out, &b ) && a.QuadPart > 0 && a.QuadPart == b.QuadPart)
++        {
++            while (a.QuadPart)
++            {
++                DWORD want = min( a.QuadPart, sizeof(left) );
++                if (!ReadFile( in, left, want, &count, NULL ) || count != want ||
++                    !ReadFile( out, right, want, &got, NULL ) || got != want || memcmp( left, right, want )) break;
++                a.QuadPart -= want;
++            }
++            ret = !a.QuadPart;
++        }
++        CloseHandle( out );
++    }
++    CloseHandle( in );
++    return ret;
++}
++
+ static BOOL copy_file( LPCWSTR source, LPCWSTR target )
+ {
+     WCHAR module[MAX_PATH];
+@@ -1023,6 +1065,7 @@
+
+     TRACE( "%s -> %s\n", debugstr_w(source), debugstr_w(target) );
+
++    if (installed_nls( source, target )) return TRUE;
+     if (source[0] != '@') return CopyFileW( source, target, FALSE );
+
+     /* Wine extension: when the source of a file copy is in the format "@file.dll,-123"
+--- a/dlls/user32/Makefile.in
++++ b/dlls/user32/Makefile.in
+@@ -1,4 +1,4 @@
+-EXTRADEFS = -D_USER32_
++EXTRADEFS = -D_USER32_ -DWINE_BOOKWORM_CRT
+ MODULE    = user32.dll
+ IMPORTLIB = user32
+ IMPORTS   = $(PNG_PE_LIBS) gdi32 version sechost advapi32 kernelbase win32u
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -475,6 +475,31 @@
+     return TRUE;
+ }
+
++/* The headless station exposes mouse events only, with no digitizer,
++ * pen history, or shell window snapping. Never fabricate a device or
++ * report a valid window as arranged merely because it was maximized. */
++BOOL WINAPI GetPointerDevice( HANDLE device, POINTER_DEVICE_INFO *info )
++{
++    SetLastError( !info ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
++    return FALSE;
++}
++
++BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
++{
++    POINTER_INPUT_TYPE type;
++
++    if (!id || !info) SetLastError( ERROR_INVALID_PARAMETER );
++    else if (!GetPointerType( id, &type )) return FALSE;
++    else SetLastError( type == PT_PEN ? ERROR_NO_DATA : ERROR_DATATYPE_MISMATCH );
++    return FALSE;
++}
++
++BOOL WINAPI IsWindowArranged( HWND hwnd )
++{
++    if (!IsWindow( hwnd )) SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++    return FALSE;
++}
++
+ /**********************************************************************
+  * RegisterTouchHitTestingWindow [USER32.@]
+  */
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -358,8 +358,10 @@
+ @ stdcall GetOpenClipboardWindow() NtUserGetOpenClipboardWindow
+ @ stdcall GetParent(long)
+ @ stdcall GetPhysicalCursorPos(ptr)
++@ stdcall GetPointerDevice(ptr ptr)
+ @ stdcall GetPointerDevices(ptr ptr)
+ @ stdcall GetPointerInfo(long ptr)
++@ stdcall GetPointerPenInfo(long ptr)
+ @ stdcall GetPointerType(long ptr)
+ @ stdcall GetPointerTouchInfo(long ptr)
+ @ stdcall GetPointerTouchInfoHistory(long ptr ptr)
+@@ -482,6 +484,7 @@
+ @ stdcall IsValidDpiAwarenessContext(long)
+ @ stdcall IsWinEventHookInstalled(long)
+ @ stdcall IsWindow(long)
++@ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)
+ # @ stub IsWindowInDestroy
+ @ stdcall IsWindowRedirectedForPrint(long)
+--- a/dlls/user32/user_main.c
++++ b/dlls/user32/user_main.c
+@@ -230,7 +230,7 @@
+ {
+     NtCurrentTeb()->Peb->KernelCallbackTable = kernel_callback_table;
+
+-    winproc_init();
++    if (!winproc_init()) return FALSE;
+     dpiaware_init();
+     SYSPARAMS_Init();
+
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -74,7 +74,7 @@
+
+ extern INT_PTR WINPROC_CallDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam ) DECLSPEC_HIDDEN;
+ extern INT_PTR WINPROC_CallDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam ) DECLSPEC_HIDDEN;
+-extern void winproc_init(void) DECLSPEC_HIDDEN;
++extern BOOL winproc_init(void) DECLSPEC_HIDDEN;
+ extern void dispatch_win_proc_params( struct win_proc_params *params ) DECLSPEC_HIDDEN;
+
+ extern ATOM get_class_info( HINSTANCE instance, const WCHAR *name, WNDCLASSEXW *info,
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -1487,7 +1487,7 @@
+     .pMessageWndProc = MessageWndProc,
+ };
+
+-void winproc_init(void)
+-{
+-    NtUserInitializeClientPfnArrays( &client_procsA, &client_procsW, NULL, user32_module );
+-}
++BOOL winproc_init(void)
++{
++    return !NtUserInitializeClientPfnArrays( &client_procsA, &client_procsW, NULL, user32_module );
++}
+--- a/dlls/user32/winstation.c
++++ b/dlls/user32/winstation.c
+@@ -22,6 +22,8 @@
+ #define WIN32_NO_STATUS
+
+ #include <stdarg.h>
++#include <stdio.h>
++#include <wchar.h>
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winnls.h"
+@@ -31,10 +33,7 @@
+ #include "winternl.h"
+ #include "ddk/wdm.h"
+ #include "wine/server.h"
+-#include "wine/debug.h"
+ #include "user_private.h"
+-
+-WINE_DEFAULT_DEBUG_CHANNEL(winstation);
+
+
+ /* callback for enumeration functions */
+@@ -132,7 +131,7 @@
+     if (!str.Length) RtlInitUnicodeString( &str, get_winstation_default_name() );
+
+     InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE,
+-                                get_winstations_dir_handle(), sa );
++                                get_winstations_dir_handle(), sa ? sa->lpSecurityDescriptor : NULL );
+     if (!(flags & CWF_CREATE_ONLY)) attr.Attributes |= OBJ_OPENIF;
+     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
+
+@@ -264,7 +263,7 @@
+
+     RtlInitUnicodeString( &str, name );
+     InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
+-                                get_winstations_dir_handle(), NULL );
++                                get_winstations_dir_handle(), sa ? sa->lpSecurityDescriptor : NULL );
+     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
+     return NtUserCreateDesktopEx( &attr, NULL, devmode, flags, access, 0 );
+ }
+@@ -404,15 +403,18 @@
+ BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
+                                    PSECURITY_DESCRIPTOR sid, DWORD len, LPDWORD needed )
+ {
+-    FIXME( "(%p %p %p len=%ld %p),stub!\n", handle, info, sid, len, needed );
+-    if (needed)
+-        *needed = sizeof(SECURITY_DESCRIPTOR);
+-    if (len < sizeof(SECURITY_DESCRIPTOR))
+-    {
+-        SetLastError( ERROR_INSUFFICIENT_BUFFER );
++    WCHAR type[32];
++    NTSTATUS status;
++
++    if (!info || !needed || (!sid && len))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+     }
+-    return InitializeSecurityDescriptor(sid, SECURITY_DESCRIPTOR_REVISION);
++    if (!NtUserGetObjectInformation( handle, UOI_TYPE, type, sizeof(type), NULL )) return FALSE;
++    status = NtQuerySecurityObject( handle, *info, sid, len, needed );
++    if (status) SetLastError( RtlNtStatusToDosError( status ) );
++    return !status;
+ }
+
+ /***********************************************************************
+@@ -421,6 +423,16 @@
+ BOOL WINAPI SetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
+                                    PSECURITY_DESCRIPTOR sid )
+ {
+-    FIXME( "(%p,%p,%p),stub!\n", handle, info, sid );
+-    return TRUE;
+-}
++    WCHAR type[32];
++    NTSTATUS status;
++
++    if (!info || !sid)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!NtUserGetObjectInformation( handle, UOI_TYPE, type, sizeof(type), NULL )) return FALSE;
++    status = NtSetSecurityObject( handle, *info, sid );
++    if (status) SetLastError( RtlNtStatusToDosError( status ) );
++    return !status;
++}
+--- a/dlls/win32u/class.c
++++ b/dlls/win32u/class.c
+@@ -246,12 +246,15 @@
+     return (DLGPROC)(ansi ? proc->procA : proc->procW);
+ }
+
++static NTSTATUS user_init_status = STATUS_DLL_INIT_FAILED;
++
+ static void init_user(void)
+ {
+     gdi_init();
+-    winstation_init();
++    if (!winstation_init()) return;
+     sysparams_init();
+     register_desktop_class();
++    user_init_status = STATUS_SUCCESS;
+ }
+
+ /***********************************************************************
+@@ -295,7 +298,7 @@
+     user32_module = user_module;
+
+     pthread_once( &init_once, init_user );
+-    return STATUS_SUCCESS;
++    return user_init_status;
+ }
+
+ /***********************************************************************
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -25,6 +25,8 @@
+
+ #include <assert.h>
+ #include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
+
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -997,6 +999,15 @@
+ {
+     USEROBJECTFLAGS flags;
+     HWINSTA winstation;
++    const char *headless = getenv( "KAGIROI_WSK_HEADLESS" );
++
++    /* The private headless session has no explorer to publish GraphicsDriver.
++     * Use Wine's null display backend. USER objects still live in wineserver. */
++    if (headless && !strcmp( headless, "1" ))
++    {
++        __wine_set_user_driver( &null_user_driver, WINE_GDI_DRIVER_VERSION );
++        return user_driver;
++    }
+
+     if (!load_desktop_driver( get_desktop_window() ) || user_driver == &lazy_load_driver)
+     {
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -930,6 +930,31 @@
+     return TRUE;
+ }
+
++/* This offline prefix ships DejaVu. Publish substitutions for the desktop
++ * and document defaults to GDI and DirectWrite. Both look up a real family
++ * first. Do not modify an existing replacement table. */
++static void init_wsk_fonts(void)
++{
++    static const WCHAR replacementsW[] = {'R','e','p','l','a','c','e','m','e','n','t','s'};
++    const char *enabled = getenv( "KAGIROI_WSK_FONTS" );
++    HKEY key;
++    DWORD disposition;
++
++    if (!enabled || strcmp( enabled, "1" ) || !wine_fonts_key) return;
++    if (!(key = reg_create_key( wine_fonts_key, replacementsW, sizeof(replacementsW), 0, &disposition ))) return;
++    if (disposition == REG_CREATED_NEW_KEY)
++    {
++        set_reg_ascii_value( key, "Segoe UI", "DejaVu Sans" );
++        set_reg_ascii_value( key, "Tahoma", "DejaVu Sans" );
++        set_reg_ascii_value( key, "Arial", "DejaVu Sans" );
++        set_reg_ascii_value( key, "Microsoft Sans Serif", "DejaVu Sans" );
++        set_reg_ascii_value( key, "Times New Roman", "DejaVu Serif" );
++        set_reg_ascii_value( key, "Courier New", "DejaVu Sans Mono" );
++        set_reg_ascii_value( key, "Consolas", "DejaVu Sans Mono" );
++    }
++    NtClose( key );
++}
++
+ /*
+  * The replacement list is a way to map an entire font
+  * family onto another family.  For example adding
+@@ -6825,6 +6850,7 @@
+     {
+         load_registry_fonts();
+         update_external_font_keys();
++        init_wsk_fonts();
+     }
+
+     NtReleaseMutant( mutex, NULL );
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -419,7 +419,7 @@
+ extern void wrappers_init( unixlib_handle_t handle ) DECLSPEC_HIDDEN;
+ extern void gdi_init(void) DECLSPEC_HIDDEN;
+ extern NTSTATUS callbacks_init( void *args ) DECLSPEC_HIDDEN;
+-extern void winstation_init(void) DECLSPEC_HIDDEN;
++extern BOOL winstation_init(void) DECLSPEC_HIDDEN;
+ extern void sysparams_init(void) DECLSPEC_HIDDEN;
+ extern int muldiv( int a, int b, int c ) DECLSPEC_HIDDEN;
+
+--- a/dlls/win32u/winstation.c
++++ b/dlls/win32u/winstation.c
+@@ -40,6 +40,9 @@
+
+ #define DESKTOP_ALL_ACCESS 0x01ff
+
++extern unsigned int wine_server_alloc_object_attributes( const OBJECT_ATTRIBUTES *attr,
++                                                          struct object_attributes **ret, data_size_t *len );
++
+ /***********************************************************************
+  *           NtUserCreateWindowStation  (win32u.@)
+  */
+@@ -47,6 +50,9 @@
+                                           ULONG arg4, ULONG arg5, ULONG arg6, ULONG arg7 )
+ {
+     HANDLE ret;
++    struct object_attributes *objattr;
++    data_size_t len;
++    unsigned int status;
+
+     if (attr->ObjectName->Length >= MAX_PATH * sizeof(WCHAR))
+     {
+@@ -54,17 +60,21 @@
+         return 0;
+     }
+
++    if ((status = wine_server_alloc_object_attributes( attr, &objattr, &len )))
++    {
++        RtlSetLastWin32Error( RtlNtStatusToDosError( status ));
++        return 0;
++    }
+     SERVER_START_REQ( create_winstation )
+     {
+         req->flags      = 0;
+         req->access     = access;
+-        req->attributes = attr->Attributes;
+-        req->rootdir    = wine_server_obj_handle( attr->RootDirectory );
+-        wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
++        wine_server_add_data( req, objattr, len );
+         wine_server_call_err( req );
+         ret = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
++    free( objattr );
+     return ret;
+ }
+
+@@ -142,6 +152,9 @@
+                                     ULONG heap_size )
+ {
+     HANDLE ret;
++    struct object_attributes *objattr;
++    data_size_t len;
++    unsigned int status;
+
+     if ((device && device->Length) || devmode)
+     {
+@@ -153,16 +166,21 @@
+         RtlSetLastWin32Error( ERROR_FILENAME_EXCED_RANGE );
+         return 0;
+     }
++    if ((status = wine_server_alloc_object_attributes( attr, &objattr, &len )))
++    {
++        RtlSetLastWin32Error( RtlNtStatusToDosError( status ));
++        return 0;
++    }
+     SERVER_START_REQ( create_desktop )
+     {
+         req->flags      = flags;
+         req->access     = access;
+-        req->attributes = attr->Attributes;
+-        wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
++        wine_server_add_data( req, objattr, len );
+         wine_server_call_err( req );
+         ret = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
++    free( objattr );
+     return ret;
+ }
+
+@@ -572,19 +590,21 @@
+  *
+  * Connect to the process window station and desktop.
+  */
+-void winstation_init(void)
++BOOL winstation_init(void)
+ {
+     RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
+     WCHAR *winstation = NULL, *desktop = NULL, *buffer = NULL;
+     HANDLE handle, dir = NULL;
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING str;
++    BOOL ok = FALSE;
+
+     static const WCHAR winsta0[] = {'W','i','n','S','t','a','0',0};
+
+     if (params->Desktop.Length)
+     {
+         buffer = malloc( params->Desktop.Length + sizeof(WCHAR) );
++        if (!buffer) return FALSE;
+         memcpy( buffer, params->Desktop.Buffer, params->Desktop.Length );
+         buffer[params->Desktop.Length / sizeof(WCHAR)] = 0;
+         if ((desktop = wcschr( buffer, '\\' )))
+@@ -593,6 +613,7 @@
+             winstation = buffer;
+         }
+         else desktop = buffer;
++        if (!*desktop || (winstation && !*winstation)) goto done;
+     }
+
+     /* set winstation if explicitly specified, or if we don't have one yet */
+@@ -604,19 +625,16 @@
+         InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
+                                     dir, NULL );
+
+-        handle = NtUserCreateWindowStation( &attr, WINSTA_ALL_ACCESS, 0, 0, 0, 0, 0 );
+-        if (handle)
+-        {
+-            NtUserSetProcessWindowStation( handle );
+-            /* only WinSta0 is visible */
+-            if (!winstation || !wcsicmp( winstation, winsta0 ))
+-            {
+-                USEROBJECTFLAGS flags;
+-                flags.fInherit  = FALSE;
+-                flags.fReserved = FALSE;
+-                flags.dwFlags   = WSF_VISIBLE;
+-                NtUserSetObjectInformation( handle, UOI_FLAGS, &flags, sizeof(flags) );
+-            }
++        handle = NtUserCreateWindowStation( &attr, WINSTA_ALL_ACCESS | READ_CONTROL, 0, 0, 0, 0, 0 );
++        if (!handle || !NtUserSetProcessWindowStation( handle )) goto done;
++        /* only WinSta0 is visible */
++        if (!winstation || !wcsicmp( winstation, winsta0 ))
++        {
++            USEROBJECTFLAGS flags;
++            flags.fInherit  = FALSE;
++            flags.fReserved = FALSE;
++            flags.dwFlags   = WSF_VISIBLE;
++            NtUserSetObjectInformation( handle, UOI_FLAGS, &flags, sizeof(flags) );
+         }
+     }
+     if (buffer || !NtUserGetThreadDesktop( GetCurrentThreadId() ))
+@@ -628,9 +646,12 @@
+         InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
+                                     dir, NULL );
+
+-        handle = NtUserCreateDesktopEx( &attr, NULL, NULL, 0, DESKTOP_ALL_ACCESS, 0 );
+-        if (handle) NtUserSetThreadDesktop( handle );
+-    }
+-    NtClose( dir );
++        handle = NtUserCreateDesktopEx( &attr, NULL, NULL, 0, DESKTOP_ALL_ACCESS | READ_CONTROL, 0 );
++        if (!handle || !NtUserSetThreadDesktop( handle )) goto done;
++    }
++    ok = TRUE;
++done:
++    if (dir) NtClose( dir );
+     free( buffer );
+-}
++    return ok;
++}
+--- a/include/msvcrt/corecrt.h
++++ b/include/msvcrt/corecrt.h
+@@ -102,7 +102,7 @@
+ #  endif
+ # elif defined(__arm__) && defined (__GNUC__) && !defined(__SOFTFP__) && !defined(__MINGW32__) && !defined(__CYGWIN__)
+ #   define __stdcall __attribute__((pcs("aapcs-vfp")))
+-# elif defined(__aarch64__) && defined (__GNUC__) && __has_attribute(ms_abi)
++# elif defined(__aarch64__) && defined (__GNUC__) && __has_attribute(ms_abi) && !defined(WINE_BOOKWORM_CRT)
+ #  define __stdcall __attribute__((ms_abi))
+ # else  /* __i386__ */
+ #  define __stdcall
+@@ -122,7 +122,7 @@
+ # endif
+ #endif
+
+-#if (defined(__x86_64__) || (defined(__aarch64__) && __has_attribute(ms_abi))) && defined (__GNUC__)
++#if (defined(__x86_64__) || (defined(__aarch64__) && __has_attribute(ms_abi) && !defined(WINE_BOOKWORM_CRT))) && defined (__GNUC__)
+ # include <stdarg.h>
+ # undef va_list
+ # undef va_start
+--- a/include/windef.h
++++ b/include/windef.h
+@@ -74,7 +74,7 @@
+ #  endif
+ # elif defined(__arm__) && defined (__GNUC__) && !defined(__SOFTFP__) && !defined(__MINGW32__) && !defined(__CYGWIN__)
+ #   define __stdcall __attribute__((pcs("aapcs-vfp")))
+-# elif defined(__aarch64__) && defined (__GNUC__) && __has_attribute(ms_abi)
++# elif defined(__aarch64__) && defined (__GNUC__) && __has_attribute(ms_abi) && !defined(WINE_BOOKWORM_CRT)
+ #  define __stdcall __attribute__((ms_abi))
+ # else  /* __i386__ */
+ #  define __stdcall
+@@ -103,7 +103,7 @@
+ #endif
+
+ #ifndef __ms_va_list
+-# if (defined(__x86_64__) || (defined(__aarch64__) && __has_attribute(ms_abi))) && defined (__GNUC__)
++# if (defined(__x86_64__) || (defined(__aarch64__) && __has_attribute(ms_abi) && !defined(WINE_BOOKWORM_CRT))) && defined (__GNUC__)
+ #  define __ms_va_list __builtin_ms_va_list
+ #  define __ms_va_start(list,arg) __builtin_ms_va_start(list,arg)
+ #  define __ms_va_end(list) __builtin_ms_va_end(list)
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6356,7 +6356,7 @@
+
+ /* ### protocol_version begin ### */
+
+-#define SERVER_PROTOCOL_VERSION 758
++#define SERVER_PROTOCOL_VERSION 759
+
+ /* ### protocol_version end ### */
+
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -2027,7 +2027,9 @@
+ {
+     VmPrefetchInformation,
+     VmPagePriorityInformation,
+-    VmCfgCallTargetInformation
++    VmCfgCallTargetInformation,
++    /* Wine-private operation between kernelbase and ntdll, current process only. */
++    WineVmDiscardInformation = 0x7ffe0001
+ } VIRTUAL_MEMORY_INFORMATION_CLASS, *PVIRTUAL_MEMORY_INFORMATION_CLASS;
+
+ typedef struct _MEMORY_RANGE_ENTRY
+@@ -2932,7 +2934,8 @@
+ #define FILE_PIPE_SERVER_END            0x00000001
+ #define FILE_PIPE_CLIENT_END            0x00000000
+
+-#define INTERNAL_TS_ACTIVE_CONSOLE_ID ( *((volatile ULONG*)(0x7ffe02d8)) )
++#define WINE_KAGIROI_SHARED_DATA ((struct _KUSER_SHARED_DATA *)NtCurrentTeb()->Peb->ReadOnlySharedMemoryBase)
++#define INTERNAL_TS_ACTIVE_CONSOLE_ID (*((volatile ULONG *)((char *)WINE_KAGIROI_SHARED_DATA + 0x2d8)))
+
+ #define LOGONID_CURRENT    ((ULONG)-1)
+
+--- a/programs/cmd/wcmdmain.c
++++ b/programs/cmd/wcmdmain.c
+@@ -2442,7 +2442,9 @@
+
+   /* Pre initialize some messages */
+   lstrcpyW(anykey, WCMD_LoadMessage(WCMD_ANYKEY));
+-  sprintf(osver, "%ld.%ld.%ld", osv.dwMajorVersion, osv.dwMinorVersion, osv.dwBuildNumber);
++  /* Do not pass a Windows va_list into the Debian ARM64 ELF CRT.
++     Three 32-bit fields and the separators fit in osver[50]. */
++  wsprintfA(osver, "%lu.%lu.%lu", osv.dwMajorVersion, osv.dwMinorVersion, osv.dwBuildNumber);
+   cmd = WCMD_format_string(WCMD_LoadMessage(WCMD_VERSION), osver);
+   lstrcpyW(version_string, cmd);
+   LocalFree(cmd);
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -580,7 +580,10 @@
+
+     if (epoll_ctl( epoll_fd, ctl, fd->unix_fd, &ev ) == -1)
+     {
+-        if (errno == ENOMEM)  /* not enough memory, give up on epoll */
++        /* A full watch set cannot accept the new descriptor. The pollfd
++         * mirror is maintained for all users, including this one. Resume
++         * the normal poll loop instead of losing the new notification. */
++        if (errno == ENOMEM || errno == ENOSPC)
+         {
+             close( epoll_fd );
+             epoll_fd = -1;
+--- a/server/main.c
++++ b/server/main.c
+@@ -38,7 +38,7 @@
+ /* command-line options */
+ int debug_level = 0;
+ int foreground = 0;
+-timeout_t master_socket_timeout = 3 * -TICKS_PER_SEC;  /* master socket timeout, default is 3 seconds */
++timeout_t master_socket_timeout = 0;  /* Exit with the last client, as in Bookworm. */
+ const char *server_argv0;
+
+ /* parse-line args */
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -22,6 +22,7 @@
+
+ #include <assert.h>
+ #include <fcntl.h>
++#include <errno.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -128,6 +129,7 @@
+     struct fd      *fd;              /* fd for mapped file */
+     struct ranges  *committed;       /* list of committed ranges in this mapping */
+     struct shared_map *shared;       /* temp file for shared PE mapping */
++    struct data_section *data;       /* shared writable file section */
+     pe_image_info_t image;           /* image info (for PE image mapping) */
+     unsigned int    flags;           /* SEC_* flags */
+     client_ptr_t    base;            /* view base address (in process addr space) */
+@@ -161,6 +163,7 @@
+     pe_image_info_t image;           /* image info (for PE image mapping) */
+     struct ranges  *committed;       /* list of committed ranges in this mapping */
+     struct shared_map *shared;       /* temp file for shared PE mapping */
++    struct data_section *data;       /* shared writable file section */
+ };
+
+ static void mapping_dump( struct object *obj, int verbose );
+@@ -262,76 +265,173 @@
+     return 0;
+ }
+
+-/* simplified version of mkstemps() */
+-static int make_temp_file( char name[16] )
+-{
+-    static unsigned int value;
+-    int i, fd = -1;
+-
+-    value += (current_time >> 16) + current_time;
+-    for (i = 0; i < 0x8000 && fd < 0; i++, value += 7777)
+-    {
+-        sprintf( name, "tmpmap-%08x", value );
+-        fd = open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++/* A regular tmp file in the guest has snapshot semantics on mmap.
++   A section must instead refer to the same pages in every process. */
++static int create_temp_file( file_pos_t size )
++{
++    int fd;
++    if ((off_t)size < 0 || (file_pos_t)(off_t)size != size)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return -1;
++    }
++    if ((fd = memfd_create( "wine-section", MFD_CLOEXEC )) == -1)
++    {
++        file_set_error();
++        return -1;
++    }
++    if (ftruncate( fd, size ) == -1)
++    {
++        file_set_error();
++        close( fd );
++        return -1;
+     }
+     return fd;
+ }
+
+-/* check if the current directory allows exec mappings */
+-static int check_current_dir_for_exec(void)
+-{
+-    int fd;
+-    char tmpfn[16];
+-    void *ret = MAP_FAILED;
+-
+-    fd = make_temp_file( tmpfn );
+-    if (fd == -1) return 0;
+-    if (grow_file( fd, 1 ))
+-    {
+-        ret = mmap( NULL, get_page_size(), PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0 );
+-        if (ret != MAP_FAILED) munmap( ret, get_page_size() );
+-    }
+-    close( fd );
+-    unlink( tmpfn );
+-    return (ret != MAP_FAILED);
+-}
+-
+-/* create a temp file for anonymous mappings */
+-static int create_temp_file( file_pos_t size )
+-{
+-    static int temp_dir_fd = -1;
+-    char tmpfn[16];
+-    int fd;
+-
+-    if (temp_dir_fd == -1)
+-    {
+-        temp_dir_fd = server_dir_fd;
+-        if (!check_current_dir_for_exec())
+-        {
+-            /* the server dir is noexec, try the config dir instead */
+-            fchdir( config_dir_fd );
+-            if (check_current_dir_for_exec())
+-                temp_dir_fd = config_dir_fd;
+-            else  /* neither works, fall back to server dir */
+-                fchdir( server_dir_fd );
+-        }
+-    }
+-    else if (temp_dir_fd != server_dir_fd) fchdir( temp_dir_fd );
+-
+-    fd = make_temp_file( tmpfn );
+-    if (fd != -1)
+-    {
+-        if (!grow_file( fd, size ))
+-        {
+-            close( fd );
+-            fd = -1;
+-        }
+-        unlink( tmpfn );
+-    }
+-    else file_set_error();
+-
+-    if (temp_dir_fd != server_dir_fd) fchdir( server_dir_fd );
+-    return fd;
++/* Kagiroi's ordinary guest files map as snapshots. Keep a single set of
++ * shared pages for each writable section's server fd. Keep the original
++ * file object for identity, sharing checks and positioned writeback. */
++struct data_section
++{
++    struct list entry;
++    unsigned int refs;
++    struct fd *file;
++    struct fd *pages;
++    unsigned char *bytes;
++    size_t size;
++    unsigned char saved[1];
++};
++
++static struct list data_sections = LIST_INIT( data_sections );
++static size_t data_bytes;
++#define MAX_DATA_BYTES (64u * 1024u * 1024u)
++
++static int section_transfer( int fd, void *bytes, size_t size, off_t offset, unsigned char *saved )
++{
++    unsigned char *p = bytes;
++    while (size)
++    {
++        ssize_t n = saved ? pwrite( fd, p, size, offset ) : pread( fd, p, size, offset );
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0 || (size_t)n > size) return 0;
++        if (saved)
++        {
++            memcpy( saved, p, n );
++            saved += n;
++        }
++        p += n;
++        offset += n;
++        size -= n;
++    }
++    return 1;
++}
++
++static struct data_section *open_data_section( struct fd *file, file_pos_t size, off_t length )
++{
++    struct data_section *data;
++    int pages, fd = get_unix_fd( file );
++
++    if (fd < 0) return NULL;
++    if (length < 0)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return NULL;
++    }
++    LIST_FOR_EACH_ENTRY( data, &data_sections, struct data_section, entry )
++    {
++        /* get_fd_object_for_mapping reuses fds with the same access and sharing. */
++        if (data->file != file) continue;
++        if (size > data->size || (file_pos_t)length < data->size)
++        {
++            set_error( STATUS_USER_MAPPED_FILE );
++            return NULL;
++        }
++        data->refs++;
++        return data;
++    }
++    if (!size || size > MAX_DATA_BYTES - data_bytes)
++    {
++        set_error( STATUS_NO_MEMORY );
++        return NULL;
++    }
++    if (!(data = mem_alloc( offsetof( struct data_section, saved ) + size ))) return NULL;
++    if ((pages = create_temp_file( ROUND_SIZE( size ) )) == -1) goto fail;
++    if (!(data->pages = create_anonymous_fd( &mapping_fd_ops, pages, NULL, FILE_SYNCHRONOUS_IO_NONALERT )))
++        goto fail;
++    data->bytes = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, pages, 0 );
++    /* Never modify the file before validation, allocation and initial read succeed. */
++    memset( data->saved, 0, size );
++    if (data->bytes == MAP_FAILED ||
++        !section_transfer( fd, data->saved, min( (file_pos_t)length, size ), 0, NULL ) ||
++        ((file_pos_t)length < size && ftruncate( fd, size ) < 0))
++    {
++        if (data->bytes != MAP_FAILED) munmap( data->bytes, size );
++        release_object( data->pages );
++        set_error( STATUS_IO_DEVICE_ERROR );
++        goto fail;
++    }
++    memcpy( data->bytes, data->saved, size );
++    data->file = (struct fd *)grab_object( file );
++    data->size = size;
++    data->refs = 1;
++    data_bytes += size;
++    list_add_tail( &data_sections, &data->entry );
++    return data;
++
++fail:
++    free( data );
++    return NULL;
++}
++
++/* Commit only changed runs. Never write padding, restore stale bytes over
++ * ordinary file writes, or grow a file that was truncated after mapping. */
++static int sync_data_section( struct data_section *data, size_t offset, size_t length )
++{
++    unsigned char sample[4096], disk[4096];
++    struct stat st;
++    int fd, ok = 1;
++    if (!data || offset >= data->size) return 1;
++    fd = get_unix_fd( data->file );
++    if (fd < 0 || fstat( fd, &st ) < 0 || st.st_size < 0 || (size_t)st.st_size < data->size) return 0;
++    length = min( length, data->size - offset );
++    while (length)
++    {
++        size_t i, start, n = min( length, sizeof(sample) );
++        unsigned char *saved = data->saved + offset;
++        memcpy( sample, data->bytes + offset, n );
++        if (memcmp( saved, sample, n ))
++        {
++            if (!section_transfer( fd, disk, n, offset, NULL )) ok = 0;
++            else for (i = 0; i < n;)
++            {
++                if (sample[i] == saved[i]) { ++i; continue; }
++                if (disk[i] != saved[i] && disk[i] != sample[i])
++                {
++                    ok = 0;
++                    ++i;
++                    continue;
++                }
++                start = i++;
++                while (i < n && sample[i] != saved[i] && (disk[i] == saved[i] || disk[i] == sample[i])) ++i;
++                if (!section_transfer( fd, sample + start, i - start, offset + start, saved + start )) ok = 0;
++            }
++        }
++        length -= n;
++        offset += n;
++    }
++    return ok;
++}
++
++static void close_data_section( struct data_section *data )
++{
++    if (!data || --data->refs) return;
++    list_remove( &data->entry );
++    data_bytes -= data->size;
++    munmap( data->bytes, data->size );
++    release_object( data->pages );
++    release_object( data->file );
++    free( data );
+ }
+
+ /* find a memory view from its base address */
+@@ -417,6 +517,7 @@
+
+ static void free_memory_view( struct memory_view *view )
+ {
++    close_data_section( view->data );
+     if (view->fd) release_object( view->fd );
+     if (view->committed) release_object( view->committed );
+     if (view->shared) release_object( view->shared );
+@@ -430,7 +531,12 @@
+     struct list *ptr;
+
+     while ((ptr = list_head( &process->views )))
+-        free_memory_view( LIST_ENTRY( ptr, struct memory_view, entry ));
++    {
++        struct memory_view *view = LIST_ENTRY( ptr, struct memory_view, entry );
++        if (!sync_data_section( view->data, view->start, view->size ))
++            fprintf( stderr, "wineserver: could not flush mapped file on exit\n" );
++        free_memory_view( view );
++    }
+ }
+
+ /* find the shared PE mapping for a given mapping */
+@@ -880,6 +986,7 @@
+     if (get_error() == STATUS_OBJECT_NAME_EXISTS)
+         return mapping;  /* Nothing else to do */
+
++    mapping->data        = NULL;
+     mapping->size        = size;
+     mapping->fd          = NULL;
+     mapping->shared      = NULL;
+@@ -936,8 +1043,10 @@
+                 set_error( STATUS_SECTION_TOO_BIG );
+                 goto error;
+             }
+-            if (!grow_file( unix_fd, mapping->size )) goto error;
+-        }
++            if (!S_ISREG( st.st_mode ) && !grow_file( unix_fd, mapping->size )) goto error;
++        }
++        if ((file_access & FILE_WRITE_DATA) && S_ISREG( st.st_mode ) &&
++            !(mapping->data = open_data_section( mapping->fd, mapping->size, st.st_size ))) goto error;
+     }
+     else  /* Anonymous mapping (no associated file) */
+     {
+@@ -971,6 +1080,7 @@
+     if (!(mapping = create_named_object( root, &mapping_ops, name, attr, sd ))) return NULL;
+     if (get_error() == STATUS_OBJECT_NAME_EXISTS) return mapping;  /* Nothing else to do */
+
++    mapping->data      = NULL;
+     mapping->shared    = NULL;
+     mapping->committed = NULL;
+     mapping->flags     = SEC_FILE;
+@@ -1074,13 +1184,14 @@
+ static struct fd *mapping_get_fd( struct object *obj )
+ {
+     struct mapping *mapping = (struct mapping *)obj;
+-    return (struct fd *)grab_object( mapping->fd );
++    return (struct fd *)grab_object( mapping->data ? mapping->data->pages : mapping->fd );
+ }
+
+ static void mapping_destroy( struct object *obj )
+ {
+     struct mapping *mapping = (struct mapping *)obj;
+     assert( obj->ops == &mapping_ops );
++    close_data_section( mapping->data );
+     if (mapping->fd) release_object( mapping->fd );
+     if (mapping->committed) release_object( mapping->committed );
+     if (mapping->shared) release_object( mapping->shared );
+@@ -1106,11 +1217,14 @@
+     if (!(mapping = create_mapping( root, name, attr, sizeof(KSHARED_USER_DATA),
+                                     SEC_COMMIT, 0, FILE_READ_DATA | FILE_WRITE_DATA, sd ))) return NULL;
+     ptr = mmap( NULL, mapping->size, PROT_WRITE, MAP_SHARED, get_unix_fd( mapping->fd ), 0 );
+-    if (ptr != MAP_FAILED)
+-    {
+-        user_shared_data = ptr;
+-        user_shared_data->SystemCall = 1;
+-    }
++    if (ptr == MAP_FAILED)
++    {
++        file_set_error();
++        release_object( mapping );
++        return NULL;
++    }
++    user_shared_data = ptr;
++    user_shared_data->SystemCall = 1;
+     return &mapping->obj;
+ }
+
+@@ -1249,6 +1363,7 @@
+         view->size      = req->size;
+         view->start     = req->start;
+         view->flags     = mapping->flags;
++        if ((view->data = mapping->data)) view->data->refs++;
+         view->namelen   = namelen;
+         view->fd        = !is_fd_removable( mapping->fd ) ? (struct fd *)grab_object( mapping->fd ) : NULL;
+         view->committed = mapping->committed ? (struct ranges *)grab_object( mapping->committed ) : NULL;
+@@ -1263,12 +1378,32 @@
+     release_object( mapping );
+ }
+
++/* Writeback refers only to a section already mapped by this client. */
++DECL_HANDLER(flush_data_view)
++{
++    struct memory_view *view = find_mapped_view( current->process, req->base );
++
++    if (!view) return;
++    if (req->offset >= view->size || req->size > view->size - req->offset)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    if (!sync_data_section( view->data, view->start + req->offset, req->size ))
++        set_error( STATUS_IO_DEVICE_ERROR );
++}
++
+ /* unmap a memory view from the current process */
+ DECL_HANDLER(unmap_view)
+ {
+     struct memory_view *view = find_mapped_view( current->process, req->base );
+
+     if (!view) return;
++    if (!sync_data_section( view->data, view->start, view->size ))
++    {
++        set_error( STATUS_IO_DEVICE_ERROR );
++        return;
++    }
+     generate_dll_event( current, DbgUnloadDllStateChange, view );
+     free_memory_view( view );
+ }
+--- a/server/object.c
++++ b/server/object.c
+@@ -643,7 +643,9 @@
+         {
+             dacl = token_get_default_dacl( token );
+             new_sd.control |= SE_DACL_PRESENT;
+-            new_sd.dacl_len = dacl->size;
++            /* A token may explicitly have no default ACL. A present
++             * NULL DACL and an allocated ACL with zero ACEs are distinct. */
++            new_sd.dacl_len = dacl ? dacl->size : 0;
+         }
+         else new_sd.dacl_len = 0;
+     }
+@@ -659,13 +661,13 @@
+
+     memcpy( ptr, &new_sd, sizeof(new_sd) );
+     ptr += sizeof(new_sd);
+-    memcpy( ptr, owner, new_sd.owner_len );
++    if (new_sd.owner_len) memcpy( ptr, owner, new_sd.owner_len );
+     ptr += new_sd.owner_len;
+-    memcpy( ptr, group, new_sd.group_len );
++    if (new_sd.group_len) memcpy( ptr, group, new_sd.group_len );
+     ptr += new_sd.group_len;
+-    memcpy( ptr, sacl, new_sd.sacl_len );
++    if (new_sd.sacl_len) memcpy( ptr, sacl, new_sd.sacl_len );
+     ptr += new_sd.sacl_len;
+-    memcpy( ptr, dacl, new_sd.dacl_len );
++    if (new_sd.dacl_len) memcpy( ptr, dacl, new_sd.dacl_len );
+
+     free( replaced_sacl );
+     free( obj->sd );
+--- a/server/process.c
++++ b/server/process.c
+@@ -1324,8 +1324,9 @@
+         }
+     }
+
+-    /* connect to the window station */
+-    connect_process_winstation( process, parent_thread, parent );
++    /* An explicit desktop must be selected against the new process token.
++     * Do not also duplicate the parent's station and desktop handles. */
++    if (!info->data->desktop_len) connect_process_winstation( process, parent_thread, parent );
+
+     /* inherit the process console, but keep pseudo handles (< 0), and 0 (= not attached to a console) as is */
+     if ((int)info->data->console > 0)
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -503,8 +503,11 @@
+     APC_MAP_VIEW,
+     APC_UNMAP_VIEW,
+     APC_CREATE_THREAD,
+-    APC_DUP_HANDLE
++    APC_DUP_HANDLE,
++    APC_STARTUP_DATA
+ };
++
++#define STARTUP_DATA_LIMIT 65536
+
+ typedef struct
+ {
+@@ -534,6 +537,7 @@
+         mem_size_t       size;         /* allocation size */
+         mem_size_t       zero_bits;    /* number of zero high bits */
+         unsigned int     prot;         /* memory protection flags */
++        unsigned int     initial;      /* from creator before first resume, set only by server */
+     } virtual_alloc;
+     struct
+     {
+@@ -622,6 +626,12 @@
+         unsigned int     attributes;   /* object attributes */
+         unsigned int     options;      /* duplicate options */
+     } dup_handle;
++    struct
++    {
++        enum apc_type    type;         /* APC_STARTUP_DATA */
++        data_size_t      size;         /* size of startup packet */
++        client_ptr_t     base;         /* identity of new data allocation */
++    } startup;
+ } apc_call_t;
+
+ typedef union
+@@ -727,6 +737,11 @@
+         enum apc_type    type;      /* APC_BREAK_PROCESS */
+         unsigned int     status;    /* status returned by call */
+     } break_process;
++    struct
++    {
++        enum apc_type    type;         /* APC_STARTUP_DATA */
++        unsigned int     status;
++    } startup;
+ } apc_result_t;
+
+ enum irp_type
+@@ -1112,6 +1127,7 @@
+ @REQ(queue_apc)
+     obj_handle_t handle;       /* thread or process handle */
+     apc_call_t   call;         /* call arguments */
++    VARARG(startup,startup_data);     /* only for APC_STARTUP_DATA */
+ @REPLY
+     obj_handle_t handle;       /* APC handle */
+     int          self;         /* run APC in caller itself? */
+@@ -2627,9 +2643,7 @@
+ @REQ(create_winstation)
+     unsigned int flags;           /* window station flags */
+     unsigned int access;          /* wanted access rights */
+-    unsigned int attributes;      /* object attributes */
+-    obj_handle_t rootdir;         /* root directory */
+-    VARARG(name,unicode_str);     /* object name */
++    VARARG(objattr,object_attributes); /* name, root, attributes, security descriptor */
+ @REPLY
+     obj_handle_t handle;          /* handle to the window station */
+ @END
+@@ -2678,8 +2692,7 @@
+ @REQ(create_desktop)
+     unsigned int flags;           /* desktop flags */
+     unsigned int access;          /* wanted access rights */
+-    unsigned int attributes;      /* object attributes */
+-    VARARG(name,unicode_str);     /* object name */
++    VARARG(objattr,object_attributes); /* name, root, attributes, security descriptor */
+ @REPLY
+     obj_handle_t handle;          /* handle to the desktop */
+ @END
+@@ -3787,3 +3800,19 @@
+ @REPLY
+     obj_handle_t handle;       /* next thread handle */
+ @END
++
++
++/* Receive the initial data once, from inside the suspended child. */
++@REQ(receive_startup_data)
++    obj_handle_t handle;       /* system APC in this thread */
++@REPLY
++    VARARG(startup,startup_data);
++@END
++
++
++/* Flush a range of the caller's mapped data file. */
++@REQ(flush_data_view)
++    client_ptr_t base;
++    mem_size_t   offset;
++    mem_size_t   size;
++@END
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -1854,12 +1854,10 @@
+ #elif defined(__arm__)
+     if (prefix_type == PREFIX_32BIT) supported_machines[count++] = IMAGE_FILE_MACHINE_ARMNT;
+ #elif defined(__aarch64__)
+-    if (prefix_type == PREFIX_64BIT)
+-    {
+-        supported_machines[count++] = IMAGE_FILE_MACHINE_ARM64;
+-        supported_machines[count++] = IMAGE_FILE_MACHINE_I386;
+-    }
+-    supported_machines[count++] = IMAGE_FILE_MACHINE_ARMNT;
++    /* Only native ARM64 binaries are installed. The separate Kagiroi
++       x64 console runner is not a Wine WoW64 implementation. */
++    if (prefix_type != PREFIX_64BIT) fatal_error( "ARM64 Wine requires a 64-bit prefix\n" );
++    supported_machines[count++] = IMAGE_FILE_MACHINE_ARM64;
+ #else
+ #error Unsupported machine
+ #endif
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -78,6 +78,8 @@
+     struct list         entry;    /* queue linked list */
+     struct thread      *caller;   /* thread that queued this apc */
+     struct object      *owner;    /* object that queued this apc */
++    struct thread      *startup_recipient; /* identity held until the APC is released */
++    void               *startup_data; /* single-use creator packet */
+     int                 executed; /* has it been executed by the client? */
+     apc_call_t          call;     /* call arguments */
+     apc_result_t        result;   /* call results once executed */
+@@ -243,6 +245,7 @@
+     thread->state           = RUNNING;
+     thread->exit_code       = 0;
+     thread->priority        = 0;
++    thread->startup_parent  = NULL;
+     thread->suspend         = 0;
+     thread->dbg_hidden      = 0;
+     thread->desktop_users   = 0;
+@@ -401,6 +404,13 @@
+ }
+
+ /* cleanup everything that is no longer needed by a dead thread */
++static void finish_startup( struct thread *thread )
++{
++    if (thread->startup_parent) release_object( thread->startup_parent );
++    thread->startup_parent = NULL;
++}
++
++
+ /* used by destroy_thread and kill_thread */
+ static void cleanup_thread( struct thread *thread )
+ {
+@@ -413,6 +423,7 @@
+         release_object( thread->context );
+         thread->context = NULL;
+     }
++    finish_startup( thread );
+     clear_apc_queue( &thread->system_apc );
+     clear_apc_queue( &thread->user_apc );
+     free( thread->req_data );
+@@ -498,6 +509,8 @@
+ {
+     struct thread_apc *apc = (struct thread_apc *)obj;
+
++    if (apc->startup_recipient) release_object( apc->startup_recipient );
++    free( apc->startup_data );
+     if (apc->caller) release_object( apc->caller );
+     if (apc->owner)
+     {
+@@ -517,6 +530,8 @@
+     if ((apc = alloc_object( &thread_apc_ops )))
+     {
+         apc->call        = *call_data;
++        apc->startup_recipient = NULL;
++        apc->startup_data = NULL;
+         apc->caller      = NULL;
+         apc->owner       = owner;
+         apc->executed    = 0;
+@@ -695,7 +710,11 @@
+     int old_count = thread->suspend;
+     if (thread->suspend > 0)
+     {
+-        if (!(--thread->suspend)) resume_delayed_debug_events( thread );
++        if (!(--thread->suspend))
++        {
++            finish_startup( thread );
++            resume_delayed_debug_events( thread );
++        }
+         if (!(thread->suspend + thread->process->suspend)) wake_thread( thread );
+     }
+     return old_count;
+@@ -1357,7 +1376,12 @@
+     if ((thread = create_thread( request_fd, process, sd )))
+     {
+         thread->system_regs = current->system_regs;
+-        if (req->flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) thread->suspend++;
++        if (req->flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)
++        {
++            thread->suspend++;
++            if (process != current->process && process->parent_id == current->process->id)
++                thread->startup_parent = (struct process *)grab_object( current->process );
++        }
+         thread->dbg_hidden = !!(req->flags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER);
+         reply->tid = get_thread_id( thread );
+         if ((reply->handle = alloc_handle_no_access_check( current->process, thread,
+@@ -1642,7 +1666,14 @@
+     {
+         if (!(apc = (struct thread_apc *)get_handle_obj( current->process, req->prev_apc,
+                                                          0, &thread_apc_ops ))) return;
+-        apc->result = *result;
++        if (apc->call.type == APC_STARTUP_DATA &&
++            (apc->startup_recipient != current || apc->executed || result->type != APC_STARTUP_DATA ||
++             (!result->startup.status && apc->startup_data)))
++        {
++            apc->result.type = APC_STARTUP_DATA;
++            apc->result.startup.status = STATUS_ACCESS_DENIED;
++        }
++        else apc->result = *result;
+         apc->executed = 1;
+         if (apc->result.type == APC_CREATE_THREAD)  /* transfer the handle to the caller process */
+         {
+@@ -1697,6 +1728,35 @@
+     set_error( STATUS_INVALID_PARAMETER );
+ }
+
++/* Bind the packet to the initial suspension, the creator object (not a
++ * reusable process id), and a single recipient. Recheck at delivery. */
++static int can_send_startup( struct process *parent, struct process *child )
++{
++    struct thread *initial = get_process_first_thread( child );
++
++    return parent && child != parent && child->running_threads == 1 && initial &&
++           initial->startup_parent == parent && initial->suspend > 0;
++}
++
++DECL_HANDLER(receive_startup_data)
++{
++    struct thread_apc *apc;
++
++    if (!(apc = (struct thread_apc *)get_handle_obj( current->process, req->handle,
++                                                     SYNCHRONIZE, &thread_apc_ops ))) return;
++    if (apc->startup_recipient != current || apc->executed ||
++        apc->call.type != APC_STARTUP_DATA || !apc->startup_data || !apc->caller ||
++        !can_send_startup( apc->caller->process, current->process ) ||
++        get_reply_max_size() != apc->call.startup.size)
++        set_error( STATUS_ACCESS_DENIED );
++    else
++    {
++        set_reply_data_ptr( apc->startup_data, apc->call.startup.size );
++        apc->startup_data = NULL;
++    }
++    release_object( apc );
++}
++
+ /* queue an APC for a thread or process */
+ DECL_HANDLER(queue_apc)
+ {
+@@ -1712,7 +1772,30 @@
+     case APC_USER:
+         thread = get_thread_from_handle( req->handle, THREAD_SET_CONTEXT );
+         break;
++    case APC_STARTUP_DATA:
++        if (!apc->call.startup.size || apc->call.startup.size > STARTUP_DATA_LIMIT ||
++            apc->call.startup.size != get_req_data_size())
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            break;
++        }
++        process = get_process_from_handle( req->handle, PROCESS_VM_OPERATION | PROCESS_VM_WRITE );
++        if (!process) break;
++        if (!can_send_startup( current->process, process ))
++            set_error( STATUS_ACCESS_DENIED );
++        else if ((apc->startup_data = mem_alloc( apc->call.startup.size )))
++        {
++            apc->startup_recipient = (struct thread *)grab_object( get_process_first_thread( process ) );
++            memcpy( apc->startup_data, get_req_data(), apc->call.startup.size );
++            break;
++        }
++        release_object( process );
++        process = NULL;
++        break;
+     case APC_VIRTUAL_ALLOC:
++        process = get_process_from_handle( req->handle, PROCESS_VM_OPERATION );
++        apc->call.virtual_alloc.initial = process && can_send_startup( current->process, process );
++        break;
+     case APC_VIRTUAL_ALLOC_EX:
+     case APC_VIRTUAL_FREE:
+     case APC_VIRTUAL_PROTECT:
+--- a/server/thread.h
++++ b/server/thread.h
+@@ -51,6 +51,7 @@
+     struct object          obj;           /* object header */
+     struct list            entry;         /* entry in system-wide thread list */
+     struct list            proc_entry;    /* entry in per-process thread list */
++    struct process        *startup_parent; /* only until initial resume */
+     struct process        *process;
+     thread_id_t            id;            /* thread id */
+     struct list            mutex_list;    /* list of currently owned mutexes */
+--- a/server/trace.c
++++ b/server/trace.c
+@@ -597,6 +597,13 @@
+         if (--len) fputc( ',', stderr );
+     }
+     fputc( '}', stderr );
++    remove_data( size );
++}
++
++/* Do not include a child's startup packet in server diagnostics. */
++static void dump_varargs_startup_data( const char *prefix, data_size_t size )
++{
++    fprintf( stderr, "%s%u bytes", prefix, size );
+     remove_data( size );
+ }
+
+--- a/server/winstation.c
++++ b/server/winstation.c
+@@ -131,13 +131,19 @@
+     desktop_destroy               /* destroy */
+ };
+
++/* Let default_set_sd derive the owner, group and default DACL from the
++ * token when no explicit descriptor was supplied. Never replace the
++ * descriptor of an existing object on a second open. */
++static const struct security_descriptor default_user_sd = {0};
++
+ /* create a winstation object */
+ static struct winstation *create_winstation( struct object *root, const struct unicode_str *name,
+-                                             unsigned int attr, unsigned int flags )
++                                             unsigned int attr, unsigned int flags,
++                                             const struct security_descriptor *sd )
+ {
+     struct winstation *winstation;
+
+-    if ((winstation = create_named_object( root, &winstation_ops, name, attr, NULL )))
++    if ((winstation = create_named_object( root, &winstation_ops, name, attr, sd ? sd : &default_user_sd )))
+     {
+         if (get_error() != STATUS_OBJECT_NAME_EXISTS)
+         {
+@@ -218,11 +224,12 @@
+
+ /* create a desktop object */
+ static struct desktop *create_desktop( const struct unicode_str *name, unsigned int attr,
+-                                       unsigned int flags, struct winstation *winstation )
++                                       unsigned int flags, struct winstation *winstation,
++                                       const struct security_descriptor *sd )
+ {
+     struct desktop *desktop;
+
+-    if ((desktop = create_named_object( &winstation->obj, &desktop_ops, name, attr, NULL )))
++    if ((desktop = create_named_object( &winstation->obj, &desktop_ops, name, attr, sd ? sd : &default_user_sd )))
+     {
+         if (get_error() != STATUS_OBJECT_NAME_EXISTS)
+         {
+@@ -447,15 +454,18 @@
+ DECL_HANDLER(create_winstation)
+ {
+     struct winstation *winstation;
+-    struct unicode_str name = get_req_unicode_str();
++    const struct security_descriptor *sd;
++    struct unicode_str name;
++    const struct object_attributes *attr = get_req_object_attributes( &sd, &name, NULL );
+     struct object *root = NULL;
+
+     reply->handle = 0;
+-    if (req->rootdir && !(root = get_directory_obj( current->process, req->rootdir ))) return;
+-
+-    if ((winstation = create_winstation( root, &name, req->attributes, req->flags )))
+-    {
+-        reply->handle = alloc_handle( current->process, winstation, req->access, req->attributes );
++    if (!attr) return;
++    if (attr->rootdir && !(root = get_directory_obj( current->process, attr->rootdir ))) return;
++
++    if ((winstation = create_winstation( root, &name, attr->attributes, req->flags, sd )))
++    {
++        reply->handle = alloc_handle( current->process, winstation, req->access, attr->attributes );
+         release_object( winstation );
+     }
+     if (root) release_object( root );
+@@ -511,9 +521,12 @@
+ {
+     struct desktop *desktop;
+     struct winstation *winstation;
+-    struct unicode_str name = get_req_unicode_str();
++    const struct security_descriptor *sd;
++    struct unicode_str name;
++    const struct object_attributes *attr = get_req_object_attributes( &sd, &name, NULL );
+
+     reply->handle = 0;
++    if (!attr) return;
+     if (!name.len)
+     {
+         set_error( STATUS_INVALID_HANDLE );
+@@ -521,9 +534,9 @@
+     }
+     if ((winstation = get_process_winstation( current->process, WINSTA_CREATEDESKTOP )))
+     {
+-        if ((desktop = create_desktop( &name, req->attributes, req->flags, winstation )))
++        if ((desktop = create_desktop( &name, attr->attributes, req->flags, winstation, sd )))
+         {
+-            reply->handle = alloc_handle( current->process, desktop, req->access, req->attributes );
++            reply->handle = alloc_handle( current->process, desktop, req->access, attr->attributes );
+             release_object( desktop );
+         }
+         release_object( winstation );

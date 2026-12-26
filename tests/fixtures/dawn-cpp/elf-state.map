@@ -1,0 +1,4 @@
+STATE_1 {
+    global: apply; processed; bounds; upper_bound; enabled;
+    local: *;
+};

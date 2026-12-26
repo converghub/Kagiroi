@@ -1,0 +1,269 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL SV[0], INSTANCEID
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL OUT[3], GENERIC[2]
+DCL OUT[4], GENERIC[3]
+DCL CONST[0..4]
+DCL TEMP[0..15]
+IMM[0] FLT32 {0.0, 1.0, 0.5, 2.0}
+IMM[1] FLT32 {0.0, 260.0, 57.0, 0.034450}                       # deck: first block, blocks around, inner radius, log2 of the growth per ring
+IMM[2] FLT32 {-17.0, 0.50, 8.5, 0.0588235}                      # deck: height, lowest and highest tower, 1 / rings
+IMM[3] FLT32 {0.012000, 0.999928, 0.825336, 0.564642}           # deck: sine and cosine of the lean, then of its heading
+IMM[4] FLT32 {4420.0, 320.0, 98.0, 0.028053}
+IMM[5] FLT32 {-38.0, 0.90, 20.0, 0.0476190}
+IMM[6] FLT32 {0.019999, 0.999800, -0.737394, 0.675463}
+IMM[7] FLT32 {11140.0, 360.0, 172.0, 0.024963}
+IMM[8] FLT32 {-82.0, 1.40, 44.0, 0.0454545}
+IMM[9] FLT32 {0.015999, 0.999872, -0.574824, -0.818277}
+IMM[10] FLT32 {19060.0, 380.0, 280.0, 0.023659}
+IMM[11] FLT32 {-124.0, 2.20, 96.0, 0.0476190}
+IMM[12] FLT32 {0.021998, 0.999758, 0.267499, 0.963558}
+IMM[13] FLT32 {27040.0, 400.0, 446.0, 0.022486}
+IMM[14] FLT32 {-178.0, 3.60, 180.0, 0.0434783}
+IMM[15] FLT32 {0.017999, 0.999838, 0.468517, -0.883455}
+IMM[16] FLT32 {36240.0, 200.0, 62.0, 0.044626}
+IMM[17] FLT32 {-300.0, 1.80, 78.0, 0.0085470}
+IMM[18] FLT32 {0.000000, 1.000000, 1.000000, 0.000000}
+IMM[19] FLT32 {59640.0, 48.0, 3.5, 0.177471}
+IMM[20] FLT32 {-300.0, 1.00, 30.0, 0.0434783}
+IMM[21] FLT32 {0.000000, 1.000000, 1.000000, 0.000000}
+IMM[22] FLT32 {60744.0, 420.0, 770.0, 0.021423}
+IMM[23] FLT32 {-70.0, 4.00, 84.0, 0.0909091}
+IMM[24] FLT32 {0.979908, 0.199450, 0.902180, 0.431360}
+IMM[25] FLT32 {-5.0, 0.0, -98.0, 128.0}                         # axis of the city, units per metre
+IMM[26] FLT32 {0.125, 0.1666667, 8.0, 6.0}                      # neighborhood: 8 columns, 6 rings
+IMM[27] FLT32 {0.75487767, 0.56984029, 0.43015971, 0.32471796}
+IMM[28] FLT32 {17.174, 9.317, 23.41, 13.73}
+IMM[29] FLT32 {0.6180339, 0.3819660, 0.1732051, 0.7320508}
+IMM[30] FLT32 {0.27, 0.17, 6.2831853, 0.018}
+IMM[31] FLT32 {0.32, 0.68, 0.3, 0.7}
+IMM[32] FLT32 {0.955, 0.16, 1.9, 0.94}
+IMM[33] FLT32 {-1.5, 0.0, 1.5, -1.0}
+IMM[34] FLT32 {0.10, 0.62, 0.92, 0.0}                           # cyan, blue, violet, amber, pink
+IMM[35] FLT32 {0.13, 0.36, 0.95, 0.0}
+IMM[36] FLT32 {0.42, 0.33, 0.95, 0.0}
+IMM[37] FLT32 {1.0, 0.56, 0.2, 0.0}
+IMM[38] FLT32 {0.98, 0.29, 0.52, 0.0}
+IMM[39] FLT32 {0.44, 0.76, 0.87, 0.95}                          # how often each light is chosen
+IMM[40] FLT32 {-0.0026, 0.057, -37.0, -41.0}                    # extinction per metre, then the horizon of sky.frag
+IMM[41] FLT32 {0.012, 0.016, 0.081, 0.37}
+IMM[42] FLT32 {0.017, 0.082, 0.188, 0.32}
+IMM[43] FLT32 {-0.486, -0.874, 0.86, 0.3}
+IMM[44] FLT32 {0.249, 0.092, 0.067, 0.0}
+IMM[45] FLT32 {0.016, 0.094, 0.158, 0.0}
+IMM[46] FLT32 {0.504, 0.292, 0.101, 0.0}
+IMM[47] FLT32 {0.22, -0.11, 0.0, 0.0}
+IMM[48] FLT32 {0.006, 0.062, 0.128, 5.0}                        # light the city gives its own mist
+IMM[49] FLT32 {0.024, 0.119, 0.172, 0.0}
+0: U2F TEMP[0].x, SV[0].xxxx                                    # The number of a block is all there is to it.
+1: MOV TEMP[1], IMM[1]
+2: MOV TEMP[2], IMM[2]
+3: MOV TEMP[3], IMM[3]
+4: SGE TEMP[0].y, TEMP[0].xxxx, IMM[4].xxxx
+5: LRP TEMP[1], TEMP[0].yyyy, IMM[4], TEMP[1]
+6: LRP TEMP[2], TEMP[0].yyyy, IMM[5], TEMP[2]
+7: LRP TEMP[3], TEMP[0].yyyy, IMM[6], TEMP[3]
+8: SGE TEMP[0].y, TEMP[0].xxxx, IMM[7].xxxx
+9: LRP TEMP[1], TEMP[0].yyyy, IMM[7], TEMP[1]
+10: LRP TEMP[2], TEMP[0].yyyy, IMM[8], TEMP[2]
+11: LRP TEMP[3], TEMP[0].yyyy, IMM[9], TEMP[3]
+12: SGE TEMP[0].y, TEMP[0].xxxx, IMM[10].xxxx
+13: LRP TEMP[1], TEMP[0].yyyy, IMM[10], TEMP[1]
+14: LRP TEMP[2], TEMP[0].yyyy, IMM[11], TEMP[2]
+15: LRP TEMP[3], TEMP[0].yyyy, IMM[12], TEMP[3]
+16: SGE TEMP[0].y, TEMP[0].xxxx, IMM[13].xxxx
+17: LRP TEMP[1], TEMP[0].yyyy, IMM[13], TEMP[1]
+18: LRP TEMP[2], TEMP[0].yyyy, IMM[14], TEMP[2]
+19: LRP TEMP[3], TEMP[0].yyyy, IMM[15], TEMP[3]
+20: SGE TEMP[0].y, TEMP[0].xxxx, IMM[16].xxxx
+21: LRP TEMP[1], TEMP[0].yyyy, IMM[16], TEMP[1]
+22: LRP TEMP[2], TEMP[0].yyyy, IMM[17], TEMP[2]
+23: LRP TEMP[3], TEMP[0].yyyy, IMM[18], TEMP[3]
+24: SGE TEMP[0].y, TEMP[0].xxxx, IMM[19].xxxx
+25: LRP TEMP[1], TEMP[0].yyyy, IMM[19], TEMP[1]
+26: LRP TEMP[2], TEMP[0].yyyy, IMM[20], TEMP[2]
+27: LRP TEMP[3], TEMP[0].yyyy, IMM[21], TEMP[3]
+28: SGE TEMP[0].y, TEMP[0].xxxx, IMM[22].xxxx
+29: LRP TEMP[1], TEMP[0].yyyy, IMM[22], TEMP[1]
+30: LRP TEMP[2], TEMP[0].yyyy, IMM[23], TEMP[2]
+31: LRP TEMP[3], TEMP[0].yyyy, IMM[24], TEMP[3]
+32: SUB TEMP[0].x, TEMP[0].xxxx, TEMP[1].xxxx                   # Ring and column of the block on its deck.
+33: ADD TEMP[0].z, TEMP[0].xxxx, IMM[0].zzzz
+34: DIV TEMP[0].z, TEMP[0].zzzz, TEMP[1].yyyy
+35: FLR TEMP[0].z, TEMP[0].zzzz                                 # z ring, w column
+36: MAD TEMP[0].w, -TEMP[0].zzzz, TEMP[1].yyyy, TEMP[0].xxxx
+37: MUL TEMP[4], TEMP[0].xxxx, IMM[27]                          # Four even random numbers for this block.
+38: ADD TEMP[4], TEMP[4], TEMP[2].yyyy
+39: FRC TEMP[4], TEMP[4]
+40: ADD TEMP[5], TEMP[4], IMM[28]
+41: MUL TEMP[4], TEMP[4], TEMP[5]
+42: FRC TEMP[4], TEMP[4]
+43: MUL TEMP[5].x, TEMP[0].wwww, IMM[26].xxxx                   # Eight columns and six rings make a neighborhood with one height and one light.
+44: MUL TEMP[5].y, TEMP[0].zzzz, IMM[26].yyyy
+45: FLR TEMP[5].zw, TEMP[5].xyxy
+46: MAD TEMP[6].x, -TEMP[5].zzzz, IMM[26].zzzz, TEMP[0].wwww
+47: MAD TEMP[6].y, -TEMP[5].wwww, IMM[26].wwww, TEMP[0].zzzz
+48: SLT TEMP[6].xy, TEMP[6].xyxy, IMM[0].zzzz                   # x across street, y ring street
+49: MAD TEMP[5].x, TEMP[5].wwww, IMM[28].yyyy, TEMP[5].zzzz
+50: ADD TEMP[5].x, TEMP[5].xxxx, TEMP[2].zzzz
+51: MUL TEMP[5], TEMP[5].xxxx, IMM[29]
+52: FRC TEMP[5], TEMP[5]
+53: ADD TEMP[7], TEMP[5], IMM[28]
+54: MUL TEMP[5], TEMP[5], TEMP[7]
+55: FRC TEMP[5], TEMP[5]                                        # x height, y light, z empty, w phase
+56: MUL TEMP[7].x, TEMP[0].zzzz, TEMP[1].wwww                   # Rings widen in step with their radius, so blocks stay square.
+57: EX2 TEMP[7].x, TEMP[7].xxxx
+58: MUL TEMP[7].x, TEMP[7].xxxx, TEMP[1].zzzz                   # x radius
+59: MUL TEMP[7].y, TEMP[7].xxxx, IMM[30].zzzz
+60: DIV TEMP[7].y, TEMP[7].yyyy, TEMP[1].yyyy                   # y side of the block
+61: MAD TEMP[7].z, TEMP[0].zzzz, TEMP[2].wwww, IMM[0].xxxx
+62: MAD TEMP[7].z, TEMP[7].zzzz, IMM[0].wwww, -IMM[0].yyyy
+63: ABS TEMP[7].z, TEMP[7].zzzz
+64: SUB TEMP[7].z, IMM[0].yyyy, TEMP[7].zzzz                    # z how central the ring is
+65: SEQ TEMP[7].w, TEMP[3].yyyy, IMM[0].yyyy                    # The ground does not thin out at its rim.
+66: LRP TEMP[7].z, TEMP[7].wwww, IMM[31].yyyy, TEMP[7].zzzz
+67: MUL TEMP[8].x, TEMP[5].xxxx, TEMP[5].xxxx
+68: MAD TEMP[8].y, TEMP[7].zzzz, IMM[31].yyyy, IMM[31].xxxx
+69: MUL TEMP[8].x, TEMP[8].xxxx, TEMP[8].yyyy
+70: MUL TEMP[8].y, TEMP[4].xxxx, TEMP[4].xxxx
+71: MAD TEMP[8].y, TEMP[8].yyyy, IMM[31].wwww, IMM[31].zzzz
+72: MUL TEMP[8].x, TEMP[8].xxxx, TEMP[8].yyyy
+73: SUB TEMP[8].y, TEMP[2].zzzz, TEMP[2].yyyy
+74: MAD TEMP[8].x, TEMP[8].xxxx, TEMP[8].yyyy, TEMP[2].yyyy     # x height of the block
+75: MAD TEMP[8].yz, TEMP[4].yyzz, IMM[30].yyyy, IMM[30].xxxx
+76: MUL TEMP[8].yz, TEMP[8].yyzz, TEMP[7].yyyy                  # y half width along the radius, z half width around
+77: MUL TEMP[9].xy, TEMP[7].yyyy, IMM[0].zzzz                   # On the ground they stand wall to wall and leave no hole to the sky.
+78: LRP TEMP[8].yz, TEMP[7].wwww, TEMP[9].xxyy, TEMP[8]
+79: SGE TEMP[9].x, TEMP[4].wwww, IMM[32].xxxx                   # A few blocks are masts.
+80: SUB TEMP[9].y, IMM[0].yyyy, TEMP[7].wwww
+81: MUL TEMP[9].x, TEMP[9].xxxx, TEMP[9].yyyy
+82: MUL TEMP[9].y, TEMP[8].xxxx, IMM[32].zzzz
+83: MUL TEMP[9].zw, TEMP[8].yyzz, IMM[32].yyyy
+84: LRP TEMP[8].xyz, TEMP[9].xxxx, TEMP[9].yzww, TEMP[8]
+85: SGE TEMP[9].y, TEMP[5].zzzz, IMM[32].wwww                   # Now and then a neighborhood is a park.
+86: MAX TEMP[9].z, TEMP[6].xxxx, TEMP[6].yyyy                   # z street
+87: MAX TEMP[9].w, TEMP[9].yyyy, TEMP[9].zzzz
+88: MUL TEMP[10].x, TEMP[7].yyyy, IMM[30].wwww
+89: MUL TEMP[10].yz, TEMP[7].yyyy, IMM[0].zzzz
+90: LRP TEMP[8].xyz, TEMP[9].wwww, TEMP[10], TEMP[8]
+91: MOV OUT[4].x, TEMP[9].zzzz
+92: MAD OUT[4].x, TEMP[9].yyyy, IMM[0].wwww, TEMP[9].zzzz       # 0 tower, 1 street, 2 or 3 park
+93: LRP OUT[4].y, TEMP[6].xxxx, TEMP[0].zzzz, TEMP[0].wwww      # How far along its street, in blocks.
+94: ADD TEMP[10].x, TEMP[0].wwww, IMM[0].zzzz                   # The two horizontal axes of the block.
+95: MUL TEMP[10].x, TEMP[10].xxxx, IMM[30].zzzz
+96: DIV TEMP[10].x, TEMP[10].xxxx, TEMP[1].yyyy
+97: SIN TEMP[10].y, TEMP[10].xxxx
+98: COS TEMP[10].x, TEMP[10].xxxx
+99: MUL TEMP[11].xyz, CONST[0].wwww, CONST[0]                   # The eye, seen from the axis of the city.
+100: MAD TEMP[11].xyz, CONST[1].wwww, CONST[1], TEMP[11]
+101: MAD TEMP[11].xyz, CONST[2].wwww, CONST[2], TEMP[11]
+102: MAD TEMP[11].xyz, TEMP[11], -IMM[25].wwww, -IMM[25]
+103: SUB TEMP[11].y, TEMP[11].yyyy, TEMP[2].xxxx                # Into the frame of the deck, which leans about a horizontal axis.
+104: DP2 TEMP[12].x, TEMP[11].xzxz, TEMP[3].zwzw                # x along the heading, z across it
+105: MAD TEMP[12].z, TEMP[11].zzzz, TEMP[3].zzzz, IMM[0].xxxx
+106: MAD TEMP[12].z, TEMP[11].xxxx, -TEMP[3].wwww, TEMP[12].zzzz
+107: MUL TEMP[12].w, TEMP[12].xxxx, TEMP[3].yyyy
+108: MAD TEMP[12].w, TEMP[11].yyyy, TEMP[3].xxxx, TEMP[12].wwww
+109: MUL TEMP[12].y, TEMP[11].yyyy, TEMP[3].yyyy
+110: MAD TEMP[12].y, TEMP[12].xxxx, -TEMP[3].xxxx, TEMP[12].yyyy
+111: DP2 TEMP[13].x, TEMP[12].wzwz, TEMP[10].xyxy               # x outward, y up, z around
+112: SUB TEMP[13].x, TEMP[13].xxxx, TEMP[7].xxxx
+113: MUL TEMP[13].z, TEMP[12].zzzz, TEMP[10].xxxx
+114: MAD TEMP[13].z, TEMP[12].wwww, -TEMP[10].yyyy, TEMP[13].zzzz
+115: MOV TEMP[13].y, TEMP[12].yyyy
+116: SGE TEMP[14].xyz, TEMP[13], IMM[0].xxxx                    # Only the three faces toward the eye are drawn.
+117: MAD TEMP[14].xyz, TEMP[14], IMM[0].wwww, -IMM[0].yyyy
+118: SLT TEMP[15].x, IN[0].wwww, IMM[33].xxxx                   # The first eighteen corners of the cube are its sides at -x and +x and its foot.
+119: SLT TEMP[15].y, IMM[0].xxxx, IN[0].wwww
+120: SUB TEMP[15].z, IMM[0].yyyy, TEMP[15].xxxx
+121: SUB TEMP[15].z, TEMP[15].zzzz, TEMP[15].yyyy
+122: MUL TEMP[0].xyz, TEMP[15].zyxx, TEMP[14].xzyy              # x radial face, y round face, z roof
+123: MOV TEMP[12].xyz, IN[0]
+124: IF TEMP[15].zzzz
+125:   MOV TEMP[12].x, TEMP[14].xxxx
+126: ENDIF
+127: IF TEMP[15].yyyy
+128:   MOV TEMP[12].x, IN[0].zzzz
+129:   MOV TEMP[12].z, TEMP[14].zzzz
+130: ENDIF
+131: IF TEMP[15].xxxx
+132:   MOV TEMP[12].y, TEMP[14].yyyy
+133: ENDIF
+134: MOV TEMP[14].xyz, TEMP[12]                                 # corner in -1..1
+135: MAD TEMP[12].y, TEMP[12].yyyy, IMM[0].zzzz, IMM[0].zzzz
+136: MUL TEMP[12].xyz, TEMP[12], TEMP[8].yxzz                   # corner in metres, from the foot of the block
+137: LRP OUT[2].x, TEMP[15].zzzz, TEMP[14].zzzz, TEMP[14].xxxx
+138: LRP OUT[2].y, TEMP[15].xxxx, TEMP[14].zzzz, TEMP[14].yyyy
+139: MAD OUT[2].xy, OUT[2], IMM[0].zzzz, IMM[0].zzzz
+140: MOV OUT[2].z, TEMP[15].xxxx
+141: MOV OUT[2].w, TEMP[4].xxxx
+142: ADD TEMP[13].x, TEMP[12].xxxx, TEMP[7].xxxx                # Back out to the deck, the city and the camera.
+143: MUL TEMP[14].x, TEMP[13].xxxx, TEMP[10].xxxx
+144: MAD TEMP[14].x, TEMP[12].zzzz, -TEMP[10].yyyy, TEMP[14].xxxx
+145: MUL TEMP[14].z, TEMP[13].xxxx, TEMP[10].yyyy
+146: MAD TEMP[14].z, TEMP[12].zzzz, TEMP[10].xxxx, TEMP[14].zzzz
+147: MUL TEMP[13].x, TEMP[14].xxxx, TEMP[3].yyyy
+148: MAD TEMP[13].x, TEMP[12].yyyy, -TEMP[3].xxxx, TEMP[13].xxxx
+149: MUL TEMP[13].y, TEMP[14].xxxx, TEMP[3].xxxx
+150: MAD TEMP[13].y, TEMP[12].yyyy, TEMP[3].yyyy, TEMP[13].yyyy
+151: MUL TEMP[14].x, TEMP[13].xxxx, TEMP[3].zzzz
+152: MAD TEMP[14].x, TEMP[14].zzzz, -TEMP[3].wwww, TEMP[14].xxxx
+153: MUL TEMP[14].w, TEMP[13].xxxx, TEMP[3].wwww
+154: MAD TEMP[14].z, TEMP[14].zzzz, TEMP[3].zzzz, TEMP[14].wwww
+155: ADD TEMP[14].y, TEMP[13].yyyy, TEMP[2].xxxx
+156: SUB TEMP[13].xyz, TEMP[14], TEMP[11]                       # From the eye, with the height of the deck restored.
+157: SUB TEMP[13].y, TEMP[13].yyyy, TEMP[2].xxxx
+158: MUL TEMP[12].xyz, TEMP[13], IMM[25].wwww
+159: DP3 TEMP[14].x, TEMP[12], CONST[0]
+160: DP3 TEMP[14].y, TEMP[12], CONST[1]
+161: DP3 TEMP[14].z, TEMP[12], CONST[2]
+162: MUL OUT[0].xy, TEMP[14].xyxy, CONST[3].xyxy
+163: ADD OUT[0].z, TEMP[14].zzzz, CONST[3].zzzz
+164: MOV OUT[0].w, TEMP[14].zzzz
+165: MOV TEMP[9].xyz, IMM[34]                                   # The light of the neighborhood.
+166: MAD TEMP[12].x, TEMP[4].zzzz, IMM[47].xxxx, IMM[47].yyyy   # Most blocks follow their neighborhood.
+167: ADD TEMP[12].x, TEMP[12].xxxx, TEMP[5].yyyy
+168: FRC TEMP[12].x, TEMP[12].xxxx
+169: SGE TEMP[12], TEMP[12].xxxx, IMM[39]
+170: LRP TEMP[9].xyz, TEMP[12].xxxx, IMM[35], TEMP[9]
+171: LRP TEMP[9].xyz, TEMP[12].yyyy, IMM[36], TEMP[9]
+172: LRP TEMP[9].xyz, TEMP[12].zzzz, IMM[37], TEMP[9]
+173: LRP TEMP[9].xyz, TEMP[12].wwww, IMM[38], TEMP[9]
+174: MOV OUT[1].xyz, TEMP[9]
+175: DIV TEMP[12].x, TEMP[8].xxxx, TEMP[7].yyyy                 # Height in sides of a block, for the storeys.
+176: MOV OUT[1].w, TEMP[12].xxxx
+177: MOV OUT[4].z, TEMP[4].yyyy
+178: MOV OUT[4].w, TEMP[6].xxxx
+179: DP3 TEMP[14].w, TEMP[13], TEMP[13]                         # Distance dissolves a block into the light behind it.
+180: SQRT TEMP[14].w, TEMP[14].wwww
+181: RCP TEMP[15].x, TEMP[14].wwww
+182: MUL TEMP[13].xyz, TEMP[13], TEMP[15].xxxx
+183: MUL TEMP[14].w, TEMP[14].wwww, IMM[40].xxxx
+184: EX2 TEMP[14].w, TEMP[14].wwww
+185: SUB OUT[3].w, IMM[0].yyyy, TEMP[14].wwww
+186: DP2_SAT TEMP[15].x, TEMP[13].xzxz, IMM[43]                 # The same evening the sky shader paints: base, two broad lobes and the thin rim.
+187: MUL TEMP[15].x, TEMP[15].xxxx, TEMP[15].xxxx
+188: MUL TEMP[15].x, TEMP[15].xxxx, TEMP[15].xxxx
+189: MUL TEMP[15].y, TEMP[15].xxxx, TEMP[15].xxxx
+190: MUL TEMP[15].x, TEMP[15].xxxx, TEMP[15].yyyy
+191: MAD_SAT TEMP[15].y, TEMP[13].yyyy, IMM[42].wwww, IMM[41].wwww
+192: LRP TEMP[12].xyz, TEMP[15].yyyy, IMM[42], IMM[41]
+193: ADD TEMP[15].z, TEMP[13].yyyy, IMM[40].yyyy
+194: MUL TEMP[15].w, TEMP[15].zzzz, TEMP[15].zzzz
+195: MUL TEMP[15].w, TEMP[15].wwww, IMM[40].zzzz
+196: EX2 TEMP[15].w, TEMP[15].wwww
+197: MAD_SAT TEMP[15].z, -TEMP[13].yyyy, IMM[48].wwww, IMM[0].xxxx # The city lights its own mist from below.
+198: MAD TEMP[12].xyz, TEMP[15].zzzz, IMM[48], TEMP[12]
+199: ADD TEMP[15].z, TEMP[13].yyyy, IMM[40].yyyy
+200: LRP TEMP[14].xyz, TEMP[15].xxxx, IMM[44], IMM[45]
+201: MAD TEMP[12].xyz, TEMP[15].wwww, TEMP[14], TEMP[12]
+202: ABS TEMP[15].z, TEMP[15].zzzz
+203: MUL TEMP[15].z, TEMP[15].zzzz, IMM[40].wwww
+204: EX2 TEMP[15].z, TEMP[15].zzzz
+205: LRP TEMP[14].xyz, TEMP[15].xxxx, IMM[46], IMM[49]
+206: MAD OUT[3].xyz, TEMP[15].zzzz, TEMP[14], TEMP[12]
+207: END

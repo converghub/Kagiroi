@@ -1,0 +1,24 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "patches": [
+    {
+      "path": "0006-cocoa-context-ledger.patch",
+      "sha256": "47ea8c8e202bf56c0977bde39f4a5ec1681cc45dec185a46a251c8632bd89b7f"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "preimage_sha256": "ac23119c47e0cb188952e9773ce25527cd5c0ecd3ca502c2533caf0c91e0ba69",
+      "postimage_sha256": "019c7788ea8596fe0ef0d8cdb6fcd80de373ff1df3807677e2eeb5354dc19653"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-native-context-ledger.h",
+      "preimage_sha256": null,
+      "postimage_sha256": "11930e28907501fb1ddb0c9b8a8e05417707c17484e5e7149608af0577e720c4",
+      "new_file": true
+    }
+  ]
+}

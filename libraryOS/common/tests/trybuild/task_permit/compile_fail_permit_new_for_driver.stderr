@@ -1,0 +1,5 @@
+error[E0599]: no function or associated item named `new_for_driver` found for struct `Permit` in the current scope
+ --> tests/trybuild/task_permit/compile_fail_permit_new_for_driver.rs:4:22
+  |
+4 |     let _p = Permit::new_for_driver();
+  |                      ^^^^^^^^^^^^^^ function or associated item not found in `Permit`

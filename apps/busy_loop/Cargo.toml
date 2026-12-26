@@ -1,0 +1,19 @@
+[package]
+name = "busy_loop"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[dependencies]
+linux_compat = { path = "../../libraryOS/linux_compat" }
+
+[[bin]]
+name = "busy_loop"
+path = "src/main.rs"
+test = false
+bench = false

@@ -1,0 +1,625 @@
+#!/usr/bin/python3.11 -I
+"""What a person keeps in /home: to look at, put in order and throw away."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import time
+from kagi_gtk import *
+import place
+
+TOP = Path("/home")
+BLUE, SOFT, PAPER, INK = "#5b8def", "#9a9cab", "#e9e7df", "#8a8778"
+PICTURE_MAX = 12_000_000  # a picture larger than this is not opened to look at
+
+
+def icon(kind, w=92, h=70):
+    def draw(pen, w, h):
+        x, y = w / 2, h / 2
+        if kind == "folder":
+            pen.tile(x - 30, y - 24, 26, 14, 5, "#3f6cc4")
+            pen.tile(x - 30, y - 17, 60, 42, 6, BLUE)
+            pen.tile(x - 30, y - 9, 60, 34, 6, "#7aa3f5")
+            return
+        if kind == "picture":
+            pen.tile(x - 32, y - 24, 64, 48, 6, PAPER)
+            pen.tile(x - 28, y - 20, 56, 40, 4, "#9cc7e8")
+            pen.dot(x + 14, y - 8, 6, "#f0b93a")
+            pen.line([(x - 22, y + 14), (x - 8, y - 4), (x + 4, y + 10), (x + 10, y + 4), (x + 20, y + 14)], 5, "#3f9a63")
+            return
+        pen.tile(x - 22, y - 28, 44, 56, 5, PAPER)
+        if kind == "text":
+            for at, long in enumerate((28, 28, 20, 26, 14)):
+                pen.line([(x - 14, y - 17 + at * 8), (x - 14 + long, y - 17 + at * 8)], 2.4, INK)
+        elif kind == "program":
+            pen.line([(x - 11, y - 10), (x - 1, y), (x - 11, y + 10)], 4, "#3f6cc4")
+            pen.line([(x + 3, y + 10), (x + 13, y + 10)], 4, "#3f6cc4")
+        else:
+            for dx in (-10, 0, 10):
+                pen.dot(x + dx, y, 3, INK)
+    return drawing(draw, w, h)
+
+
+class Pictures:
+    """Puts a picture where its sign is, one after another: the window does
+    not wait for them. A picture asks for all the room it could fill, so it is
+    made as small as it is shown."""
+
+    KEPT = 300
+
+    def __init__(self):
+        self.waits, self.made, self.runs = [], {}, False
+
+    def place(self, one, w, h, first=False):
+        """Where the picture of `one` comes, its sign in it."""
+        sign = icon(one.kind, w, h)
+        holder = box(sign)
+        gtk_widget_set_vexpand(holder, 0)
+        if one.kind == "picture" and one.size <= PICTURE_MAX:
+            key = (one.path, one.when, one.size, w, h)
+            if key in self.made:
+                self.put(holder, sign, key)
+            else:
+                self.waits.insert(0 if first else len(self.waits), (holder, sign, key))
+                if not self.runs:
+                    self.runs = True
+                    every(5, self.next)
+        return holder
+
+    def forget(self, *holders):
+        """Before they go: nothing is put into them any more."""
+        self.waits = [wait for wait in self.waits if wait[0] not in holders]
+
+    def put(self, holder, sign, key):
+        small = self.made[key]
+        if small:
+            shown = gtk_picture_new()
+            gtk_picture_set_can_shrink(shown, 1)
+            gtk_picture_set_pixbuf(shown, small)
+            gtk_widget_set_size_request(shown, *key[3:])
+            gtk_box_remove(holder, sign)
+            gtk_box_append(holder, shown)
+
+    def next(self):
+        if self.waits:
+            holder, sign, key = self.waits.pop(0)
+            if len(self.made) >= self.KEPT:
+                old = self.made.pop(next(iter(self.made)))
+                if old:
+                    g_object_unref(old)
+            self.made[key] = small_picture(key[0], *key[3:])
+            self.put(holder, sign, key)
+        self.runs = bool(self.waits)
+        return self.runs
+
+
+pictures = Pictures()
+
+
+class Shelf:
+    """The tiles of a folder or of the bin; tells which one is picked."""
+
+    def __init__(self, picked, opened):
+        self.holder, self.flow, self.entries, self.places = box(), None, [], []
+        self.picked, self.opened, self.quiet = picked, opened, False
+
+    def _anew(self):
+        """An empty grid in the place of the last one. GTK's grid goes on from
+        the thing the keyboard was on even after that was taken out of it, and
+        falls: a grid is filled once. The last one goes when GTK is done with it,
+        since what was pressed in it may be what fills the next."""
+        old, flow = self.flow, gtk_flow_box_new()
+        if old:
+            g_object_ref(old)
+            gtk_box_remove(self.holder, old)
+            after(old, g_object_unref)
+        gtk_flow_box_set_homogeneous(flow, 1)
+        gtk_flow_box_set_max_children_per_line(flow, 12)
+        gtk_flow_box_set_activate_on_single_click(flow, 0)
+        for gap in (gtk_flow_box_set_row_spacing, gtk_flow_box_set_column_spacing):
+            gap(flow, 6)
+        gtk_widget_set_valign(flow, 1)
+        on(flow, "selected-children-changed", self._changed)
+        on(flow, "child-activated", lambda child: self.opened(self.entries[gtk_flow_box_child_get_index(child)]), P)
+        gtk_box_append(self.holder, flow)
+        self.flow = flow
+
+    def show(self, entries, pick=None, under=None):
+        """`under` gives a second line for each, softer than its name."""
+        self.quiet = True
+        here = self.held()
+        pictures.forget(*self.places)
+        self.places = [pictures.place(one, 92, 70) for one in entries]
+        self._anew()
+        self.entries[:] = []
+        for one, look in zip(entries, self.places):
+            # Two lines hold a day and a time whole.
+            name = label(place.shown(one.name), css="small")
+            gtk_label_set_wrap(name, 1)
+            gtk_label_set_wrap_mode(name, 2)
+            gtk_label_set_lines(name, 2)
+            gtk_label_set_justify(name, 2)
+            gtk_label_set_ellipsize(name, 3)
+            gtk_label_set_max_width_chars(name, 12)
+            lines = [name]
+            if under:
+                lines.append(label(under(one), css="soft small"))
+                gtk_label_set_ellipsize(lines[1], 3)
+                gtk_label_set_max_width_chars(lines[1], 11)
+            gtk_flow_box_append(self.flow, box(look, box(*lines, gap=2), gap=6, css="thing"))
+            self.entries.append(one)
+        for at, one in enumerate(entries):
+            if one.path == pick:
+                gtk_flow_box_select_child(self.flow, gtk_flow_box_get_child_at_index(self.flow, at))
+                if here:
+                    self.keyboard(at)
+        self.quiet = False
+        self._changed()
+
+    def held(self):
+        """Whether the keyboard is on one of the things."""
+        root = self.flow and gtk_widget_get_root(self.flow)
+        focus = root and gtk_root_get_focus(root)
+        return bool(focus and gtk_widget_is_ancestor(focus, self.flow))
+
+    def keyboard(self, at):
+        """Puts the keyboard on that thing: the arrows go on from there, which
+        they do not from one that only has the keyboard."""
+        was, self.quiet, took = self.quiet, True, C.c_int()
+        for step, by in ((8, -1), (1, at)):  # to the first, and that many on
+            if by:
+                g_signal_emit_by_name(self.flow, b"move-cursor", step, by, 0, 0, C.byref(took))
+        self.quiet = was
+
+    def _changed(self):
+        if self.quiet:
+            return
+        found, one = gtk_flow_box_get_selected_children(self.flow), None
+        if found:
+            one = self.entries[gtk_flow_box_child_get_index(C.cast(found, C.POINTER(P))[0])]
+            g_list_free(found)
+        self.picked(one)
+
+
+def build(window):
+    thrown = place.Bin(HOME / "bin")
+    now = {"folder": TOP, "bin": False, "one": None, "seen": None, "sure": False, "asked": "",
+           "page": None, "stamp": None, "taken": "", "large": None}
+    where, note = label(css="where", left=True), label(css="soft small", left=True)
+    gtk_label_set_ellipsize(where, 1)
+    gtk_widget_set_hexpand(where, 1)
+    nothing = label(css="soft")
+    # -- below the things: how full the disk is ----------------------------------
+    disk = {"room": None}
+    left_on_disk = label(css="soft small")
+
+    def fill(pen, w, h):
+        if disk["room"]:
+            whole, rest = disk["room"]
+            used = 1 - rest / whole
+            pen.tile(0, h / 2 - 4, w, 8, 4, "#2a2c36")
+            pen.tile(0, h / 2 - 4, max(8, w * used), 8, 4, BLUE if used < 0.8 else "#f0b93a" if used < 0.95 else "#e5645f")
+
+    gauge = drawing(fill, 150, 14)
+    gtk_widget_set_hexpand(gauge, 0)
+    gtk_widget_set_vexpand(gauge, 0)
+
+    def weigh():
+        disk["room"] = place.room(TOP)
+        if disk["room"]:
+            say(left_on_disk, f"空き {place.human(disk['room'][1])}")
+        seen(gauge, disk["room"])
+        gtk_widget_queue_draw(gauge)
+
+    # -- the side: the one that is picked ----------------------------------------
+    stage, words, about = box(gap=0, css="stage"), label(left=True, css="small words"), label(left=True, css="soft small")
+    gtk_label_set_wrap(words, 1)
+    gtk_label_set_wrap_mode(words, 2)
+    gtk_label_set_lines(words, 11)
+    gtk_label_set_ellipsize(words, 3)
+    gtk_label_set_max_width_chars(words, 26)
+    title, search = gtk_entry_new(), gtk_entry_new()
+    gtk_entry_set_placeholder_text(search, "名前か中身でさがす".encode())
+    gtk_widget_set_size_request(search, 230, -1)
+    now["stage"] = None
+
+    def told(do):
+        """Does it, and says why when it cannot."""
+        def go(*args):
+            say(note, "")
+            try:
+                do(*args)
+            except place.Refused as why:
+                say(note, str(why))
+            except OSError as why:
+                say(note, f"できませんでした: {why.strerror}")
+                look()
+        return go
+
+    def look(pick=None):
+        """Reads the folder, or the bin, anew."""
+        if now["page"] or now["large"]:
+            return
+        asked = now["asked"]
+        if asked:
+            (entries, whole), more = place.found(TOP, asked), 0
+            now["seen"] = None
+            say(note, "" if whole else "多いので、途中まで探しました。言葉を足すと絞れます")
+        elif now["bin"]:
+            entries, more = thrown.listed(), 0
+            now["seen"] = None
+        else:
+            while not now["folder"].is_dir() and now["folder"] != TOP:
+                now["folder"] = now["folder"].parent
+            now["seen"] = place.signature(now["folder"])
+            entries, more = place.listed(now["folder"])
+        if asked:
+            # The first is shown at the side at once, with the place of each below it.
+            shelf.show(entries, pick or (entries[0].path if entries else None),
+                       lambda one: place.shown(Path(one.home).name) if Path(one.home) != TOP else "自分のファイル")
+        else:
+            shelf.show(entries, pick)
+        path = now["folder"].relative_to(TOP).parts
+        say(where, f"「{asked}」 {len(entries)} 個" if asked else "ゴミ箱" if now["bin"] else " › ".join(("自分のファイル", *map(place.shown, path))))
+        gtk_widget_set_sensitive(up, int(bool(asked) or now["bin"] or now["folder"] != TOP))
+        for part in (make, write):
+            seen(part, not now["bin"] and not asked)
+        (gtk_widget_add_css_class if now["bin"] else gtk_widget_remove_css_class)(rubbish, b"live")
+        count = len(entries) if now["bin"] else len(thrown.listed())
+        gtk_button_set_label(rubbish, (f"ゴミ箱 {count}" if count else "ゴミ箱").encode())
+        say(nothing, "" if entries else "見つかりません" if asked else "ゴミ箱は空です" if now["bin"]
+            else "まだ何もありません\nおえかきの「絵を残す」で、ここに絵が増えます" if now["folder"] == TOP else "空のフォルダーです")
+        seen(nothing, not entries)
+        if more:
+            say(note, f"ほかに {more} 個あります")
+
+    def picked(one):
+        now["one"], now["sure"] = one, False
+        if now["stage"]:
+            pictures.forget(now["stage"])
+            gtk_box_remove(stage, now["stage"])
+            now["stage"] = None
+        seen(side, one)
+        if one is None:
+            return
+        now["stage"] = pictures.place(one, 220, 150, first=True)
+        gtk_box_append(stage, now["stage"])
+        text = one.line
+        if one.kind == "text" and not text:
+            try:
+                text = place.beginning(one.path)
+            except OSError:
+                pass
+        say(words, text)
+        seen(words, text)
+        gtk_editable_set_text(title, place.shown(one.name).encode())
+        gtk_widget_set_sensitive(title, int(not now["bin"]))
+        size = f"{one.size} 個入り" if one.kind == "folder" else place.human(one.size)
+        day = time.strftime("%Y/%m/%d %H:%M", time.localtime(one.when))
+        say(about, f"{size}　{day}" + (f"\n{lies(one)}" if now["asked"] else ""))
+        gtk_button_set_label(enter, ("置いてある場所へ" if now["asked"] else "大きく見る" if viewed(one) else "開く").encode())
+        seen(enter, now["asked"] or (one.kind == "folder" or viewed(one)) and not now["bin"])
+        seen(throw, not now["bin"])
+        writes = not now["bin"] and one.kind in ("text", "program") and one.size <= place.WRITTEN
+        seen(change, writes)
+        # One button stands out: what one most likely came for.
+        (gtk_widget_remove_css_class if writes else gtk_widget_add_css_class)(enter, b"main")
+        for part in (back, destroy):
+            seen(part, now["bin"])
+        gtk_button_set_label(destroy, "完全に消す".encode())
+
+    def lies(one):
+        """The folder of a thing that was found, as the top of the window says it."""
+        return " › ".join(("自分のファイル", *map(place.shown, Path(one.home).relative_to(TOP).parts)))
+
+    def end_search():
+        now["asked"] = ""
+        gtk_editable_set_text(search, b"")
+
+    def opened(one):
+        if now["asked"]:
+            end_search()
+            now["folder"] = one.path.parent
+            look(one.path)
+        elif one.kind == "folder" and not now["bin"]:
+            now["folder"] = one.path
+            look()
+        elif one.kind == "text" and not now["bin"]:
+            write_on()
+        elif viewed(one) and not now["bin"]:
+            enlarge(one)
+
+    # -- a picture that fills the window -------------------------------------------
+    large = gtk_picture_new()
+    gtk_picture_set_can_shrink(large, 1)
+    gtk_picture_set_content_fit(large, 3)
+
+    def viewed(one):
+        return one.kind == "picture" and one.size <= PICTURE_MAX
+
+    def beside(by):
+        """The picture that many places on from the one shown, or None."""
+        row = [one for one in shelf.entries if viewed(one)]
+        at = next(at for at, one in enumerate(row) if one.path == now["large"].path) + by
+        return row[at] if 0 <= at < len(row) else None
+
+    def enlarge(one):
+        found = small_picture(one.path, 1920, 1200)
+        if not found:
+            raise place.Refused("この絵は読めません")
+        gtk_picture_set_pixbuf(large, found)
+        g_object_unref(found)
+        now["large"] = one
+        row = [other.path for other in shelf.entries if viewed(other)]
+        say(where, f"{place.shown(one.name)}　{row.index(one.path) + 1} / {len(row)}")
+        for part, by in ((earlier, -1), (later, 1)):
+            gtk_widget_set_sensitive(part, int(beside(by) is not None))
+        turned("large")
+
+    def turn_over(by):
+        other = beside(by)
+        if other:
+            enlarge(other)
+
+    def shrink():
+        path, now["large"] = now["large"].path, None
+        turned()
+        look(path)
+        at = next((at for at, one in enumerate(shelf.entries) if one.path == path), None)
+        if at is not None:
+            shelf.keyboard(at)
+
+    def throw_large():
+        gone, other = now["large"], beside(1) or beside(-1)
+        thrown.throw(gone.path)
+        now["large"] = None
+        look(other.path if other else None)
+        if other:
+            enlarge(next(one for one in shelf.entries if one.path == other.path))
+        else:
+            turned()
+        say(note, f"{place.shown(gone.name)} をゴミ箱へ入れました")
+
+    def go_up():
+        if now["asked"]:
+            end_search()
+        elif now["bin"]:
+            now["bin"] = False
+        elif now["folder"] != TOP:
+            left = now["folder"]
+            now["folder"] = left.parent
+            return look(left)
+        look()
+
+    def turn_bin():
+        end_search()
+        now["bin"] = not now["bin"]
+        look()
+
+    def new():
+        look(place.new_folder(now["folder"]))
+        gtk_widget_grab_focus(title)
+
+    def rename():
+        one = now["one"]
+        if one and not now["bin"]:
+            look(place.renamed(one.path, gtk_editable_get_text(title).decode()))
+
+    def throw_it():
+        one = now["one"]
+        thrown.throw(one.path)
+        look()
+        say(note, f"{place.shown(one.name)} をゴミ箱へ入れました")
+
+    def give_back():
+        made = thrown.give_back(now["one"].key, TOP)
+        now.update(bin=False, folder=made.parent)
+        look(made)
+
+    def destroy_it():
+        if not now["sure"]:
+            now["sure"] = True
+            return gtk_button_set_label(destroy, "本当に消す（戻せません）".encode())
+        thrown.destroy(now["one"].key)
+        look()
+
+    # -- a text that is written on ------------------------------------------------
+    view = gtk_text_view_new()
+    page = gtk_text_view_get_buffer(view)
+    gtk_text_view_set_wrap_mode(view, 3)
+    for margin in (gtk_text_view_set_left_margin, gtk_text_view_set_right_margin,
+                   gtk_text_view_set_top_margin, gtk_text_view_set_bottom_margin):
+        margin(view, 18)
+
+    def page_text():
+        start, end = C.create_string_buffer(128), C.create_string_buffer(128)
+        gtk_text_buffer_get_bounds(page, start, end)
+        made = gtk_text_buffer_get_text(page, start, end, 0)
+        try:
+            return C.string_at(made).decode()
+        finally:
+            g_free(made)
+
+    def write_on():
+        path = now["one"].path
+        text, now["stamp"] = place.taken(path)
+        gtk_text_buffer_set_text(page, text.encode(), -1)
+        now.update(page=path, taken=text, sure=False)
+        turned("page")
+        gtk_widget_grab_focus(view)
+
+    def turned(shown=None):
+        """Shows the page or the picture instead of the folder, or the folder again."""
+        for part, when in ((over, None), (side, None), (tools, None), (sheet, "page"), (leaves, "page"),
+                           (wall, "large"), (steps, "large")):
+            seen(part, when == shown)
+        if shown == "page":
+            say(where, f"{place.shown(now['page'].name)} を書き直す")
+        gtk_widget_set_sensitive(up, 1)
+        gtk_button_set_label(leave, "やめる".encode())
+
+    def save():
+        path, text = now["page"], page_text()
+        stamp, now["stamp"] = now["stamp"], None
+        try:
+            place.written(path, text, stamp)
+        except OSError:
+            now["stamp"] = stamp
+            raise
+        now.update(page=None, taken=text)
+        turned()
+        look(path)
+        say(note, f"{place.shown(path.name)} を保存しました")
+
+    def leave_it():
+        if page_text() != now["taken"] and not now["sure"]:
+            now["sure"] = True
+            gtk_button_set_label(leave, "本当にやめる".encode())
+            return say(note, "まだ保存していません。もう一度押すと、書いた分を捨てて戻ります")
+        path = now["page"]
+        now["page"] = None
+        turned()
+        look(path)
+
+    def written_on():
+        """What was sure before the next letter is not sure any more."""
+        if now["page"] and now["sure"]:
+            now["sure"] = False
+            gtk_button_set_label(leave, "やめる".encode())
+
+    def closing():
+        """The window stays once, when it holds what is not saved."""
+        if not now["page"] or now["sure"] or page_text() == now["taken"]:
+            return 0
+        now["sure"] = True
+        gtk_button_set_label(leave, "本当にやめる".encode())
+        say(note, "まだ保存していません。もう一度閉じると、書いた分は残りません")
+        return 1
+
+    on(page, "changed", written_on)
+    on(window, "close-request", closing, result=C.c_int)
+
+    def new_page():
+        look(place.new_text(now["folder"]))
+        write_on()
+
+    def back_or_up():
+        leave_it() if now["page"] else shrink() if now["large"] else go_up()
+
+    enter = button("開く", told(lambda: opened(now["one"])), "main")
+    change = button("書き直す", told(write_on), "main")
+    throw = button("ゴミ箱へ", told(throw_it))
+    back = button("元の場所へ戻す", told(give_back), "main")
+    destroy = button("完全に消す", told(destroy_it))
+    on(title, "activate", told(rename))
+    # As wide for every thing: the places of the others must not change with it.
+    side = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_policy(side, 3, 1)
+    gtk_scrolled_window_set_min_content_width(side, 272)
+    gtk_scrolled_window_set_child(side, box(stage, title, about, words, enter, change, throw, back, destroy, gap=10, css="side"))
+    # As wide as the picture in it, not as what is in it would like.
+    gtk_widget_set_hexpand(side, 0)
+
+    up = button("‹", told(back_or_up))
+    make = button("＋ フォルダー", told(new))
+    write = button("＋ 文書", told(new_page))
+    leave = button("やめる", told(leave_it))
+    leaves = box(leave, button("保存する", told(save), "main"), down=False)
+    rubbish = button("ゴミ箱", told(turn_bin))
+    earlier, later = button("← 前", told(lambda: turn_over(-1))), button("次 →", told(lambda: turn_over(1)))
+    steps = box(earlier, later, button("ゴミ箱へ", told(throw_large)), down=False)
+    wall = box(dressed(large, grow=True), css="wall", grow=True)
+    shelf = Shelf(picked, told(opened))
+
+    scroll = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_child(scroll, shelf.holder)
+    over = gtk_overlay_new()
+    gtk_overlay_set_child(over, dressed(scroll, grow=True))
+    gtk_widget_set_halign(nothing, 3)
+    gtk_widget_set_valign(nothing, 3)
+    gtk_overlay_add_overlay(over, nothing)
+
+    sheet = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_child(sheet, view)
+    dressed(sheet, "page", True)
+
+    def key(name):
+        if name == "esc" and now["page"]:
+            told(leave_it)()
+            return True
+        if name == "esc" and (now["asked"] or now["bin"] or now["folder"] != TOP):
+            told(go_up)()
+            return True
+        return False
+    keys(window, key)
+
+    def large_key(name):
+        do = {"left": lambda: turn_over(-1), "right": lambda: turn_over(1), " ": lambda: turn_over(1), "esc": shrink}.get(name)
+        if not now["large"] or not do:
+            return False
+        told(do)()
+        return True
+    keys(window, large_key, first=True)
+
+    def follow():
+        """What another program saves shows up by itself."""
+        if not now["page"] and not now["large"] and not now["asked"] and not now["bin"] and place.signature(now["folder"]) != now["seen"]:
+            told(look)(now["one"].path if now["one"] else None)
+
+    def ask():
+        """Searches once the typing rests, not with every letter."""
+        typed = gtk_editable_get_text(search).decode("utf-8", "replace").strip()
+        if typed == now.get("typed", "") and typed != now["asked"]:
+            now.update(asked=typed, bin=False)
+            told(look)()
+        now["typed"] = typed
+
+    tools = box(search, write, make, rubbish, down=False)
+    for part in (sheet, leaves, wall, steps):
+        seen(part, False)
+    if sys.argv[1:2] == ["--find"]:
+        now["asked"] = now["typed"] = " ".join(sys.argv[2:]).strip()
+        gtk_editable_set_text(search, now["asked"].encode())
+    pick = None
+    if sys.argv[1:2] == ["--show"] and len(sys.argv) == 3:
+        pick = Path(sys.argv[2])
+        if TOP in pick.parents and pick.is_file():
+            now["folder"] = pick.parent
+    told(look)(pick)
+
+    def begin():
+        """What is typed first is looked for; it must not become the name of
+        what is picked. What was asked for is brought into sight instead. Only
+        an open window has a place for the keyboard."""
+        at = next((at for at, one in enumerate(shelf.entries) if one.path == pick), None)
+        if at is None:
+            gtk_widget_grab_focus(search)
+            gtk_editable_set_position(search, -1)
+        else:
+            shelf.keyboard(at)
+        return False
+    every(60, begin)
+    every(1500, follow)
+    every(220, ask)
+    weigh()
+    every(3000, weigh)
+    left = box(box(up, where, down=False, css="path"), dressed(over, grow=True), sheet, wall,
+               box(note, gauge, left_on_disk, down=False), css="pad", grow=True)
+    gtk_widget_set_hexpand(note, 1)
+    return box(left, side, down=False, gap=0, grow=True), box(tools, leaves, steps, down=False)
+
+
+show("files", "ファイル", build, 860, 600, """
+.path button { padding: 2px 14px; font-size: 20px; }
+.where { font-size: 17px; }
+flowboxchild { border-radius: 12px; padding: 0; border: 1px solid transparent; }
+flowboxchild:hover { background: #20222c; }
+flowboxchild:selected { background: #26304a; border-color: #5b8def; }
+.thing { padding: 12px 6px 8px 6px; }
+.side { background: #1a1b22; border-left: 1px solid #2a2c36; padding: 16px; }
+.stage { background: #14151a; border-radius: 12px; padding: 10px; }
+.page { background: #14151a; border: 1px solid #2a2c36; border-radius: 12px; }
+.page textview, .page textview text { background: transparent; }
+.page textview { font-size: 16px; }
+.wall { background: #0c0d10; border-radius: 12px; }
+.words { background: #14151a; border-radius: 9px; padding: 10px; }
+""")

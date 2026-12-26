@@ -1,0 +1,56 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL IN[3]
+DCL IN[4]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL OUT[3], GENERIC[2]
+DCL OUT[4], GENERIC[3]
+DCL OUT[5], GENERIC[4]
+DCL CONST[0..3]
+DCL TEMP[0]
+IMM[0] FLT32 {0.5, 1.0, 0.0, -1.0}
+IMM[1] FLT32 {8.0, 4.0, 9.0, 2.0}
+0: MOV OUT[3], IN[3]
+1: SEQ TEMP[0].z, IN[3].xxxx, IMM[1].xxxx
+2: IF TEMP[0].zzzz
+3: CMP TEMP[0].xy, IN[0].xxxx, IN[2].xyxy, IN[2].zwzw
+4: CMP TEMP[0].xy, IN[0].yyyy, TEMP[0].xyxy, IN[3].yzyz
+5: MOV OUT[3].x, IMM[0].zzzz
+6: ELSE
+7: SEQ TEMP[0].z, IN[3].xxxx, IMM[1].yyyy
+8: DP2 TEMP[0].w, IN[3].zwzw, IN[3].zwzw
+9: MUL TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+10: IF TEMP[0].zzzz
+11: CMP TEMP[0].xy, IN[0].xxxx, IN[2].xyxy, IN[2].zwzw
+12: MAD TEMP[0].xy, IN[0].xxxx, IN[3].zwzw, TEMP[0].xyxy
+13: MAD TEMP[0].x, -IN[0].yyyy, IN[3].wwww, TEMP[0].xxxx
+14: MAD TEMP[0].y, IN[0].yyyy, IN[3].zzzz, TEMP[0].yyyy
+15: ELSE
+16: MAD TEMP[0].xy, IN[0].xyxy, IMM[0].xxxx, IMM[0].xxxx
+17: MAD TEMP[0].xy, TEMP[0].xyxy, IN[1].zwzw, IN[1].xyxy
+18: ENDIF
+19: ENDIF
+20: MOV OUT[5].xy, TEMP[0].xyxy
+21: ADD TEMP[0].xy, TEMP[0].xyxy, CONST[1].xyxy
+22: MAD OUT[0].x, TEMP[0].xxxx, CONST[0].xxxx, IMM[0].wwww
+23: MAD OUT[0].y, -TEMP[0].yyyy, CONST[0].yyyy, IMM[0].yyyy
+24: MOV OUT[0].z, IMM[0].zzzz
+25: MOV OUT[0].w, IMM[0].yyyy
+26: MOV OUT[1], IN[1]
+27: MOV OUT[2], IN[2]
+28: MOV OUT[4], IN[4]
+29: SEQ TEMP[0].z, IN[3].xxxx, IMM[1].zzzz
+30: SEQ TEMP[0].w, IN[3].yyyy, IMM[0].zzzz
+31: MUL TEMP[0].z, TEMP[0].zzzz, TEMP[0].wwww
+32: IF TEMP[0].zzzz
+33: MUL TEMP[0].xy, TEMP[0].xyxy, CONST[0].xyxy
+34: MAD OUT[1].x, TEMP[0].xxxx, IMM[0].xxxx, IMM[1].wwww
+35: MAD OUT[1].y, -TEMP[0].yyyy, IMM[0].xxxx, IMM[0].yyyy
+36: MOV OUT[1].z, CONST[3].xxxx
+37: MOV OUT[1].w, IN[4].wwww
+38: ENDIF
+39: END

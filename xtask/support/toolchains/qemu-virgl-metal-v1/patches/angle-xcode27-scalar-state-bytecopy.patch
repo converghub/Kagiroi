@@ -1,0 +1,79 @@
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/angletypes.cpp b/Source/ThirdParty/ANGLE/src/libANGLE/angletypes.cpp
+index 7f9f56de..c1309d81 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/angletypes.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/angletypes.cpp
+@@ -52,7 +52,7 @@ bool IsExtendedBlendFactor(gl::BlendFactorType blendFactor)
+ 
+ RasterizerState::RasterizerState()
+ {
+-    memset(this, 0, sizeof(RasterizerState));
++    memset(static_cast<void *>(this), 0, sizeof(RasterizerState));
+ 
+     cullFace            = false;
+     cullMode            = CullFaceMode::Back;
+@@ -73,12 +73,12 @@ RasterizerState::RasterizerState()
+ 
+ RasterizerState::RasterizerState(const RasterizerState &other)
+ {
+-    memcpy(this, &other, sizeof(RasterizerState));
++    memcpy(static_cast<void *>(this), &other, sizeof(RasterizerState));
+ }
+ 
+ RasterizerState &RasterizerState::operator=(const RasterizerState &other)
+ {
+-    memcpy(this, &other, sizeof(RasterizerState));
++    memcpy(static_cast<void *>(this), &other, sizeof(RasterizerState));
+     return *this;
+ }
+ 
+@@ -94,7 +94,7 @@ bool operator!=(const RasterizerState &a, const RasterizerState &b)
+ 
+ BlendState::BlendState()
+ {
+-    memset(this, 0, sizeof(BlendState));
++    memset(static_cast<void *>(this), 0, sizeof(BlendState));
+ 
+     blend              = false;
+     sourceBlendRGB     = GL_ONE;
+@@ -111,7 +111,7 @@ BlendState::BlendState()
+ 
+ BlendState::BlendState(const BlendState &other)
+ {
+-    memcpy(this, &other, sizeof(BlendState));
++    memcpy(static_cast<void *>(this), &other, sizeof(BlendState));
+ }
+ 
+ bool operator==(const BlendState &a, const BlendState &b)
+@@ -126,7 +126,7 @@ bool operator!=(const BlendState &a, const BlendState &b)
+ 
+ DepthStencilState::DepthStencilState()
+ {
+-    memset(this, 0, sizeof(DepthStencilState));
++    memset(static_cast<void *>(this), 0, sizeof(DepthStencilState));
+ 
+     depthTest                = false;
+     depthFunc                = GL_LESS;
+@@ -148,12 +148,12 @@ DepthStencilState::DepthStencilState()
+ 
+ DepthStencilState::DepthStencilState(const DepthStencilState &other)
+ {
+-    memcpy(this, &other, sizeof(DepthStencilState));
++    memcpy(static_cast<void *>(this), &other, sizeof(DepthStencilState));
+ }
+ 
+ DepthStencilState &DepthStencilState::operator=(const DepthStencilState &other)
+ {
+-    memcpy(this, &other, sizeof(DepthStencilState));
++    memcpy(static_cast<void *>(this), &other, sizeof(DepthStencilState));
+     return *this;
+ }
+ 
+@@ -193,7 +193,7 @@ bool operator!=(const DepthStencilState &a, const DepthStencilState &b)
+ 
+ SamplerState::SamplerState()
+ {
+-    memset(this, 0, sizeof(SamplerState));
++    memset(static_cast<void *>(this), 0, sizeof(SamplerState));
+ 
+     setMinFilter(GL_NEAREST_MIPMAP_LINEAR);
+     setMagFilter(GL_LINEAR);

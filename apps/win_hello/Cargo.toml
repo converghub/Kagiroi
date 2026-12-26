@@ -1,0 +1,19 @@
+[package]
+name = "win_hello"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[dependencies]
+windows_compat = { path = "../../libraryOS/windows_compat" }
+
+[[bin]]
+name = "win_hello"
+path = "src/main.rs"
+test = false
+bench = false

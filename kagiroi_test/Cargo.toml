@@ -1,0 +1,21 @@
+[package]
+name = "kagiroi_test"
+version = "0.1.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+[dependencies]
+rand = { version = "0.8", default-features = false, features = ["std_rng"] }
+spin = "0.9"
+
+[features]
+default = ["std"]
+std = []
+
+[dev-dependencies]
+libos_common = { path = "../libraryOS/common" }
+linux_compat = { path = "../libraryOS/linux_compat" }

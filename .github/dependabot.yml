@@ -1,0 +1,13 @@
+version: 2
+
+# GitHub Actions の新しい版を週に1回確かめ、1つの pull request にまとめる。
+# 使ってよい版は scripts/kagiroi_runbook_command_scan.py の official_action_policy にも
+# 書いてある。更新する時は、中身を確かめてから両方のコミット ID をそろえる。
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: [ "*" ]

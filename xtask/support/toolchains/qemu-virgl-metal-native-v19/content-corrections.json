@@ -1,0 +1,75 @@
+{
+  "schema": "kagiroi.native_provider_corrections.v1",
+  "base": "v14 postimages",
+  "patches": [
+    {
+      "path": "0014-cocoa-own-window-content-and-rectangular-viewport.patch",
+      "sha256": "75198cf313a0999a4aef8b56db958e23ef5261db5b974ee92558575e7ef1655e"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "hw/display/virtio-gpu-virgl.c",
+      "new_file": false,
+      "preimage_sha256": "16ba48bfcb01a31e88baf592d02f3207f35a594e6d214c66215cdce9dfb0ee3b",
+      "postimage_sha256": "4d27c54a49ec2048d9146ac25813eef94fa9e532d64a506a12cc80134e0a97ec"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/cocoa-guest-viewport.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "8ca7921c77c88ba72927ba42df8e75887206e4ef1677892b5dae9da8d9d276fd"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/cocoa-window-content.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "b4778b040d96415bca1208b5780aed482249b82c3a06f2f14963a7eab6901f97"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/console.h",
+      "new_file": false,
+      "preimage_sha256": "c4ab9ee6ff2f2f571bbe6c8f2a4c87d8915d0938e2b5e1df02ef230a19e084ba",
+      "postimage_sha256": "c7cf03a1c9fe65b897371570ff747966e2ec59522667bef1d7c638f68b0b34b5"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "meson.build",
+      "new_file": false,
+      "preimage_sha256": "dd46d19ab609129335f3fc5abfdcd96cbe7c22d583d50b00e1d8a87635bc6999",
+      "postimage_sha256": "26e57c11bb785e20312e15bb00d25c51265ca2b2b670edb228009de2b764641e"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "new_file": false,
+      "preimage_sha256": "54ceb7c882dcc55a4ea591b186f0764fab997fb023ec5f1b286fe49331a7c1cc",
+      "postimage_sha256": "265cb8b58119239ff4f18b1741c75eebfda196aae4f326184a9010a2b271a0eb"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-window-content-capture.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "ef28a122e49228bd16b1310970fa0210c86cf3460186e8d4dbf41bcc0558385a"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa-window-content-image.h",
+      "new_file": true,
+      "preimage_sha256": null,
+      "postimage_sha256": "06b250e367e9900cdc5b9a84badabe277498db151971660a56bf739348145b18"
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "new_file": false,
+      "preimage_sha256": "06f590e4bcfd64fcdab9382d62e09dbfbcf7298f89656cae75d1524f5fe77bac",
+      "postimage_sha256": "760363ee543a0751aa0ebf130409b8328cf83470798c8500fd350907dbef4f4e"
+    }
+  ]
+}

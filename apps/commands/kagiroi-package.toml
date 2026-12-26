@@ -1,0 +1,20 @@
+format = "kagiroi-package-v1"
+name = "commands"
+version = "1.0"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+about = "ls や cp など、端末の基本の命令"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/commands"
+command = "commands"
+app = "端末の命令"
+
+[caps]
+fs = ["home:rw"]

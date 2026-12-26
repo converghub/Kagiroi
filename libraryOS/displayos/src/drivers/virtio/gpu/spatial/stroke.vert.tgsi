@@ -1,0 +1,78 @@
+VERT
+DCL IN[0]
+DCL IN[1]
+DCL IN[2]
+DCL IN[3]
+DCL IN[4]
+DCL OUT[0], POSITION
+DCL OUT[1], GENERIC[0]
+DCL OUT[2], GENERIC[1]
+DCL TEMP[0..6]
+DCL CONST[0..4]
+IMM[0] FLT32 {0.000001, -0.5, 0.5, -0.004}
+IMM[1] FLT32 {0.000244140625, 0.45, 7.5, 0.202}
+IMM[2] FLT32 {0.006, -0.126, 0.84, 0.0}
+IMM[3] FLT32 {0.009, 0.065, 0.159, 0.0}
+IMM[4] FLT32 {0.93, 0.824, 0.705, 1.0}
+0: DP4 TEMP[2].x, IN[1], CONST[0]                               # Project both ends. Clip the segment before measuring screen distances.
+1: DP4 TEMP[2].y, IN[1], CONST[1]
+2: DP4 TEMP[2].z, IN[1], CONST[2]
+3: DP4 TEMP[3].x, IN[2], CONST[0]
+4: DP4 TEMP[3].y, IN[2], CONST[1]
+5: DP4 TEMP[3].z, IN[2], CONST[2]
+6: SUB TEMP[0].xyz, TEMP[3], TEMP[2]
+7: ABS TEMP[5].x, TEMP[0].zzzz
+8: MAX TEMP[5].x, TEMP[5].xxxx, IMM[0].xxxx
+9: RCP TEMP[5].x, TEMP[5].xxxx
+10: SUB TEMP[5].y, IMM[1].wwww, TEMP[2].zzzz
+11: SUB TEMP[5].z, IMM[1].wwww, TEMP[3].zzzz
+12: MUL_SAT TEMP[5].yz, TEMP[5].xyzz, TEMP[5].xxxx
+13: MAD TEMP[2].xyz, TEMP[0], TEMP[5].yyyy, TEMP[2]
+14: MAD TEMP[3].xyz, -TEMP[0], TEMP[5].zzzz, TEMP[3]
+15: CMP TEMP[1].xyz, IN[0].xxxx, TEMP[2], TEMP[3]               # Screen tangent and length in output pixels. A segment shorter than the tolerance becomes a disc.
+16: MAX TEMP[5].x, TEMP[2].zzzz, IMM[1].wwww
+17: MAX TEMP[5].y, TEMP[3].zzzz, IMM[1].wwww
+18: RCP TEMP[5].x, TEMP[5].xxxx
+19: RCP TEMP[5].y, TEMP[5].yyyy
+20: MUL TEMP[5].xy, TEMP[5].xyxy, CONST[3].wwww
+21: MUL TEMP[4].xy, TEMP[3].xyxy, TEMP[5].yyyy
+22: MAD TEMP[4].xy, -TEMP[2].xyxy, TEMP[5].xxxx, TEMP[4].xyxy
+23: DP2 TEMP[4].z, TEMP[4], TEMP[4]
+24: MAX TEMP[4].w, TEMP[4].zzzz, IMM[0].xxxx
+25: RSQ TEMP[4].w, TEMP[4].wwww
+26: MUL TEMP[6].z, TEMP[4].zzzz, TEMP[4].wwww
+27: MUL TEMP[4].xy, TEMP[4].xyxy, TEMP[4].wwww
+28: SUB TEMP[5].x, TEMP[4].zzzz, IMM[0].xxxx
+29: CMP TEMP[4].x, TEMP[5].xxxx, IMM[4].wwww, TEMP[4].xxxx
+30: CMP TEMP[4].y, TEMP[5].xxxx, IMM[2].wwww, TEMP[4].yyyy
+31: MAX TEMP[0].x, TEMP[1].zzzz, IMM[1].wwww
+32: RCP TEMP[0].x, TEMP[0].xxxx                                 # Compute the endpoint radius and pad both sides and caps for the filter.
+33: MUL TEMP[0].x, TEMP[0].xxxx, IN[4].xxxx
+34: MUL TEMP[0].x, TEMP[0].xxxx, CONST[3].wwww
+35: MUL TEMP[0].x, TEMP[0].xxxx, IMM[1].xxxx
+36: MAX TEMP[0].x, TEMP[0].xxxx, IMM[1].yyyy
+37: MIN TEMP[0].x, TEMP[0].xxxx, IMM[1].zzzz
+38: MOV OUT[2].w, TEMP[0].xxxx
+39: ADD TEMP[0].x, TEMP[0].xxxx, IMM[0].zzzz
+40: MUL TEMP[0].xy, TEMP[0].xxxx, IN[0].xyxy
+41: CMP TEMP[6].x, IN[0].xxxx, IMM[2].wwww, TEMP[6].zzzz
+42: ADD OUT[2].x, TEMP[0].xxxx, TEMP[6].xxxx
+43: MOV OUT[2].y, TEMP[0].yyyy
+44: MOV OUT[2].z, TEMP[6].zzzz
+45: MUL TEMP[5].xy, TEMP[4].xyxy, TEMP[0].xxxx
+46: MAD TEMP[5].x, TEMP[4].yyyy, TEMP[0].yyyy, TEMP[5].xxxx
+47: MAD TEMP[5].y, -TEMP[4].xxxx, TEMP[0].yyyy, TEMP[5].yyyy
+48: MOV TEMP[4].xy, TEMP[5].xyxy
+49: MUL TEMP[4].xy, TEMP[4].xyxy, CONST[4].zwzw
+50: MUL TEMP[1].xy, TEMP[1].xyxy, CONST[3].xyxy
+51: MAD OUT[0].xy, TEMP[4].xyxy, TEMP[1].zzzz, TEMP[1].xyxy
+52: ADD TEMP[5].z, CONST[3].zzzz, IMM[0].wwww
+53: ADD OUT[0].z, TEMP[1].zzzz, TEMP[5].zzzz
+54: MOV OUT[0].w, TEMP[1].zzzz
+55: MOV TEMP[0], IN[3]                                          # Distance haze. Ink and emitted signals use different backgrounds.
+56: MAD_SAT TEMP[2].x, TEMP[1].zzzz, IMM[2].xxxx, IMM[2].yyyy
+57: MUL TEMP[2].x, TEMP[2].xxxx, IMM[2].zzzz
+58: LRP TEMP[2].yzw, CONST[4].yyyy, IMM[4].xxyz, IMM[3].xxyz
+59: LRP OUT[1].xyz, TEMP[2].xxxx, TEMP[2].yzwy, TEMP[0].xyzx
+60: MOV OUT[1].w, IN[3].wwww
+61: END

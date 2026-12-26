@@ -1,0 +1,58 @@
+/* The note picker uses the title, window and controls of the desktop. */
+#tool-window:has(#notes-controls[hidden]) #notebook-bar { display: none }
+#tool-window:has(#notes-controls:not([hidden])) #tool-title { flex: none }
+#notebook-bar { display:flex; align-items:center; gap:.65rem; flex:1; min-width:0; overflow:hidden }
+#view-documents { flex:none; padding:.18rem .6rem; font-size:.9rem }
+#view-documents::after { content:"⌄"; color:var(--warm); margin-inline-start:.5em }
+#document-name { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--ink-soft); font-size:12px }
+#note-space { margin-left:auto; color:var(--ink-soft); font:11px var(--mono) }
+#note-space[data-full=true] { color:var(--warm) }
+#protect-note { width:min(28rem,94vw) }
+#protect-note .toolbar { justify-content:end }
+#documents { width:min(57rem,94vw) }
+#documents :is(input, h3, .document-list, .document-preview) { min-width:0 }
+#documents input { flex:1 }
+#documents select { flex:0 1 10rem }
+#documents :is(button,select) { font-size:12px }
+#documents .dawn-status { margin:.75rem 0 0 }
+.document-content { display:grid; grid-template-columns: minmax(13rem, 36%) 1fr; margin-top:.8rem;
+  height:clamp(20rem,55dvh,36rem); border-block:1px solid var(--line); }
+.document-list,.document-preview,.document-paper,.document-tasks {
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent;
+}
+.document-list { padding:.5rem .65rem .5rem 0; border-inline-end:1px solid var(--line) }
+.document-list button {
+  display:block; width:100%; height:auto; border:1px solid transparent; color:var(--ink); background:none;
+  margin:0 0 .25rem; padding:.55rem .65rem; text-align:left;
+}
+.document-list button[aria-pressed=true] { background:var(--tint-strong); border-color:var(--line-strong) }
+.document-list :is(span,small) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.document-list span { font-weight:600; font-size:13px }
+.document-list button[data-active=true] span::before {
+  content:""; display:inline-block; width:5px; height:5px; border-radius:50%; margin-right:.55rem;
+  vertical-align:.22em; background:var(--warm);
+}
+.document-list small,.document-preview small { color:var(--ink-soft); line-height:1.7; font-size:11.5px }
+.document-preview { padding:.85rem 0 .75rem 1.1rem; display:flex; flex-direction:column }
+.document-preview h3 {
+  font-size:1.15rem; flex:1; margin:.2rem 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.document-preview small { display:block; min-height:1.35rem }
+.document-paper {
+  flex:1; min-height:8rem; margin-top:.7rem; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8;
+  background:var(--well); padding:.8rem 1rem; border:1px solid var(--line); border-radius:var(--radius-small);
+}
+.document-paper mark { color:var(--ink); background:color-mix(in srgb,var(--warm) 30%,transparent) }
+.document-empty { color:var(--ink-soft); margin:auto; padding:1.2rem }
+.document-tasks { display:grid; gap:.2rem; max-height:8rem; margin-top:.5rem }
+.document-tasks button { height:auto; min-height:2rem; text-align:left; white-space:normal; overflow-wrap:anywhere }
+.document-tasks button::before { content:"□"; color:var(--warm); margin-right:.5em }
+@media (max-width:600px) {
+  #documents > .row { flex-wrap:wrap }
+  #document-search { flex-basis:100% !important }
+  #document-new { margin-left:auto }
+  .document-content { height:auto; grid-template-columns:1fr }
+  .document-list { max-height:21dvh; border:0; border-bottom:1px solid var(--line); padding:.5rem 0 }
+  .document-preview { padding:.75rem 0 }
+  .document-paper { max-height:23dvh; min-height:6rem; flex:none }
+}

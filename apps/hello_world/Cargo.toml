@@ -1,0 +1,66 @@
+[package]
+name = "hello_world"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+[package.metadata.kagiroi.hotload]
+service = "hello_world"
+hotloadable = true
+source_roots = ["apps/hello_world"]
+dependency_roots = [
+    "abi",
+    "apps/hello_world",
+    "libraryOS/common",
+    "libraryOS/kagiroi_rt",
+    "libraryOS/linux_compat",
+]
+apply_mode = "guest_receipt_bound_speed_path"
+health_contract = "hello_world_hotload_apply_receipt_v1"
+guest_receipt_kind = "hello_world_hotload_apply_receipt_v1"
+rollback_anchor = "hello_world_pre_state_digest_or_dawn_ready_baseline"
+rollback_posture = "service_local_restore_or_baseline_revert"
+hotload_safety_class = "guest_receipt_bound_dev_speed_path"
+
+[dependencies]
+linux_compat = { path = "../../libraryOS/linux_compat" }
+
+[dependencies.sha2]
+workspace = true
+optional = true
+
+[features]
+# Standalone AArch64 workload for the paired EL1 diagnostic.
+el1-handoff-probe = []
+el1-handoff-error = ["el1-handoff-probe"]
+# Built as a Linux child by Dawn and S2a. Respect the parent's redirected fd 1.
+linux-child-stdio = []
+# A persistent worker for the guest's local live build session.
+dawn-live = ["linux-child-stdio"]
+# Same numbered reply, coalesced into a single pipe write for a live trial.
+dawn-live-batch = ["dawn-live"]
+bignum-proof-probe = ["dep:sha2"]
+# Fixed changed behavior for the owned hello-hotload apply/restore workload.
+hello-hotload-candidate = []
+archive-exec-probe = []
+self-host-s0-probe = []
+self-host-m0b-probe = []
+# A private-mount Linux process that counts restarts in a record under /home.
+home-persist-probe = []
+self-host-s1a-probe = []
+self-host-s1b-probe = []
+self-host-s2a-probe = []
+self-host-s3-probe = ["self-host-s2a-probe"]
+self-host-s2b-probe = ["self-host-s2a-probe"]
+self-host-s2b-candidate-probe = ["self-host-s2b-probe"]
+
+[[bin]]
+name = "hello_world"
+path = "src/main.rs"
+test = false
+bench = false

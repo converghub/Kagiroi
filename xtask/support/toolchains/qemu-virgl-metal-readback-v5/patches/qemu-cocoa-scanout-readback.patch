@@ -1,0 +1,334 @@
+diff --git a/include/ui/console.h b/include/ui/console.h
+index 8e7364c..93b2275 100644
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -298,6 +298,10 @@ struct DisplayChangeListener {
+ };
+ 
+ typedef struct DisplayGLCtxOps {
++    /* Owned snapshot of this console's actual GL scanout; never a mirror. */
++    DisplaySurface *(*dpy_gl_ctx_readback)(DisplayGLCtx *dgc,
++                                         const ScanoutTexture *texture,
++                                         Error **errp);
+     bool (*dpy_gl_ctx_is_compatible_dcl)(DisplayGLCtx *dgc,
+                                          DisplayChangeListener *dcl);
+     QEMUGLContext (*dpy_gl_ctx_create)(DisplayGLCtx *dgc,
+@@ -436,6 +440,7 @@ void qemu_console_set_window_id(QemuConsole *con, int window_id);
+ void qemu_console_resize(QemuConsole *con, int width, int height);
+ DisplaySurface *qemu_console_surface(QemuConsole *con);
+ void coroutine_fn qemu_console_co_wait_update(QemuConsole *con);
++pixman_image_t *qemu_console_snapshot_image(QemuConsole *con, Error **errp);
+ int qemu_invalidate_text_consoles(void);
+ 
+ /* console-gl.c */
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+index d52243d..17e2476 100644
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -125,6 +125,9 @@ @interface QemuCGLLayer : CAOpenGLLayer
+ #endif
+ static uint32_t gl_scanout_id;
+ static bool gl_scanout_y0_top;
++static DisplaySurface *cocoa_gl_readback(DisplayGLCtx *dgc,
++                                       const ScanoutTexture *texture,
++                                       Error **errp);
+ static QEMUGLContext gl_view_ctx;
+ 
+ #ifdef CONFIG_EGL
+@@ -147,6 +150,7 @@ static QEMUGLContext cocoa_gl_create_context(DisplayGLCtx *dgc,
+ static int cocoa_gl_make_context_current(DisplayGLCtx *dgc, QEMUGLContext ctx);
+ 
+ static const DisplayGLCtxOps dgc_ops = {
++    .dpy_gl_ctx_readback          = cocoa_gl_readback,
+     .dpy_gl_ctx_is_compatible_dcl = cocoa_gl_is_compatible_dcl,
+     .dpy_gl_ctx_create            = cocoa_gl_create_context,
+     .dpy_gl_ctx_destroy           = cocoa_gl_destroy_context,
+@@ -2309,6 +2313,211 @@ static void with_gl_view_ctx(CodeBlock block)
+     CGLSetCurrentContext(NULL);
+ }
+ 
++static DisplaySurface *cocoa_gl_readback(DisplayGLCtx *ctx,
++                                       const ScanoutTexture *texture,
++                                       Error **errp)
++{
++#ifdef CONFIG_EGL
++    DisplaySurface *full = NULL;
++    DisplaySurface *cropped;
++    bool bound = false, state_saved = false, read_ok = false;
++    bool cleanup_failed = false, texture_observed = false, read_observed = false;
++    const char *failure_stage = "none", *cleanup_stage = "none";
++    GLenum prior_gl = GL_NO_ERROR, state_gl = GL_NO_ERROR;
++    GLenum texture_gl = GL_NO_ERROR, setup_gl = GL_NO_ERROR;
++    GLenum fbo_status = 0, read_gl = GL_NO_ERROR, restore_gl = GL_NO_ERROR;
++    GLboolean texture_live = GL_FALSE;
++    EGLint bind_egl = EGL_SUCCESS, unbind_egl = EGL_SUCCESS;
++    EGLint restore_egl = EGL_SUCCESS;
++    CGLError bind_cgl = kCGLNoError, unbind_cgl = kCGLNoError;
++    CGLError restore_cgl = kCGLNoError;
++    egl_fb source = EGL_FB_INIT;
++    GLint old_read_fb = 0, old_draw_fb = 0, old_viewport[4] = {0};
++    GLint old_read_buffer = 0, old_pack_alignment = 0, old_pack_row_length = 0;
++    GLint old_pack_buffer = 0, old_pack_skip_rows = 0, old_pack_skip_pixels = 0;
++    EGLDisplay old_display = eglGetCurrentDisplay();
++    EGLContext old_context = eglGetCurrentContext();
++    EGLSurface old_draw = eglGetCurrentSurface(EGL_DRAW);
++    EGLSurface old_read = eglGetCurrentSurface(EGL_READ);
++    CGLContextObj old_cgl = CGLGetCurrentContext();
++    uint64_t bytes = (uint64_t)texture->backing_width *
++                     texture->backing_height * 4;
++
++    if (!texture->backing_id || !texture->width || !texture->height ||
++        !texture->backing_width || !texture->backing_height ||
++        texture->backing_width > 16384 || texture->backing_height > 16384 ||
++        bytes > 64 * 1024 * 1024 ||
++        (uint64_t)texture->x + texture->width > texture->backing_width ||
++        (uint64_t)texture->y + texture->height > texture->backing_height) {
++        error_setg(errp, "screendump: GL scanout geometry invalid");
++        return NULL;
++    }
++    /* Same view context as with_gl_view_ctx, but never call GL after a failed bind. */
++    if (egl_surface) {
++        bound = eglMakeCurrent(qemu_egl_display, egl_surface,
++                               egl_surface, gl_view_ctx) == EGL_TRUE;
++        if (!bound) {
++            bind_egl = eglGetError();
++            failure_stage = "bind-egl";
++            goto restore_context;
++        }
++    } else {
++        bind_cgl = CGLSetCurrentContext((CGLContextObj)gl_view_ctx);
++        bound = bind_cgl == kCGLNoError;
++        if (!bound) {
++            failure_stage = "bind-cgl";
++            goto restore_context;
++        }
++    }
++    if ((egl_surface && eglGetCurrentContext() != gl_view_ctx) ||
++        (!egl_surface && CGLGetCurrentContext() != gl_view_ctx)) {
++        failure_stage = "context-mismatch";
++        goto restore_context;
++    }
++    prior_gl = glGetError();
++    if (prior_gl != GL_NO_ERROR) {
++        /* The observed prior error remains a failure; it is never cleared into success. */
++        failure_stage = "prior-gl";
++        goto restore_context;
++    }
++    texture_observed = true;
++    texture_live = glIsTexture(texture->backing_id);
++    texture_gl = glGetError();
++    if (texture_gl != GL_NO_ERROR || !texture_live) {
++        failure_stage = texture_gl != GL_NO_ERROR ? "texture-gl" : "texture-not-live";
++        goto restore_context;
++    }
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fb);
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fb);
++    glGetIntegerv(GL_VIEWPORT, old_viewport);
++    glGetIntegerv(GL_READ_BUFFER, &old_read_buffer);
++    glGetIntegerv(GL_PACK_ALIGNMENT, &old_pack_alignment);
++    glGetIntegerv(GL_PACK_ROW_LENGTH, &old_pack_row_length);
++    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &old_pack_buffer);
++    glGetIntegerv(GL_PACK_SKIP_ROWS, &old_pack_skip_rows);
++    glGetIntegerv(GL_PACK_SKIP_PIXELS, &old_pack_skip_pixels);
++    state_gl = glGetError();
++    if (state_gl != GL_NO_ERROR) {
++        failure_stage = "state-query-gl";
++        goto restore_context;
++    }
++    state_saved = true;
++    full = qemu_create_displaysurface(texture->backing_width,
++                                     texture->backing_height);
++    egl_fb_setup_for_tex(&source, texture->backing_width,
++                         texture->backing_height,
++                         texture->backing_id, false);
++    setup_gl = glGetError();
++    if (setup_gl != GL_NO_ERROR) {
++        failure_stage = "fbo-setup-gl";
++        goto restore_state;
++    }
++    fbo_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    setup_gl = glGetError();
++    if (setup_gl != GL_NO_ERROR || fbo_status != GL_FRAMEBUFFER_COMPLETE) {
++        failure_stage = setup_gl != GL_NO_ERROR ? "fbo-status-gl" : "fbo-incomplete";
++        goto restore_state;
++    }
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    glPixelStorei(GL_PACK_ROW_LENGTH, surface_stride(full) / 4);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
++    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
++    read_observed = true;
++    egl_fb_read(full, &source);
++    read_gl = glGetError();
++    read_ok = read_gl == GL_NO_ERROR;
++    if (!read_ok) {
++        failure_stage = "read-gl";
++    }
++restore_state:
++    if (state_saved) {
++        egl_fb_destroy(&source); /* borrowed texture: delete_texture=false */
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read_fb);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw_fb);
++        glReadBuffer(old_read_buffer);
++        glViewport(old_viewport[0], old_viewport[1],
++                   old_viewport[2], old_viewport[3]);
++        glPixelStorei(GL_PACK_ALIGNMENT, old_pack_alignment);
++        glPixelStorei(GL_PACK_ROW_LENGTH, old_pack_row_length);
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, old_pack_buffer);
++        glPixelStorei(GL_PACK_SKIP_ROWS, old_pack_skip_rows);
++        glPixelStorei(GL_PACK_SKIP_PIXELS, old_pack_skip_pixels);
++        restore_gl = glGetError();
++        if (restore_gl != GL_NO_ERROR) {
++            cleanup_failed = true;
++            cleanup_stage = "restore-gl";
++        }
++    }
++restore_context:
++    if (bound) {
++        if (egl_surface) {
++            if (eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
++                               EGL_NO_SURFACE, EGL_NO_CONTEXT) != EGL_TRUE) {
++                unbind_egl = eglGetError();
++                if (!cleanup_failed) {
++                    cleanup_failed = true;
++                    cleanup_stage = "unbind-egl";
++                }
++            }
++        } else {
++            unbind_cgl = CGLSetCurrentContext(NULL);
++            if (unbind_cgl != kCGLNoError && !cleanup_failed) {
++                cleanup_failed = true;
++                cleanup_stage = "unbind-cgl";
++            }
++        }
++    }
++    if (old_context != EGL_NO_CONTEXT) {
++        if (eglMakeCurrent(old_display, old_draw, old_read, old_context) != EGL_TRUE) {
++            restore_egl = eglGetError();
++            if (!cleanup_failed) {
++                cleanup_failed = true;
++                cleanup_stage = "restore-egl";
++            }
++        }
++    } else if (old_cgl) {
++        restore_cgl = CGLSetCurrentContext(old_cgl);
++        if (restore_cgl != kCGLNoError && !cleanup_failed) {
++            cleanup_failed = true;
++            cleanup_stage = "restore-cgl";
++        }
++    }
++    if (!read_ok || cleanup_failed) {
++        if (full) {
++            qemu_free_displaysurface(full);
++        }
++        error_setg(errp, "screendump: actual GL scanout readback failed "
++                   "stage=%s cleanup=%s bound=%d "
++                   "bind_egl=0x%x bind_cgl=%d prior_gl=0x%x "
++                   "texture_observed=%d texture_live=%d texture_gl=0x%x "
++                   "state_gl=0x%x setup_gl=0x%x fbo_status=0x%x "
++                   "read_observed=%d read_gl=0x%x restore_gl=0x%x "
++                   "unbind_egl=0x%x unbind_cgl=%d restore_egl=0x%x restore_cgl=%d",
++                   failure_stage, cleanup_stage, bound, bind_egl, bind_cgl, prior_gl,
++                   texture_observed, texture_live, texture_gl, state_gl, setup_gl,
++                   fbo_status, read_observed, read_gl, restore_gl, unbind_egl,
++                   unbind_cgl, restore_egl, restore_cgl);
++        return NULL;
++    }
++    cropped = qemu_create_displaysurface(texture->width, texture->height);
++    for (uint32_t row = 0; row < texture->height; row++) {
++        uint32_t source_row = texture->y + row;
++        if (texture->backing_y_0_top) {
++            source_row = texture->backing_height - 1 - source_row;
++        }
++        memcpy(surface_data(cropped) + row * surface_stride(cropped),
++               surface_data(full) + source_row * surface_stride(full) + texture->x * 4,
++               texture->width * 4);
++    }
++    qemu_free_displaysurface(full);
++    return cropped;
++#else
++    error_setg(errp, "screendump: Cocoa GL readback requires EGL helper");
++    return NULL;
++#endif
++}
++
+ static CGLPixelFormatObj cocoa_gl_create_cgl_pixel_format(int bpp)
+ {
+     CGLPixelFormatObj pix;
+diff --git a/ui/console-gl.c b/ui/console-gl.c
+index 103b954..bfa4de2 100644
+--- a/ui/console-gl.c
++++ b/ui/console-gl.c
+@@ -73,7 +73,6 @@ void surface_gl_create_texture(QemuGLShader *gls,
+     }
+ 
+     glGenTextures(1, &surface->texture);
+-    glEnable(GL_TEXTURE_2D);
+     glBindTexture(GL_TEXTURE_2D, surface->texture);
+     glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT,
+                   surface_stride(surface) / surface_bytes_per_pixel(surface));
+diff --git a/ui/console.c b/ui/console.c
+index f6d7879..f15cc24 100644
+--- a/ui/console.c
++++ b/ui/console.c
+@@ -673,6 +673,33 @@ void qemu_console_set_display_gl_ctx(QemuConsole *con, DisplayGLCtx *gl)
+     con->gl = gl;
+ }
+ 
++pixman_image_t *qemu_console_snapshot_image(QemuConsole *con, Error **errp)
++{
++    DisplaySurface *snapshot;
++    pixman_image_t *image;
++
++    if (con->scanout.kind == SCANOUT_SURFACE) {
++        if (!con->surface) {
++            error_setg(errp, "screendump: software surface unavailable");
++            return NULL;
++        }
++        return pixman_image_ref(con->surface->image);
++    }
++    if (con->scanout.kind != SCANOUT_TEXTURE || !con->gl ||
++        !con->gl->ops->dpy_gl_ctx_readback) {
++        error_setg(errp, "screendump: actual scanout readback unavailable");
++        return NULL;
++    }
++    snapshot = con->gl->ops->dpy_gl_ctx_readback(con->gl,
++                                               &con->scanout.texture, errp);
++    if (!snapshot) {
++        return NULL;
++    }
++    image = pixman_image_ref(snapshot->image);
++    qemu_free_displaysurface(snapshot);
++    return image;
++}
++
+ static void
+ dcl_set_graphic_cursor(DisplayChangeListener *dcl, QemuGraphicConsole *con)
+ {
+diff --git a/ui/ui-qmp-cmds.c b/ui/ui-qmp-cmds.c
+index 74fa6c6..88634c5 100644
+--- a/ui/ui-qmp-cmds.c
++++ b/ui/ui-qmp-cmds.c
+@@ -334,7 +334,6 @@ qmp_screendump(const char *filename, const char *device,
+ {
+     g_autoptr(pixman_image_t) image = NULL;
+     QemuConsole *con;
+-    DisplaySurface *surface;
+     int fd;
+ 
+     if (device) {
+@@ -362,12 +361,10 @@ qmp_screendump(const char *filename, const char *device,
+      * further graphic update are possible until it is released.  Take
+      * an image ref before that.
+      */
+-    surface = qemu_console_surface(con);
+-    if (!surface) {
+-        error_setg(errp, "no surface");
++    image = qemu_console_snapshot_image(con, errp);
++    if (!image) {
+         return;
+     }
+-    image = pixman_image_ref(surface->image);
+ 
+     fd = qemu_open_old(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666);
+     if (fd == -1) {

@@ -1,0 +1,2530 @@
+{
+  "acceptance_eligible": false,
+  "cases": [
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": false
+      },
+      "matches": [
+        {
+          "blocking_reason": "not_applicable",
+          "exit_code": 0,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "matched"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:81c3ba1353f50838acb769d705b1da5e514bf3d92d063965eeafbf6579251652",
+          "status": "stale"
+        }
+      ],
+      "name": "libproc-corroborates-kinfo",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": false
+      },
+      "matches": [
+        {
+          "blocking_reason": "not_applicable",
+          "exit_code": 0,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "matched"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:81c3ba1353f50838acb769d705b1da5e514bf3d92d063965eeafbf6579251652",
+          "status": "stale"
+        }
+      ],
+      "name": "libproc-eperm-setuid-member",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": -1,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": -1,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": false
+      },
+      "matches": [
+        {
+          "blocking_reason": "not_applicable",
+          "exit_code": 0,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "matched"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:81c3ba1353f50838acb769d705b1da5e514bf3d92d063965eeafbf6579251652",
+          "status": "stale"
+        }
+      ],
+      "name": "libproc-eperm-minus-one",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": false
+      },
+      "matches": [
+        {
+          "blocking_reason": "not_applicable",
+          "exit_code": 0,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "matched"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:81c3ba1353f50838acb769d705b1da5e514bf3d92d063965eeafbf6579251652",
+          "status": "stale"
+        }
+      ],
+      "name": "libproc-readable-then-eperm-after-setuid-exec",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231731
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-usec-disagrees",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200940,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-sec-disagrees",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-pgid-disagrees",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4201,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-ppid-disagrees",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4243,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-pid-disagrees",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231729
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-disagrees-only-after",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-esrch-with-kinfo-zombie",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 3,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-esrch-live",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 22,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 22,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-other-errno",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-zero-without-errno",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 64,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 64,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-short-read",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 64,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "libproc-short-read-with-eperm",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": -1,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": -1,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-sysctl-failed",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": -1,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": -1,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-sysctl-failed-with-eperm-libproc",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 0,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 0,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-absent",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 640,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-short-record",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 656,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-oversized-record",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4243,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-pid-differs",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 0,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 0,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-zero-start-seconds",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": -1,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": -1,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-negative-start-seconds",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 1000000
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 1000000
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-microseconds-overflow",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": -1
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": -1
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-negative-microseconds",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "kinfo-pgid-differs-from-getpgid",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4101,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "session-changed-within-snapshot",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": -1,
+        "sid_before": -1
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "getsid-failed",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": -1,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "getpgid-failed",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231731
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "snapshots-differ-in-birth",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 1,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "snapshots-differ-in-parent",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4201,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4201,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "snapshots-differ-in-group",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4101,
+        "sid_before": 4101
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": null,
+      "matches": [
+        {
+          "blocking_reason": null,
+          "exit_code": null,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "unavailable"
+        }
+      ],
+      "name": "snapshots-differ-in-session",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 5,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 5,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": true
+      },
+      "matches": [
+        {
+          "blocking_reason": "process_terminal_state",
+          "exit_code": 75,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        }
+      ],
+      "name": "zombie-corroborated",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 5,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 1,
+          "pgid": 0,
+          "pid": 0,
+          "ppid": 0,
+          "sec": 0,
+          "size": 0,
+          "status": 0,
+          "usec": 0
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": true
+      },
+      "matches": [
+        {
+          "blocking_reason": "process_terminal_state",
+          "exit_code": 75,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        }
+      ],
+      "name": "zombie-seen-only-by-kinfo-after",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 5,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4100,
+        "sid_before": 4100
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4100,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": true
+      },
+      "matches": [
+        {
+          "blocking_reason": "process_terminal_state",
+          "exit_code": 75,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        }
+      ],
+      "name": "zombie-seen-only-by-libproc-before",
+      "pid": 4242
+    },
+    {
+      "after": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4242,
+        "sid_before": 4242
+      },
+      "before": {
+        "kinfo": {
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "rc": 0,
+          "sec": 1793200939,
+          "size": 648,
+          "stat": 2,
+          "usec": 231730
+        },
+        "libproc": {
+          "errno": 0,
+          "pgid": 4200,
+          "pid": 4242,
+          "ppid": 4200,
+          "sec": 1793200939,
+          "size": 136,
+          "status": 2,
+          "usec": 231730
+        },
+        "pgid": 4200,
+        "sid_after": 4242,
+        "sid_before": 4242
+      },
+      "expected": {
+        "parent_pid": 4200,
+        "process_group_id": 4200,
+        "session_id": 4242,
+        "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+        "terminal_state": false
+      },
+      "matches": [
+        {
+          "blocking_reason": "not_applicable",
+          "exit_code": 0,
+          "start_token": "sha256:96fb0a77efce9465a6a7822acdfb5019867cd39fa461480216898bcd1b0c4cfd",
+          "status": "matched"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:1f9782376c393ab905e2ceb285f22c7f13890a0b23bff2e82448b6e3acb77fc2",
+          "status": "stale"
+        },
+        {
+          "blocking_reason": "process_identity_reused",
+          "exit_code": 75,
+          "start_token": "sha256:81c3ba1353f50838acb769d705b1da5e514bf3d92d063965eeafbf6579251652",
+          "status": "stale"
+        }
+      ],
+      "name": "escaped-session-is-observed-with-its-new-session",
+      "pid": 4242
+    }
+  ],
+  "contract": "BuildProcessCustodianV1.ProcessIdentityV1",
+  "description": "Raw Darwin reads (getsid, KERN_PROC_PID kinfo_proc, libproc PROC_PIDTBSDINFO, getsid, getpgid) for two snapshots and the judgement both the Python custodian and the Rust broker must return. expected=null and status=unavailable mean the observation is missing and the unavailable-process classification decides.",
+  "release_proof": false,
+  "role": "test_corpus",
+  "schema": "kagiroi.build_process_custodian.darwin_birth_corpus.v1"
+}

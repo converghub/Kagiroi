@@ -1,0 +1,34 @@
+pub mod aarch64_exception_return_inventory;
+pub(crate) mod aarch64_kernel_alias;
+pub mod abi_docs;
+pub mod app;
+pub mod autogenesis;
+pub(crate) use crate::env::workspace_context::declared_boundary_root;
+pub mod boundary_policy;
+pub mod build;
+pub mod cache;
+pub mod desktop_host_view;
+pub mod desktop_run;
+pub mod doc_governance;
+pub mod docs_audit;
+pub mod initial_export;
+pub(crate) mod kernel_terminal_park_inventory;
+pub mod kex;
+pub mod klog2;
+pub(crate) mod live_core;
+pub mod logs;
+pub mod observe;
+pub mod regen;
+pub mod remote_ops;
+pub mod run;
+pub mod soak;
+pub mod stop_record;
+pub mod storage_authority;
+pub mod verify;
+pub mod wasm;
+
+pub mod dev_hotload;
+
+pub(crate) mod boundary_policy_prepare;
+pub(crate) mod hello_hotload_workload;
+pub(crate) mod mac_graphics_workload;

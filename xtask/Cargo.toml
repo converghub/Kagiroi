@@ -1,0 +1,65 @@
+[package]
+name = "xtask"
+version = "0.20.0"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[lints]
+workspace = true
+[dependencies]
+kagiroi_improvement_trial = { path = "../crates/kagiroi_improvement_trial" }
+anyhow = "1.0"
+ash = { version = "0.38", default-features = false, features = ["loaded"] }
+ash-window = "0.13"
+clap = { version = "4.4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+tokio = { version = "1.0", features = ["full"] }
+rayon = "1.8"
+futures = "0.3"
+indicatif = "0.17"
+humantime = "2.1"
+serde_json = "1.0"
+image = { version = "0.24", default-features = false, features = ["png", "pnm"] }
+raw-window-handle = "0.6"
+abi = { path = "../abi" }
+kagiroi_vfs = { path = "../libraryOS/vfs" }
+autogenesis_core = { path = "../crates/autogenesis_core" }
+kagiroi_gate_plan_report = { path = "../crates/kagiroi_gate_plan_report" }
+kagiroi_kxps = { path = "../crates/kagiroi_kxps" }
+kagiroi_broker = { path = "../tools/kagiroi_broker" }
+kagiroi_proof = { path = "../crates/kagiroi_proof" }
+kagiroi_task_runtime = { path = "../crates/kagiroi_task_runtime" }
+kagiroi_artifact_stream_host = { path = "../crates/kagiroi_artifact_stream_host" }
+libos_common = { path = "../libraryOS/common" }
+memchr = "2.8"
+memoryos = { path = "../libraryOS/memoryos" }
+orchestratoros = { path = "../libraryOS/orchestratoros", default-features = false }
+wasmi = "0.47"
+flate2 = "1.0"
+tar = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+rand = "0.8"
+remoteops_auth_protocol = { path = "../crates/remoteops_auth_protocol" }
+tempfile = "3.10"
+sha2 = "0.10"
+kagiroi_pqc.workspace = true
+ed25519-dalek.workspace = true
+object = { version = "0.36", default-features = false, features = ["read", "std"] }
+hex = "0.4"
+base64 = "0.22"
+glob = "0.3"
+serde_yaml = { package = "serde_norway", version = "0.9.42" }
+winit = "0.30"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Test-only: the BuildFlightBrokerTerminalV2 reader tests feed evidence
+# written by the exact broker binary to the existing readers. Artifact
+# dependencies are already enabled in .cargo/config.toml. Never run preexec
+# inside the test process: it revokes inherited/reserved descriptor numbers.
+[target.'cfg(unix)'.dev-dependencies]
+kagiroi_broker = { path = "../tools/kagiroi_broker", artifact = "bin:kagiroi-broker", lib = true }

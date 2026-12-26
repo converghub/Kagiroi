@@ -1,0 +1,263 @@
+#[path = "../src/ui/window/geometry.rs"]
+mod geometry;
+
+#[path = "../src/ui/window/ownership.rs"]
+mod ownership;
+
+#[path = "../src/ui/window/configure.rs"]
+mod configure;
+
+#[path = "../src/ui/window/presence.rs"]
+mod presence;
+
+#[path = "../src/ui/window/arrange.rs"]
+mod arrange;
+#[path = "../src/ui/window/client_frame.rs"]
+#[allow(dead_code)]
+mod client_frame;
+#[path = "../src/ui/window/client_scale.rs"]
+#[allow(dead_code)]
+mod client_scale;
+#[path = "support/client_scale_tests.rs"]
+mod client_scale_tests;
+#[path = "support/client_window_tests.rs"]
+mod client_window_tests;
+#[path = "support/panel_dock_tests.rs"]
+mod panel_dock_tests;
+#[path = "../src/ui/window/popup_place.rs"]
+#[allow(dead_code)]
+mod popup_place;
+
+#[test]
+fn surface_retirement_clears_window_before_releasing_client_buffers() {
+    let source = include_str!("../src/runtime/tasks/wayland_runtime/wayland_dispatch.rs");
+    let remove = source.split("fn remove_object(").nth(1).unwrap();
+    let surface = remove
+        .split("Some(ObjectRole::Surface) =>")
+        .nth(1)
+        .unwrap()
+        .split("Some(ObjectRole::XdgSurface) =>")
+        .next()
+        .unwrap();
+    assert!(
+        surface
+            .find("remove_object(client, surface.xdg_surface_id)")
+            .unwrap()
+            < surface
+                .find("maybe_finalize_buffer(client, buffer_id)")
+                .unwrap()
+    );
+    let xdg = remove
+        .split("Some(ObjectRole::XdgSurface) =>")
+        .nth(1)
+        .unwrap()
+        .split("Some(ObjectRole::XdgToplevel) =>")
+        .next()
+        .unwrap();
+    assert!(xdg.contains("remove_object(client, xdg.toplevel_id)"));
+}
+
+#[test]
+fn a_frame_edge_band_reaches_outside_the_frame_and_past_its_corners() {
+    use geometry::{FrameEdges, Rect, edges_near};
+    let r = Rect {
+        x: 100,
+        y: 50,
+        w: 200,
+        h: 120,
+    };
+    let edges = |x, y| edges_near(r, x, y, 5);
+    let only = |left, right, top, bottom| FrameEdges {
+        left,
+        right,
+        top,
+        bottom,
+    };
+    // On the line, and up to the margin inside or outside it.
+    assert_eq!(edges(100, 100), only(true, false, false, false));
+    assert_eq!(edges(95, 100), only(true, false, false, false));
+    assert_eq!(edges(105, 100), only(true, false, false, false));
+    assert_eq!(edges(305, 100), only(false, true, false, false));
+    assert_eq!(edges(200, 45), only(false, false, true, false));
+    assert_eq!(edges(200, 175), only(false, false, false, true));
+    // Just outside a corner takes both of its edges.
+    assert_eq!(edges(96, 46), only(true, false, true, false));
+    assert_eq!(edges(304, 174), only(false, true, false, true));
+    // Past the margin, and well inside the frame, there is no edge.
+    assert!(!edges(94, 100).any());
+    assert!(!edges(306, 100).any());
+    assert!(!edges(94, 44).any());
+    assert!(!edges(200, 100).any());
+}
+
+#[test]
+fn a_window_out_of_view_is_closed_only_when_nothing_keeps_it() {
+    use presence::Presence;
+    let none = Presence::default();
+    // Closed: the window manager's own, out of view for no reason.
+    assert!(!none.is_open());
+    for open in [
+        Presence {
+            visible: true,
+            ..none
+        },
+        // Behind its tab: what it shows and what runs in it stay.
+        Presence {
+            minimized: true,
+            ..none
+        },
+        // A tile that stepped back, and one that was put behind its tab.
+        Presence {
+            maximized: true,
+            ..none
+        },
+        Presence {
+            maximized: true,
+            minimized: true,
+            ..none
+        },
+        // Aside for the windows view.
+        Presence {
+            aside: true,
+            ..none
+        },
+        // A client's: the client decides when it closes.
+        Presence {
+            owned: true,
+            ..none
+        },
+    ] {
+        assert!(open.is_open(), "{open:?}");
+        // Retired, it is gone whatever else was true of it.
+        assert!(
+            !Presence {
+                retired: true,
+                ..open
+            }
+            .is_open(),
+            "{open:?}"
+        );
+    }
+}
+
+#[test]
+fn the_keyboard_visits_every_window_once_per_lap() {
+    use presence::{next_window, nth_window};
+    const DESKTOP: u16 = 6;
+    for order in [
+        &[][..],
+        &[44][..],
+        &[45, 44][..],
+        &[40, 44, 45, 46, 360, 361][..],
+        // The snapshot's order has empty places, and never the desktop.
+        &[44, 0, 45, 0, 6][..],
+    ] {
+        let windows: Vec<u16> = core::iter::once(DESKTOP)
+            .chain(order.iter().copied().filter(|id| *id != 0 && *id != 6))
+            .collect();
+        let mut seen = Vec::new();
+        let mut at = DESKTOP;
+        for _ in 0..windows.len() {
+            seen.push(at);
+            at = next_window(order, Some(at), DESKTOP);
+        }
+        // The same order every lap, from the first terminal back to it.
+        assert_eq!(seen, windows);
+        assert_eq!(at, DESKTOP);
+        // A window that has no tab, or none at all, starts with the desktop.
+        assert_eq!(next_window(order, Some(999), DESKTOP), DESKTOP);
+        assert_eq!(next_window(order, None, DESKTOP), DESKTOP);
+        for (at, id) in windows.iter().enumerate() {
+            assert_eq!(nth_window(order, DESKTOP, at + 1), Some(*id));
+        }
+        assert_eq!(nth_window(order, DESKTOP, windows.len() + 1), None);
+        assert_eq!(nth_window(order, DESKTOP, 0), None);
+    }
+}
+
+#[test]
+fn the_arrow_keys_move_and_size_a_window_inside_the_work_area() {
+    use arrange::{ArrangeKey as Key, Arranging, Mode, STEP, Side, Step};
+    use geometry::{RESIZE_MIN_H, RESIZE_MIN_W, Rect};
+    let bounds = Rect {
+        x: 56,
+        y: 48,
+        w: 863,
+        h: 636,
+    };
+    let start = Rect {
+        x: 80,
+        y: 72,
+        w: 400,
+        h: 300,
+    };
+    let mut on = Arranging::new(44, start);
+    assert_eq!(
+        on.key(Key::Right, false, bounds),
+        Step::Show(Rect {
+            x: 80 + STEP,
+            ..start
+        })
+    );
+    assert_eq!(on.key(Key::Left, false, bounds), Step::Show(start));
+    // Against an edge of the work area it stays, and nothing is drawn.
+    for _ in 0..40 {
+        on.key(Key::Up, false, bounds);
+    }
+    assert_eq!(on.now.y, bounds.y);
+    assert_eq!(on.key(Key::Up, false, bounds), Step::Nothing);
+    // Sizing moves the right and the lower edge, down to the least size.
+    assert_eq!(on.key(Key::Tab, false, bounds), Step::Switched(Mode::Size));
+    let at = on.now;
+    assert_eq!(
+        on.key(Key::Down, false, bounds),
+        Step::Show(Rect {
+            h: at.h + STEP,
+            ..at
+        })
+    );
+    for _ in 0..80 {
+        on.key(Key::Left, false, bounds);
+        on.key(Key::Up, false, bounds);
+    }
+    assert_eq!((on.now.w, on.now.h), (RESIZE_MIN_W, RESIZE_MIN_H));
+    assert_eq!((on.now.x, on.now.y), (at.x, at.y));
+    // Where it was is kept, for Esc.
+    assert_eq!(on.start, start);
+    assert_eq!(on.key(Key::Esc, false, bounds), Step::Back);
+    assert_eq!(on.key(Key::Enter, false, bounds), Step::Keep);
+    for (ch, step) in [('t', Step::Tile), ('M', Step::Minimize), ('x', Step::Close)] {
+        assert_eq!(on.key(Key::Char(ch), false, bounds), step);
+    }
+    assert_eq!(on.key(Key::Char('q'), false, bounds), Step::Nothing);
+    // The panes decide where a tile stands: the arrows put it on a side, or
+    // move the boundary beside it. Its rectangle is not touched.
+    let mut tile = Arranging::new(44, bounds);
+    assert_eq!(tile.key(Key::Right, true, bounds), Step::Put(Side::Right));
+    tile.key(Key::Tab, true, bounds);
+    assert_eq!(tile.key(Key::Up, true, bounds), Step::Share(Side::Top, -50));
+    assert_eq!(tile.now, bounds);
+}
+
+#[test]
+fn a_window_over_most_of_the_terminal_hides_what_is_typed_there() {
+    use geometry::{Rect, covers_most};
+    let terminal = Rect {
+        x: 56,
+        y: 48,
+        w: 863,
+        h: 636,
+    };
+    let at = |x, y, w, h| Rect { x, y, w, h };
+    // Another terminal as it opens, over nearly all of it.
+    assert!(covers_most(at(80, 72, 815, 588), terminal));
+    assert!(covers_most(terminal, terminal));
+    // A small window, one at the side, and one that is not over it at all.
+    assert!(!covers_most(at(104, 88, 440, 280), terminal));
+    assert!(!covers_most(at(500, 48, 780, 636), terminal));
+    assert!(!covers_most(at(930, 48, 300, 636), terminal));
+    // Beside it, however large.
+    assert!(!covers_most(at(919, 0, 2000, 2000), terminal));
+    // An empty area is covered by nothing.
+    assert!(!covers_most(terminal, at(0, 0, 0, 0)));
+}

@@ -1,0 +1,122 @@
+--- a/include/ui/cocoa-window-present.h
++++ b/include/ui/cocoa-window-present.h
+@@ -28,6 +28,10 @@
+     bool selected, completed, presented, command_error;
+     uint32_t command_status, unavailable_count;
+     double presented_time;
++    /* observed iff presented; zero drawable/time bits remain legitimate data. */
++    uint64_t callback_drawable_id, callback_time_bits;
++    /* Actual drawable/blit selections, frozen on the first presented callback. */
++    uint32_t draws_before_first_presented;
+ } CocoaPresentRecord;
+ 
+ typedef enum CocoaPresentFailureReason {
+@@ -118,7 +122,7 @@
+     const uint8_t *raw, size_t bytes, const uint8_t digest[32],
+     uint32_t native_count, const CocoaPresentTexture *texture)
+ {
+-    s->version = 2;
++    s->version = 3;
+     if (!native_count) {
+         return 0; /* Initial display/refreshes consume no observation slots. */
+     }
+@@ -160,7 +164,7 @@
+             !cocoa_present_texture_equal(&r->texture, texture)) {
+             cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_IMMUTABLE_PREFIX);
+         }
+-        return ordinal; /* First ticket retained; no record/callback growth. */
++        return ordinal; /* Original request/ticket retained; no callback replacement. */
+     }
+     *r = (CocoaPresentRecord){0};
+     r->ordinal = ordinal;
+@@ -215,8 +219,19 @@
+ {
+     CocoaPresentTicket empty = {0};
+     CocoaPresentRecord *r = cocoa_present_read_record(s, ordinal, generation);
+-    if (!r || r->selected || s->loss || s->invalid || s->overflow) {
++    if (!r || s->loss || s->invalid || s->overflow) {
+         return empty;
++    }
++    if (!r->presented) {
++        if (r->draws_before_first_presented == UINT32_MAX) {
++            s->overflow = true;
++            cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_TICKET);
++            return empty;
++        }
++        ++r->draws_before_first_presented;
++    }
++    if (r->selected) {
++        return empty; /* Original first ticket is never replaced. */
+     }
+     r->selected = true;
+     r->ticket_id = ordinal;
+@@ -283,6 +298,9 @@
+             return;
+         }
+         r->presented = true;
++        r->callback_drawable_id = drawable_id;
++        _Static_assert(sizeof(double) == sizeof(uint64_t), "64-bit double required");
++        memcpy(&r->callback_time_bits, &time, sizeof(time));
+         r->presented_time = isfinite(time) ? time : 0;
+         if (drawable_id != t.drawable_id || !isfinite(time) || time <= 0) {
+             cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_CALLBACK);
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -138,7 +138,7 @@
+ {
+     if (g_once_init_enter(&cocoa_present_once)) {
+         qemu_mutex_init(&cocoa_present_lock);
+-        cocoa_present_state.version = 2;
++        cocoa_present_state.version = 3;
+         g_once_init_leave(&cocoa_present_once, 1);
+     }
+ }
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -1932,7 +1932,7 @@
+     DisplayGLCtx *ctx = qemu_console_get_display_gl_ctx(con);
+     CocoaPresentSnapshot s;
+     if (con != native_observed_console || !ctx || !ctx->ops->dpy_gl_ctx_window_present ||
+-        ctx->ops->dpy_gl_ctx_window_present(ctx, &s) || s.version != 2 ||
++        ctx->ops->dpy_gl_ctx_window_present(ctx, &s) || s.version != 3 ||
+         s.record_count > COCOA_PRESENT_SLOTS) {
+         error_setg(errp, "actual Cocoa window presentation unavailable");
+         return NULL;
+@@ -1992,6 +1992,9 @@
+         p->command_status = r->command_status;
+         p->unavailable_count = r->unavailable_count;
+         p->presented_time = r->presented_time;
++        p->callback_drawable_id = r->callback_drawable_id;
++        p->callback_time_bits = r->callback_time_bits;
++        p->draws_before_first_presented = r->draws_before_first_presented;
+         *tail = g_new0(CocoaWindowPresentRecordList, 1);
+         (*tail)->value = p;
+         tail = &(*tail)->next;
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1945,6 +1945,13 @@
+ # @unavailable-count: Original presentation observation.
+ #
+ # @presented-time: Original presentation observation.
++#
++# @callback-drawable-id: First callback actual ID, observed iff presented.
++#
++# @callback-time-bits: First callback double raw bits, observed iff presented.
++#
++# @draws-before-first-presented: Actual drawable/blit selections for this frame,
++#     frozen at the first presented callback; zero is unobserved before selection.
+ #
+ # Since: 11.1
+ ##
+@@ -1988,7 +1995,10 @@
+             'command-error': 'bool',
+             'command-status': 'uint32',
+             'unavailable-count': 'uint32',
+-            'presented-time': 'number' },
++            'presented-time': 'number',
++            'callback-drawable-id': 'uint64',
++            'callback-time-bits': 'uint64',
++            'draws-before-first-presented': 'uint32' },
+   'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+ 
+ ##

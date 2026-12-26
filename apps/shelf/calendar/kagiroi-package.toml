@@ -1,0 +1,20 @@
+format = "kagiroi-package-v1"
+name = "calendar"
+version = "1.0"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+about = "予定のある日が色で分かります。「毎週 10:30 会議」のように書いて足します"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/calendar"
+command = "calendar"
+app = "カレンダー"
+
+[caps]
+display = true

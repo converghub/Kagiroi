@@ -1,0 +1,58 @@
+[package]
+name = "linux_compat"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+libos_common = { path = "../common" }
+abi = { path = "../../abi" }
+kagiroi_vfs = { path = "../vfs" }
+spin.workspace = true
+sha2.workspace = true
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+x86_64.workspace = true
+
+[features]
+browser-network-slot = []
+default = []
+logfs-replay = ["libos_common/logfs-replay"]
+linux-compat-server = []
+resident-images = ["linux-compat-server", "libos_common/resident-images"]
+linux-compat-server-bin = ["linux-compat-server"]
+
+[[bin]]
+name = "linux_compat_server"
+path = "src/bin/linux_compat_server.rs"
+required-features = ["linux-compat-server-bin"]
+test = false
+bench = false
+
+[dev-dependencies]
+libos_common = { path = "../common", features = ["host-mock-telemetry"] }
+spin.workspace = true
+
+[[test]]
+name = "server_fail_closed"
+path = "tests/server_fail_closed.rs"
+required-features = ["linux-compat-server"]
+
+[[test]]
+name = "compat_l0_contract"
+path = "tests/compat_l0_contract.rs"
+required-features = ["linux-compat-server"]
+
+[[test]]
+name = "compat_l1_contract"
+path = "tests/compat_l1_contract.rs"
+required-features = ["linux-compat-server"]
+
+[[test]]
+name = "event_substrate_contract"
+path = "tests/event_substrate_contract.rs"
+required-features = ["linux-compat-server"]

@@ -1,0 +1,171 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -149,18 +149,10 @@
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ /* Bounded creator ledger; native handles remain private. Querying a different
+  * context or reusing a destroyed handle cannot mint an old cookie. */
+-#define COCOA_NATIVE_CONTEXTS 16
++#include "cocoa-native-context-ledger.h"
+ static gsize cocoa_native_once;
+ static QemuMutex cocoa_native_lock;
+-static struct {
+-    QEMUGLContext handle;
+-    EGLDisplay display;
+-    uint64_t cookie;
+-    bool live;
+-} cocoa_native_contexts[COCOA_NATIVE_CONTEXTS];
+-static uint64_t cocoa_native_cookie;
+-static EGLDisplay cocoa_native_display = EGL_NO_DISPLAY;
+-static bool cocoa_native_invalid;
++static CocoaNativeContextLedger cocoa_native_ledger;
+ 
+ static void cocoa_native_init_lock(void)
+ {
+@@ -173,64 +165,21 @@
+ {
+     cocoa_native_init_lock();
+     qemu_mutex_lock(&cocoa_native_lock);
+-    if (!ctx || display == EGL_NO_DISPLAY ||
+-        cocoa_native_cookie == UINT64_MAX) {
+-        cocoa_native_invalid = true;
+-        goto end;
+-    }
+-    if (cocoa_native_display == EGL_NO_DISPLAY)
+-        cocoa_native_display = display;
+-    if (cocoa_native_display != display) {
+-        cocoa_native_invalid = true; /* A display-generation change is unknown. */
+-        goto end;
+-    }
+-    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
+-        if (cocoa_native_contexts[i].live && cocoa_native_contexts[i].handle == ctx) {
+-            cocoa_native_invalid = true;
+-            goto end;
+-        }
+-    }
+-    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
+-        if (!cocoa_native_contexts[i].live) {
+-            cocoa_native_contexts[i].handle = ctx;
+-            cocoa_native_contexts[i].display = display;
+-            cocoa_native_contexts[i].cookie = ++cocoa_native_cookie;
+-            cocoa_native_contexts[i].live = true;
+-            goto end;
+-        }
+-    }
+-    cocoa_native_invalid = true; /* No silent eviction on overflow. */
+-end:
++    cocoa_native_ledger_register(&cocoa_native_ledger, ctx, display);
+     qemu_mutex_unlock(&cocoa_native_lock);
+ }
+ static void cocoa_native_retire(QEMUGLContext ctx)
+ {
+     cocoa_native_init_lock();
+     qemu_mutex_lock(&cocoa_native_lock);
+-    bool found = false;
+-    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i)
+-        if (cocoa_native_contexts[i].live && cocoa_native_contexts[i].handle == ctx) {
+-            cocoa_native_contexts[i].live = false;
+-            found = true;
+-            break;
+-        }
+-    if (!found)
+-        cocoa_native_invalid = true;
++    cocoa_native_ledger_retire(&cocoa_native_ledger, ctx);
+     qemu_mutex_unlock(&cocoa_native_lock);
+ }
+ static uint64_t cocoa_native_lookup(QEMUGLContext ctx, EGLDisplay display)
+ {
+-    uint64_t cookie = 0;
+     cocoa_native_init_lock();
+     qemu_mutex_lock(&cocoa_native_lock);
+-    if (!cocoa_native_invalid)
+-        for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i)
+-            if (cocoa_native_contexts[i].live &&
+-                cocoa_native_contexts[i].handle == ctx &&
+-                cocoa_native_contexts[i].display == display) {
+-                cookie = cocoa_native_contexts[i].cookie;
+-                break;
+-            }
++    uint64_t cookie = cocoa_native_ledger_lookup(&cocoa_native_ledger, ctx, display);
+     qemu_mutex_unlock(&cocoa_native_lock);
+     return cookie;
+ }
+--- /dev/null
++++ b/ui/cocoa-native-context-ledger.h
+@@ -0,0 +1,77 @@
++/* Private Cocoa observer state; caller owns the existing mutex. */
++#ifndef QEMU_COCOA_NATIVE_CONTEXT_LEDGER_H
++#define QEMU_COCOA_NATIVE_CONTEXT_LEDGER_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#define COCOA_NATIVE_CONTEXTS 16
++
++typedef struct CocoaNativeContextLedger {
++    struct {
++        void *handle;
++        void *display;
++        uint64_t cookie;
++        bool live;
++    } contexts[COCOA_NATIVE_CONTEXTS];
++    uint64_t cookie;
++    void *display;
++    bool invalid;
++} CocoaNativeContextLedger;
++
++static inline void cocoa_native_ledger_register(CocoaNativeContextLedger *ledger,
++                                                void *ctx, void *display)
++{
++    /* Failed capability creation owns no context and cannot poison custody. */
++    if (!ctx)
++        return;
++    if (!display || ledger->cookie == UINT64_MAX) {
++        ledger->invalid = true;
++        return;
++    }
++    if (!ledger->display)
++        ledger->display = display;
++    if (ledger->display != display) {
++        ledger->invalid = true;
++        return;
++    }
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
++        if (ledger->contexts[i].live && ledger->contexts[i].handle == ctx) {
++            ledger->invalid = true;
++            return;
++        }
++    }
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
++        if (!ledger->contexts[i].live) {
++            ledger->contexts[i].handle = ctx;
++            ledger->contexts[i].display = display;
++            ledger->contexts[i].cookie = ++ledger->cookie;
++            ledger->contexts[i].live = true;
++            return;
++        }
++    }
++    ledger->invalid = true;
++}
++
++static inline void cocoa_native_ledger_retire(CocoaNativeContextLedger *ledger,
++                                              void *ctx)
++{
++    for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i) {
++        if (ledger->contexts[i].live && ledger->contexts[i].handle == ctx) {
++            ledger->contexts[i].live = false;
++            return;
++        }
++    }
++    ledger->invalid = true;
++}
++
++static inline uint64_t cocoa_native_ledger_lookup(const CocoaNativeContextLedger *ledger,
++                                                void *ctx, void *display)
++{
++    if (!ledger->invalid)
++        for (int i = 0; i < COCOA_NATIVE_CONTEXTS; ++i)
++            if (ledger->contexts[i].live && ledger->contexts[i].handle == ctx &&
++                ledger->contexts[i].display == display)
++                return ledger->contexts[i].cookie;
++    return 0;
++}
++#endif

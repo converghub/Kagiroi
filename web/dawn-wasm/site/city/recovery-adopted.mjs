@@ -1,0 +1,44 @@
+// A fixed copy of a circuit found and checked in a past guest experiment.
+export const generation=56;
+export const depth=28;
+export const source='3220ba49411b327ce338a2986f2d8167c2484a10095c3a9dd0c0475486821914';
+export const circuit='55f4b78b399dc883ea6dada6ba0863a7525daeda190c66934ecbdc70baccb63a';
+export const registers=27;
+export function encodeColumns(data) {
+  let r0=data[0],r1=data[1],r2=data[2],r3=data[3],r4=data[4],r5=data[5],r6=data[6],r7=data[7],r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19,r20,r21,r22,r23,r24,r25,r26;
+  r8=r5^r6;
+  r9=r1^r3;
+  r10=r4^r7;
+  r11=r8^r7;
+  r12=r1^r2;
+  r13=r0^r9;
+  r13=r13^r5;
+  r14=r2^r3;
+  r15=r0^r2;
+  r16=r15^r3;
+  r17=r15^r9;
+  r18=r15^r4;
+  r18=r18^r8;
+  r8=r8^r10;
+  r14=r14^r8;
+  r17=r17^r8;
+  r19=r0^r1;
+  r1=r1^r6;
+  r20=r2^r9;
+  r21=r4^r5;
+  r2=r2^r21;
+  r22=r4^r6;
+  r6=r9^r6;
+  r9=r9^r10;
+  r4=r16^r4;
+  r23=r0^r3;
+  r3=r3^r22;
+  r24=r19^r11;
+  r25=r15^r1;
+  r26=r12^r5;
+  r12=r12^r10;
+  r10=r16^r10;
+  r16=r16^r11;
+  r11=r20^r11;
+  return [r17,r4,r13,r25,r19,r15,r23,r0,r7,r8,r21,r22,r7,r11,r12,r6,r5,r14,r9,r2,r1,r16,r24,r26,r3,r10,r18,r20];
+}

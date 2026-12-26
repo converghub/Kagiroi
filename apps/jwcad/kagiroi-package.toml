@@ -1,0 +1,21 @@
+format = "kagiroi-package-v1"
+name = "jwcad"
+version = "10.03.8"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+
+[source]
+type = "local-dev"
+revision = "8aacc55c4d63775c351c955709c30716d3efb0e0038e720d6a0808153670c370"
+
+[caps]
+display = true
+fs = ["home:rw", "tmp:rw", "work:rw"]
+
+[[entry]]
+path = "jwcad"
+command = "jwcad"
+app = "Jw_cad"

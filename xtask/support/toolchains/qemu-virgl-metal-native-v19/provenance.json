@@ -1,0 +1,163 @@
+{
+  "schema": "kagiroi.gpu_backend_patch_proposal.v1",
+  "role": "unapplied_uncompiled_proposal",
+  "acceptance_eligible": false,
+  "release_proof": false,
+  "direct_merge": false,
+  "applied": false,
+  "compiled": false,
+  "tests_run": false,
+  "guest_run": false,
+  "allowed_write_root": ".agents/proposals/gpu-backend-native57",
+  "source_roots_read_only": {
+    "virglrenderer": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer",
+    "qemu": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu"
+  },
+  "source_commits": {
+    "virglrenderer": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+    "qemu": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305"
+  },
+  "baseline_qemu_postpatch_lock": "xtask/support/toolchains/qemu-virgl-metal-readback-v5/source-lock.json",
+  "patches": [
+    {
+      "order": 1,
+      "project": "virglrenderer",
+      "path": "0001-virglrenderer-native-backend-observation.patch",
+      "sha256": "77d113af2ba45edc9142f23b76f4fcc578c853bbbea5c7cc0b8d3b0d4369a01b"
+    },
+    {
+      "order": 2,
+      "project": "qemu",
+      "path": "0002-qemu-native-backend-observation.patch",
+      "sha256": "e61b593e24934ae6449617402a68eae3aa6f291d1642c137746a0b5e094c0173"
+    }
+  ],
+  "files": [
+    {
+      "project": "qemu",
+      "relative_path": "hw/display/virtio-gpu-virgl.c",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/hw/display/virtio-gpu-virgl.c",
+      "preimage_sha256": "a57ff9a0275943f99c2566b00f7aa5877715948b427d9f648bcbf7191798e200",
+      "postimage_sha256": "9e1f82019bc05ffcca12092635ecccc9af32043fbe03b0be47d6da2e0ae3cac7",
+      "new_file": false
+    },
+    {
+      "project": "qemu",
+      "relative_path": "include/ui/console.h",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/include/ui/console.h",
+      "preimage_sha256": "87793a0201ce52968224274de84dd0d159aae722739fda46fbf4dbb932fb038a",
+      "postimage_sha256": "fc2eeb5dea939f70eedcbf33561c26e9cfc0a2b3f6ae055f2bb296e633e6b4ad",
+      "new_file": false
+    },
+    {
+      "project": "qemu",
+      "relative_path": "qapi/ui.json",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/qapi/ui.json",
+      "preimage_sha256": "22b1043d99eecb3733dcc066da742e6df21a92d899cd19c429526f2c2be9acdc",
+      "postimage_sha256": "b9dc2ad4cc2377bf2defc1c4340277d5765158209870f695f626a72110e11ea4",
+      "new_file": false
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/cocoa.m",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/ui/cocoa.m",
+      "preimage_sha256": "d76da02072da1bd7e37c0c28f5b21efd5f85ab33a4e22c8a72efdcb4858b67c7",
+      "postimage_sha256": "86ad87382e17dd71e530f140d5bab78023c726dba43dd1a7e2d4c967ffedd7e7",
+      "new_file": false
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/console.c",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/ui/console.c",
+      "preimage_sha256": "d41c0b8f8970d74378699cac6b571e999e7c88ec51f4bd4895dc8c2ae46da9fe",
+      "postimage_sha256": "56bd03ed1fe1c0b7f0780d0787caedc7e1843cc30967cd3d86d20552329173b1",
+      "new_file": false
+    },
+    {
+      "project": "qemu",
+      "relative_path": "ui/meson.build",
+      "source_commit": "fdaf37123a5cf6d74a9da7cd97d1b5b18eadd305",
+      "source_path": "out/toolchains/qemu-virgl-metal-readback-v2/sources/qemu/ui/meson.build",
+      "preimage_sha256": "1a8240a6a5ba9957caacf55d647b4daadebcb0a7c52b14c1d3305d2b091a2d76",
+      "postimage_sha256": "11d5eef2c679e2fbd94de844349b3c2e616f1ae897669191c39759ba840d0c70",
+      "new_file": false
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/meson.build",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer/src/meson.build",
+      "preimage_sha256": "d4d548ae57fe1eff91a9a1aee2815ae500a61358f2baed33a9840daaa801d458",
+      "postimage_sha256": "2af4797b7a833e3cd810dde87124d30ca628012fa6403fb8c810d8e23c92ea2b",
+      "new_file": false
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/virgl_native_observation.h",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": null,
+      "preimage_sha256": null,
+      "postimage_sha256": "63f697dc9c4795b265875af8bcd5a5a3d253bb4dd448ea21a212ebb91816579c",
+      "new_file": true
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/virglrenderer.c",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer/src/virglrenderer.c",
+      "preimage_sha256": "27a3cf55334576f73d0a3f7ef8dd71a51666a630480f939b8e84d666a1cb5a5b",
+      "postimage_sha256": "f395c1f712837fe07b71d0556919c73262d523d918ef07fdf8f92080826b5a96",
+      "new_file": false
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/vrend/vrend_decode.c",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer/src/vrend/vrend_decode.c",
+      "preimage_sha256": "fa74df51019af22c73edf8a12643cf5301191104cbe9e48c398d30013864537f",
+      "postimage_sha256": "22af31499842905d8a5e7f70bc4cc0339f533454f7c71b3e7a85e3d72f145446",
+      "new_file": false
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/vrend/vrend_native_observation.c",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": null,
+      "preimage_sha256": null,
+      "postimage_sha256": "d320bbea8237ca4fe3c8bb06d4ce967de0900338eab0cfd2fc8b4413d7bfd04f",
+      "new_file": true
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/vrend/vrend_native_observation.h",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": null,
+      "preimage_sha256": null,
+      "postimage_sha256": "3188c3545b75f9eb73cf5d8c082c2d0b0328bd0321a0467ab1f9b9c90a6ba43a",
+      "new_file": true
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/vrend/vrend_renderer.c",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer/src/vrend/vrend_renderer.c",
+      "preimage_sha256": "88ce35ef28db1da8631166dbce4fb45cac2a2cf23f9702f026127f75808369cc",
+      "postimage_sha256": "5d96a742601fb16f88a9f210af90f92bd25f837c40c11117767c45803176768a",
+      "new_file": false
+    },
+    {
+      "project": "virglrenderer",
+      "relative_path": "src/vrend/vrend_renderer.h",
+      "source_commit": "d3c970599eb0bfbfe417b86d87fc0e0641da9512",
+      "source_path": "out/toolchains/qemu-virgl-metal-v1/sources/virglrenderer/src/vrend/vrend_renderer.h",
+      "preimage_sha256": "9885849af96d1981048b8dd03d2924087993eb384dc927965bf2679a4009b0b9",
+      "postimage_sha256": "8f3ab6e3ee2cb31638faeecc6ecea3ffe9537afe2429514d30f00f321eaef84f",
+      "new_file": false
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+Typefaces embedded in DisplayOS for the product UI.
+
+Cantarell-Regular.ttf
+  Cantarell Regular, Version 0.05 (name table)
+  Copyright (c) 2009-2011 Understanding Limited, Copyright (c) 2010-2011 Jakub Steiner
+  (the full notice is in the font and in OFL.txt)
+  License: SIL Open Font License 1.1 (OFL.txt)
+  Taken unmodified from the crate sctk-adwaita 0.10.1 (src/title/Cantarell-Regular.ttf).
+  SHA-256: d15f25bcdaba2e25f54c32d4e29e68fedeb1b7a1d8fbc83f7c4475916e93b55f
+
+Inter-Regular.ttf
+  Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+  License: SIL Open Font License 1.1 (Inter-LICENSE.txt)
+  Taken unmodified from the crate cosmic-text 0.19.0 (fonts/Inter-Regular.ttf).
+  SHA-256: 3127f0b873387ee37e2040135a06e9e9c05030f509eb63689529becf28b50384
+
+FiraMono-Medium.ttf
+  Digitized data copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A.
+  License: SIL Open Font License 1.1 (FiraMono-LICENSE.txt)
+  Taken unmodified from the crate cosmic-text 0.19.0 (fonts/FiraMono-Medium.ttf).
+  SHA-256: 5f9173ce3d05fadef74c7eed06570d54e4f75bd0cd9860726fb2987a7f848292
+
+NotoSansJP-Regular.otf
+  Noto Sans JP Regular, Version 2.004 (name table: "Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603")
+  Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+  License: SIL Open Font License 1.1 (NotoSansJP-LICENSE.txt, the upstream Sans/LICENSE).
+  Source: https://github.com/notofonts/noto-cjk, Sans/SubsetOTF/JP/NotoSansJP-Regular.otf,
+  last changed there by commit 165c01b46ea533872e002e0785ff17e44f6d97d8 (2021-04-30).
+  Identity checked on 2026-11-21 against that repository without downloading the file:
+  size 4533028 bytes and git blob id 4af556abb9cc42e585aab777b01857246a110746 both match.
+  The embedded bytes came from a copy installed on the development machine; unmodified.
+  SHA-256: dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073
+
+dawn-jp-16.bin
+  See dawn-jp-LICENSE.txt. Used where NotoSansJP-Regular.otf has no glyph, and by the terminal grid.
+
+The files are embedded as they are. A face that is subset or otherwise
+changed must follow the naming terms of its license.

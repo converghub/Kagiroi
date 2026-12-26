@@ -1,0 +1,100 @@
+/* A second Dawn window beside the memo. The window, title, controls,
+   primary action, lamp and comparison renderer are shared with the desk. */
+.kr { font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#compiler {
+  z-index:2; inset:3.4rem auto auto 4.25rem;
+  width:min(40rem,calc(100% - min(58%, 40rem) - 7rem));
+  max-height:calc(100% - 5.4rem);
+}
+.kr .window-title { padding-right:.9rem }
+.kr .window-title span { color:var(--ink-faint); font-size:11px }
+.kr .window-title b {
+  color:var(--warm); background:color-mix(in srgb,var(--warm) 10%,transparent);
+  padding:.12rem .55rem; border-radius:2rem; font-size:11px; font-weight:600;
+}
+#compiler h3,.kr-report section h2 { font-size:1.16rem; font-weight:600; margin:.95rem 0 .25rem }
+.kr p { color:var(--ink-soft); margin:.35rem 0 .7rem; line-height:1.65 }
+.kr .kr-lead { font-size:12px }
+.kr-tree { margin:.8rem 0 }
+.kr-tree ol { padding:0; margin:0; list-style:none }
+.kr-tree li {
+  display:grid; grid-template-columns:1rem 1fr auto; align-items:center;
+  gap:.6rem; padding:.48rem .8rem; min-height:38px; font-size:12px;
+}
+.kr-tree li + li { border-top:1px solid var(--line) }
+.kr-tree li strong { font-weight:500 }
+.kr-tree li strong small { margin-left:.65rem; font-size:11px; color:var(--ink-soft) }
+.kr-tree li b { color:var(--warm); font:500 12px var(--mono) }
+.kr-tree li span { text-align:right; color:var(--ink-soft) }
+.kr-tree li em { font-style:normal; margin-right:.8rem }
+.kr-tree li[data-choice=selected] { background:color-mix(in srgb,var(--ok) 9%,transparent) }
+.kr-tree li[data-choice=selected] :is(small,b) { color:var(--ok) }
+.kr-cost { color:var(--ink); font-weight:600; margin:.8rem 0 .25rem }
+.kr-line { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.3rem .8rem }
+.kr-line .dawn-status { margin:0 }
+.kr-line > :last-child,.kr-mentor { font-size:12px; color:var(--ink-soft) }
+.kr .toolbar button { height:auto; min-height:2rem; white-space:normal; padding-block:.23rem }
+.kr-buttons button { flex:auto }
+.kr-research {
+  margin-top:.85rem; background:var(--well); padding:.75rem;
+  border:1px solid var(--line); border-radius:var(--radius);
+}
+.kr-mentor select { font-size:12px; color:var(--ink) }
+.kr-watch { margin-top:.65rem }
+.kr-watch button { color:var(--warm) }
+.kr [aria-pressed=true] { color:var(--warm); border-color:color-mix(in srgb,var(--warm) 55%,transparent) }
+.kr .kr-caption { flex:1 1 14rem; margin:0; font-size:11px }
+.kr-links { gap:.45rem }
+.kr-links button { flex:auto; font-size:12px }
+.kr .kr-foot { font-size:11px; margin:.8rem 0 0 }
+.kr-report select { max-width:100%; min-width:0 }
+.kr-report .kr-daily {
+  padding:.9rem; background:var(--well); margin:.9rem 0 1.1rem;
+  border:1px solid var(--line); border-radius:var(--radius-small);
+}
+.kr-daily > div { display:flex; gap:.5rem; flex-wrap:wrap }
+.kr-report h3 { font-size:1.04rem; margin:1rem 0 .6rem }
+.kr-report h4 { margin:1rem 0 .45rem }
+.kr-report code,.kr-report pre { display:block; font:12px/1.65 var(--mono); color:var(--ink-soft) }
+.kr-report pre {
+  padding:.8rem; background:var(--well); max-height:45vh; overflow:auto;
+  border:1px solid var(--line); border-radius:var(--radius-small);
+}
+.kr-table { overflow:auto; margin:1rem 0 }
+.kr-table table { width:100%; border-collapse:collapse; font-size:12px }
+.kr-table :is(td,th) {
+  border-bottom:1px solid var(--line); padding:.6rem .65rem; text-align:right; white-space:nowrap;
+}
+.kr-table :is(td,th):first-child,.kr-table :is(td,th):last-child { text-align:left }
+.kr-table th { font-weight:500; color:var(--ink-soft) }
+.kr-chosen { color:var(--ok); background:color-mix(in srgb,var(--ok) 7%,transparent) }
+.kr-report details { border-top:1px solid var(--line); padding-top:.75rem }
+.kr-report summary { color:var(--ink); cursor:pointer }
+dialog.kr-mail { width:min(43rem,94vw) }
+.kr-mail section { padding-bottom:1rem; border-bottom:1px solid var(--line) }
+.kr-mail label { display:inline-block; position:relative; overflow:hidden; margin:.45rem 0 }
+.kr-mail label:focus-within { outline:2px solid var(--warm); outline-offset:2px }
+.kr-mail label:has(:disabled) { opacity:.5 }
+.kr-mail input { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100% }
+.kr-mail label,.kr-mail a {
+  cursor:pointer; border:1px solid var(--line); padding:.3rem .7rem; border-radius:var(--radius-small);
+  color:var(--ink); background:var(--tint); text-decoration:none;
+}
+.kr-mail a:not([hidden]) { display:inline-block; margin:.5rem 0 0 .7rem }
+.kr-mail #compiler-verdict { margin:.9rem 0 0; color:var(--ok) }
+.kr-mail[data-state=invalid] #compiler-verdict { color:var(--warm) }
+.kr-mail #compiler-try { height:auto; padding-block:.4rem; white-space:normal }
+@media(max-width:1000px) {
+  #compiler { left:1rem; width:calc(42% - 3rem) }
+}
+@media(max-width:1200px) {
+  .kr-tree li { grid-template-columns:1rem 1fr; gap:.25rem .6rem }
+  .kr-tree li span { grid-column:2; text-align:left }
+  .kr-tree li em { display:block }
+}
+@media(max-width:700px) {
+  #compiler { inset:2.9rem .5rem auto; width:auto; max-height:calc(42% - 5.7rem) }
+  .kr .window-title span { display:none }
+  .kr-report :is(button,select) { max-width:100%; font-size:12px }
+  .kr-report button:not(.window-close) { height:auto; min-height:2rem; white-space:normal }
+}

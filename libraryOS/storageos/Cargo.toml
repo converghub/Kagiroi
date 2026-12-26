@@ -1,0 +1,54 @@
+[package]
+name = "storageos"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+libos_common = { path = "../common" }
+abi = { path = "../../abi" }
+kagiroi_rt = { path = "../kagiroi_rt" }
+spin.workspace = true
+linked_list_allocator = "0.10"
+kagiroi_compat_rt = { path = "../kagiroi_compat_rt" }
+heapless = { version = "0.8", default-features = false }
+ioos = { path = "../ioos" }
+kagiroi_pkg_format = { path = "../../crates/kagiroi_pkg_format" }
+memoryos = { path = "../memoryos" }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+
+[features]
+default = []
+verbose-log = []
+self-host-build-volume = []
+self-host-seeded-build-volume = ["self-host-build-volume"]
+self-host-workspace-mount = []
+self-host-image-volume = ["self-host-workspace-mount"]
+resident-images = ["libos_common/resident-images"]
+reader-restart = ["resident-images"]
+reader-fixture = []
+reader-page = ["resident-images"]
+
+[[bin]]
+name = "storageos-widths"
+path = "src/widths.rs"
+required-features = ["reader-fixture"]
+test = false
+bench = false
+
+[[bin]]
+name = "storageos"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "storageos-next"
+path = "src/next.rs"
+required-features = ["resident-images"]
+test = false
+bench = false

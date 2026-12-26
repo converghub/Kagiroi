@@ -1,0 +1,272 @@
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -24,6 +24,7 @@
+ 
+ #define VIRGL_RENDERER_UNSTABLE_APIS
+ #include <virglrenderer.h>
++#include "hw/virtio/virtio-gpu-2d-scanout.h"
+ #include <virgl_native_observation.h>
+ #include "ui/cocoa-window-present.h"
+ #include "qapi/qapi-commands-ui.h"
+@@ -460,17 +461,8 @@
+     res->base.dmabuf_fd = -1;
+     QTAILQ_INSERT_HEAD(&g->reslist, &res->base, next);
+ 
+-    args.handle = c2d.resource_id;
+-    args.target = 2;
+-    args.format = c2d.format;
+-    args.bind = (1 << 1);
+-    args.width = c2d.width;
+-    args.height = c2d.height;
+-    args.depth = 1;
+-    args.array_size = 1;
+-    args.last_level = 0;
+-    args.nr_samples = 0;
+-    args.flags = VIRTIO_GPU_RESOURCE_FLAG_Y_0_TOP;
++    args = qemu_virgl_2d_scanout_args(c2d.resource_id, c2d.format,
++                                       c2d.width, c2d.height);
+     virgl_renderer_resource_create(&args, NULL, 0);
+ }
+ 
+@@ -1940,7 +1932,7 @@
+     DisplayGLCtx *ctx = qemu_console_get_display_gl_ctx(con);
+     CocoaPresentSnapshot s;
+     if (con != native_observed_console || !ctx || !ctx->ops->dpy_gl_ctx_window_present ||
+-        ctx->ops->dpy_gl_ctx_window_present(ctx, &s) || s.version != 1 ||
++        ctx->ops->dpy_gl_ctx_window_present(ctx, &s) || s.version != 2 ||
+         s.record_count > COCOA_PRESENT_SLOTS) {
+         error_setg(errp, "actual Cocoa window presentation unavailable");
+         return NULL;
+@@ -1951,6 +1943,7 @@
+     out->overflow = s.overflow;
+     out->loss = s.loss;
+     out->invalid = s.invalid;
++    out->first_failure_reason = g_strdup(cocoa_present_failure_name(s.first_failure_reason));
+     out->device_path = g_strdup("/machine/peripheral/video0/virtio-backend");
+     CocoaWindowPresentRecordList **tail = &out->records;
+     for (uint32_t i = 0; i < s.record_count; ++i) {
+diff --git a/include/hw/virtio/virtio-gpu-2d-scanout.h b/include/hw/virtio/virtio-gpu-2d-scanout.h
+new file mode 100644
+--- /dev/null
++++ b/include/hw/virtio/virtio-gpu-2d-scanout.h
+@@ -0,0 +1,16 @@
++/* Shared exact args for the production RESOURCE_CREATE_2D handler. */
++#ifndef QEMU_VIRGL_2D_SCANOUT_H
++#define QEMU_VIRGL_2D_SCANOUT_H
++#include <virglrenderer.h>
++static inline struct virgl_renderer_resource_create_args
++qemu_virgl_2d_scanout_args(uint32_t resource, uint32_t format,
++                          uint32_t width, uint32_t height)
++{
++    return (struct virgl_renderer_resource_create_args) {
++        .handle = resource, .target = 2, .format = format,
++        .bind = VIRGL_RES_BIND_RENDER_TARGET | VIRGL_RES_BIND_SCANOUT,
++        .width = width, .height = height, .depth = 1, .array_size = 1,
++        .last_level = 0, .nr_samples = 0, .flags = 1,
++    };
++}
++#endif
+diff --git a/include/ui/cocoa-window-present.h b/include/ui/cocoa-window-present.h
+--- a/include/ui/cocoa-window-present.h
++++ b/include/ui/cocoa-window-present.h
+@@ -30,11 +30,49 @@
+     double presented_time;
+ } CocoaPresentRecord;
+ 
++typedef enum CocoaPresentFailureReason {
++    COCOA_PRESENT_FAILURE_NONE,
++    COCOA_PRESENT_FAILURE_RAW_FLUSH,
++    COCOA_PRESENT_FAILURE_NO_NATIVE_TEXTURE,
++    COCOA_PRESENT_FAILURE_TEXTURE_GEOMETRY,
++    COCOA_PRESENT_FAILURE_FLUSH_GEOMETRY,
++    COCOA_PRESENT_FAILURE_IMMUTABLE_PREFIX,
++    COCOA_PRESENT_FAILURE_TICKET,
++    COCOA_PRESENT_FAILURE_WINDOW,
++    COCOA_PRESENT_FAILURE_CALLBACK,
++} CocoaPresentFailureReason;
++static inline const char *cocoa_present_failure_name(CocoaPresentFailureReason r)
++{
++    switch (r) {
++    case COCOA_PRESENT_FAILURE_NONE: return "none";
++    case COCOA_PRESENT_FAILURE_RAW_FLUSH: return "raw-flush";
++    case COCOA_PRESENT_FAILURE_NO_NATIVE_TEXTURE: return "no-native-texture";
++    case COCOA_PRESENT_FAILURE_TEXTURE_GEOMETRY: return "texture-geometry";
++    case COCOA_PRESENT_FAILURE_FLUSH_GEOMETRY: return "flush-geometry";
++    case COCOA_PRESENT_FAILURE_IMMUTABLE_PREFIX: return "immutable-prefix";
++    case COCOA_PRESENT_FAILURE_TICKET: return "ticket";
++    case COCOA_PRESENT_FAILURE_WINDOW: return "window";
++    case COCOA_PRESENT_FAILURE_CALLBACK: return "callback";
++    }
++    return "unknown";
++}
++
+ typedef struct CocoaPresentSnapshot {
+     uint32_t version, record_count;
+     bool overflow, loss, invalid;
++    CocoaPresentFailureReason first_failure_reason;
+     CocoaPresentRecord records[COCOA_PRESENT_SLOTS];
+ } CocoaPresentSnapshot;
++
++/* First failure is diagnostic; it cannot repair or change operation outcomes. */
++static inline void cocoa_present_invalidate(CocoaPresentSnapshot *s,
++                                            CocoaPresentFailureReason reason)
++{
++    s->invalid = true;
++    if (s->first_failure_reason == COCOA_PRESENT_FAILURE_NONE) {
++        s->first_failure_reason = reason;
++    }
++}
+ 
+ /* A value, never a CocoaGLRead/native pointer. Slots are never reused. */
+ typedef struct CocoaPresentTicket {
+@@ -80,7 +118,7 @@
+     const uint8_t *raw, size_t bytes, const uint8_t digest[32],
+     uint32_t native_count, const CocoaPresentTexture *texture)
+ {
+-    s->version = 1;
++    s->version = 2;
+     if (!native_count) {
+         return 0; /* Initial display/refreshes consume no observation slots. */
+     }
+@@ -91,17 +129,24 @@
+     if (s->invalid || s->loss || s->overflow) {
+         return 0;
+     }
+-    if ((native_count & 1) || !raw || bytes != 48 || !digest || !texture ||
++    if ((native_count & 1) || !raw || bytes != 48 || !digest ||
+         cocoa_present_le32(raw) != 0x104 || cocoa_present_le32(raw + 4) != 1 ||
+         !cocoa_present_le64(raw + 8) || cocoa_present_le32(raw + 16) != 0 ||
+         cocoa_present_le32(raw + 20) || cocoa_present_le32(raw + 44) ||
+-        !cocoa_present_le32(raw + 40) || !texture->generation ||
+-        !texture->registry_id || !texture->format || !texture->width ||
+-        !texture->height || !texture->crop_width || !texture->crop_height ||
+-        texture->x > texture->width || texture->y > texture->height ||
++        !cocoa_present_le32(raw + 40)) {
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_RAW_FLUSH);
++        return 0;
++    }
++    if (!texture || !texture->generation || !texture->registry_id || !texture->format) {
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_NO_NATIVE_TEXTURE);
++        return 0;
++    }
++    if (!texture->width || !texture->height || !texture->crop_width ||
++        !texture->crop_height || texture->x > texture->width ||
++        texture->y > texture->height ||
+         texture->crop_width > texture->width - texture->x ||
+         texture->crop_height > texture->height - texture->y) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_TEXTURE_GEOMETRY);
+         return 0;
+     }
+     uint32_t ordinal = native_count / 2;
+@@ -113,7 +158,7 @@
+     if (ordinal <= s->record_count) {
+         if (r->request_bytes != bytes || memcmp(r->request_sha256, digest, 32) ||
+             !cocoa_present_texture_equal(&r->texture, texture)) {
+-            s->invalid = true;
++            cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_IMMUTABLE_PREFIX);
+         }
+         return ordinal; /* First ticket retained; no record/callback growth. */
+     }
+@@ -130,7 +175,7 @@
+     r->height = cocoa_present_le32(raw + 36);
+     if (!r->width || !r->height || r->x != texture->x || r->y != texture->y ||
+         r->width != texture->crop_width || r->height != texture->crop_height) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_FLUSH_GEOMETRY);
+         return 0;
+     }
+     memcpy(r->request_sha256, digest, 32);
+@@ -148,7 +193,7 @@
+     }
+     if (ordinal > s->record_count || ordinal > COCOA_PRESENT_SLOTS ||
+         s->records[ordinal - 1].texture.generation != generation) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_TICKET);
+         return NULL;
+     }
+     return &s->records[ordinal - 1];
+@@ -193,7 +238,7 @@
+         !r->window_visible || r->window_miniaturized || !r->window_occlusion_visible ||
+         !r->screen_present ||
+         r->window_number <= 0) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_WINDOW);
+     }
+     return (CocoaPresentTicket){ordinal, r->ticket_id, generation, w->drawable_id};
+ }
+@@ -201,12 +246,12 @@
+                                                              CocoaPresentTicket t)
+ {
+     if (!t.ordinal) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_TICKET);
+         return NULL;
+     }
+     CocoaPresentRecord *r = cocoa_present_read_record(s, t.ordinal, t.texture_generation);
+     if (r && (!r->selected || r->ticket_id != t.ticket_id || r->drawable_id != t.drawable_id)) {
+-        s->invalid = true;
++        cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_TICKET);
+         return NULL;
+     }
+     return r;
+@@ -224,7 +269,7 @@
+         r->command_status = status;
+         r->command_error = error;
+         if (status != 4 || error) {
+-            s->invalid = true;
++            cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_CALLBACK);
+         }
+     }
+ }
+@@ -240,7 +285,7 @@
+         r->presented = true;
+         r->presented_time = isfinite(time) ? time : 0;
+         if (drawable_id != t.drawable_id || !isfinite(time) || time <= 0) {
+-            s->invalid = true;
++            cocoa_present_invalidate(s, COCOA_PRESENT_FAILURE_CALLBACK);
+         }
+     }
+ }
+diff --git a/qapi/ui.json b/qapi/ui.json
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1996,7 +1996,7 @@
+ #
+ # Bounded non-consuming Cocoa Metal presentation snapshot.
+ #
+-# @version: Original presentation observation.
++# @version: Version 2 requires the first invalidation reason.
+ #
+ # @record-count: Original presentation observation.
+ #
+@@ -2007,6 +2007,8 @@
+ # @invalid: Original presentation observation.
+ #
+ # @device-path: Original presentation observation.
++#
++# @first-failure-reason: First invalidation reason; none while valid.
+ #
+ # @records: Original presentation observation.
+ #
+@@ -2018,6 +2020,7 @@
+             'overflow': 'bool',
+             'loss': 'bool',
+             'invalid': 'bool',
++            'first-failure-reason': 'str',
+             'device-path': 'str',
+             'records': ['CocoaWindowPresentRecord'] },
+   'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -138,7 +138,7 @@
+ {
+     if (g_once_init_enter(&cocoa_present_once)) {
+         qemu_mutex_init(&cocoa_present_lock);
+-        cocoa_present_state.version = 1;
++        cocoa_present_state.version = 2;
+         g_once_init_leave(&cocoa_present_once, 1);
+     }
+ }

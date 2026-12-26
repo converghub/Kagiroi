@@ -1,0 +1,54 @@
+#city-people .kc-council {
+  font:13px/1.65 var(--face);
+  padding:0 0 24px;
+  margin:0 0 24px;
+  border-bottom:1px solid var(--line-strong);
+  overflow-wrap:anywhere;
+}
+.kc-council :is(p,h3) { margin:0 0 8px; }
+.kc-council h3 { font-size:15px; }
+.kc-council :is(p,small) { color:var(--ink-soft); }
+.kc-council small { display:block; font-size:12px; line-height:1.6; }
+.kc-council strong { color:var(--ink); }
+.kc-council :is(code,pre) { font:12px/1.6 var(--mono); white-space:pre-wrap; }
+.kc-council pre { margin:4px 0 10px; padding:8px 12px; background:var(--well); }
+.kc-council details { padding:8px 0; }
+.kc-council summary { padding:6px 0; color:var(--cool); cursor:pointer; font-weight:600; }
+.kc-council details[open] summary { margin-bottom:6px; }
+.kc-council .kc-row {
+  display:flex; align-items:center; gap:6px; justify-content:space-between; flex-wrap:wrap; margin:6px 0;
+}
+.kc-council .kc-row[hidden], .kc-council [hidden] { display:none; }
+.kc-council .kc-row label { display:flex; align-items:center; gap:10px; padding-block:3px; flex:1; cursor:pointer; }
+.kc-council .kc-row label:has(input:checked) { color:var(--warm); }
+.kc-council .kc-row input { width:17px; height:17px; position:static; margin:2px; accent-color:var(--mark); }
+#city-people .kc-council :is(select,textarea) {
+  font:inherit; color:var(--ink); border-radius:var(--radius-small); padding:6px;
+  background:var(--well); border:1px solid var(--line-strong); min-width:0; max-width:100%;
+}
+#city-people .kc-council select { flex:1 1 9em; height:auto; min-height:36px; }
+#city-people .kc-council textarea:not([hidden]) {
+  display:block; position:static; width:100%; height:auto; resize:vertical; margin-block:10px;
+  white-space:pre-wrap; opacity:1; pointer-events:auto;
+}
+.kc-council fieldset { min-width:0; padding:4px 10px; margin:12px 0; border:1px solid var(--line-strong); }
+.kc-council legend { color:var(--ink-soft); padding:0 6px; }
+.kc-council .kc-notice { color:var(--warm); margin:6px 0; }
+.kc-council .kc-notice:empty { display:none; }
+.kc-proposal { padding:14px 12px; background:var(--tint); border:1px solid var(--line); border-radius:var(--radius); }
+.kc-proposal strong { display:block; font-size:17px; font-weight:600; line-height:1.6; }
+.kc-atlas { display:grid; margin-top:10px; gap:5px; grid-template-columns:1fr auto 1fr; }
+.kc-atlas small { font-size:11px; }
+.kc-atlas small:last-child { text-align:right; }
+.kc-strip { grid-column:1/-1; display:grid; grid-template-columns:2.5em repeat(17,1fr); gap:3px; align-items:center; }
+.kc-strip i { height:14px; background:var(--tint-strong); border-radius:1px; }
+.kc-strip i.kc-current { background:var(--mark); }
+.kc-strip i.kc-tried { background:var(--ink-faint); }
+.kc-strip i.kc-next { background:var(--cool); }
+.kc-score { display:grid; grid-template-columns:1fr auto 3.2em; align-items:baseline; gap:6px; font-variant-numeric:tabular-nums; }
+.kc-score b { color:var(--warm); text-align:right; }
+#city-people button.kc-export { margin-bottom:10px; width:100%; padding-block:9px; }
+#city-people button.kc-export:enabled { background:var(--mark); color:var(--mark-ink); }
+@media(max-width:760px) {
+  #city-people .kc-council :is(textarea,select) { font-size:16px; }
+}

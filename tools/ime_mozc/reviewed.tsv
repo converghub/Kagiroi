@@ -1,0 +1,187 @@
+# Words of the source a person decided about: what, reading (* for any), surface
+# (with a * at its end: every surface that starts so), why.
+#
+#   drop    is not in the table
+#   behind  is in the table and a candidate, but costs more than the everyday
+#           homophones, so that it never comes before one (校門 and 肛門)
+#
+# Anything can still be typed and written in kana. `drop` is for words whose usual
+# meaning is a slur: names, places, terms of law or history and words that are
+# rude but mean nobody in particular (馬鹿, ブス) stay. Terms of the body are
+# `behind` when an everyday word sounds the same (子宮 and 支給) or may do.
+# Slurs against people.
+drop	*	びっこ*	a slur against people
+drop	*	エタ	a slur against people
+drop	*	オカマ	a slur against people
+drop	*	キチガイ	a slur against people
+drop	*	チョン	a slur against people
+drop	*	ホモ	a slur against people
+drop	*	乞食	a slur against people
+drop	*	低能	a slur against people
+drop	*	土人	a slur against people
+drop	*	支那	a slur against people
+drop	*	白痴	a slur against people
+# Readings, spellings and classes that are wrong in the source.
+drop	さかめて	坂本	the reading is wrong
+drop	*	貼ん	貼る has no such form
+drop	うぃんどーずかみ	Windows上	the reading is wrong
+drop	みっつつすべて	3つつ全て	not a word
+drop	はんにゃしんきょう	般若心経	the reading is はんにゃしんぎょう
+drop	よねずけんし	米津玄師	the reading is よねづけんし
+drop	*	見い出*	is written 見いだす or 見出す
+drop	なつやさい	夏野菜	a personal name in the source; 夏 + 野菜 gives it
+drop	ばり	尿	a reading that is no longer used
+drop	いばり	尿	a reading that is no longer used
+drop	ゆばり	尿	a reading that is no longer used
+drop	ずらい	づらい	the reading is づらい
+# Explicit words.
+behind	*	おっぱい	sexual
+behind	*	ちんちん	sexual
+behind	*	ちんぽ	sexual
+behind	*	アナル	sexual
+behind	*	エッチ	sexual
+behind	*	エロ	sexual
+behind	*	エロい	sexual
+behind	*	エロかっ	sexual
+behind	*	エロき	sexual
+behind	*	エロく	sexual
+behind	*	エロくて	sexual
+behind	*	エロけれ	sexual
+behind	*	エロさ	sexual
+behind	*	エロス	sexual
+behind	*	エロチック	sexual
+behind	*	エロ可愛*	sexual
+behind	*	オッパイ	sexual
+behind	*	オナニー	sexual
+behind	*	キンタマ	sexual
+behind	*	クリトリス	sexual
+behind	*	クンニ	sexual
+behind	*	サド	sexual
+behind	*	ショタ	sexual
+behind	*	スケベ	sexual
+behind	*	セックス	sexual
+behind	*	ドスケベ	sexual
+behind	*	ハメ	sexual
+behind	*	ハメよう	sexual
+behind	*	ハメる	sexual
+behind	*	ハメれ	sexual
+behind	*	ハメろ	sexual
+behind	*	ハメ撮*	sexual
+behind	*	バイブ	sexual
+behind	*	フェラチオ	sexual
+behind	*	ペニス	sexual
+behind	*	ポルノ	sexual
+behind	*	マゾ	sexual
+behind	*	マゾい	sexual
+behind	*	マゾかっ	sexual
+behind	*	マゾく	sexual
+behind	*	マゾくて	sexual
+behind	*	マゾけれ	sexual
+behind	*	レイプ	sexual
+behind	*	ロリ	sexual
+behind	*	ロリコン	sexual
+behind	*	中出し	sexual
+behind	*	乱交	sexual
+behind	*	乳輪	sexual
+behind	*	乳首	sexual
+behind	*	亀頭	sexual
+behind	*	交尾	sexual
+behind	*	人妻	sexual
+behind	*	全裸	sexual
+behind	*	凌辱	sexual
+behind	*	処女	sexual
+behind	*	前戯	sexual
+behind	*	助平	sexual
+behind	*	勃起	sexual
+behind	*	包茎	sexual
+behind	*	売春	sexual
+behind	*	変態	sexual
+behind	*	外陰部	sexual
+behind	*	女郎	sexual
+behind	*	姦	sexual
+behind	*	姦淫	sexual
+behind	*	娼婦	sexual
+behind	*	媚薬	sexual
+behind	*	子宮	sexual
+behind	*	射精	sexual
+behind	*	巨乳	sexual
+behind	*	幼女	sexual
+behind	*	強姦	sexual
+behind	*	後ハメ	sexual
+behind	*	性交	sexual
+behind	*	性交渉	sexual
+behind	*	性器	sexual
+behind	*	性愛	sexual
+behind	*	性感	sexual
+behind	*	性欲	sexual
+behind	*	性病	sexual
+behind	*	性癖	sexual
+behind	*	性行為	sexual
+behind	*	愛撫	sexual
+behind	*	手淫	sexual
+behind	*	援交	sexual
+behind	*	援助交際	sexual
+behind	*	早漏	sexual
+behind	*	淫*	sexual
+behind	*	熟女	sexual
+behind	*	爆乳	sexual
+behind	*	獣姦	sexual
+behind	*	痴女	sexual
+behind	*	痴漢	sexual
+behind	*	発情	sexual
+behind	*	睾丸	sexual
+behind	*	童貞	sexual
+behind	*	精子	sexual
+behind	*	精液	sexual
+behind	*	絶倫	sexual
+behind	*	緊縛	sexual
+behind	*	肛門	sexual
+behind	*	膣	sexual
+behind	*	自慰	sexual
+behind	*	調教	sexual
+behind	*	貧乳	sexual
+behind	*	買春	sexual
+behind	*	輪姦	sexual
+behind	*	近親相姦	sexual
+behind	*	遅漏	sexual
+behind	*	金玉	sexual
+behind	*	陰嚢	sexual
+behind	*	陰毛	sexual
+behind	*	陰茎	sexual
+behind	*	陰部	sexual
+behind	*	陵辱	sexual
+behind	*	顔射	sexual
+behind	*	うんこ	excretory
+behind	*	うんち	excretory
+behind	*	おしっこ	excretory
+behind	*	おなら	excretory
+behind	*	くそ	excretory
+behind	*	くそくそ	excretory
+behind	*	くそっ	excretory
+behind	*	くそったれ	excretory
+behind	*	ウンコ	excretory
+behind	*	ウンチ	excretory
+behind	*	オシッコ	excretory
+behind	*	オナラ	excretory
+behind	*	クソ*	excretory
+behind	*	ゲロ	excretory
+behind	*	便所	excretory
+behind	*	大便	excretory
+behind	*	失禁	excretory
+behind	*	小便	excretory
+behind	*	尿	excretory
+behind	*	屁	excretory
+behind	*	排便	excretory
+behind	*	排泄	excretory
+behind	*	放尿	excretory
+behind	*	放屁	excretory
+behind	*	浣腸	excretory
+behind	*	牛糞	excretory
+behind	*	痔	excretory
+behind	*	糞	excretory
+behind	*	糞ったれ	excretory
+behind	*	糞便	excretory
+behind	*	糞尿	excretory
+behind	*	脱糞	excretory
+behind	*	食糞	excretory
+behind	*	鶏糞	excretory

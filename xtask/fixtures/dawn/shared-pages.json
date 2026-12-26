@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "steps": [
+    {"op": "wait", "ms": 7500},
+    {"op": "text", "text": "shell motion off"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 200},
+    {"op": "move", "x": 495, "y": 374},
+    {"op": "text", "text": "wayland probe xdg-toplevel"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 1400},
+    {"op": "capture", "count": 1, "interval_ms": 0}
+  ]
+}

@@ -1,0 +1,818 @@
+diff --git a/include/ui/console.h b/include/ui/console.h
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -298,6 +298,7 @@
+ };
+ 
+ struct virgl_native_identity_v1;
++struct CocoaPresentSnapshot;
+ 
+ typedef struct DisplayGLCtxOps {
+     int (*dpy_gl_ctx_native_identity)(DisplayGLCtx *dgc,
+@@ -322,6 +323,12 @@
+     void (*dpy_gl_ctx_update_texture)(DisplayGLCtx *dgc,
+                                       DisplaySurface *surface,
+                                       int x, int y, int w, int h);
++    /* Observe the existing raw flush; no display/GPU effects from querying. */
++    void (*dpy_gl_ctx_observe_flush)(DisplayGLCtx *dgc, const uint8_t *raw,
++                                     size_t bytes, const uint8_t digest[32],
++                                     uint32_t native_draw_count);
++    int (*dpy_gl_ctx_window_present)(DisplayGLCtx *dgc,
++                                     struct CocoaPresentSnapshot *out);
+ } DisplayGLCtxOps;
+ 
+ struct DisplayGLCtx {
+diff --git a/include/ui/cocoa-window-present.h b/include/ui/cocoa-window-present.h
+new file mode 100644
+--- /dev/null
++++ b/include/ui/cocoa-window-present.h
+@@ -0,0 +1,247 @@
++/* Read-only observation of the original Cocoa Metal presentation. */
++#ifndef COCOA_WINDOW_PRESENT_H
++#define COCOA_WINDOW_PRESENT_H
++#include <stdint.h>
++#include <stddef.h>
++#include <stdbool.h>
++#include <string.h>
++#include <math.h>
++
++#define COCOA_PRESENT_SLOTS 3
++typedef struct CocoaPresentTexture {
++    uint64_t generation, registry_id, format;
++    uint32_t width, height, x, y, crop_width, crop_height;
++    bool y0_top;
++} CocoaPresentTexture;
++
++typedef struct CocoaPresentRecord {
++    uint32_t ordinal, native_draw_count, request_bytes, context, resource;
++    uint32_t x, y, width, height;
++    uint64_t fence;
++    uint8_t request_sha256[32];
++    CocoaPresentTexture texture;
++    uint64_t ticket_id, drawable_id, drawable_format, drawable_registry_id;
++    uint32_t drawable_width, drawable_height;
++    int64_t window_number;
++    uint64_t screen_number;
++    bool window_visible, window_miniaturized, window_occlusion_visible, screen_present;
++    bool selected, completed, presented, command_error;
++    uint32_t command_status, unavailable_count;
++    double presented_time;
++} CocoaPresentRecord;
++
++typedef struct CocoaPresentSnapshot {
++    uint32_t version, record_count;
++    bool overflow, loss, invalid;
++    CocoaPresentRecord records[COCOA_PRESENT_SLOTS];
++} CocoaPresentSnapshot;
++
++/* A value, never a CocoaGLRead/native pointer. Slots are never reused. */
++typedef struct CocoaPresentTicket {
++    uint32_t ordinal;
++    uint64_t ticket_id, texture_generation, drawable_id;
++} CocoaPresentTicket;
++
++typedef struct CocoaPresentWindow {
++    uint64_t drawable_id, drawable_format, drawable_registry_id;
++    uint32_t drawable_width, drawable_height;
++    int64_t window_number;
++    uint64_t screen_number;
++    bool visible, miniaturized, occlusion_visible, screen_present;
++} CocoaPresentWindow;
++
++static inline void cocoa_present_advance_generation(CocoaPresentSnapshot *s,
++                                                    uint64_t *generation)
++{
++    if (*generation == UINT64_MAX) {
++        s->overflow = true;
++    } else {
++        ++*generation;
++    }
++}
++static inline uint32_t cocoa_present_le32(const uint8_t *p)
++{
++    return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
++           (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
++}
++static inline uint64_t cocoa_present_le64(const uint8_t *p)
++{
++    return cocoa_present_le32(p) | (uint64_t)cocoa_present_le32(p + 4) << 32;
++}
++static inline bool cocoa_present_texture_equal(const CocoaPresentTexture *a,
++                                               const CocoaPresentTexture *b)
++{
++    return a->generation == b->generation && a->registry_id == b->registry_id &&
++        a->format == b->format && a->width == b->width && a->height == b->height &&
++        a->x == b->x && a->y == b->y && a->crop_width == b->crop_width &&
++        a->crop_height == b->crop_height && a->y0_top == b->y0_top;
++}
++static inline uint32_t cocoa_present_flush(CocoaPresentSnapshot *s,
++    const uint8_t *raw, size_t bytes, const uint8_t digest[32],
++    uint32_t native_count, const CocoaPresentTexture *texture)
++{
++    s->version = 1;
++    if (!native_count) {
++        return 0; /* Initial display/refreshes consume no observation slots. */
++    }
++    if (native_count > 6) {
++        s->overflow = true;
++        return 0;
++    }
++    if (s->invalid || s->loss || s->overflow) {
++        return 0;
++    }
++    if ((native_count & 1) || !raw || bytes != 48 || !digest || !texture ||
++        cocoa_present_le32(raw) != 0x104 || cocoa_present_le32(raw + 4) != 1 ||
++        !cocoa_present_le64(raw + 8) || cocoa_present_le32(raw + 16) != 0 ||
++        cocoa_present_le32(raw + 20) || cocoa_present_le32(raw + 44) ||
++        !cocoa_present_le32(raw + 40) || !texture->generation ||
++        !texture->registry_id || !texture->format || !texture->width ||
++        !texture->height || !texture->crop_width || !texture->crop_height ||
++        texture->x > texture->width || texture->y > texture->height ||
++        texture->crop_width > texture->width - texture->x ||
++        texture->crop_height > texture->height - texture->y) {
++        s->invalid = true;
++        return 0;
++    }
++    uint32_t ordinal = native_count / 2;
++    if (ordinal > s->record_count + 1) {
++        s->loss = true;
++        return 0;
++    }
++    CocoaPresentRecord *r = &s->records[ordinal - 1];
++    if (ordinal <= s->record_count) {
++        if (r->request_bytes != bytes || memcmp(r->request_sha256, digest, 32) ||
++            !cocoa_present_texture_equal(&r->texture, texture)) {
++            s->invalid = true;
++        }
++        return ordinal; /* First ticket retained; no record/callback growth. */
++    }
++    *r = (CocoaPresentRecord){0};
++    r->ordinal = ordinal;
++    r->native_draw_count = native_count;
++    r->request_bytes = bytes;
++    r->context = cocoa_present_le32(raw + 16);
++    r->resource = cocoa_present_le32(raw + 40);
++    r->fence = cocoa_present_le64(raw + 8);
++    r->x = cocoa_present_le32(raw + 24);
++    r->y = cocoa_present_le32(raw + 28);
++    r->width = cocoa_present_le32(raw + 32);
++    r->height = cocoa_present_le32(raw + 36);
++    if (!r->width || !r->height || r->x != texture->x || r->y != texture->y ||
++        r->width != texture->crop_width || r->height != texture->crop_height) {
++        s->invalid = true;
++        return 0;
++    }
++    memcpy(r->request_sha256, digest, 32);
++    r->texture = *texture;
++    s->record_count = ordinal;
++    return ordinal;
++}
++
++static inline CocoaPresentRecord *cocoa_present_read_record(CocoaPresentSnapshot *s,
++                                                            uint32_t ordinal,
++                                                            uint64_t generation)
++{
++    if (!ordinal) {
++        return NULL;
++    }
++    if (ordinal > s->record_count || ordinal > COCOA_PRESENT_SLOTS ||
++        s->records[ordinal - 1].texture.generation != generation) {
++        s->invalid = true;
++        return NULL;
++    }
++    return &s->records[ordinal - 1];
++}
++static inline void cocoa_present_unavailable(CocoaPresentSnapshot *s,
++                                             uint32_t ordinal, uint64_t generation)
++{
++    CocoaPresentRecord *r = cocoa_present_read_record(s, ordinal, generation);
++    if (r && !r->selected) {
++        if (r->unavailable_count == UINT32_MAX) {
++            s->loss = true;
++        } else {
++            ++r->unavailable_count;
++        }
++    }
++}
++static inline CocoaPresentTicket cocoa_present_select(CocoaPresentSnapshot *s,
++    uint32_t ordinal, uint64_t generation, const CocoaPresentWindow *w)
++{
++    CocoaPresentTicket empty = {0};
++    CocoaPresentRecord *r = cocoa_present_read_record(s, ordinal, generation);
++    if (!r || r->selected || s->loss || s->invalid || s->overflow) {
++        return empty;
++    }
++    r->selected = true;
++    r->ticket_id = ordinal;
++    r->drawable_id = w->drawable_id; /* Zero is a legitimate first drawable ID. */
++    r->drawable_format = w->drawable_format;
++    r->drawable_registry_id = w->drawable_registry_id;
++    r->drawable_width = w->drawable_width;
++    r->drawable_height = w->drawable_height;
++    r->window_number = w->window_number;
++    r->screen_number = w->screen_number;
++    r->window_visible = w->visible;
++    r->window_miniaturized = w->miniaturized;
++    r->window_occlusion_visible = w->occlusion_visible;
++    r->screen_present = w->screen_present;
++    if (r->drawable_registry_id != r->texture.registry_id ||
++        r->drawable_format != r->texture.format ||
++        r->drawable_width != r->texture.crop_width ||
++        r->drawable_height != r->texture.crop_height ||
++        !r->window_visible || r->window_miniaturized || !r->window_occlusion_visible ||
++        !r->screen_present ||
++        r->window_number <= 0) {
++        s->invalid = true;
++    }
++    return (CocoaPresentTicket){ordinal, r->ticket_id, generation, w->drawable_id};
++}
++static inline CocoaPresentRecord *cocoa_present_ticket_record(CocoaPresentSnapshot *s,
++                                                             CocoaPresentTicket t)
++{
++    if (!t.ordinal) {
++        s->invalid = true;
++        return NULL;
++    }
++    CocoaPresentRecord *r = cocoa_present_read_record(s, t.ordinal, t.texture_generation);
++    if (r && (!r->selected || r->ticket_id != t.ticket_id || r->drawable_id != t.drawable_id)) {
++        s->invalid = true;
++        return NULL;
++    }
++    return r;
++}
++static inline void cocoa_present_completed(CocoaPresentSnapshot *s, CocoaPresentTicket t,
++                                           uint32_t status, bool error)
++{
++    CocoaPresentRecord *r = cocoa_present_ticket_record(s, t);
++    if (r) {
++        if (r->completed) {
++            s->loss = true;
++            return;
++        }
++        r->completed = true;
++        r->command_status = status;
++        r->command_error = error;
++        if (status != 4 || error) {
++            s->invalid = true;
++        }
++    }
++}
++static inline void cocoa_present_presented(CocoaPresentSnapshot *s, CocoaPresentTicket t,
++                                           uint64_t drawable_id, double time)
++{
++    CocoaPresentRecord *r = cocoa_present_ticket_record(s, t);
++    if (r) {
++        if (r->presented) {
++            s->loss = true;
++            return;
++        }
++        r->presented = true;
++        r->presented_time = isfinite(time) ? time : 0;
++        if (drawable_id != t.drawable_id || !isfinite(time) || time <= 0) {
++            s->invalid = true;
++        }
++    }
++}
++#endif
+diff --git a/ui/cocoa.m b/ui/cocoa.m
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -66,6 +66,9 @@
+ 
+ #ifdef USE_METAL
+ #include <Metal/Metal.h>
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++#include "cocoa-window-present-blocks.h"
++#endif
+ #endif
+ 
+ #ifndef MAC_OS_VERSION_14_0
+@@ -123,8 +126,42 @@
+     id<MTLTexture> texture;
+     MTLOrigin origin;
+     MTLSize size;
++    uint32_t present_ordinal;
++    uint64_t present_generation;
+ } CocoaGLRead;
+ static void cocoa_gl_read_done(CocoaGLRead *read);
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++static gsize cocoa_present_once;
++static QemuMutex cocoa_present_lock;
++static CocoaPresentSnapshot cocoa_present_state;
++static void cocoa_present_lock_init(void)
++{
++    if (g_once_init_enter(&cocoa_present_once)) {
++        qemu_mutex_init(&cocoa_present_lock);
++        cocoa_present_state.version = 1;
++        g_once_init_leave(&cocoa_present_once, 1);
++    }
++}
++static void cocoa_present_on_completed(CocoaPresentTicket ticket,
++                                       uint32_t status, bool error)
++{
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    cocoa_present_completed(&cocoa_present_state, ticket, status, error);
++    qemu_mutex_unlock(&cocoa_present_lock);
++}
++static void cocoa_present_on_presented(CocoaPresentTicket ticket,
++                                       uint64_t drawable_id, double time)
++{
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    cocoa_present_presented(&cocoa_present_state, ticket, drawable_id, time);
++    qemu_mutex_unlock(&cocoa_present_lock);
++}
++static void cocoa_gl_observe_flush(DisplayGLCtx *ctx, const uint8_t *raw,
++    size_t bytes, const uint8_t digest[32], uint32_t native_draw_count);
++static int cocoa_gl_window_present(DisplayGLCtx *ctx, CocoaPresentSnapshot *out);
++#endif
+ #endif
+ static uint32_t gl_scanout_id;
+ static bool gl_scanout_y0_top;
+@@ -302,6 +339,10 @@
+     .dpy_gl_ctx_is_compatible_dcl = cocoa_gl_is_compatible_dcl,
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+     .dpy_gl_ctx_native_identity   = cocoa_gl_native_identity,
++#ifdef USE_METAL
++    .dpy_gl_ctx_observe_flush     = cocoa_gl_observe_flush,
++    .dpy_gl_ctx_window_present    = cocoa_gl_window_present,
++#endif
+ #endif
+     .dpy_gl_ctx_create            = cocoa_gl_create_context,
+     .dpy_gl_ctx_destroy           = cocoa_gl_destroy_context,
+@@ -1540,6 +1581,13 @@
+              * flushes again.
+              */
+             qatomic_set(&gl_dirty, true);
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++            cocoa_present_lock_init();
++            qemu_mutex_lock(&cocoa_present_lock);
++            cocoa_present_unavailable(&cocoa_present_state, read->present_ordinal,
++                                      read->present_generation);
++            qemu_mutex_unlock(&cocoa_present_lock);
++#endif
+             cocoa_gl_read_done(read);
+             return;
+         }
+@@ -1559,9 +1607,35 @@
+ 
+         [blit endEncoding];
+ 
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++        NSWindow *window = self.window;
++        NSScreen *screen = window.screen;
++        CocoaPresentWindow observed = {
++            .drawable_id = drawable.drawableID,
++            .drawable_format = drawable.texture.pixelFormat,
++            .drawable_registry_id = drawable.texture.device.registryID,
++            .drawable_width = drawable.texture.width,
++            .drawable_height = drawable.texture.height,
++            .window_number = window.windowNumber,
++            .screen_number = [[screen.deviceDescription objectForKey:@"NSScreenNumber"] unsignedLongLongValue],
++            .visible = window.visible,
++            .miniaturized = window.miniaturized,
++            .occlusion_visible = (window.occlusionState & NSWindowOcclusionStateVisible) != 0,
++            .screen_present = screen != nil,
++        };
++        cocoa_present_lock_init();
++        qemu_mutex_lock(&cocoa_present_lock);
++        CocoaPresentTicket ticket = cocoa_present_select(&cocoa_present_state,
++            read->present_ordinal, read->present_generation, &observed);
++        qemu_mutex_unlock(&cocoa_present_lock);
++        cocoa_present_install_handlers(commandBuffer, drawable, ticket,
++            cocoa_present_on_completed, cocoa_present_on_presented,
++            ^{ cocoa_gl_read_done(read); });
++#else
+         [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+             cocoa_gl_read_done(read);
+         }];
++#endif
+         [commandBuffer presentDrawable:drawable];
+         [commandBuffer commit];
+     }
+@@ -2758,6 +2832,41 @@
+ static MTLOrigin gl_scanout_origin;
+ static MTLSize gl_scanout_size;
+ static bool gl_read_inflight;
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++/* IO thread fields are copied into each owned read before main-thread dispatch. */
++static uint64_t gl_present_generation;
++static uint32_t gl_present_ordinal;
++
++static void cocoa_gl_observe_flush(DisplayGLCtx *ctx, const uint8_t *raw,
++    size_t bytes, const uint8_t digest[32], uint32_t native_draw_count)
++{
++    CocoaPresentTexture texture = {
++        .generation = gl_present_generation,
++        .registry_id = gl_scanout_src.device.registryID,
++        .format = gl_scanout_src.pixelFormat,
++        .width = gl_scanout_src.width,
++        .height = gl_scanout_src.height,
++        .x = gl_scanout_origin.x,
++        .y = gl_scanout_origin.y,
++        .crop_width = gl_scanout_size.width,
++        .crop_height = gl_scanout_size.height,
++        .y0_top = gl_scanout_y0_top,
++    };
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    gl_present_ordinal = cocoa_present_flush(&cocoa_present_state, raw, bytes,
++                                            digest, native_draw_count, &texture);
++    qemu_mutex_unlock(&cocoa_present_lock);
++}
++static int cocoa_gl_window_present(DisplayGLCtx *ctx, CocoaPresentSnapshot *out)
++{
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    *out = cocoa_present_state;
++    qemu_mutex_unlock(&cocoa_present_lock);
++    return 0;
++}
++#endif
+ 
+ static void cocoa_gl_read_dispatch(void);
+ 
+@@ -2787,6 +2896,13 @@
+     read->texture = [gl_scanout_src retain];
+     read->origin = gl_scanout_origin;
+     read->size = gl_scanout_size;
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++    read->present_ordinal = gl_present_ordinal;
++    read->present_generation = gl_present_generation;
++#else
++    read->present_ordinal = 0;
++    read->present_generation = 0;
++#endif
+     gl_read_inflight = true;
+     dispatch_async(dispatch_get_main_queue(), ^{
+         [cocoaView drawFrame:read];
+@@ -2796,6 +2912,13 @@
+ static void cocoa_gl_scanout_set(id<MTLTexture> texture,
+                                  MTLOrigin origin, MTLSize size)
+ {
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++    cocoa_present_lock_init();
++    qemu_mutex_lock(&cocoa_present_lock);
++    cocoa_present_advance_generation(&cocoa_present_state, &gl_present_generation);
++    qemu_mutex_unlock(&cocoa_present_lock);
++    gl_present_ordinal = 0;
++#endif
+     [gl_scanout_src release];
+     gl_scanout_src = [texture retain];
+     gl_scanout_origin = origin;
+diff --git a/ui/cocoa-window-present-blocks.h b/ui/cocoa-window-present-blocks.h
+new file mode 100644
+--- /dev/null
++++ b/ui/cocoa-window-present-blocks.h
+@@ -0,0 +1,26 @@
++/* The production handlers own the ticket value independently of read lifetime. */
++#ifndef COCOA_WINDOW_PRESENT_BLOCKS_H
++#define COCOA_WINDOW_PRESENT_BLOCKS_H
++#include "ui/cocoa-window-present.h"
++
++typedef void (*CocoaPresentCompletedFn)(CocoaPresentTicket, uint32_t, bool);
++typedef void (*CocoaPresentPresentedFn)(CocoaPresentTicket, uint64_t, double);
++
++static inline void cocoa_present_install_handlers(id<MTLCommandBuffer> command,
++    id<CAMetalDrawable> drawable, CocoaPresentTicket ticket,
++    CocoaPresentCompletedFn completed, CocoaPresentPresentedFn presented,
++    void (^original_read_done)(void))
++{
++    [command addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++        if (ticket.ordinal) {
++            completed(ticket, (uint32_t)cb.status, cb.error != nil);
++        }
++        original_read_done();
++    }];
++    if (ticket.ordinal) {
++        [drawable addPresentedHandler:^(id<MTLDrawable> actual) {
++            presented(ticket, actual.drawableID, actual.presentedTime);
++        }];
++    }
++}
++#endif
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -25,6 +25,7 @@
+ #define VIRGL_RENDERER_UNSTABLE_APIS
+ #include <virglrenderer.h>
+ #include <virgl_native_observation.h>
++#include "ui/cocoa-window-present.h"
+ #include "qapi/qapi-commands-ui.h"
+ 
+ #define NATIVE_HANDLE_SUPPORT_VERSION (1)
+@@ -628,6 +629,38 @@
+     dpy_gl_update(g->parent_obj.scanout[idx].con, x, y, width, height);
+ }
+ 
++static void virgl_observe_window_flush(VirtIOGPU *g,
++    struct virtio_gpu_ctrl_command *cmd, int head)
++{
++    struct virgl_native_snapshot_v1 native;
++    QemuConsole *con = g->parent_obj.scanout[head].con;
++    DisplayGLCtx *ctx = con ? qemu_console_get_display_gl_ctx(con) : NULL;
++    if (!ctx || !ctx->ops->dpy_gl_ctx_observe_flush ||
++        virgl_renderer_native_observation_snapshot(&native) || !native.initialized ||
++        native.version != 1 || native.invalid || native.loss || native.overflow ||
++        !native.record_count || native.record_count > 6 || (native.record_count & 1)) {
++        return;
++    }
++    for (uint32_t n = 0; n < native.record_count; ++n) {
++        if (native.draws[n].status != 2 || !native.draws[n].retired_observed) {
++            return; /* Only completed original native requests may select a slot. */
++        }
++    }
++    uint8_t raw[48], digest[32] = {0};
++    size_t bytes = iov_size(cmd->elem.out_sg, cmd->elem.out_num);
++    bool exact = bytes == sizeof(raw) &&
++        iov_to_buf(cmd->elem.out_sg, cmd->elem.out_num, 0, raw, sizeof(raw)) == sizeof(raw);
++    if (exact) {
++        GChecksum *hash = g_checksum_new(G_CHECKSUM_SHA256);
++        g_checksum_update(hash, raw, sizeof(raw));
++        gsize size = sizeof(digest);
++        g_checksum_get_digest(hash, digest, &size);
++        g_checksum_free(hash);
++    }
++    ctx->ops->dpy_gl_ctx_observe_flush(ctx, exact ? raw : NULL, bytes, digest,
++                                     native.record_count);
++}
++
+ static void virgl_cmd_resource_flush(VirtIOGPU *g,
+                                      struct virtio_gpu_ctrl_command *cmd)
+ {
+@@ -642,6 +675,7 @@
+         if (g->parent_obj.scanout[i].resource_id != rf.resource_id) {
+             continue;
+         }
++        virgl_observe_window_flush(g, cmd, i);
+         virtio_gpu_rect_update(g, i, rf.r.x, rf.r.y, rf.r.width, rf.r.height);
+     }
+ }
+@@ -1894,3 +1928,80 @@
+     }
+     return out;
+ }
++
++/* No caller frame/resource/digest is accepted by this query. */
++CocoaWindowPresent *qmp_query_cocoa_window_present(const char *device, int64_t head,
++                                                  Error **errp)
++{
++    QemuConsole *con = qemu_console_lookup_by_device_name(device, head, errp);
++    if (!con) {
++        return NULL;
++    }
++    DisplayGLCtx *ctx = qemu_console_get_display_gl_ctx(con);
++    CocoaPresentSnapshot s;
++    if (con != native_observed_console || !ctx || !ctx->ops->dpy_gl_ctx_window_present ||
++        ctx->ops->dpy_gl_ctx_window_present(ctx, &s) || s.version != 1 ||
++        s.record_count > COCOA_PRESENT_SLOTS) {
++        error_setg(errp, "actual Cocoa window presentation unavailable");
++        return NULL;
++    }
++    CocoaWindowPresent *out = g_new0(CocoaWindowPresent, 1);
++    out->version = s.version;
++    out->record_count = s.record_count;
++    out->overflow = s.overflow;
++    out->loss = s.loss;
++    out->invalid = s.invalid;
++    out->device_path = g_strdup("/machine/peripheral/video0/virtio-backend");
++    CocoaWindowPresentRecordList **tail = &out->records;
++    for (uint32_t i = 0; i < s.record_count; ++i) {
++        const CocoaPresentRecord *r = &s.records[i];
++        CocoaWindowPresentRecord *p = g_new0(CocoaWindowPresentRecord, 1);
++        p->ordinal = r->ordinal;
++        p->native_draw_count = r->native_draw_count;
++        p->request_bytes = r->request_bytes;
++        p->context = r->context;
++        p->resource = r->resource;
++        p->x = r->x;
++        p->y = r->y;
++        p->width = r->width;
++        p->height = r->height;
++        p->fence = r->fence;
++        p->request_sha256 = g_malloc0(65);
++        for (int b = 0; b < 32; ++b) {
++            snprintf(p->request_sha256 + b * 2, 3, "%02x", r->request_sha256[b]);
++        }
++        p->texture_generation = r->texture.generation;
++        p->texture_registry_id = r->texture.registry_id;
++        p->texture_format = r->texture.format;
++        p->texture_width = r->texture.width;
++        p->texture_height = r->texture.height;
++        p->texture_x = r->texture.x;
++        p->texture_y = r->texture.y;
++        p->texture_crop_width = r->texture.crop_width;
++        p->texture_crop_height = r->texture.crop_height;
++        p->texture_y0_top = r->texture.y0_top;
++        p->ticket_id = r->ticket_id;
++        p->drawable_id = r->drawable_id;
++        p->drawable_format = r->drawable_format;
++        p->drawable_registry_id = r->drawable_registry_id;
++        p->drawable_width = r->drawable_width;
++        p->drawable_height = r->drawable_height;
++        p->window_number = r->window_number;
++        p->screen_number = r->screen_number;
++        p->window_visible = r->window_visible;
++        p->window_miniaturized = r->window_miniaturized;
++        p->window_occlusion_visible = r->window_occlusion_visible;
++        p->screen_present = r->screen_present;
++        p->selected = r->selected;
++        p->completed = r->completed;
++        p->presented = r->presented;
++        p->command_error = r->command_error;
++        p->command_status = r->command_status;
++        p->unavailable_count = r->unavailable_count;
++        p->presented_time = r->presented_time;
++        *tail = g_new0(CocoaWindowPresentRecordList, 1);
++        (*tail)->value = p;
++        tail = &(*tail)->next;
++    }
++    return out;
++}
+diff --git a/qapi/ui.json b/qapi/ui.json
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1860,3 +1860,181 @@
+ { 'command': 'query-virgl-native-backend',
+   'data': { 'device': 'str', 'head': 'int' },
+   'returns': 'VirglNativeBackend', 'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
++
++##
++# @CocoaWindowPresentRecord:
++#
++# One first drawable tied to an actual raw guest flush.
++#
++# @ordinal: Original presentation observation.
++#
++# @native-draw-count: Original presentation observation.
++#
++# @request-bytes: Original presentation observation.
++#
++# @context: Original presentation observation.
++#
++# @resource: Original presentation observation.
++#
++# @x: Original presentation observation.
++#
++# @y: Original presentation observation.
++#
++# @width: Original presentation observation.
++#
++# @height: Original presentation observation.
++#
++# @fence: Original presentation observation.
++#
++# @request-sha256: Original presentation observation.
++#
++# @texture-generation: Original presentation observation.
++#
++# @texture-registry-id: Original presentation observation.
++#
++# @texture-format: Original presentation observation.
++#
++# @texture-width: Original presentation observation.
++#
++# @texture-height: Original presentation observation.
++#
++# @texture-x: Original presentation observation.
++#
++# @texture-y: Original presentation observation.
++#
++# @texture-crop-width: Original presentation observation.
++#
++# @texture-crop-height: Original presentation observation.
++#
++# @texture-y0-top: Original presentation observation.
++#
++# @ticket-id: Original presentation observation.
++#
++# @drawable-id: Original presentation observation.
++#
++# @drawable-format: Original presentation observation.
++#
++# @drawable-registry-id: Original presentation observation.
++#
++# @drawable-width: Original presentation observation.
++#
++# @drawable-height: Original presentation observation.
++#
++# @window-number: Original presentation observation.
++#
++# @screen-number: Original presentation observation.
++#
++# @window-visible: Original presentation observation.
++#
++# @window-miniaturized: Original presentation observation.
++#
++# @window-occlusion-visible: Original presentation observation.
++#
++# @screen-present: Original presentation observation.
++#
++# @selected: Original presentation observation.
++#
++# @completed: Original presentation observation.
++#
++# @presented: Original presentation observation.
++#
++# @command-error: Original presentation observation.
++#
++# @command-status: Original presentation observation.
++#
++# @unavailable-count: Original presentation observation.
++#
++# @presented-time: Original presentation observation.
++#
++# Since: 11.1
++##
++{ 'struct': 'CocoaWindowPresentRecord',
++  'data': { 'ordinal': 'uint32',
++            'native-draw-count': 'uint32',
++            'request-bytes': 'uint32',
++            'context': 'uint32',
++            'resource': 'uint32',
++            'x': 'uint32',
++            'y': 'uint32',
++            'width': 'uint32',
++            'height': 'uint32',
++            'fence': 'uint64',
++            'request-sha256': 'str',
++            'texture-generation': 'uint64',
++            'texture-registry-id': 'uint64',
++            'texture-format': 'uint64',
++            'texture-width': 'uint32',
++            'texture-height': 'uint32',
++            'texture-x': 'uint32',
++            'texture-y': 'uint32',
++            'texture-crop-width': 'uint32',
++            'texture-crop-height': 'uint32',
++            'texture-y0-top': 'bool',
++            'ticket-id': 'uint64',
++            'drawable-id': 'uint64',
++            'drawable-format': 'uint64',
++            'drawable-registry-id': 'uint64',
++            'drawable-width': 'uint32',
++            'drawable-height': 'uint32',
++            'window-number': 'int',
++            'screen-number': 'uint64',
++            'window-visible': 'bool',
++            'window-miniaturized': 'bool',
++            'window-occlusion-visible': 'bool',
++            'screen-present': 'bool',
++            'selected': 'bool',
++            'completed': 'bool',
++            'presented': 'bool',
++            'command-error': 'bool',
++            'command-status': 'uint32',
++            'unavailable-count': 'uint32',
++            'presented-time': 'number' },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
++
++##
++# @CocoaWindowPresent:
++#
++# Bounded non-consuming Cocoa Metal presentation snapshot.
++#
++# @version: Original presentation observation.
++#
++# @record-count: Original presentation observation.
++#
++# @overflow: Original presentation observation.
++#
++# @loss: Original presentation observation.
++#
++# @invalid: Original presentation observation.
++#
++# @device-path: Original presentation observation.
++#
++# @records: Original presentation observation.
++#
++# Since: 11.1
++##
++{ 'struct': 'CocoaWindowPresent',
++  'data': { 'version': 'uint32',
++            'record-count': 'uint32',
++            'overflow': 'bool',
++            'loss': 'bool',
++            'invalid': 'bool',
++            'device-path': 'str',
++            'records': ['CocoaWindowPresentRecord'] },
++  'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }
++
++##
++# @query-cocoa-window-present:
++#
++# Read the existing console's original drawable presentation records.
++#
++# @device: Existing virtio GPU device.
++#
++# @head: Existing console head, fixed to zero by the diagnostic owner.
++#
++# Returns: Bounded snapshot without rendering or waiting for GPU work.
++#
++# Since: 11.1
++##
++{ 'command': 'query-cocoa-window-present',
++  'data': { 'device': 'str', 'head': 'int' },
++  'returns': 'CocoaWindowPresent', 'if': 'CONFIG_VIRGL_NATIVE_OBSERVATION' }

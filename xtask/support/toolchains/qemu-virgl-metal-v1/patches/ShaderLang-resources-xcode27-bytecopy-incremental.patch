@@ -1,0 +1,11 @@
+--- a/Source/ThirdParty/ANGLE/src/compiler/translator/ShaderLang.cpp
++++ b/Source/ThirdParty/ANGLE/src/compiler/translator/ShaderLang.cpp
+@@ -166,7 +166,7 @@
+ void InitBuiltInResources(ShBuiltInResources *resources)
+ {
+     // Make comparable.
+-    memset(resources, 0, sizeof(*resources));
++    memset(static_cast<void *>(resources), 0, sizeof(*resources));
+ 
+     // Constants.
+     resources->MaxVertexAttribs             = 8;

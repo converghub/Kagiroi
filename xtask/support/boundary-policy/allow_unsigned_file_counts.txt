@@ -1,0 +1,9 @@
+# Phase 1 residual debt ceiling for ALLOW_UNSIGNED hotspots.
+# Generated from:
+# rg -n "ALLOW_UNSIGNED" abi/src libraryOS/common/src libraryOS/displayos/src libraryOS/diagnosticsos/src libraryOS/orchestratoros/src libraryOS/ioos/src --glob '!**/target/**' | awk -F: '{count[$1]++} END {for (f in count) print f "|" count[f]}' | sort
+abi/src/spawn.rs|5
+libraryOS/common/src/spawn_request.rs|2
+libraryOS/ioos/src/kex.rs|1
+libraryOS/orchestratoros/src/spawn_server/gio_probe.rs|1
+libraryOS/orchestratoros/src/spawn_server/request_v2.rs|2
+libraryOS/orchestratoros/src/spawn_server/spawn_plan_kex_import.rs|4

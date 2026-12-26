@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "measure_motion": true,
+  "steps": [
+    {"op": "wait", "ms": 7500},
+    {"op": "text", "text": "shell panel key-list off"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 600},
+    {"op": "text", "text": "shell panel frame on"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 2500},
+    {"op": "text", "text": "win open"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 1800},
+    {"op": "text", "text": "win close 40"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 1800},
+    {"op": "text", "text": "shell boot"},
+    {"op": "key", "chord": ["ret"]},
+    {"op": "wait", "ms": 6500},
+    {"op": "capture", "count": 1, "interval_ms": 0}
+  ]
+}

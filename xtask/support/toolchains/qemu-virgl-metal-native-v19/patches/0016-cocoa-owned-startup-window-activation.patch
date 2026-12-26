@@ -1,0 +1,92 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -36,6 +36,7 @@
+ #include "ui/console.h"
+ #ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
+ #include <virgl_native_observation.h>
++#include "cocoa-startup-window.h"
+ #endif
+ #include "ui/input.h"
+ #include "ui/cocoa-guest-viewport.h"
+@@ -1710,7 +1711,13 @@
+ @interface QemuCocoaAppController : NSObject
+                                        <NSWindowDelegate, NSApplicationDelegate>
+ {
+-}
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++    bool startupWindowPending;
++#endif
++}
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++- (void)orderStartupWindowIfActive;
++#endif
+ - (void)doToggleFullScreen:(id)sender;
+ - (void)showQEMUDoc:(id)sender;
+ - (void)zoomToFit:(id) sender;
+@@ -1784,7 +1791,9 @@
+         [viewport addSubview:cocoaView];
+         [window makeFirstResponder:cocoaView];
+         [viewport release];
++#ifndef CONFIG_VIRGL_NATIVE_OBSERVATION
+         [window makeKeyAndOrderFront:self];
++#endif
+         [window center];
+         [window setDelegate: self];
+ 
+@@ -1817,12 +1826,39 @@
+ - (void)applicationDidFinishLaunching: (NSNotification *) note
+ {
+     COCOA_DEBUG("QemuCocoaAppController: applicationDidFinishLaunching\n");
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++    /* One owned-application activation request after AppKit launch. The SDK
++     * guarantees neither activation nor visibility; actual window/capture
++     * guards remain authoritative. No per-frame focus or cross-app yield. */
++    startupWindowPending = true;
++    if (@available(macOS 14.0, *)) {
++        [NSApp activate];
++        [self orderStartupWindowIfActive];
++    }
++#endif
+     allow_events = true;
+     /* Deliver the UI info that updateUIInfo dropped while events were
+      * disallowed during startup.
+      */
+     [cocoaView updateUIInfo];
+ }
++
++#ifdef CONFIG_VIRGL_NATIVE_OBSERVATION
++- (void)orderStartupWindowIfActive
++{
++    NSWindow *window = cocoaView.window;
++    if (cocoa_startup_window_front_once(&startupWindowPending,
++                                      NSApp.isActive, window != nil)) {
++        [window makeKeyAndOrderFront:self];
++    }
++}
++- (void)applicationDidBecomeActive:(NSNotification *)note
++{
++    /* An actual notification can complete a pending startup request only once.
++     * A later user app switch cannot repeatedly reorder this window. */
++    [self orderStartupWindowIfActive];
++}
++#endif
+ 
+ - (void)applicationWillTerminate:(NSNotification *)aNotification
+ {
+--- /dev/null
++++ b/ui/cocoa-startup-window.h
+@@ -0,0 +1,14 @@
++/* A one-shot own-window startup order, never a claim of visibility. */
++#ifndef COCOA_STARTUP_WINDOW_H
++#define COCOA_STARTUP_WINDOW_H
++#include <stdbool.h>
++static inline bool cocoa_startup_window_front_once(bool *pending,
++                                                   bool active, bool window)
++{
++    if (!pending || !*pending || !active || !window) {
++        return false;
++    }
++    *pending = false;
++    return true;
++}
++#endif
