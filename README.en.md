@@ -10,9 +10,9 @@ The desktop is called Dawn. It has nothing to do with Dawn, the WebGPU implement
 
 ![The Kagiroi desktop: commands in a terminal on the left, a calendar application on the right, launch items and the window list at the far right](docs/images/dawn-desktop.png)
 
-From the desktop you can also switch to a view that shows the running services as a city.
+Press `F4` on the desktop to see running services as a 3D city. This screenshot shows the Corridor of Memories (press `2`), rendered with GPU acceleration in QEMU.
 
-![The city view of the Kagiroi desktop: a paper crane flies between orange towers and a blue sphere](docs/images/dawn-city.png)
+![A golden paper crane flies past a red bridge and lantern-lit towers beneath a glowing blue sphere](docs/images/dawn-city.png)
 
 Most of the documentation and source comments are in Japanese. Issues and pull requests in English are welcome.
 
