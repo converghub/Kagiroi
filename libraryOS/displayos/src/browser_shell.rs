@@ -406,6 +406,7 @@ fn apply(outcome: shell::ShellOutcomeV1) {
             | shell::ShellIoV1::Picture(_)
             | shell::ShellIoV1::Overview
             | shell::ShellIoV1::Welcome
+            | shell::ShellIoV1::Files
             | shell::ShellIoV1::ShutDown
             | shell::ShellIoV1::Restart,
         ) => "",

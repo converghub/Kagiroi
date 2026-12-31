@@ -281,7 +281,9 @@ pub use parts::{
     shell_parts_registered, shell_parts_stamped, shell_parts_typing, shell_parts_wheel,
 };
 #[allow(unused_imports)]
-pub use pixels::{Image, Place, reduced};
+pub use pixels::{Image, Place, mix, reduced};
+#[allow(unused_imports)] // the native desktop's window of the files only
+pub(crate) use pixels::{Round, between, dimmed, laid, over, spread};
 #[cfg(target_os = "none")]
 pub(crate) use pointer::active_navigation;
 #[allow(unused_imports)]

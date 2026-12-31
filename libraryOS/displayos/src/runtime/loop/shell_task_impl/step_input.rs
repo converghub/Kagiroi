@@ -138,7 +138,8 @@
                                 || ui::shell_palette::city_has_keyboard()
                                 || ui::input::desktop_has_keys()
                                 || ui::shell_palette::desk_reads()
-                                || (matches!(ev, KeyEvent::F4) && ui::memo::has_keyboard())),
+                                || (matches!(ev, KeyEvent::F4)
+                                    && ui::input::own_window_has_keyboard())),
                         |key| { ui::shell_palette::key(key); },
                         |key| crate::shell::program_keys::key(key, now_ms_loop),
                     ) {

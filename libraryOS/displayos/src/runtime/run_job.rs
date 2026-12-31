@@ -1333,7 +1333,9 @@ pub(crate) fn tick(now_ms: u64, out: &mut LateOutput<'_>) {
         .iter()
         .flatten()
         .any(|job| job.deferred_codex.is_none() && job.fd.is_none() && job.end.is_none());
-    let windows = launch_report::windows_run() || super::picture::awaits_saver();
+    let windows = launch_report::windows_run()
+        || super::picture::awaits_saver()
+        || super::files::awaits_keeper();
     if windows && listener.is_none() {
         *listener = listen();
     }
@@ -1386,7 +1388,7 @@ pub(crate) fn tick(now_ms: u64, out: &mut LateOutput<'_>) {
             });
             if let Some(job) = known {
                 job.accept_peer(fd, pid);
-            } else if super::picture::meets(pid, fd) {
+            } else if super::picture::meets(pid, fd) || super::files::meets(pid, fd) {
             } else if launch_report::is_window(pid) {
                 let fall = Fall {
                     fd,

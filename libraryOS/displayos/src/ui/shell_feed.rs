@@ -134,11 +134,12 @@ pub enum InputOwner {
     /// The desk while no text has the keyboard: how the search will be read.
     Desk,
     Memo,
+    Files,
     Client,
     Palette,
 }
 
-static INPUT: Mutex<[Option<ShellInputV1>; 5]> = Mutex::new([None, None, None, None, None]);
+static INPUT: Mutex<[Option<ShellInputV1>; 6]> = Mutex::new([None, None, None, None, None, None]);
 
 /// What the frontmost of the texts says.
 fn input() -> ShellInputV1 {

@@ -136,6 +136,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command(Files, Output, "fs", &["ls", "write", "import", "cat", "rm", "clear", "acltest"], "<ls|cat|write|rm|import|clear|acltest> ...; cat [-n] <name>[:<from>-<to>]", "メモリ上のファイル（次の起動で消える）。-n か範囲で行に番号").except(&[("write", Text)]),
     command(Files, Text, "note", &["list", "add", "show", "rename", "rm", "restore", "purge"], "<list|add|show|rename|rm|restore|purge> ...", "ディスクに名前で残す文。版とゴミ箱つき"),
     command(Files, Text, "memo", &[], "[name]", "ノートの窓を開く"),
+    command(Files, Refused, "files", &[], "[folder]", "ファイルの窓を開く"),
     command(Files, Refused, "shot", &["window"], "[window] [秒]", "画面を写して「画面の写し」に残す。window でこの窓だけ、秒で少し後に"),
     command(Files, Refused, "storage", &["persist-write", "persist-read", "reader", "bootstrap", "mount", "unmount", "swaptest", "waitguard", "backlog", "enter-bypass", "acltest", "build-copy", "build-verify"], "<persist-write|persist-read|reader|mount|unmount> ...", "ディスクに残す文と、ディスクそのもの").except(&[("persist-write", Text), ("waitguard", Output), ("backlog", Output)]),
     command(Programs, Refused, "spawn", &["posix", "win", "storage", "network", "diag", "both", "codex", "observe", "ipc"], "[posix|win|storage|network|diag|both]", "サービスを起動する").or(&["s"]),

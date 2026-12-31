@@ -28,7 +28,7 @@ use crate::ui::client_seat::{
     self,
     pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
 };
-use crate::ui::compositor::DESKTOP_WINDOW;
+use crate::ui::compositor::{DESKTOP_WINDOW, FILES_WINDOW};
 use crate::util::sync::Mutex;
 
 /// The owner of the gesture under way, from one step to the next.
@@ -180,6 +180,7 @@ fn cursor_shape(x: i32, y: i32, owner: Owner) -> crate::drivers::framebuffer::Cu
             ShellHitV1::Divider(split) => divider(split),
             _ => CursorShape::Arrow,
         },
+        Some(FILES_WINDOW) => crate::ui::files::cursor(x, y).unwrap_or(CursorShape::Arrow),
         Some(_) if crate::ui::memo::over_text(x, y) => CursorShape::IBeam,
         Some(_) => crate::ui::dispatch::hover_shape(x, y),
         None => CursorShape::Arrow,

@@ -172,6 +172,15 @@ pub(crate) fn window_has_server_chrome(id: u16) -> bool {
         .is_some_and(|w| w.has_server_chrome())
 }
 
+/// Whether DisplayOS draws window `id` a title band, with its buttons.
+pub(crate) fn window_has_title(id: u16) -> bool {
+    WINS.lock()
+        .list
+        .iter()
+        .find(|w| w.id == id && !w.retired)
+        .is_some_and(|w| w.title_h() > 0)
+}
+
 pub(crate) fn client_resize_pages(id: u16, target: window::Rect) -> Option<u64> {
     WINS.lock()
         .list
@@ -211,6 +220,8 @@ fn ensure_window_with_owner(
 ) -> bool {
     let decoration = if owner.is_some() {
         window::Decoration::Client
+    } else if id == FILES_WINDOW {
+        window::Decoration::Own
     } else {
         window::Decoration::Server
     };
@@ -425,9 +436,11 @@ pub fn terminal_window(number: u16) -> Option<u16> {
     TERMINAL_WINDOWS.get(at as usize).map(|(id, _)| *id)
 }
 
-/// How large a terminal's window opens on a desk, and the Memo's, in units.
+/// How large a terminal's window opens on a desk, the Memo's and that of the
+/// files, in units.
 const TERMINAL_SIZE: (i32, i32) = (760, 480);
 const MEMO_SIZE: (i32, i32) = (660, 500);
+const FILES_SIZE: (i32, i32) = (1240, 760);
 
 /// Where a window of the desktop's own opens on a desk: `size` units large,
 /// or as large as `area` lets it, beside those that stand there. `None` on
@@ -485,33 +498,45 @@ pub fn open_terminal_window(number: Option<u16>) -> Option<u16> {
 
 /// The window documents are written in (`ui::memo`).
 pub const MEMO_WINDOW: u16 = 47;
+/// The window of the files (`ui::files`), which draws its own header.
+pub const FILES_WINDOW: u16 = 48;
 
-/// Opens the window of the notes in front of the others and gives it the keyboard,
-/// or brings it there when it is open. False when there is no room for
-/// another window, or for its pixels: a window without any would take what
-/// is typed and show nothing.
+/// Opens the window of the notes, or brings it to the front.
 pub fn open_memo_window() -> bool {
-    if !window_open(MEMO_WINDOW) {
+    open_own_window(MEMO_WINDOW, "ノート", MEMO_SIZE)
+}
+
+/// Opens the window of the files, or brings it to the front.
+pub fn open_files_window() -> bool {
+    open_own_window(FILES_WINDOW, "ファイル", FILES_SIZE)
+}
+
+/// Opens window `id` of the desktop's own in front of the others and gives
+/// it the keyboard, or brings it there when it is open. False when there is
+/// no room for another window, or for its pixels: a window without any would
+/// take what is typed and show nothing.
+fn open_own_window(id: u16, title: &'static str, size: (i32, i32)) -> bool {
+    if !window_open(id) {
         let area = shell_tile_rect().unwrap_or(window::Rect {
             x: 64,
             y: 64,
             w: 720,
             h: 440,
         });
-        let rect = desk_window_rect(MEMO_WINDOW, area, MEMO_SIZE).unwrap_or(window::Rect {
+        let rect = desk_window_rect(id, area, size).unwrap_or(window::Rect {
             x: area.x + 32,
             y: area.y + 20,
             w: (area.w - 64).max(360),
             h: (area.h - 40).max(240),
         });
-        if !ensure_window_with_owner(MEMO_WINDOW, rect, "ノート", None) {
+        if !ensure_window_with_owner(id, rect, title, None) {
             return false;
         }
     }
-    set_window_visible(MEMO_WINDOW, true);
+    set_window_visible(id, true);
     crate::ui::shell_palette::follow_tiles();
-    bring_to_front(MEMO_WINDOW);
-    set_focus(Some(MEMO_WINDOW));
+    bring_to_front(id);
+    set_focus(Some(id));
     crate::ui::shell_feed::request_refresh();
     true
 }
@@ -1959,7 +1984,7 @@ pub fn shell_fx_watch() {
                 id: w.id,
                 rect: w.rect,
                 title: w.title,
-                chrome: w.has_server_chrome(),
+                chrome: w.title_h() > 0,
                 stands,
                 dialog: w.transient_for.is_some(),
                 front: focused == Some(w.id),

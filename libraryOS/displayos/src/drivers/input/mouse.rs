@@ -359,6 +359,7 @@ pub fn flush_coalesced() -> bool {
             && !crate::ui::shell_bar::wheel(lines, (x as i32, y as i32))
             && !crate::ui::client_seat::wheel(lines, (x as i32, y as i32))
             && !crate::ui::memo::wheel(lines)
+            && !crate::ui::files::wheel(lines)
             && !crate::ui::shell_palette::parts_wheel(lines, (x as i32, y as i32))
             && !crate::ui::shell_palette::settings_wheel(lines, (x as i32, y as i32))
             && !crate::ui::terminal::surface_scroll_history(lines * 3, true)

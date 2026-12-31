@@ -226,7 +226,7 @@ impl Window {
     /// Whether the window takes the pointer at (x, y).
     pub(crate) fn takes_pointer(&self, x: i32, y: i32) -> bool {
         match self.decoration {
-            Decoration::Server => hit_rect(self.rect, x, y),
+            Decoration::Server | Decoration::Own => hit_rect(self.rect, x, y),
             Decoration::Client => self.frame.takes_pointer(self.shown_rect(), x, y),
         }
     }
@@ -358,13 +358,18 @@ impl Window {
 
     pub fn client_rect_for(&self, rect: Rect) -> Rect {
         match self.decoration {
-            Decoration::Server => self.decoration.content_rect(rect, TITLE_BAR_H),
+            Decoration::Server | Decoration::Own => self.decoration.content_rect(rect, TITLE_BAR_H),
             Decoration::Client => self.frame.buffer_rect(rect),
         }
     }
 
     pub fn has_server_chrome(&self) -> bool {
         self.decoration.has_server_chrome()
+    }
+
+    /// The height of the title band DisplayOS draws; 0 where there is none.
+    pub fn title_h(&self) -> i32 {
+        self.decoration.title_h(TITLE_BAR_H)
     }
 }
 

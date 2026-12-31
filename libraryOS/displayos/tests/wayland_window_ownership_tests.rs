@@ -28,6 +28,33 @@ mod panel_dock_tests;
 #[allow(dead_code)]
 mod popup_place;
 
+/// A window that draws its own header has no title band: nothing is drawn for
+/// one, and no press is taken for one of its buttons or to carry the window.
+/// Its edges still resize it.
+#[test]
+fn a_window_without_a_title_band_is_neither_drawn_nor_pressed_as_if_it_had_one() {
+    let body = |source: &'static str, name: &str| {
+        let rest = source.split(name).nth(1).unwrap();
+        rest.split("\n}\n").next().unwrap()
+    };
+    let dispatch = include_str!("../src/ui/dispatch.rs");
+    let press = body(dispatch, "\nfn press(");
+    assert!(press.contains("let titled = super::compositor::window_has_title(id);"));
+    for place in ["window::hit_rect(", "window::hit_test_titlebar_rect("] {
+        assert_eq!(press.matches(place).count(), 1);
+        assert!(press.contains(&format!("titled && {place}")), "{place}");
+    }
+    assert!(press.contains("let carry = if edges.any() {"));
+    let framed = body(dispatch, "\nfn framed(");
+    assert!(framed.contains("} else if !super::compositor::window_has_server_chrome(id) {"));
+    let focus = include_str!("../src/ui/window/focus.rs");
+    let pixels = body(focus, "fn window_title_pixels(");
+    assert!(pixels.contains("h: win.title_h(),") && pixels.contains("bar.h <= 0"));
+    // Without them the GPU still shows the window.
+    let staged = include_str!("../src/ui/compositor/render_parts/dawn_windows.rs");
+    assert!(staged.contains("let title = if w.title_h() > 0 &&"));
+}
+
 #[test]
 fn surface_retirement_clears_window_before_releasing_client_buffers() {
     let source = include_str!("../src/runtime/tasks/wayland_runtime/wayland_dispatch.rs");

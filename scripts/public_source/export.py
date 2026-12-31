@@ -24,7 +24,7 @@ PATH_EXAMPLES = {
     b"Users": set(b"owner a b Browser foreign person other test example".split()),
     b"Volumes": set(b"Preboot Data a".split()),
     b"home": set("a .. shared dawn sharedx other k-home-probe fixture .cargo .kagiroi new user key "
-                 "claude u x reg me .apps memo ring 写真 絵 画面の写し "
+                 "claude u x reg me .apps .Trash-0 memo ring 写真 絵 画面の写し "
                  "abi-policy.json abi-policy-v2.json abi-report.bin abi-cold.bin".encode().split()),
 }
 MACHINE_PATH = re.compile(rb"/(Users|Volumes|home)/([\w.@+\x80-\xff-]+)")

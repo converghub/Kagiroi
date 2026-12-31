@@ -915,6 +915,12 @@ fn reserving_task_preserves_the_rest_of_a_saved_composition_and_cannot_redirect_
     let cfg = shell::parse_shell_config(saved).unwrap();
     assert!(!cfg.motion);
     assert_eq!(cfg.aliases().count(), 2);
+    // So is "files", which came later.
+    let files = shell::parse_shell_config("alias.files = pkg run files\n").unwrap();
+    assert_eq!(files.aliases().count(), 1);
+    let cmd = "files".chars().collect::<Vec<_>>();
+    assert_eq!(shell::shell_alias_expanded(&files.aliases, &cmd), None);
+    assert!(shell::parse_shell_alias("files", "fs ls").is_err());
     assert!(shell::parse_shell_alias("task", "echo new").is_err());
     assert!(shell::parse_shell_config("alias.task = task\n").is_err());
     assert!(shell::parse_shell_config("alias.task = ps && date\n").is_err());

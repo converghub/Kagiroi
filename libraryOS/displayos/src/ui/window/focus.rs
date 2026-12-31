@@ -3891,7 +3891,7 @@ pub fn draw_window_chrome_with_rect_focus_clip(
         x: rect.x,
         y: rect.y,
         w: rect.w,
-        h: (TITLE_BAR_H + 2).max(0),
+        h: win.title_h() + 2,
     };
     if let Some(cl) = rect_intersect(title_clip, clip) {
         draw_window_frame_clip(win, rect, focused, cl);
@@ -3991,14 +3991,11 @@ pub(crate) fn window_title_pixels(
     rect: Rect,
     focused: bool,
 ) -> Option<(Rect, alloc::vec::Vec<u32>)> {
-    if !win.has_server_chrome() {
-        return None;
-    }
     let bar = Rect {
         x: rect.x + 1,
         y: rect.y + 1,
         w: rect.w - 2,
-        h: TITLE_BAR_H,
+        h: win.title_h(),
     };
     if bar.w <= 0 || bar.h <= 0 {
         return None;
@@ -4044,7 +4041,7 @@ pub(super) fn draw_title_bar_modern(win: &Window, rect: Rect, focused: bool, cli
             x: rect.x,
             y: rect.y,
             w: rect.w,
-            h: TITLE_BAR_H + 2,
+            h: win.title_h() + 2,
         },
         clip,
     )

@@ -61,6 +61,7 @@ fn at_height(
     let palette = snap.ui.palette.expect("open");
     let faces = shell::shell_search_signs(cfg, &palette).map(|found| match found? {
         ShellEntrySignV1::Dock(ShellDockKeyV1::Program(name)) => Some(sign(name.as_str())),
+        ShellEntrySignV1::Dock(ShellDockKeyV1::Files) => Some(sign("files")),
         ShellEntrySignV1::Dock(ShellDockKeyV1::Shelf) => Some(sign("shelf")),
         ShellEntrySignV1::Dock(ShellDockKeyV1::Terminal) => Some(sign("terminal")),
         ShellEntrySignV1::Dock(ShellDockKeyV1::Settings) => Some(sign("settings")),
@@ -99,7 +100,10 @@ fn what_can_be_opened_is_called_by_its_name_on_a_desk() {
     let shelf = at(ShellActionV1::Shelf);
     for (slot, offer) in offers().iter().enumerate() {
         let of_store = offer.command.as_str().starts_with("pkg run ");
-        let own = at(ShellActionV1::Program(slot as u8));
+        let own = match offer.command.as_str() {
+            shell::ShellFileSearchV1::PROGRAM => at(ShellActionV1::Files),
+            _ => at(ShellActionV1::Program(slot as u8)),
+        };
         assert_eq!(own < shelf, of_store, "{}", offer.title.as_str());
     }
     assert!(shelf < at(ShellActionV1::View(ShellViewV1::Settings)));
@@ -123,6 +127,48 @@ fn what_can_be_opened_is_called_by_its_name_on_a_desk() {
                 .flatten()
                 .all(|row| row.action == ShellActionV1::FindFiles),
             "{typed}"
+        );
+    }
+}
+
+/// The window of the files is one entry, by whatever name it is looked for:
+/// the store's program for them is not listed beside it.
+#[test]
+fn the_window_of_the_files_is_found_by_its_names_and_stands_there_once() {
+    let cfg = ShellConfigV1::DEFAULT;
+    let all = shell::shell_palette_entries(&cfg, &open(&cfg, "").ui);
+    assert_eq!(all[0], (ShellActionV1::Files, "ファイル".to_string()));
+    assert_eq!(
+        all.iter().filter(|(_, title)| title == "ファイル").count(),
+        1
+    );
+    let program = offers()
+        .iter()
+        .position(|offer| offer.command.as_str() == shell::ShellFileSearchV1::PROGRAM)
+        .unwrap();
+    let program = ShellActionV1::Program(program as u8);
+    assert!(all.iter().all(|(action, _)| *action != program));
+    for typed in [
+        "ファイル",
+        "フォルダー",
+        "フォルダ",
+        "files",
+        "Finder",
+        "explorer",
+    ] {
+        let ui = open(&cfg, typed).ui;
+        let palette = ui.palette.unwrap();
+        assert_eq!(palette.chosen(), Some(ShellActionV1::Files), "{typed}");
+        assert_eq!(
+            shell::shell_search_signs(&cfg, &palette)[0],
+            Some(ShellEntrySignV1::Dock(ShellDockKeyV1::Files))
+        );
+        let opened = shell::shell_palette_key(cfg, ui, ShellPaletteKeyV1::Enter);
+        assert_eq!(opened.io, Some(shell::ShellIoV1::Files));
+        assert_eq!((opened.run, opened.focus), (None, None));
+        assert_eq!(
+            (opened.ui.palette, opened.ui.view),
+            (None, ShellViewV1::Home)
         );
     }
 }

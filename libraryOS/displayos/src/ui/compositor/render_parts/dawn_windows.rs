@@ -279,7 +279,7 @@ fn stage_window_scene<'a>(
                 if !quad.server_frame {
                     continue;
                 }
-                dirty.h = dirty.h.min(rect.y + TITLE_BAR_H + 1 - dirty.y);
+                dirty.h = dirty.h.min(rect.y + w.title_h() + 1 - dirty.y);
                 if dirty.h <= 0 {
                     continue;
                 }
@@ -296,7 +296,7 @@ fn stage_window_scene<'a>(
             } else {
                 0
             };
-            let title = if quad.server_frame && dirty.y < rect.y + TITLE_BAR_H + 1 {
+            let title = if w.title_h() > 0 && dirty.y < rect.y + w.title_h() + 1 {
                 Some(window::window_title_pixels(w, rect, quad.focused)?)
             } else {
                 None

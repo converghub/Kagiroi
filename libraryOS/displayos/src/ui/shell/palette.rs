@@ -179,6 +179,8 @@ pub enum ShellActionV1 {
     Memo,
     /// Open the Memo window with the document that has this id.
     Note(u16),
+    /// Open the window of the files.
+    Files,
     /// End the machine, or start it again, after the saves are on the disk.
     ShutDown,
     Restart,
@@ -298,6 +300,8 @@ pub enum ShellIoV1 {
     Overview,
     /// Open the first guide.
     Welcome,
+    /// Open the window of the files.
+    Files,
     /// Tell the program whose panel is on trial what to make better.
     Fix(ShellInputTextV1<QUERY_CAP>),
     ShutDown,
@@ -528,8 +532,17 @@ fn entries(
     // theirs, not listed twice. A desk has the programs of its store here,
     // and what else the image holds after the places it leads to.
     let of_store = |program: &ShellOfferV1| program.command.as_str().starts_with("pkg run ");
+    // The window of the files stands first on a desk, as on its dock, and the
+    // store's program of that name is not listed beside it. A page has none.
+    let files = cfg!(not(target_arch = "wasm32")).then(|| {
+        let key = "Files Finder Explorer ファイル フォルダー";
+        (A::Files, format::plain("ファイル"), format::plain(key))
+    });
     let offered = |here: fn(bool) -> bool| {
-        let own = |line: &ShellCommandV1| cfg.apps.iter().any(|app| app.command == *line);
+        let own = |line: &ShellCommandV1| {
+            cfg.apps.iter().any(|app| app.command == *line)
+                || files.is_some() && line.as_str() == ShellFileSearchV1::PROGRAM
+        };
         programs
             .iter()
             .enumerate()
@@ -543,7 +556,9 @@ fn entries(
                 (A::Program(slot as u8), title, key)
             })
     };
-    for (action, title, key) in offered(if ui.desk { |store| store } else { |_| true }) {
+    let first = files.filter(|_| ui.desk).into_iter();
+    for (action, title, key) in first.chain(offered(if ui.desk { |store| store } else { |_| true }))
+    {
         add(action, title, key);
     }
     for window in windows.iter().filter(|w| !w.focused && !w.title.is_empty()) {
@@ -618,6 +633,9 @@ fn entries(
         format::plain("新しい端末"),
         format::plain("New terminal"),
     );
+    if let Some((action, title, key)) = files.filter(|_| !ui.desk) {
+        add(action, title, key);
+    }
     if lists.notes.kept {
         add(
             A::Memo,
@@ -1709,6 +1727,11 @@ fn acted(cfg: ShellConfigV1, mut ui: ShellUiV1, action: ShellActionV1) -> ShellO
         A::Note(id) => {
             to_stage(&mut ui);
             memo = Some(ShellMemoV1::Note(id));
+            cfg
+        }
+        A::Files => {
+            to_stage(&mut ui);
+            io = Some(ShellIoV1::Files);
             cfg
         }
         A::ShutDown | A::Restart => {

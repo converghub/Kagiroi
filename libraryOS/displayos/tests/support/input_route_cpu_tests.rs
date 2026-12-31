@@ -328,6 +328,35 @@ fn keys_go_to_the_memo_window_while_it_has_the_keyboard_and_nowhere_else() {
 }
 
 #[test]
+fn keys_go_to_the_window_of_the_files_in_the_same_way() {
+    use crate::ui::files;
+    let mut ring = Ring::new(4, 0);
+    focus(&mut ring);
+    files::KEYBOARD.set(true);
+    // F2 is the desktop's anywhere else.
+    for key in [
+        KeyEvent::Char('x'),
+        KeyEvent::Enter,
+        KeyEvent::Delete,
+        KeyEvent::F2,
+    ] {
+        assert!(router::route_key_event(key), "{key:?}");
+        assert!(!router::should_enqueue_key_for_shell(key), "{key:?}");
+    }
+    for key in [KeyEvent::CtrlP, KeyEvent::AltTab, KeyEvent::F4] {
+        assert!(!router::route_key_event(key), "{key:?}");
+        assert!(router::should_enqueue_key_for_shell(key), "{key:?}");
+    }
+    assert_eq!(files::TAKEN.with(|taken| taken.borrow().len()), 4);
+    assert!(ring.pop().is_none(), "no client sees them");
+    files::KEYBOARD.set(false);
+    assert!(!router::route_key_event(KeyEvent::F2));
+    assert!(router::should_enqueue_key_for_shell(KeyEvent::F2));
+    assert!(router::route_key_event(KeyEvent::Char('x')));
+    assert_eq!(ring.pop().unwrap().a, 'x' as i32);
+}
+
+#[test]
 fn a_client_gets_what_it_got_before_for_the_keys_the_memo_window_uses() {
     let mut ring = Ring::new(8, 0);
     focus(&mut ring);
@@ -352,12 +381,12 @@ mod spatial_input {
     use super::router::pending::{Captured, Delivery, InputQueue, UiInput};
     use super::{Ring, focus};
     use crate::drivers::keyboard::{KeyEvent::*, SHIFT};
-    use crate::ui::{client_seat, compositor, memo, shell_palette};
+    use crate::ui::{client_seat, compositor, files, memo, shell_palette};
 
     fn city(active: bool) {
         memo::KEYBOARD.set(!active);
         shell_palette::CITY.set(active);
-        compositor::FROM_MEMO.set(active);
+        compositor::FROM_OWN.set(active);
     }
 
     fn record<const N: usize>(queue: &mut InputQueue<N>, event: UiInput) -> (bool, bool) {
@@ -388,6 +417,28 @@ mod spatial_input {
         ));
         assert!(!queue.switch_pending());
         memo::TAKEN.with(|keys| assert!(matches!(&keys.borrow()[..], [Char('p')])));
+    }
+
+    #[test]
+    fn the_files_get_their_keys_back_from_the_city() {
+        let mut queue = InputQueue::<8>::new();
+        let city = |active: bool| {
+            files::KEYBOARD.set(!active);
+            shell_palette::CITY.set(active);
+            compositor::FROM_OWN.set(active);
+        };
+        city(false);
+        for key in [F4, F4, Char('x')] {
+            assert_eq!(record(&mut queue, UiInput::Key(key)), (true, false));
+        }
+        for active in [true, false] {
+            let got = queue.pop().unwrap().deliver();
+            assert!(matches!(got, Delivery::Shell(F4)));
+            city(active);
+        }
+        assert!(matches!(queue.pop().unwrap().deliver(), Delivery::Consumed));
+        files::TAKEN.with(|keys| assert!(matches!(&keys.borrow()[..], [Char('x')])));
+        assert!(memo::TAKEN.with(|keys| keys.borrow().is_empty()));
     }
 
     #[test]
@@ -439,7 +490,7 @@ mod spatial_input {
         ));
         // Explicit close instead of restoring the covered Memo.
         shell_palette::CITY.set(false);
-        compositor::FROM_MEMO.set(false);
+        compositor::FROM_OWN.set(false);
         assert!(matches!(
             queue.pop().unwrap().deliver(),
             Delivery::Cancelled

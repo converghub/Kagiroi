@@ -35,6 +35,11 @@ fn the_terminal_selection_is_read_before_drawing_never_while_a_draw_holds_it() {
 
 extern crate alloc;
 
+#[path = "../src/runtime/files_core.rs"]
+#[allow(dead_code)]
+mod files_core;
+#[path = "support/files_tests.rs"]
+mod files_tests;
 #[path = "../src/runtime/tasks/http_answer.rs"]
 mod http_answer;
 #[path = "../src/runtime/launch_report_core.rs"]
@@ -119,6 +124,17 @@ pub mod drivers {
 }
 pub mod ui {
     pub use crate::{ime, text_target};
+    pub mod shell {
+        pub use crate::pixels::{Image, Place, mix, reduced};
+        pub(crate) use crate::pixels::{Round, between, dimmed, laid, over, spread};
+        pub use crate::sign::Sign;
+    }
+    pub mod text {
+        pub(crate) use crate::vector;
+    }
+}
+pub mod runtime {
+    pub(crate) use crate::files_core;
 }
 #[path = "../src/shell/alias_cmd.rs"]
 #[allow(dead_code)]
@@ -135,6 +151,9 @@ mod chain;
 #[allow(dead_code)]
 #[path = "../src/shell/completion.rs"]
 mod completion;
+#[path = "support/files_window_tests.rs"]
+#[allow(dead_code)]
+mod files_window_tests;
 #[path = "../src/shell/history_file.rs"]
 mod history_file;
 #[allow(dead_code)]
@@ -152,6 +171,9 @@ mod pager;
 mod paste;
 #[path = "../src/shell/pipe.rs"]
 mod pipe;
+#[path = "../src/ui/shell/pixels.rs"]
+#[allow(dead_code)]
+mod pixels;
 #[path = "support/shell_assist_tests.rs"]
 mod shell_assist_tests;
 #[path = "support/shell_chain_tests.rs"]
@@ -171,8 +193,14 @@ mod shell_paste_tests;
 mod shell_status_tests;
 #[path = "support/shell_words_tests.rs"]
 mod shell_words_tests;
+#[path = "../src/ui/shell/sign.rs"]
+#[allow(dead_code)]
+mod sign;
 #[path = "../src/ui/text_target.rs"]
 pub mod text_target;
+#[path = "../src/ui/text/vector.rs"]
+#[allow(dead_code)]
+mod vector;
 
 fn braced_function_body<'a>(source: &'a str, signature: &str) -> &'a str {
     let start = source.find(signature).expect("function signature");

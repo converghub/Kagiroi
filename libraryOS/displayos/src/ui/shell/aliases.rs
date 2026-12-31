@@ -32,7 +32,7 @@ pub const SHELL_ALIAS_NAME_MAX: usize = 16;
 #[rustfmt::skip]
 pub const SHELL_RESERVED_WORDS: &[&str] = &[
     "help", "clear", "echo", "less", "alias", "unalias", "shell", "theme", "licences", "task", "ai",
-    "ime", "notify", "win", "term", "ansi", "scene3d", "space", "hud", "fs", "note", "memo", "shot",
+    "ime", "notify", "win", "term", "ansi", "scene3d", "space", "hud", "fs", "note", "memo", "files", "shot",
     "storage", "spawn", "s", "spawn-elf", "spawn-pe", "spawn-elf-path", "codex-cli-preflight",
     "import", "apps", "open", "codex", "run", "wsk", "tool", "service", "pkg", "update", "hello_world", "ps", "kill", "messages", "date", "shutdown", "restart",
     "poweroff", "power", "governor", "gov", "orch", "namespace", "ns", "sched", "res", "surf",
@@ -76,14 +76,15 @@ pub fn parse_shell_alias(name: &str, command: &str) -> Result<ShellAliasV1, &'st
     parse_alias(name, command, false)
 }
 
-/// Old compositions could name an alias "task" before that command
-/// appeared in the table. Retain the definition for renaming or deletion.
-/// Expansion always checks the current reserved words, even after a load.
+/// Old compositions could name an alias "task" or "files" before those
+/// commands appeared in the table. Retain the definition for renaming or
+/// deletion. Expansion always checks the current reserved words, even after
+/// a load.
 pub(super) fn read_shell_alias(name: &str, command: &str) -> Result<ShellAliasV1, &'static str> {
-    parse_alias(name, command, name == "task")
+    parse_alias(name, command, matches!(name, "task" | "files"))
 }
 
-fn parse_alias(name: &str, command: &str, legacy_task: bool) -> Result<ShellAliasV1, &'static str> {
+fn parse_alias(name: &str, command: &str, legacy: bool) -> Result<ShellAliasV1, &'static str> {
     let shape = name
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -91,7 +92,7 @@ fn parse_alias(name: &str, command: &str, legacy_task: bool) -> Result<ShellAlia
     let name = ShellNameV1::new(name, SHELL_ALIAS_NAME_MAX)
         .filter(|_| shape)
         .ok_or("名前は英数字と - と _ の 16 文字までです")?;
-    if !legacy_task && shell_word_is_reserved(name.as_str()) {
+    if !legacy && shell_word_is_reserved(name.as_str()) {
         return Err("組み込みのコマンドの名前です。組み込みは隠せません");
     }
     let command =

@@ -54,7 +54,7 @@ impl KeyDecoder {
         self.held & HELD_SHIFT != 0
     }
 
-    const fn ctrl_held(&self) -> bool {
+    pub const fn ctrl_held(&self) -> bool {
         self.held & HELD_CTRL != 0
     }
 

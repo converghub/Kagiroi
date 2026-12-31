@@ -88,6 +88,25 @@ pub(crate) fn folder(said: &str) -> Option<String> {
         .then(|| String::from(said))
 }
 
+/// The folder that `said` names for who is in `here`: `~` is home, and what
+/// `.` and `..` stand for is gone through.
+pub(crate) fn folder_from(here: &str, said: &str) -> String {
+    let (from, rest) = match said.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => (HOME, rest),
+        _ if said.starts_with('/') => ("", said),
+        _ => (here, said),
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in from.split('/').chain(rest.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            name => parts.push(name),
+        }
+    }
+    alloc::format!("/{}", parts.join("/"))
+}
+
 /// A folder as the prompt shows it: from home on, and of a long one its last
 /// parts. `None` at home.
 pub(crate) fn shown(folder: &str) -> Option<String> {

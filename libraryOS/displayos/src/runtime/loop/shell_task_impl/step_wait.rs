@@ -217,6 +217,7 @@
                 crate::runtime::run_job::next_look(now),
                 crate::runtime::launch_report::next_look(now),
                 crate::shell::commands::pkg_live_next(now),
+                crate::runtime::files::next_look(now),
             ];
             if !pressed && matches!(
                     crate::orchestrator::orchestrator_state(),
@@ -443,6 +444,11 @@
         // So does what the Memo window does on its own: its caret's blink,
         // and keeping what was typed and not saved.
         if let Some(at) = ui::memo::deadline() {
+            wait_plan.add_render(WaitSet::TIMER0);
+            orch_rt.arm_timer(at);
+        }
+        // And what moves in the window of the files.
+        if let Some(at) = ui::files::deadline() {
             wait_plan.add_render(WaitSet::TIMER0);
             orch_rt.arm_timer(at);
         }

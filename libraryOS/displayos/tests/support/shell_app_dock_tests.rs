@@ -4,9 +4,9 @@
 use super::shell::{
     self, DisplayScale, Image, Place, ShellActionV1, ShellAppDockV1, ShellConfigV1, ShellDockDoV1,
     ShellDockFaceV1, ShellDockItemV1, ShellDockKeyV1, ShellDockLookV1, ShellDockMoveV1,
-    ShellDockNameV1, ShellDockPickV1, ShellDockPlaceV1, ShellDockSetV1, ShellDockShowV1,
-    ShellDockWindowV1, ShellMenuAboutV1, ShellMenuDoV1, ShellMenuItemV1, ShellMenuTargetV1,
-    ShellMenuV1, ShellThemePresetV1, Sign,
+    ShellDockPickV1, ShellDockPlaceV1, ShellDockSetV1, ShellDockShowV1, ShellDockWindowV1,
+    ShellMenuAboutV1, ShellMenuDoV1, ShellMenuItemV1, ShellMenuTargetV1, ShellMenuV1,
+    ShellThemePresetV1, Sign,
 };
 use std::sync::Arc;
 
@@ -67,6 +67,7 @@ fn look() -> ShellDockLookV1 {
 
 pub(super) fn sign(name: &str) -> Arc<ShellDockFaceV1> {
     let text = match name {
+        "files" => include_str!("../../src/ui/shell/signs/files.sign").to_string(),
         "shelf" => include_str!("../../src/ui/shell/signs/shelf.sign").to_string(),
         "terminal" => include_str!("../../src/ui/shell/signs/terminal.sign").to_string(),
         "settings" => include_str!("../../src/ui/shell/signs/settings.sign").to_string(),
@@ -93,11 +94,10 @@ fn item(key: ShellDockKeyV1, title: &str, face: Arc<ShellDockFaceV1>) -> ShellDo
 }
 
 fn program(name: &str) -> ShellDockKeyV1 {
-    ShellDockKeyV1::Program(ShellDockNameV1::new(name).unwrap())
+    ShellDockKeyV1::of_program(name).unwrap()
 }
 
-const PROGRAMS: [(&str, &str); 8] = [
-    ("files", "ファイル"),
+const PROGRAMS: [(&str, &str); 7] = [
     ("memo", "メモ"),
     ("calendar", "カレンダー"),
     ("paint", "おえかき"),
@@ -108,7 +108,10 @@ const PROGRAMS: [(&str, &str); 8] = [
 ];
 
 fn items() -> Vec<ShellDockItemV1> {
-    let mut out = vec![item(ShellDockKeyV1::Shelf, "棚", sign("shelf"))];
+    let mut out = vec![
+        item(ShellDockKeyV1::Files, "ファイル", sign("files")),
+        item(ShellDockKeyV1::Shelf, "棚", sign("shelf")),
+    ];
     for (name, title) in PROGRAMS {
         out.push(item(program(name), title, sign(name)));
     }
@@ -147,7 +150,7 @@ fn a_sign_under_the_pointer_grows_where_it_stands() {
     let memo = spot(&dock, program("memo"));
     let small = dock.middle_of(program("memo")).unwrap().1;
     let (from, to) = (
-        spot(&dock, ShellDockKeyV1::Shelf),
+        spot(&dock, ShellDockKeyV1::Files),
         spot(&dock, ShellDockKeyV1::Settings),
     );
     assert_eq!(small, 28);
@@ -533,19 +536,19 @@ fn the_keyboard_goes_along_the_dock() {
     assert!(!seen.contains(&ShellDockKeyV1::Rule));
     assert_eq!(
         (seen[0], seen[10]),
-        (ShellDockKeyV1::Shelf, ShellDockKeyV1::Settings)
+        (ShellDockKeyV1::Files, ShellDockKeyV1::Settings)
     );
     // Around to the first; its menu stands over it.
-    let Some(ShellDockDoV1::Menu(Some(ShellDockKeyV1::Shelf), at)) =
+    let Some(ShellDockDoV1::Menu(Some(ShellDockKeyV1::Files), at)) =
         dock.key(ShellDockMoveV1::Menu)
     else {
         panic!("its menu opens");
     };
-    assert_eq!(at.0, spot(&dock, ShellDockKeyV1::Shelf).0);
+    assert_eq!(at.0, spot(&dock, ShellDockKeyV1::Files).0);
     dock.menu_closed();
     dock.set_keys(false);
     rest(&mut dock, &mut now);
-    assert_eq!(dock.middle_of(ShellDockKeyV1::Shelf).unwrap().1, 28);
+    assert_eq!(dock.middle_of(ShellDockKeyV1::Files).unwrap().1, 28);
 }
 
 #[test]
@@ -613,7 +616,7 @@ fn read_back(set: ShellDockSetV1) -> ShellDockSetV1 {
 /// the person says so.
 #[test]
 fn the_notes_are_on_the_dock_when_they_are_kept_there() {
-    use ShellDockKeyV1::{Notes, Settings, Shelf, Terminal};
+    use ShellDockKeyV1::{Files, Notes, Settings, Shelf, Terminal};
     let some = [program("memo"), program("sums")];
     let usual = ShellDockSetV1::DEFAULT;
     let shown = usual.arranged(some.iter().copied());
@@ -626,7 +629,7 @@ fn the_notes_are_on_the_dock_when_they_are_kept_there() {
 
     // They stay where they stood while they ran: before the terminal.
     let kept = usual.with_kept(Notes, true, &shown);
-    let with = [Shelf, some[0], some[1], Notes, Terminal, Settings];
+    let with = [Files, Shelf, some[0], some[1], Notes, Terminal, Settings];
     assert_eq!(kept.arranged(some.iter().copied()), with);
     assert!(kept.is_valid());
     assert_eq!(kept.with_kept(Notes, true, &with), kept);
@@ -637,10 +640,60 @@ fn the_notes_are_on_the_dock_when_they_are_kept_there() {
     // Taken off, everything else stays as it is, in any order.
     let without = kept.with_kept(Notes, false, &with);
     assert_eq!(without.arranged(some.iter().copied()), shown);
-    let turned = [Terminal, Notes, some[1], Shelf, some[0], Settings];
+    let turned = [Terminal, Notes, some[1], Shelf, some[0], Settings, Files];
     let own = kept.ordered(&turned).with_kept(Notes, false, &turned);
-    let rest = [Terminal, some[1], Shelf, some[0], Settings];
+    let rest = [Terminal, some[1], Shelf, some[0], Settings, Files];
     assert_eq!(own.arranged(some.iter().copied()), rest);
+}
+
+/// The desktop's own window of the files and the store's program for them
+/// have one sign. A dock from before there was the window keeps what the
+/// person did with the program's: where it stands, or that it is off.
+#[test]
+fn one_sign_stands_for_the_files_wherever_the_program_s_was_put() {
+    use ShellDockKeyV1::{Files, Settings, Shelf, Terminal};
+    let memo = program("memo");
+    for word in ["@files", "files"] {
+        assert_eq!(ShellDockKeyV1::from_word(word), Some(Files));
+    }
+    assert_eq!(program("files"), Files);
+    assert!(Files.is_kept());
+    let arranged = |set: ShellDockSetV1, programs: &[ShellDockKeyV1]| {
+        assert_eq!(read_back(set), set);
+        set.arranged(programs.iter().copied())
+    };
+    let usual = ShellDockSetV1::DEFAULT;
+    for there in [&[memo][..], &[memo, Files]] {
+        let first = [Files, Shelf, memo, Terminal, Settings];
+        assert_eq!(arranged(usual, there), first);
+        let saved = |text: &str| shell::parse_shell_config(text).unwrap().dock;
+        let put = saved("dock.order = @terminal, memo, files, @shelf, @settings\n");
+        let own = [Terminal, memo, Files, Shelf, Settings];
+        assert_eq!(arranged(put, there), own);
+        let off = saved("dock.off = files\n");
+        assert_eq!(arranged(off, there), first[1..]);
+        assert_eq!(
+            arranged(off.with_kept(Files, true, &first[1..]), there),
+            first
+        );
+        // One that knows of neither has it behind the others.
+        let without = saved("dock.order = @terminal, @settings, @shelf, memo\n");
+        let joined = [Terminal, Settings, Shelf, memo, Files];
+        assert_eq!(arranged(without, there), joined);
+    }
+    let twice = "dock.order = files, @files\n";
+    assert!(shell::parse_shell_config(twice).is_err());
+    // There is one window of them.
+    let window = ShellDockWindowV1 {
+        id: 48,
+        title: "ファイル",
+        front: true,
+        away: false,
+    };
+    assert_eq!(
+        labels(&shell::shell_dock_menu(Files, &[window], true)),
+        ["ファイル", "ドックに残す", "すべてしまう", "終了"]
+    );
 }
 
 #[test]
@@ -695,34 +748,42 @@ fn the_person_s_order_stands_and_what_is_new_joins_it() {
         names.iter().map(|name| program(name)).collect()
     };
     let (some, more) = (
-        there(&["files", "memo", "sums"]),
-        there(&["files", "memo", "sums", "tiles"]),
+        there(&["calendar", "memo", "sums"]),
+        there(&["calendar", "memo", "sums", "tiles"]),
     );
     let usual = ShellDockSetV1::DEFAULT;
-    use ShellDockKeyV1::{Settings, Shelf, Terminal};
+    use ShellDockKeyV1::{Files, Settings, Shelf, Terminal};
     assert_eq!(
         usual.arranged(some.iter().copied()),
-        [vec![Shelf], some.clone(), vec![Terminal, Settings]].concat()
+        [vec![Files, Shelf], some.clone(), vec![Terminal, Settings]].concat()
     );
     let own = [
         Terminal,
         program("sums"),
         Shelf,
         program("memo"),
-        program("files"),
+        program("calendar"),
         Settings,
+        Files,
     ];
     let set = usual.ordered(&own);
     assert_eq!(set.arranged(some.iter().copied()), own);
     // What was installed since stands behind them; what is gone leaves no
     // hole, and is back at its place when it is back.
     let with_new = set.arranged(more.iter().copied());
-    assert_eq!(with_new[..6], own);
-    assert_eq!(with_new[6..], [program("tiles")]);
-    let gone = set.arranged(there(&["files", "sums"]).into_iter());
+    assert_eq!(with_new[..7], own);
+    assert_eq!(with_new[7..], [program("tiles")]);
+    let gone = set.arranged(there(&["calendar", "sums"]).into_iter());
     assert_eq!(
         gone,
-        [Terminal, program("sums"), Shelf, program("files"), Settings]
+        [
+            Terminal,
+            program("sums"),
+            Shelf,
+            program("calendar"),
+            Settings,
+            Files
+        ]
     );
     assert_eq!(set.arranged(some.iter().copied()), own);
     // Taken off, it stays off whatever is installed, and comes back when it
@@ -740,8 +801,9 @@ fn the_person_s_order_stands_and_what_is_new_joins_it() {
     assert_eq!(
         plain.arranged(more.iter().copied()),
         [
+            Files,
             Shelf,
-            program("files"),
+            program("calendar"),
             program("sums"),
             program("tiles"),
             Terminal,
@@ -756,7 +818,7 @@ fn the_person_s_order_stands_and_what_is_new_joins_it() {
         .collect();
     let set = usual.ordered(&many);
     let all = set.arranged(many.iter().rev().copied());
-    assert_eq!(all.len(), many.len() + 3);
+    assert_eq!(all.len(), many.len() + 4);
     assert_eq!(all[..12], many[..12]);
     assert_eq!(read_back(set), set);
 }
@@ -1044,7 +1106,7 @@ fn dock_preview() {
         for (at, front) in [(2, false), (4, true), (9, false)] {
             (all[at].runs, all[at].front) = (true, front);
         }
-        all[0].count = 2;
+        all[1].count = 2;
         all[2].note = "窓 2つ".to_string();
         // The notes are open: they come before the terminal.
         let at = all.len() - 2;
@@ -1085,6 +1147,7 @@ fn dock_preview() {
         ("dock_rest", 2.0, Box::new(|_, _| {})),
         ("dock_hover", 2.0, over(program("memo"), 60)),
         ("dock_moving", 2.0, over(program("timer"), 7)),
+        ("dock_files", 2.0, over(ShellDockKeyV1::Files, 60)),
         ("dock_notes", 2.0, over(ShellDockKeyV1::Notes, 60)),
         ("dock_small", 2.0, over(ShellDockKeyV1::Small(90), 60)),
         (
@@ -1157,7 +1220,7 @@ fn the_signs_are_counted_up_to_the_line() {
     all.push(item(ShellDockKeyV1::Small(90), "メモ", sign("memo")));
     let dock = dock(look(), all);
     assert_eq!(dock.nth(0), None);
-    assert_eq!(dock.nth(1), Some(ShellDockKeyV1::Shelf));
+    assert_eq!(dock.nth(1), Some(ShellDockKeyV1::Files));
     assert_eq!(dock.nth(3), Some(program("memo")));
     assert_eq!(dock.nth(11), Some(ShellDockKeyV1::Settings));
     assert_eq!(dock.nth(12), None);

@@ -10,14 +10,14 @@
 
 use crate::drivers::keyboard::KeyEvent;
 use crate::ui::compositor::{
-    self, CARRY_DOCK, DESKTOP_WINDOW, MEMO_WINDOW, OpenWindow, set_carry_piece,
+    self, CARRY_DOCK, DESKTOP_WINDOW, FILES_WINDOW, MEMO_WINDOW, OpenWindow, set_carry_piece,
 };
 use crate::ui::shell::{
     self, ShellActionV1, ShellAppDockV1, ShellCarryImageV1, ShellChangeSourceV1, ShellCommandV1,
     ShellDockBlockV1, ShellDockDoV1, ShellDockFaceV1, ShellDockItemV1, ShellDockKeyV1,
-    ShellDockLookV1, ShellDockMoveV1, ShellDockNameV1, ShellDockPickV1, ShellDockPlaceV1,
-    ShellDockSetV1, ShellDockShowV1, ShellDockWindowV1, ShellInstalledV1, ShellMenuV1,
-    ShellOutcomeV1, ShellStampV1, ShellThemePresetV1, ShellUiV1, ShellViewV1, Sign,
+    ShellDockLookV1, ShellDockMoveV1, ShellDockPickV1, ShellDockPlaceV1, ShellDockSetV1,
+    ShellDockShowV1, ShellDockWindowV1, ShellInstalledV1, ShellMenuV1, ShellOutcomeV1,
+    ShellStampV1, ShellThemePresetV1, ShellUiV1, ShellViewV1, Sign,
 };
 use crate::util::sync::Mutex;
 use alloc::string::{String, ToString};
@@ -98,6 +98,7 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 /// The largest a window in small is kept, in device pixels.
 const SMALL_MOST: (usize, usize) = (360, 240);
 
+const FILES_SIGN: &str = include_str!("shell/signs/files.sign");
 const SHELF_SIGN: &str = include_str!("shell/signs/shelf.sign");
 const TERMINAL_SIGN: &str = include_str!("shell/signs/terminal.sign");
 const SETTINGS_SIGN: &str = include_str!("shell/signs/settings.sign");
@@ -110,7 +111,7 @@ pub fn set_programs(programs: Vec<ShellInstalledV1>) {
         .filter_map(|one| {
             let name = one.line.strip_prefix("pkg run ")?.trim();
             Some(Program {
-                key: ShellDockKeyV1::Program(ShellDockNameV1::new(name)?),
+                key: ShellDockKeyV1::of_program(name)?,
                 face: Arc::new(shell::shell_dock_face(one.sign.as_deref(), &one.picture)),
                 stamp: one.sign.as_deref().and_then(ShellStampV1::of),
                 title: one.title,
@@ -370,10 +371,11 @@ fn redraw() {
 
 /// The part of the desktop itself that a window belongs to.
 fn own_program(window: u16) -> Option<ShellDockKeyV1> {
-    if window == MEMO_WINDOW {
-        return Some(ShellDockKeyV1::Notes);
+    match window {
+        MEMO_WINDOW => Some(ShellDockKeyV1::Notes),
+        FILES_WINDOW => Some(ShellDockKeyV1::Files),
+        _ => crate::ui::terminal::session_of_window(window).map(|_| ShellDockKeyV1::Terminal),
     }
-    crate::ui::terminal::session_of_window(window).map(|_| ShellDockKeyV1::Terminal)
 }
 
 /// What on the dock a window belongs to: the terminal, or its program.
@@ -452,10 +454,9 @@ pub fn block_of(window: u16, program: Option<ShellDockKeyV1>) -> Option<ShellDoc
 
 impl Dock {
     fn program_called(&self, app: &str) -> Option<ShellDockKeyV1> {
-        self.programs
-            .iter()
-            .map(|program| program.key)
-            .find(|key| key.word() == Some(app))
+        let key = ShellDockKeyV1::of_program(app)?;
+        let there = self.programs.iter().any(|program| program.key == key);
+        there.then_some(key)
     }
 
     /// Takes over which windows there are. True when that changed something.
@@ -529,6 +530,7 @@ impl Dock {
 
     fn face(&mut self, key: ShellDockKeyV1) -> Option<Arc<ShellDockFaceV1>> {
         let own = match key {
+            ShellDockKeyV1::Files => FILES_SIGN,
             ShellDockKeyV1::Shelf => SHELF_SIGN,
             ShellDockKeyV1::Terminal => TERMINAL_SIGN,
             ShellDockKeyV1::Settings => SETTINGS_SIGN,
@@ -614,6 +616,7 @@ impl Dock {
             };
             let on_desktop = told.focused.is_none_or(|id| id == DESKTOP_WINDOW);
             let name = match key {
+                ShellDockKeyV1::Files => "ファイル".to_string(),
                 ShellDockKeyV1::Shelf => "棚".to_string(),
                 ShellDockKeyV1::Terminal => "端末".to_string(),
                 ShellDockKeyV1::Settings => "設定".to_string(),
@@ -770,7 +773,8 @@ fn open(key: ShellDockKeyV1) {
         ),
         ShellDockKeyV1::Small(id) => crate::ui::shell_palette::pick(id),
         ShellDockKeyV1::Rule => {}
-        ShellDockKeyV1::Terminal
+        ShellDockKeyV1::Files
+        | ShellDockKeyV1::Terminal
         | ShellDockKeyV1::Notes
         | ShellDockKeyV1::Program(_)
         | ShellDockKeyV1::Guest(_) => {
@@ -789,6 +793,10 @@ fn open(key: ShellDockKeyV1) {
             }
             if windows.is_empty() && key == ShellDockKeyV1::Notes {
                 return crate::ui::shell_palette::act(ShellActionV1::Memo);
+            }
+            // A window of the store's program does not stand in for it.
+            if key == ShellDockKeyV1::Files && windows.iter().all(|own| own.id != FILES_WINDOW) {
+                return crate::ui::shell_palette::act(ShellActionV1::Files);
             }
             if windows.is_empty() {
                 return start(key);

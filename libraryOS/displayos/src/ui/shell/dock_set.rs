@@ -92,7 +92,7 @@ impl ShellDockListV1 {
             .filter(|word| !word.is_empty())
         {
             let key = ShellDockKeyV1::from_word(word).ok_or(
-                "the dock lists @shelf, @terminal, @settings, @notes and names of packages",
+                "the dock lists @files, @shelf, @terminal, @settings, @notes and names of packages",
             )?;
             if out.has(key) {
                 return Err("the dock lists something twice");
@@ -192,7 +192,7 @@ impl ShellDockSetV1 {
     /// What stands on the dock, of the `programs` there are: the person's
     /// order first, then what is new, in the usual one.
     pub fn arranged(&self, programs: impl Iterator<Item = ShellDockKeyV1>) -> Vec<ShellDockKeyV1> {
-        let mut there = Vec::from([ShellDockKeyV1::Shelf]);
+        let mut there = Vec::from([ShellDockKeyV1::Files, ShellDockKeyV1::Shelf]);
         there.extend(programs);
         // These are there only when the person kept them.
         there.extend(

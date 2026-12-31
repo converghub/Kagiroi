@@ -116,6 +116,9 @@ impl core::fmt::Debug for ShellDockNameV1 {
 /// What a place on the dock is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellDockKeyV1 {
+    /// The desktop's own window of the files. The program of the store that
+    /// shows them stands there too: one sign says 「ファイル」.
+    Files,
     Shelf,
     Terminal,
     Settings,
@@ -138,13 +141,19 @@ impl ShellDockKeyV1 {
     pub const fn is_kept(&self) -> bool {
         matches!(
             self,
-            Self::Shelf | Self::Terminal | Self::Settings | Self::Notes | Self::Program(_)
+            Self::Files
+                | Self::Shelf
+                | Self::Terminal
+                | Self::Settings
+                | Self::Notes
+                | Self::Program(_)
         )
     }
 
     /// The word the composition keeps it by.
     pub fn word(&self) -> Option<&str> {
         match self {
+            Self::Files => Some("@files"),
             Self::Shelf => Some("@shelf"),
             Self::Terminal => Some("@terminal"),
             Self::Settings => Some("@settings"),
@@ -154,13 +163,22 @@ impl ShellDockKeyV1 {
         }
     }
 
+    /// The place of a program, by the name of its package.
+    pub fn of_program(name: &str) -> Option<Self> {
+        match name {
+            "files" => Some(Self::Files),
+            name => ShellDockNameV1::new(name).map(Self::Program),
+        }
+    }
+
     pub fn from_word(word: &str) -> Option<Self> {
         Some(match word {
+            "@files" => Self::Files,
             "@shelf" => Self::Shelf,
             "@terminal" => Self::Terminal,
             "@settings" => Self::Settings,
             "@notes" => Self::Notes,
-            name => Self::Program(ShellDockNameV1::new(name)?),
+            name => Self::of_program(name)?,
         })
     }
 

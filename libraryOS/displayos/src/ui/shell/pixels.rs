@@ -81,8 +81,8 @@ impl Round {
 
     #[inline]
     fn away(&self, x: f32, y: f32) -> f32 {
-        let qx = libm::fabsf(x - self.cx) - self.hx;
-        let qy = libm::fabsf(y - self.cy) - self.hy;
+        let qx = (x - self.cx).abs() - self.hx;
+        let qy = (y - self.cy).abs() - self.hy;
         if qx > 0.0 && qy > 0.0 {
             libm::sqrtf(qx * qx + qy * qy) - self.radius
         } else {
@@ -152,23 +152,18 @@ impl Image {
         let round = Round::new(at, radius);
         let (x0, y0, x1, y1) = self.touched(at.grown(1.0));
         // Between the corners a row has one strength from end to end.
-        let (left, right) = (round.cx - round.hx, round.cx + round.hx);
+        let (from, to) = between_corners(round.cx - round.hx, round.cx + round.hx, x0, x1);
         for y in y0..y1 {
             let fy = y as f32 + 0.5;
             let (color, strength) = ink(((fy - at.y) / at.h.max(1.0)).clamp(0.0, 1.0));
             let ink = packed(color);
             let whole = (covered(round.away(round.cx, fy)) * strength * 256.0) as u32;
-            let row = y * self.w;
-            for (x, px) in self.px[row + x0..row + x1].iter_mut().enumerate() {
-                let fx = (x0 + x) as f32 + 0.5;
-                let a = if fx > left && fx < right {
-                    whole
-                } else {
-                    (covered(round.away(fx, fy)) * strength * 256.0) as u32
-                };
-                if a != 0 {
-                    *px = laid(*px, ink, a.min(256));
-                }
+            let row = &mut self.px[y * self.w..][..self.w];
+            spread(&mut row[from..to], ink, whole);
+            for x in (x0..from).chain(to..x1) {
+                let fx = x as f32 + 0.5;
+                let a = (covered(round.away(fx, fy)) * strength * 256.0) as u32;
+                spread(&mut row[x..=x], ink, a);
             }
         }
     }
@@ -184,6 +179,7 @@ impl Image {
             (own.cx - own.hx).max(cast.cx - cast.hx),
             (own.cx + own.hx).min(cast.cx + cast.hx),
         );
+        let (from, to) = between_corners(left, right, x0, x1);
         let at = |fx: f32, fy: f32| {
             let t = (0.5 - cast.away(fx, fy) / (soft * 2.0)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t) * strength * (1.0 - covered(own.away(fx, fy)))
@@ -191,17 +187,11 @@ impl Image {
         for y in y0..y1 {
             let fy = y as f32 + 0.5;
             let whole = (at((left + right) / 2.0, fy) * 256.0) as u32;
-            let row = y * self.w;
-            for (x, px) in self.px[row + x0..row + x1].iter_mut().enumerate() {
-                let fx = (x0 + x) as f32 + 0.5;
-                let a = if fx > left && fx < right {
-                    whole
-                } else {
-                    (at(fx, fy) * 256.0) as u32
-                };
-                if a != 0 {
-                    *px = laid(*px, 0xFF00_0000, a.min(256));
-                }
+            let row = &mut self.px[y * self.w..][..self.w];
+            spread(&mut row[from..to], 0xFF00_0000, whole);
+            for x in (x0..from).chain(to..x1) {
+                let a = (at(x as f32 + 0.5, fy) * 256.0) as u32;
+                spread(&mut row[x..=x], 0xFF00_0000, a);
             }
         }
     }
@@ -226,8 +216,8 @@ impl Image {
             for x in x0..x1 {
                 let fx = x as f32 + 0.5;
                 // Far inside there is no line, and no root to take.
-                let qx = libm::fabsf(fx - round.cx) - round.hx;
-                let qy = libm::fabsf(fy - round.cy) - round.hy;
+                let qx = (fx - round.cx).abs() - round.hx;
+                let qy = (fy - round.cy).abs() - round.hy;
                 if (qx <= 0.0 || qy <= 0.0) && qx.max(qy) < round.radius - thick - 1.0 {
                     continue;
                 }
@@ -566,18 +556,19 @@ const EVEN: u32 = 0x00FF_00FF;
 
 /// `px` at `a` of 256 of its strength.
 #[inline]
-fn dimmed(px: u32, a: u32) -> u32 {
+pub(crate) fn dimmed(px: u32, a: u32) -> u32 {
     if a >= 256 {
         return px;
     }
-    let low = ((px & EVEN) * a >> 8) & EVEN;
-    let high = (((px >> 8) & EVEN) * a) & 0xFF00_FF00;
+    // `a` is below 256 here: no part passes into the next, and none is lost.
+    let low = ((px & EVEN).wrapping_mul(a) >> 8) & EVEN;
+    let high = ((px >> 8) & EVEN).wrapping_mul(a) & 0xFF00_FF00;
     low | high
 }
 
 /// `t` of 256 of the way from `a` to `b`, channel by channel.
 #[inline]
-fn between(a: u32, b: u32, t: u32) -> u32 {
+pub(crate) fn between(a: u32, b: u32, t: u32) -> u32 {
     if a == b {
         return a;
     }
@@ -589,7 +580,7 @@ fn between(a: u32, b: u32, t: u32) -> u32 {
 
 /// Premultiplied `own` over `px`.
 #[inline]
-fn over(px: u32, own: u32) -> u32 {
+pub(crate) fn over(px: u32, own: u32) -> u32 {
     let a = own >> 24;
     if a == 255 {
         return own;
@@ -607,18 +598,40 @@ fn over(px: u32, own: u32) -> u32 {
 
 #[inline]
 fn held(a: u32, b: u32) -> u32 {
-    let low = (a & EVEN) + (b & EVEN);
-    let high = ((a >> 8) & EVEN) + ((b >> 8) & EVEN);
+    let low = (a & EVEN).wrapping_add(b & EVEN);
+    let high = ((a >> 8) & EVEN).wrapping_add((b >> 8) & EVEN);
     let cap = |v: u32| {
         let past = (v >> 8) & 0x0001_0001;
-        (v | (past * 0xFF)) & EVEN
+        (v | past.wrapping_mul(0xFF)) & EVEN
     };
     cap(low) | cap(high) << 8
 }
 
+/// The pixels of a row from `x0` to `x1` whose middles lie between two
+/// points: from the first of them to the one after the last.
+fn between_corners(left: f32, right: f32, x0: usize, x1: usize) -> (usize, usize) {
+    let from = ((libm::floorf(left - 0.5) + 1.0).max(0.0) as usize).clamp(x0, x1);
+    let to = (libm::ceilf(right - 0.5).max(0.0) as usize).clamp(from, x1);
+    (from, to)
+}
+
+/// Opaque `ink` over pixels that lie beside each other, `a` of 256 strong.
+#[inline]
+pub(crate) fn spread(pixels: &mut [u32], ink: u32, a: u32) {
+    if a >= 256 {
+        return pixels.fill(ink);
+    }
+    if a > 0 {
+        let (own, rest) = (dimmed(ink, a), 256 - a);
+        for px in pixels {
+            *px = held(dimmed(*px, rest), own);
+        }
+    }
+}
+
 /// Opaque `ink` over `px`, `a` of 256 strong.
 #[inline]
-fn laid(px: u32, ink: u32, a: u32) -> u32 {
+pub(crate) fn laid(px: u32, ink: u32, a: u32) -> u32 {
     if a >= 256 {
         return ink;
     }

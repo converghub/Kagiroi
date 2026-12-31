@@ -50,6 +50,7 @@ pub mod command_palette;
 pub mod compositor;
 pub mod dawn;
 pub mod dispatch;
+pub mod files;
 pub mod gpu;
 pub mod ime;
 pub mod input;

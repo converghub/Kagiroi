@@ -55,10 +55,11 @@ impl kagiroi_rt::permit::Task<ShellCtx> for ShellTask {
         );
         let step = include!("shell_task_impl/step_wait.rs");
         crate::orchestrator::spawn::observe_shell_step_exit();
-        // Do not sleep over a memo key taken after the input pass. Use
-        // the same immediate continuation as local shell backlog; the
-        // usual tick, storage, pointer and render work still run in order.
-        if ui::memo::ready_to_edit() {
+        // Do not sleep over a key the Memo or the files took after the
+        // input pass. Use the same immediate continuation as local shell
+        // backlog; the usual tick, storage, pointer and render work still
+        // run in order.
+        if ui::memo::ready_to_edit() || ui::files::keys_wait() {
             kagiroi_rt::permit::ready(())
         } else {
             step

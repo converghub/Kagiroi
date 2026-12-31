@@ -7,7 +7,7 @@
 //! as high as what it lists, and the caller lets it grow and shrink.
 
 use super::super::alloc::sync::Arc;
-use super::super::app_dock::{self, ShellDockFaceV1, ShellDockKeyV1, ShellDockNameV1};
+use super::super::app_dock::{self, ShellDockFaceV1, ShellDockKeyV1};
 use super::super::glass::{Glass, Look, Stand};
 use super::super::pixels::{Image, Place, Rgb};
 use super::super::widgets::Touch;
@@ -30,9 +30,7 @@ pub enum ShellEntrySignV1 {
 /// The name of the package a line of the store's programs starts.
 fn program(line: &str) -> Option<ShellEntrySignV1> {
     let name = line.trim().strip_prefix("pkg run ")?;
-    ShellDockNameV1::new(name.trim())
-        .map(ShellDockKeyV1::Program)
-        .map(ShellEntrySignV1::Dock)
+    ShellDockKeyV1::of_program(name.trim()).map(ShellEntrySignV1::Dock)
 }
 
 /// The signs the listed entries have, by their place in the list; `None` for
@@ -55,6 +53,7 @@ pub fn shell_search_signs(
         }
         A::View(ShellViewV1::Settings) => Some(Dock(ShellDockKeyV1::Settings)),
         A::Memo | A::Note(_) => Some(Dock(ShellDockKeyV1::Notes)),
+        A::Files => Some(Dock(ShellDockKeyV1::Files)),
         _ => None,
     })
 }
@@ -69,6 +68,7 @@ fn kind(action: ShellActionV1) -> (&'static str, Icon) {
         A::NewWindow | A::View(ShellViewV1::Terminal) => ("アプリ", Icon::Terminal),
         A::View(ShellViewV1::Settings) => ("アプリ", Icon::Gear),
         A::Memo => ("アプリ", Icon::Note),
+        A::Files => ("アプリ", Icon::Folder),
         A::Window(_) => ("開いている窓", Icon::Windows),
         A::Tile(..) | A::Arrange(_) | A::Minimize(_) | A::CloseWindow(_) => {
             ("窓の操作", Icon::Windows)

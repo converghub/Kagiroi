@@ -341,6 +341,11 @@ pub fn shift_is_held() -> bool {
     KEYBOARD.lock().shift_held()
 }
 
+/// Ctrl as it is now; a press or a drag of the pointer reads it.
+pub fn ctrl_is_held() -> bool {
+    KEYBOARD.lock().ctrl_held()
+}
+
 /// Which press of Alt it is or was last, and whether it is down now: the
 /// sheet of the windows goes with the press it came with.
 pub fn alt_press() -> (u32, bool) {

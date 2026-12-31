@@ -229,14 +229,16 @@ fn press(drag: &mut DragState, mx: i32, my: i32) {
         super::compositor::bring_to_front(id);
         return;
     }
-    // The buttons of the title bar act on release.
+    // The buttons of the title bar act on release. A window that draws its
+    // own header takes its own presses.
+    let titled = super::compositor::window_has_title(id);
     let (min, max, close) = window::button_rects_for_rect(r);
     for (rect, kind) in [
         (close, BtnKind::Close),
         (max, BtnKind::Max),
         (min, BtnKind::Min),
     ] {
-        if window::hit_rect(rect, mx, my) {
+        if titled && window::hit_rect(rect, mx, my) {
             drag.btn_hit = Some((kind, id));
             return;
         }
@@ -249,7 +251,7 @@ fn press(drag: &mut DragState, mx: i32, my: i32) {
             press_x: mx,
             press_y: my,
         }
-    } else if window::hit_test_titlebar_rect(r, mx, my) {
+    } else if titled && window::hit_test_titlebar_rect(r, mx, my) {
         let now = crate::orchestrator::monotonic_ms();
         let double =
             drag.last_click_id == id && now.saturating_sub(drag.last_click_ms) <= DOUBLE_CLICK_MS;
@@ -276,9 +278,13 @@ fn press(drag: &mut DragState, mx: i32, my: i32) {
     drag.placed_for = (mx, my);
 }
 
-/// A client asks to be moved by the pointer that pressed its own title bar:
-/// it is carried like any window, until the button is released.
+/// A window that draws its own header asks to be moved by the pointer that
+/// pressed it there: it is carried like any window, until the button is
+/// released. One that is up again by now carries nothing.
 pub(crate) fn carry_client_window(id: u16) {
+    if crate::drivers::mouse::buttons_state() & 1 == 0 {
+        return;
+    }
     let Some(r) = super::compositor::get_window_rect(id) else {
         return;
     };

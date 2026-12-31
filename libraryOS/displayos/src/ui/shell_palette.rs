@@ -208,6 +208,7 @@ pub fn carry_out(
         }
         Some(ShellIoV1::Overview) => crate::ui::shell_overview::toggle(),
         Some(ShellIoV1::Welcome) => crate::ui::shell_welcome::open(),
+        Some(ShellIoV1::Files) => crate::ui::files::open(None),
         Some(ShellIoV1::ShutDown | ShellIoV1::Restart) => {
             use crate::runtime::machine_power_core::PowerAction;
             let action = if outcome.io == Some(ShellIoV1::ShutDown) {
@@ -1325,7 +1326,7 @@ fn spatial_key(ui: ShellUiV1, event: &KeyEvent) -> bool {
         if !matches!(event, KeyEvent::F4)
             || ui.edit
             || (crate::ui::compositor::focused_id() != Some(SHELL_WINDOW_ID)
-                && !crate::ui::memo::has_keyboard())
+                && !crate::ui::input::own_window_has_keyboard())
         {
             return false;
         }
@@ -1466,7 +1467,7 @@ pub fn key(event: &KeyEvent) -> bool {
     if shell::spatial::entry::task_owns_key(
         &ui,
         matches!(event, KeyEvent::F4),
-        crate::ui::memo::has_keyboard,
+        crate::ui::input::own_window_has_keyboard,
         || crate::ui::compositor::focused_id() == Some(SHELL_WINDOW_ID),
     ) {
         if matches!(event, KeyEvent::Esc) {

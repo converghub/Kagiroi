@@ -315,6 +315,8 @@
         ui::dispatch::step(&routed.window, routed.lost);
         ui::memo::pointer(&routed, mx as i32, my as i32);
         ui::memo::step(orchestrator::monotonic_ms());
+        ui::files::pointer(&routed, mx as i32, my as i32);
+        ui::files::step(orchestrator::monotonic_ms());
         ui::pointer::update_cursor(routed.owner);
         if !defer_runtime_hud_prework {
             ui::compositor::phase_hud_tick();

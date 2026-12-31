@@ -1,9 +1,10 @@
-//! Keep keys behind an accepted Memo/City switch in the same bounded FIFO.
+//! Keep keys behind an accepted switch between the city and the Memo, or the
+//! files, in the same bounded FIFO.
 //! Capture ordinary clients exactly once. No compositor, client, editor or
 //! render operation runs while the FIFO lock is held.
 
 use crate::drivers::keyboard::{self, KeyEvent};
-use crate::ui::{client_seat, compositor, memo, shell_palette};
+use crate::ui::{client_seat, compositor, shell_palette};
 use heapless::spsc::Queue;
 
 #[derive(Clone, Copy, Debug)]
@@ -44,10 +45,10 @@ impl Captured {
             shift = keyboard::shift_is_held();
             if (pending || matches!(key, KeyEvent::F4))
                 && !client_seat::takes_keys()
-                && (memo::has_keyboard()
+                && (super::own_window_has_keyboard()
                     || (shell_palette::city_has_keyboard()
                         && !super::desktop_has_keys()
-                        && compositor::city_from_memo()))
+                        && compositor::city_from_own_window()))
             {
                 switch = true;
             } else if super::route_key_event(key) && !super::should_enqueue_key_for_shell(key) {
@@ -90,8 +91,7 @@ impl Captured {
         if !self.switch {
             return Delivery::Shell(key);
         }
-        if super::is_memo_key(key) {
-            memo::take_key(key, self.shift);
+        if super::take_own_key(key, self.shift) {
             Delivery::Consumed
         } else if super::is_global_key(key)
             || super::desktop_has_keys()
@@ -99,7 +99,7 @@ impl Captured {
         {
             Delivery::Shell(key)
         } else {
-            // The covered Memo was closed, hidden, or lost focus. Do not
+            // The covered window was closed, hidden, or lost focus. Do not
             // replay its key into a new client or the terminal behind it.
             Delivery::Cancelled
         }

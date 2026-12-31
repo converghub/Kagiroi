@@ -57,14 +57,39 @@ fn is_global_key(key: KeyEvent) -> bool {
     )
 }
 
+/// Whether a window of DisplayOS's own that takes its keys itself has the
+/// keyboard: the Memo's, or that of the files.
+pub fn own_window_has_keyboard() -> bool {
+    crate::ui::memo::has_keyboard() || crate::ui::files::has_keyboard()
+}
+
 /// Whether a key is the Memo window's: all but the desktop's own are while
 /// it has the keyboard, and of those the one its composition uses.
 fn is_memo_key(key: KeyEvent) -> bool {
     crate::ui::memo::has_keyboard() && (!is_global_key(key) || crate::ui::memo::composes_with(&key))
 }
 
+/// The same for the window of the files.
+fn is_files_key(key: KeyEvent) -> bool {
+    crate::ui::files::has_keyboard()
+        && (!is_global_key(key) || crate::ui::files::composes_with(&key))
+}
+
+/// Gives a key to the one of these windows it is for. False when it is for
+/// neither.
+fn take_own_key(key: KeyEvent, shift: bool) -> bool {
+    if is_memo_key(key) {
+        crate::ui::memo::take_key(key, shift);
+    } else if is_files_key(key) {
+        crate::ui::files::take_key(key, shift);
+    } else {
+        return false;
+    }
+    true
+}
+
 pub fn should_enqueue_key_for_shell(key: KeyEvent) -> bool {
-    if is_memo_key(key) || crate::ui::client_seat::composes_with(&key) {
+    if is_memo_key(key) || is_files_key(key) || crate::ui::client_seat::composes_with(&key) {
         return false;
     }
     let owned = focused_surface().is_some() || crate::ui::client_seat::takes_keys();
@@ -87,10 +112,9 @@ pub fn notify_focus_change(next: Option<u16>) {
 }
 
 pub fn route_key_event(key: KeyEvent) -> bool {
-    // The Memo window is DisplayOS's own: it takes its keys here, before
-    // they could reach a terminal behind it.
-    if is_memo_key(key) {
-        crate::ui::memo::take_key(key, crate::drivers::keyboard::shift_is_held());
+    // DisplayOS's own windows take their keys here, before they could reach
+    // a terminal behind them.
+    if take_own_key(key, crate::drivers::keyboard::shift_is_held()) {
         return true;
     }
     // A client's window has the keyboard: it was given the key by its number

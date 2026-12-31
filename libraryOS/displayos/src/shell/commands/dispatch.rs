@@ -1556,6 +1556,12 @@ fn run_command(
             crate::shell::fs::FS_FORMS,
         );
     }
+    if token_eq(c0, "files") {
+        let said = crate::shell::pipe::unquoted(cmd)[1..].join(" ");
+        let here = crate::runtime::run_job::folder();
+        let folder = crate::shell::shell_line::folder_from(&here, &said);
+        return ui::files::open((!said.is_empty()).then_some(folder.as_str()));
+    }
     if token_eq(c0, "clear") {
         framebuffer::clear_screen();
         // Terminal window側も同時にクリアし、プロンプトを行0に描く

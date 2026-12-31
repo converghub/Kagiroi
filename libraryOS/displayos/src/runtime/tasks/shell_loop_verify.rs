@@ -149,10 +149,10 @@ pub(crate) fn input_nudge_before_wait(label: &'static str, wait_plan: &mut WaitP
         ui::compositor::mark_dirty_tag("key-wait");
         ui_runtime::request_render(RenderRequest::dirty("key-wait"));
         wait_plan.add_render(WaitSet::TIMER0);
-        // The final pump may have caught a memo edit after memo::step.
+        // The final pump may have caught a key after the window's own step.
         // Keep its damage pending until that step consumes the input;
         // drawing the previous contents here would add a frame of lag.
-        if !ui::memo::ready_to_edit() {
+        if !ui::memo::ready_to_edit() && !ui::files::keys_wait() {
             drain_render_pending_once("key-wait");
         }
     } else {

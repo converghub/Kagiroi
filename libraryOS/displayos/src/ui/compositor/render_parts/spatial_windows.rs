@@ -20,11 +20,14 @@ pub(crate) fn memo_covered_by_city() -> bool {
     })
 }
 
-/// Only a trip that actually covered the focused Memo can return keys to it.
-pub(crate) fn city_from_memo() -> bool {
+/// Only a trip that actually covered the focused Memo, or the files, can
+/// return keys to it.
+pub(crate) fn city_from_own_window() -> bool {
     SPATIAL_DESKTOP.lock().as_ref().is_some_and(|desk| {
-        let memo = (MEMO_WINDOW, None);
-        desk.focused == Some(memo) && (desk.floats.contains(&memo) || desk.tiles.contains(&memo))
+        [MEMO_WINDOW, FILES_WINDOW].into_iter().any(|id| {
+            let own = (id, None);
+            desk.focused == Some(own) && (desk.floats.contains(&own) || desk.tiles.contains(&own))
+        })
     })
 }
 

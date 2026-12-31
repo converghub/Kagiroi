@@ -5,7 +5,7 @@
 
 #[allow(unused_imports)] // the tests do not use every re-export
 #[path = "../../src/ui/shell/mod.rs"]
-mod shell;
+pub mod shell;
 
 #[path = "shell_app_dock_tests.rs"]
 mod shell_app_dock_tests;
@@ -2539,12 +2539,9 @@ fn what_is_typed_can_be_looked_for_among_the_files() {
     assert_eq!((outcome.run, outcome.focus), (None, None));
     assert!(!outcome.open);
     assert_eq!(outcome.ui.palette, None);
-    // A program is found by the name of its package, and comes before the files.
+    // The window of the files stands for the program, and before the files.
     let found = titles(&typed(cfg, opened(offers), "files"));
-    assert_eq!(
-        found,
-        ["開く: ファイル".to_string(), format!("{look}files")]
-    );
+    assert_eq!(found, ["ファイル".to_string(), format!("{look}files")]);
     // Not a line of its own, not without the program.
     assert!(!all(&typed(cfg, opened(offers), ">ls")));
     assert!(!all(&typed(cfg, opened(&[]), "zzz")));
@@ -2679,6 +2676,7 @@ fn every_palette_entry_does_something_and_leaves_a_valid_composition() {
                 ShellActionV1::Picture(window) => {
                     assert_eq!(outcome.io, Some(ShellIoV1::Picture(window)));
                 }
+                ShellActionV1::Files => assert_eq!(outcome.io, Some(ShellIoV1::Files)),
                 _ => assert_eq!(outcome.io, None, "{title}"),
             }
         }

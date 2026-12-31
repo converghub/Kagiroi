@@ -62,6 +62,12 @@ pub fn open(x: i32, y: i32) {
     if crate::ui::shell_palette::is_open() {
         return;
     }
+    // The window of the files has menus of its own.
+    if compositor::topmost_at(x, y) == Some(compositor::FILES_WINDOW)
+        && crate::ui::files::menu(x, y)
+    {
+        return;
+    }
     let (Some(target), Some((w, h))) = (target_at(x, y), crate::drivers::framebuffer::fb_size())
     else {
         return;
