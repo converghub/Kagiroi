@@ -7,6 +7,8 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::update_picture::ShellPictureV1;
+
 /// A storey of the system seen as a building, from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellStoreyV1 {
@@ -71,6 +73,7 @@ pub enum ShellShelfStandV1 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellShelfItemV1 {
     pub name: String,
+    pub picture: ShellPictureV1,
     /// What it is for, in one line.
     pub about: String,
     /// What is new in this version, in one line.
@@ -159,6 +162,8 @@ pub struct ShellMomentV1 {
     pub brought: String,
     /// What changes on the way there from now.
     pub turns: Vec<String>,
+    /// The names of what is in use in it.
+    pub holds: Vec<String>,
 }
 
 /// What the Mac's tool does for this desktop (`scripts/kagiroi_update.py`).

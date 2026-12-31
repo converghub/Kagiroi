@@ -82,6 +82,16 @@ impl Making {
         if bare {
             command.args(["--target", "aarch64-unknown-none"]);
         }
+        // A direct rustc invocation does not inherit Cargo's linker choice.
+        // Keep the cross linker for bare images. Use the same selected clang
+        // as the host tests instead of asking the system cc shim to find it.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if !bare && let Some(linker) = std::env::var_os("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER")
+        {
+            let mut flag = std::ffi::OsString::from("linker=");
+            flag.push(linker);
+            command.arg("-C").arg(flag);
+        }
         command
     }
 

@@ -342,6 +342,11 @@ impl AarchPreparedImageReplacementV1 {
         })
     }
 
+    /// The process this image replaces the image of.
+    pub(crate) fn subject(&self) -> u32 {
+        self.identity.full_pid()
+    }
+
     /// The caller's own swap (DESIGN-EXEC-1210), first step: reserve the
     /// running image this finished own image replaces, as the broker path
     /// does but from the Kernel's own identity of the caller (no origin, no
@@ -554,6 +559,18 @@ impl AarchImageStagingBatchV1<'_> {
             .as_mut()
             .ok_or(abi::errno::EBUSY)?
             .stage_page_with_prefix(va, permissions, prefix)
+    }
+
+    pub(crate) fn stage_zero_range(&mut self, address: u64, len: u64) -> Result<(), isize> {
+        #[cfg(feature = "image-fill-diagnostic")]
+        if !self.image.staging_reservation_valid() {
+            return Err(abi::errno::EBUSY);
+        }
+        self.image
+            .builder
+            .as_mut()
+            .ok_or(abi::errno::EBUSY)?
+            .stage_zero_range(address, len)
     }
 
     pub(crate) fn stage_file_range(

@@ -2,13 +2,46 @@
 //!
 //! A planner command remains the compatibility display of an obligation.
 //! It is never an executable identity or a complete runtime input digest.
-use crate::gate_plan::{GateSpec, gate_id_for_command, validator_name};
+use crate::gate_plan::{
+    GateSpec, gate_id_for_command, is_unfiltered_default_xtask_test, validator_name,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Component, PathBuf};
 
+/// The module or test name marking tests of a package that need more
+/// of the machine than the isolated lane gives (they start its programs and
+/// talk to them). `crate::gate_plan::split_for_isolation` gives them a gate of
+/// their own.
+pub const OUTSIDE_ISOLATION: &str = "outside_isolation";
+
+pub const X86_KERNEL_CHECK: &str = "cargo check --package kagiroi_kernel --bin kagiroi_kernel --features kernel-build --target x86_64-unknown-none";
+
+pub(crate) const SERVER_HTTP_TESTS: &str = "cargo test --package codex_app_server --features host-runtime --test host_api --test resident_http";
+
+/// The two builds use NASM. HTTP, QMP and target-stop tests bind sockets.
+/// The impact inventory calls git ls-files, but the isolated copy has no
+/// Git directory. Only the dedicated document test gets a private index.
+/// Keep the full native command and its receipt mandatory.
+/// Never infer this classification from an attempted gate's failure.
+pub fn seatbelt_cargo_args(command: &str) -> Option<Vec<String>> {
+    match command {
+        X86_KERNEL_CHECK
+        | "cargo check --workspace"
+        | SERVER_HTTP_TESTS
+        | "cargo test --package xtask qmp"
+        | "cargo test --package xtask browser_preview_serves_concurrent_wasm_requests"
+        | "cargo test --package xtask autogenesis"
+        | "cargo test --package xtask impact_manifest"
+        | "cargo test --package xtask cmd::autogenesis::impact::impact_manifest_tests" => None,
+        _ if is_unfiltered_default_xtask_test(command) => None,
+        _ => cargo_gate_args(command),
+    }
+}
+
 /// The arguments of a direct `cargo test|check` gate, offline and locked;
-/// `None` for anything else (an xtask host gate, a script, a shell form).
+/// `None` for anything else (an xtask host gate, a script, a shell form) and
+/// for the gate of the tests that need the machine ([`OUTSIDE_ISOLATION`]).
 pub fn cargo_gate_args(command: &str) -> Option<Vec<String>> {
     let tokens: Vec<&str> = command.split(' ').collect();
     if tokens.first() != Some(&"cargo") || !matches!(tokens.get(1), Some(&"test" | &"check")) {
@@ -22,6 +55,13 @@ pub fn cargo_gate_args(command: &str) -> Option<Vec<String>> {
             })
     };
     if !tokens[1..].iter().all(|token| safe(token)) {
+        return None;
+    }
+    // Skipping them is a gate of the isolated lane; asking for them is not.
+    if tokens
+        .windows(2)
+        .any(|pair| pair[1] == OUTSIDE_ISOLATION && pair[0] != "--skip")
+    {
         return None;
     }
     let given: Vec<String> = tokens[1..].iter().map(|t| t.to_string()).collect();

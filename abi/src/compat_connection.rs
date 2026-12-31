@@ -949,6 +949,14 @@ pub const ROUTES_BYTES_V1: usize = 16 + crate::vfs_mount::MAX_ROUTES * ROUTE_ENT
 /// caller's workspace). Neither an errno nor the refusal.
 pub const RESULT_FIFO_V1: i64 = -4098;
 
+/// A read-only Open asking for the inode explicitly accepts a progress
+/// reply. Legacy Open (output_limit zero) always waits for a final result.
+pub const OPEN_PROGRESS_BYTES_V1: u32 = crate::linux_workspace::INODE_BYTES as u32;
+/// A checked read-only open has made progress on immutable content and
+/// issued nothing. Only this response allows another name request; errors
+/// (including timeout) are final. The next request checks authority anew.
+pub const RESULT_CHECKING_V1: i64 = -4099;
+
 /// Kind Files, the overlay: the description is a directory of the upper
 /// layer that merges with the lower one of the same name (a listing adds
 /// the lower names the upper has not).
@@ -1131,7 +1139,9 @@ pub struct FilesInfoV1 {
 /// output limit. The answer is the result word and, for an output, its bytes
 /// at the start of the window: an `Open` answers the reference of the issued
 /// description and its 8-byte inode (zero: not a regular file), or for a
-/// FIFO node `RESULT_FIFO_V1` and the node's secret; a `BindSocket` or a
+/// FIFO node `RESULT_FIFO_V1` and the node's secret. With the explicit
+/// `OPEN_PROGRESS_BYTES_V1` limit an open may also answer
+/// `RESULT_CHECKING_V1` without data. A `BindSocket` or a
 /// `ConnectSocket` that is let through answers 0 and the socket's secret.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1151,6 +1161,16 @@ pub const FILES_INFO_BYTES_V1: usize = core::mem::size_of::<FilesInfoV1>();
 pub const FILES_NAME_HEADER_BYTES_V1: usize = core::mem::size_of::<FilesNameRequestV1>();
 
 impl FilesNameRequestV1 {
+    /// O_ACCMODE, O_CREAT and O_TRUNC must all be clear. In particular
+    /// an unsuccessful mutating syscall can never ask to be replayed.
+    pub fn can_resume_open(&self) -> bool {
+        self.operation == crate::linux_workspace::WorkspaceOperation::Open as u32
+            && self.output_limit == OPEN_PROGRESS_BYTES_V1
+            && self.flags & 0o1103 == 0
+            && self.mode == 0
+            && self.second_len == 0
+    }
+
     pub fn to_bytes(&self) -> [u8; FILES_NAME_HEADER_BYTES_V1] {
         let mut out = [0u8; FILES_NAME_HEADER_BYTES_V1];
         out[0..4].copy_from_slice(&self.operation.to_le_bytes());
@@ -1295,6 +1315,8 @@ pub const fn network_linux_calls_v1(opcode: u32) -> &'static [u32] {
         x if x == Op::TcpLocalAccept as u32 => &[ACCEPT, ACCEPT4],
         x if x == Op::TcpShutdown as u32 => &[SHUTDOWN],
         x if x == Op::Close as u32 || x == Op::TcpClose as u32 => &[CLOSE],
+        // The addresses of the caller's own network (SIOCGIFCONF).
+        x if x == Op::NetCfgGetV2 as u32 => &[IOCTL],
         _ => &[],
     }
 }
@@ -1543,7 +1565,8 @@ mod tests {
     }
 
     /// Stage B4-3: each RPC stands in only for the Linux calls whose effect
-    /// it performs; a control request and an unknown opcode for none.
+    /// it performs; an unknown opcode and a control request for none, but the
+    /// question of the network's addresses, which an ioctl asks.
     #[test]
     fn a_network_rpc_names_the_linux_calls_it_performs() {
         use crate::net::NetSockOpcode as Op;
@@ -1565,12 +1588,8 @@ mod tests {
         for op in [Op::Bind, Op::Bind6, Op::TcpLocalBind] {
             assert!(calls(op).contains(&200) && !calls(op).contains(&63));
         }
-        for op in [
-            Op::NetCfgGet,
-            Op::NetCfgGetV2,
-            Op::DiagQueueHealth,
-            Op::DnsResolve,
-        ] {
+        assert_eq!(calls(Op::NetCfgGetV2), &[29]);
+        for op in [Op::NetCfgGet, Op::DiagQueueHealth, Op::DnsResolve] {
             assert!(calls(op).is_empty(), "{op:?}");
         }
         assert!(network_linux_calls_v1(0).is_empty());
@@ -1587,6 +1606,42 @@ mod tests {
         }
         for nr in NETWORK_LINUX_CALLS_V1 {
             assert!(seen.contains(&nr), "{nr}");
+        }
+    }
+
+    #[test]
+    fn only_explicit_read_only_opens_accept_content_progress() {
+        use crate::linux_workspace::WorkspaceOperation as Op;
+        assert!(!is_errno_v1(RESULT_CHECKING_V1));
+        assert!(
+            ![RESULT_REFUSED_V1, RESULT_LOWER_V1, RESULT_FIFO_V1].contains(&RESULT_CHECKING_V1)
+        );
+        let open = FilesNameRequestV1 {
+            operation: Op::Open as u32,
+            output_limit: OPEN_PROGRESS_BYTES_V1,
+            flags: 0o2000000, // O_CLOEXEC
+            ..Default::default()
+        };
+        assert!(open.can_resume_open());
+        for flags in [1, 2, 3, 0o100, 0o1000, 0o1102] {
+            assert!(!FilesNameRequestV1 { flags, ..open }.can_resume_open());
+        }
+        for other in [
+            FilesNameRequestV1 {
+                output_limit: 0,
+                ..open
+            },
+            FilesNameRequestV1 {
+                second_len: 1,
+                ..open
+            },
+            FilesNameRequestV1 { mode: 1, ..open },
+            FilesNameRequestV1 {
+                operation: Op::Read as u32,
+                ..open
+            },
+        ] {
+            assert!(!other.can_resume_open());
         }
     }
 

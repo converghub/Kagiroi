@@ -38,6 +38,10 @@ impl fmt::Write for ShellText {
         let bytes = s.as_bytes();
         let used = self.len as usize;
         let n = bytes.len().min(self.buf.len() - used);
+        #[cfg(test)]
+        if n < bytes.len() {
+            super::paint::note_short(s);
+        }
         self.buf[used..used + n].copy_from_slice(&bytes[..n]);
         self.len = (used + n) as u8;
         Ok(())
@@ -48,6 +52,20 @@ pub(super) fn text(args: fmt::Arguments<'_>) -> ShellText {
     let mut out = ShellText::EMPTY;
     let _ = fmt::Write::write_fmt(&mut out, args);
     out
+}
+
+/// A name before the words that go on after it: a blank stands between them
+/// only where the name ends in a letter or a digit that is not Japanese.
+pub(super) struct Named<'a>(pub &'a str);
+
+impl fmt::Display for Named<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)?;
+        if self.0.ends_with(|last: char| last.is_ascii_graphic()) {
+            f.write_str(" ")?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn plain(s: &str) -> ShellText {
@@ -167,7 +185,7 @@ pub(super) fn civil(days: u64) -> (u64, u8, u8) {
 }
 
 /// The day after 1970-01-01 a date is: [`civil`] the other way.
-fn day_of(year: u64, month: u64, day: u64) -> u64 {
+pub(super) fn day_of(year: u64, month: u64, day: u64) -> u64 {
     let year = year - u64::from(month <= 2);
     let (era, year_of_era) = (year / 400, year % 400);
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;

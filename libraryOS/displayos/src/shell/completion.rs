@@ -121,7 +121,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command(Shell, Refused, "less", &[], "<text...>", "文字を 1 ページずつ見せる。<command> | less で出力を見る"),
     command(Shell, Output, "alias", &[], "[<name>=<command...>]", "行の最初の語に自分の別名を付ける。語なしなら一覧"),
     command(Shell, Output, "unalias", &[], "<name>", "alias を外す"),
-    command(Shell, Output, "shell", &["show", "side", "light", "theme", "themes", "motion", "mark", "keyboard", "edit", "tool", "palette", "app", "fps", "boot", "view", "rail", "panel", "custom", "sources", "clock", "prompt", "history", "save", "load", "undo", "redo", "changes", "reset", "reload"], "<what> ...", "デスクトップの構成。語なしなら語の一覧、show で今の構成").except(&[("custom", Text), ("app", Text), ("prompt", Text), ("boot", Refused), ("palette", Refused)]),
+    command(Shell, Output, "shell", &["show", "frame", "side", "light", "theme", "themes", "motion", "mark", "keyboard", "edit", "tool", "palette", "app", "fps", "boot", "view", "rail", "panel", "custom", "sources", "clock", "prompt", "history", "save", "load", "undo", "redo", "changes", "reset", "reload"], "<what> ...", "デスクトップの構成。語なしなら語の一覧、show で今の構成").except(&[("custom", Text), ("app", Text), ("prompt", Text), ("boot", Refused), ("palette", Refused)]),
     command(Shell, Output, "theme", &["dark", "light", "modern"], "<dark|light|modern>", "デスクトップの見た目"),
     command(Shell, Output, "licences", &["all", "ime", "mozc", "cantarell", "inter", "firamono", "notosansjp", "dawn-jp"], "[name|all]", "辞書と字体の告知を並べ、出す"),
     command(Shell, Refused, "task", &[], "", "作業台のタスクを開き、進捗や差分、検証結果を見る"),
@@ -135,7 +135,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command(Shell, Output, "hud", &["on", "off", "toggle", "status", "dev", "phase"], "[dev|phase] <on|off|toggle|status>", "画面に数字を重ねる"),
     command(Files, Output, "fs", &["ls", "write", "import", "cat", "rm", "clear", "acltest"], "<ls|cat|write|rm|import|clear|acltest> ...; cat [-n] <name>[:<from>-<to>]", "メモリ上のファイル（次の起動で消える）。-n か範囲で行に番号").except(&[("write", Text)]),
     command(Files, Text, "note", &["list", "add", "show", "rename", "rm", "restore", "purge"], "<list|add|show|rename|rm|restore|purge> ...", "ディスクに名前で残す文。版とゴミ箱つき"),
-    command(Files, Text, "memo", &[], "[name]", "メモの窓を開く"),
+    command(Files, Text, "memo", &[], "[name]", "ノートの窓を開く"),
     command(Files, Refused, "shot", &["window"], "[window] [秒]", "画面を写して「画面の写し」に残す。window でこの窓だけ、秒で少し後に"),
     command(Files, Refused, "storage", &["persist-write", "persist-read", "reader", "bootstrap", "mount", "unmount", "swaptest", "waitguard", "backlog", "enter-bypass", "acltest", "build-copy", "build-verify"], "<persist-write|persist-read|reader|mount|unmount> ...", "ディスクに残す文と、ディスクそのもの").except(&[("persist-write", Text), ("waitguard", Output), ("backlog", Output)]),
     command(Programs, Refused, "spawn", &["posix", "win", "storage", "network", "diag", "both", "codex", "observe", "ipc"], "[posix|win|storage|network|diag|both]", "サービスを起動する").or(&["s"]),
@@ -152,7 +152,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command(Programs, Text, "tool", &["make","run","step","resume"], "<操作> <ツール名> ...", "処理を名前で保存し、仕事を確定した地点から続ける"),
     command(Programs, Text, "service", &["run","step","resume"], "<操作> <仕事名> ...", "サービスの仕事をディスクに残して引き継ぐ"),
     command(Programs, Output, "pkg", &["shelf", "install", "remove", "uninstall", "list", "gens", "show", "verify", "run", "add"], "shelf | <install|remove|show> <名前> [--user] [--json] | list [--user] | gens | verify | add | run <名前> [引数]", "棚のプログラムを名前で入れたり外したりする。入っているものと世代も見られる").except(&[("install", Refused), ("uninstall", Refused)]),
-    command(Programs, Output, "update", &["apply", "undo", "auto"], "[apply | undo | auto <on|off>]", "届いた更新を見て、動かしたまま入れる。うまくいかなければ一つ前に戻す"),
+    command(Programs, Output, "update", &["status", "apply", "undo", "auto"], "[status | status --json | status --name <名前> | status --name <名前> --json | apply | undo | auto <on|off>]", "届いた更新を見て、動かしたまま入れる。うまくいかなければ一つ前に戻す"),
     command(Programs, Output, "ps", &[], "", "プロセスを並べる"),
     command(Programs, Output, "kill", &[], "<pid>", "プロセスを止める"),
     command(System, Output, "messages", &["show"], "[count] [words...] | show", "起動してからの知らせ").except(&[("show", Refused)]),
@@ -344,6 +344,7 @@ impl Names<'static> {
 /// command's name left out): `shell motion` takes `on` or `off`.
 #[rustfmt::skip]
 const AFTER: &[(&str, &[&str], &[&str])] = &[
+    ("shell", &["frame"], &["auto", "desk", "bench"]),
     ("shell", &["side"], &["left", "right", "hidden"]),
     ("shell", &["light"], &["dawn", "aurora", "ember", "off", "custom", "low", "outer", "high", "accent"]),
     ("shell", &["theme"], &["midnight", "graphite", "paper", "contrast", "font", "font_scale"]),

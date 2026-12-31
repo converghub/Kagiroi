@@ -645,6 +645,8 @@ fn pinned_y_top_and_two_quad_offsets_preserve_source_orientation() {
 
 #[path = "mac_graphics_interaction.rs"]
 mod interaction_fixture;
+#[path = "tgsi.rs"]
+mod tgsi;
 
 // Synthetic hardware/GTK fixtures; actual shared code and driver packets are
 // exercised, never actual DMA, live GPU pixels or a clock provider.
@@ -1423,6 +1425,15 @@ fn maximized_window_and_cursor_keep_disjoint_rows_before_the_boot_texture() {
     assert_eq!(geometry.height, cfg.output_height + CURSOR_ATLAS_ROWS);
     let (atlas, bytes) = pipe.atlas_backing().unwrap();
     assert_eq!(bytes, geometry.height * geometry.stride);
+    let (boot, _) = pipe.boot_backing().unwrap();
+    assert!(atlas + u64::from(bytes) <= boot);
+    // With room for it, what lies over the windows has rows of its own too.
+    let rows = overlay_atlas_rows(cfg.output_height);
+    let budget = budget + cfg.output_stride as usize * (rows - CURSOR_ATLAS_ROWS) as usize;
+    let pipe = Composition::dawn_desktop(cfg, 1, &caps(), budget).unwrap();
+    let geometry = pipe.atlas_geometry().unwrap();
+    assert_eq!(geometry.height, cfg.output_height + rows);
+    let (atlas, bytes) = pipe.atlas_backing().unwrap();
     let (boot, _) = pipe.boot_backing().unwrap();
     assert!(atlas + u64::from(bytes) <= boot);
 }
@@ -2368,11 +2379,16 @@ fn exercise_destination(
                 submitted.push(c.phase);
                 if matches!(c.phase, Phase::DesktopDraw | Phase::WindowDraw(_)) {
                     let ops = stream_ops(&c);
-                    assert!(!ops.iter().any(|op| op.0 == 17));
+                    // Only the last window ends the frame, with its one copy.
+                    assert_eq!(
+                        ops.iter().filter(|op| op.0 == 17).count(),
+                        usize::from(c.phase == Phase::WindowDraw(0))
+                    );
                     if let Phase::WindowDraw(index) = c.phase {
                         assert_eq!(index as usize, window_draws);
-                        assert_eq!(ops.iter().filter(|op| op.0 == 8).count(), 1);
-                        window_draws += 1;
+                        let quads = ops.iter().filter(|op| op.0 == 8).count();
+                        assert_eq!(quads, 2);
+                        window_draws += quads;
                     }
                 }
             }
@@ -2768,7 +2784,6 @@ fn exercise_destination(
                     Phase::DesktopDraw,
                     Phase::WindowRead(false),
                     Phase::WindowDraw(0),
-                    Phase::WindowDraw(1),
                     Phase::WindowRead(true),
                     Phase::Frame(12)
                 ]
@@ -2857,8 +2872,9 @@ fn exercise_destination(
         }
         assert_eq!(overlay_draws, usize::from(ordinal == 7));
         let visible = 50_000 - u32::from(ordinal == 7);
+        // A witnessed frame is drawn where every other one is.
         let target = if detailed || ordinal == 7 {
-            if audit_now { 0x100 } else { 0x117 }
+            0x117
         } else {
             0x114
         };
@@ -3136,7 +3152,7 @@ fn a_frame_reaches_the_scanout_in_one_copy_however_many_commands_draw_it() {
         }
         let c = owner.command();
         // The offscreen target is a surface object over a resource of its own.
-        if c.phase == Phase::WindowInit(6) {
+        if c.phase == Phase::WindowInit(7) {
             assert_eq!(word(c.bytes(), 32) & 0xffff, 1 | 8 << 8);
             assert_eq!(word(c.bytes(), 36), 0x117);
             created_target = Some(word(c.bytes(), 40));
@@ -3150,7 +3166,7 @@ fn a_frame_reaches_the_scanout_in_one_copy_however_many_commands_draw_it() {
         window(13, 80, 64),
         window(99, 120, 96),
     ];
-    // (ordinal, windows, ink): no window, all inline, and two spilled into later commands.
+    // Even four windows on Ink now fit beside the desktop in a single command.
     for (ordinal, count, ink) in [
         (1, 0, false),
         (2, 0, false),
@@ -3211,8 +3227,14 @@ fn a_frame_reaches_the_scanout_in_one_copy_however_many_commands_draw_it() {
             );
             continue;
         }
-        let spilled = count.saturating_sub(if ink { 2 } else { 3 });
-        assert_eq!(draws.len(), 1 + spilled, "ordinal {ordinal}");
+        assert_eq!(draws.len(), 1, "ordinal {ordinal}");
+        assert_eq!(
+            stream_ops(&draws[0])
+                .iter()
+                .filter(|(op, _)| *op == 8)
+                .count(),
+            2 + count
+        );
         let mut copies = 0;
         for (index, c) in draws.iter().enumerate() {
             assert!(c.bytes().len() <= DESKTOP_COMMAND_BYTES);
@@ -3239,9 +3261,514 @@ fn a_frame_reaches_the_scanout_in_one_copy_however_many_commands_draw_it() {
     }
 }
 
+/// The witness of a window that has just come waits for its reference pixels.
+/// Until then a look at the scanout must still find the frame before.
+#[test]
+fn a_window_witness_never_leaves_a_frame_without_its_windows_on_the_scanout() {
+    let cfg = config();
+    let capacity = 2 * cfg.backing_bytes as usize
+        + 4 * 4096
+        + GRAIN_BUFFER_BYTES
+        + boot_texture_bytes(cfg.output_width, cfg.output_height).unwrap();
+    let mut caps = caps();
+    put(&mut caps, 260, 1 << 8);
+    let mut owner = Owner {
+        session: Composition::dawn_desktop(cfg, 1, &caps, capacity).unwrap(),
+        ..Owner::new()
+    };
+    let (mut target, mut memory) = (None, Vec::new());
+    while owner.session.phase() != Phase::Ready {
+        let c = owner.command();
+        match word(c.bytes(), 0) {
+            0x106 => memory.push((
+                word(c.bytes(), 24),
+                u64::from_le_bytes(c.bytes()[32..40].try_into().unwrap()),
+                word(c.bytes(), 40),
+            )),
+            _ if c.phase == Phase::WindowInit(7) => target = Some(word(c.bytes(), 40)),
+            _ => {}
+        }
+    }
+    let target = target.unwrap();
+    // A read of either comes back into the output's own memory.
+    assert!(memory.contains(&(target, cfg.backing_iova, cfg.backing_bytes)));
+    let quads = [
+        window(7, 3, 0),
+        window(42, 40, 32),
+        window(13, 80, 64),
+        window(99, 120, 96),
+    ];
+    for (ordinal, count, ink) in [
+        (1, 0, false),
+        (2, 0, false),
+        (3, 0, false),
+        (4, 1, false),
+        (5, 4, true),
+        (6, 4, false),
+    ] {
+        owner.session.ink = ink;
+        owner.session.audit_windows = count > 0;
+        owner.session.set_grain_draw(None, false).unwrap();
+        if count > 0 {
+            let whole = TextureRegion {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 16,
+            };
+            owner
+                .session
+                .set_windows(&quads[..count], Some(whole))
+                .unwrap();
+        }
+        owner
+            .session
+            .begin_frame(ordinal, inputs(ordinal as u64))
+            .unwrap();
+        let (mut reads, mut drawn, mut shown) = (Vec::new(), 0, 0);
+        for _ in 0..32 {
+            if let Some(stage) = owner.session.staging() {
+                owner.session.staged(stage).unwrap();
+            }
+            match owner.session.phase() {
+                Phase::Ready => break,
+                Phase::Pixels => {
+                    let seen = PixelDigests {
+                        rgb: [1; 32],
+                        bgra: [2; 32],
+                    };
+                    owner.session.retain_readback(7, ordinal, seen).unwrap();
+                    continue;
+                }
+                Phase::WindowPixels(after) => {
+                    owner.session.compared_windows(after).unwrap();
+                    continue;
+                }
+                _ => {}
+            }
+            let c = owner.command();
+            match c.phase {
+                Phase::DesktopDraw | Phase::WindowDraw(_) if count > 0 => {
+                    for (op, at) in stream_ops(&c) {
+                        if op == 8 && matches!(c.phase, Phase::WindowDraw(_)) {
+                            drawn += 1;
+                        }
+                        if op == 5 {
+                            let surface = word(c.bytes(), at + 8);
+                            assert!(surface == 0x117 || surface == 0x114, "ordinal {ordinal}");
+                        }
+                        if op == 17 {
+                            assert_eq!(drawn, count, "shown before every window was drawn");
+                            assert_eq!(word(c.bytes(), at), cfg.output_resource);
+                            assert_eq!(word(c.bytes(), at + 20), target);
+                            shown += 1;
+                        }
+                    }
+                }
+                Phase::WindowRead(after) => {
+                    assert_eq!(word(c.bytes(), 0), 0x206);
+                    reads.push((after, word(c.bytes(), 56), drawn, shown));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(owner.session.phase(), Phase::Ready);
+        if count > 0 {
+            // What lies beneath from the target, the finished frame from the
+            // scanout, which has it by then.
+            assert_eq!(
+                reads,
+                [(false, target, 0, 0), (true, cfg.output_resource, count, 1)],
+                "ordinal {ordinal}"
+            );
+        }
+    }
+}
+
+/// Runs one frame to its end. Returns the commands that drew it, in order,
+/// and what went to the device for its brushes: where in the buffer, how
+/// much, and where from.
+fn drawn_frame(
+    owner: &mut Owner,
+    ordinal: u32,
+) -> (Vec<Command>, Vec<(u32, u32, u64, StagingSpec)>) {
+    let mut layers = inputs(u64::from(ordinal));
+    if ordinal > 3 {
+        for layer in &mut layers {
+            layer.identity.bgra_digest = None;
+        }
+    }
+    owner.session.begin_frame(ordinal, layers).unwrap();
+    let (mut draws, mut sent, mut staged) = (Vec::new(), Vec::new(), None);
+    for _ in 0..40 {
+        if let Some(stage) = owner.session.staging() {
+            if stage.kind == StagingKind::Grains {
+                staged = Some(stage);
+            }
+            owner.session.staged(stage).unwrap();
+        }
+        match owner.session.phase() {
+            Phase::Ready => return (draws, sent),
+            Phase::Pixels => {
+                let seen = PixelDigests {
+                    rgb: [1; 32],
+                    bgra: [2; 32],
+                };
+                owner.session.retain_readback(7, ordinal, seen).unwrap();
+                continue;
+            }
+            _ => {}
+        }
+        let c = owner.command();
+        match c.phase {
+            Phase::DesktopDraw | Phase::WindowDraw(_) => draws.push(c),
+            Phase::GrainTransfer => sent.push((
+                word(c.bytes(), 24),
+                word(c.bytes(), 36),
+                u64::from_le_bytes(c.bytes()[48..56].try_into().unwrap()),
+                staged.take().expect("staged before it is sent"),
+            )),
+            _ => {}
+        }
+    }
+    panic!("the frame never ends");
+}
+
+#[test]
+fn a_full_window_list_needs_at_most_one_continuation_and_one_copy() {
+    let mut owner = desktop_with_brushes(false);
+    for ordinal in 1..=3 {
+        drawn_frame(&mut owner, ordinal);
+    }
+    let tiles: Vec<_> = (0..MAX_WINDOW_QUADS)
+        .map(|i| window(i as u16 + 1, i as i32 * 10, i as u32 * 32))
+        .collect();
+    for (n, count) in [6, 8, MAX_WINDOW_QUADS].into_iter().enumerate() {
+        owner.session.ink = true;
+        let draw = GrainDraw {
+            count: 1024,
+            uniforms: [0; 20],
+        };
+        owner.session.set_grain_draw(Some(draw), true).unwrap();
+        owner.session.set_trail(4).unwrap();
+        owner.session.set_windows(&tiles[..count], None).unwrap();
+        let (draws, _) = drawn_frame(&mut owner, n as u32 + 4);
+        assert_eq!(draws.len(), if count <= 8 { 1 } else { 2 });
+        let mut order = Vec::new();
+        for packet in &draws {
+            assert!(packet.bytes().len() <= DESKTOP_COMMAND_BYTES);
+            let mut shader = 0;
+            let mut x = 0;
+            for (op, at) in stream_ops(packet) {
+                let arg = |n: usize| word(packet.bytes(), at + n * 4);
+                match op {
+                    31 if arg(1) == 1 => shader = arg(0),
+                    12 if arg(0) == 1 => x = arg(2),
+                    8 if shader == 0x10f => order.push(x),
+                    17 => order.push(u32::MAX),
+                    _ => {}
+                }
+            }
+        }
+        let mut expected: Vec<_> = tiles[..count]
+            .iter()
+            .map(|q| (q.rect[0] as f32).to_bits())
+            .collect();
+        expected.push(u32::MAX);
+        assert_eq!(order, expected);
+    }
+}
+
+/// A window on its way in or out is drawn as one piece: its size, its place
+/// and its strength change, and what is in it goes with them. The programs
+/// run here are those the device gets.
+#[test]
+fn a_window_on_its_way_is_sized_moved_and_faded_whole_and_one_that_stands_is_as_before() {
+    let mut owner = desktop_with_brushes(false);
+    for ordinal in 1..=3 {
+        drawn_frame(&mut owner, ordinal);
+    }
+    let still = window(7, 300, 0);
+    let about = (400. + 16., 8.);
+    let moving = WindowQuad {
+        pose: Some(WindowPose::new(
+            (0.5, 0.25),
+            (-60., 200.),
+            0.5,
+            about,
+            [400, 0, 32, 16],
+        )),
+        ..window(42, 400, 32)
+    };
+    let whole = TextureRegion {
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 16,
+    };
+    owner
+        .session
+        .set_windows(&[still, moving], Some(whole))
+        .unwrap();
+    let (draws, _) = drawn_frame(&mut owner, 4);
+    let mut stages = Vec::new();
+    for c in &draws {
+        for (op, at) in stream_ops(c) {
+            let words = (word(c.bytes(), at - 4) >> 16) as usize;
+            if op == 12 {
+                let own: Vec<u32> = (0..words).map(|i| word(c.bytes(), at + 4 * i)).collect();
+                stages.push((own[0], tgsi::constants(&own[2..])));
+            }
+        }
+    }
+    assert_eq!(
+        stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
+        [0, 1, 0, 1]
+    );
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/drivers/virtio/gpu");
+    let program = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let (vertex, fragment) = (
+        program("dawn_window.vert.tgsi"),
+        program("dawn_window.frag.tgsi"),
+    );
+    let height = owner.session.atlas_geometry().unwrap().height as f32;
+    for (quad, at) in [(still, 0), (moving, 2)] {
+        let [x, y, w, h] = quad.rect.map(|v| v as f32);
+        for (cx, cy) in [(-1., 1.), (1., 1.), (-1., -1.), (1., -1.)] {
+            let out = tgsi::run(
+                &vertex,
+                &tgsi::Inputs {
+                    inputs: &[[cx, cy, 0., 1.]],
+                    constants: &stages[at].1,
+                    texture: &|_, _| unreachable!(),
+                },
+            )
+            .unwrap();
+            let shown = ((out[0][0] + 1.) * 640., (1. - out[0][1]) * 360.);
+            // The margin its shadow lies in belongs to it.
+            let corner = (
+                if cx < 0. { x - 9. } else { x + w + 9. },
+                if cy > 0. { y - 9. } else { y + h + 9. },
+            );
+            let expected = match quad.pose {
+                None => corner,
+                Some(_) => (
+                    about.0 - 60. + (corner.0 - about.0) * 0.5,
+                    about.1 + 200. + (corner.1 - about.1) * 0.25,
+                ),
+            };
+            assert!(
+                (shown.0 - expected.0).abs() < 0.02 && (shown.1 - expected.1).abs() < 0.02,
+                "{shown:?} {expected:?}"
+            );
+            // What the fragments go by is the window's own, not the screen's.
+            assert_eq!([out[1][0], out[1][1]], [corner.0 - x, corner.1 - y]);
+        }
+        let strength = if quad.pose.is_some() { 0.5 } else { 1. };
+        // The first texel it asks for is its own. A framed window asks for
+        // the ground of its border as well.
+        let seen = core::cell::Cell::new(None::<[f32; 2]>);
+        let texture = |_: usize, at: [f32; 2]| {
+            if seen.get().is_none() {
+                seen.set(Some([at[0] * 1280., (1. - at[1]) * height]));
+            }
+            [0.8, 0.4, 0.2, 1.]
+        };
+        let shade = |x: f32, y: f32| {
+            seen.set(None);
+            tgsi::run(
+                &fragment,
+                &tgsi::Inputs {
+                    inputs: &[[x, y, 0., 1.]],
+                    constants: &stages[at + 1].1,
+                    texture: &texture,
+                },
+            )
+            .unwrap()[0]
+        };
+        let tile = [quad.atlas[0] as f32, quad.atlas[1] as f32];
+        let near = |a: f32, b: f32| (a - b).abs() < 0.002;
+        // Inside, and in the shadow under it, all of it fades alike.
+        let inside = shade(16.5, 8.5);
+        for (own, full) in inside.into_iter().zip([0.8, 0.4, 0.2, 1.]) {
+            assert!(near(own, full * strength), "{inside:?}");
+        }
+        let under = shade(16.5, 18.5);
+        assert_eq!(under[..3], [0.; 3]);
+        assert!(near(under[3], 0.22 * strength), "{under:?}");
+        // Each pixel takes its own texel.
+        for (px, py) in [(4, 4), (16, 8), (31, 8), (0, 8), (16, 15), (16, 0)] {
+            shade(px as f32 + 0.5, py as f32 + 0.5);
+            let expected = [tile[0] + px as f32 + 0.5, tile[1] + py as f32 + 0.5];
+            let own = seen.get().unwrap();
+            assert!(
+                (own[0] - expected[0]).abs() < 0.01 && (own[1] - expected[1]).abs() < 0.01,
+                "{own:?} {expected:?}"
+            );
+        }
+        // Sized down, a fragment falls anywhere between its texels: what
+        // lies next to it in the atlas never bleeds in.
+        for (x, y) in [(0.02, 8.), (31.98, 8.), (16., 0.02), (16., 15.98)] {
+            shade(x, y);
+            let own = seen.get().unwrap();
+            assert!(
+                own[0] > tile[0] + 0.49 && own[0] < tile[0] + w - 0.49,
+                "{own:?}"
+            );
+            assert!(
+                own[1] > tile[1] + 0.49 && own[1] < tile[1] + h - 0.49,
+                "{own:?}"
+            );
+        }
+    }
+}
+
+/// The grains that run with a window lie over every window of the frame, in
+/// one draw, and nothing but they travels while the shell's own list stays.
+#[test]
+fn a_trail_is_the_last_thing_drawn_and_goes_alone_while_the_list_stays() {
+    let mut owner = desktop_with_brushes(false);
+    let list = 40u32;
+    let quads = [
+        window(7, 3, 0),
+        window(42, 40, 32),
+        window(13, 80, 64),
+        window(99, 120, 96),
+    ];
+    let end = (GRAIN_QUAD_BYTES + list as usize * GRAIN_BYTES) as u32;
+    // (ordinal, the list is new, trail, windows)
+    for (ordinal, upload, trail, count) in [
+        (1, false, 0, 0),
+        (2, false, 0, 0),
+        (3, false, 0, 0),
+        (4, true, 0, 0),
+        (5, false, 3, 0),
+        (6, false, 760, 2),
+        (7, false, 2, 4),
+        (8, true, 3, 1),
+        (9, false, 0, 1),
+        (10, true, 1, 0),
+    ] {
+        if ordinal > 3 {
+            owner.session.ink = true;
+            owner
+                .session
+                .set_grain_draw(
+                    Some(GrainDraw {
+                        count: list,
+                        uniforms: core::array::from_fn(|i| i as u32 + 1),
+                    }),
+                    upload,
+                )
+                .unwrap();
+            owner.session.set_trail(trail).unwrap();
+            let change = (count > 0).then_some(TextureRegion {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 16,
+            });
+            owner.session.set_windows(&quads[..count], change).unwrap();
+        }
+        let (draws, sent) = drawn_frame(&mut owner, ordinal);
+        if ordinal <= 3 {
+            continue;
+        }
+        let expected = match (upload, trail) {
+            (true, n) => Some((0, end + n * GRAIN_BYTES as u32)),
+            (false, 0) => None,
+            (false, n) => Some((end, n * GRAIN_BYTES as u32)),
+        };
+        assert_eq!(
+            sent.iter()
+                .map(|(at, bytes, from, _)| {
+                    assert_eq!(u64::from(*at), *from);
+                    (*at, *bytes)
+                })
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "ordinal {ordinal}"
+        );
+        for (at, bytes, _, spec) in &sent {
+            assert_eq!(spec.bytes, *bytes);
+            // The same place in the guest's memory as in the device's.
+            assert_eq!((spec.iova - u64::from(*at)) % 4096, 0);
+        }
+        // What is drawn, in order: the instances of a batch with their first
+        // brush, a window (`None`), and the copy to the display.
+        let (mut order, mut first, mut programs, mut shown) = (Vec::new(), 0, [0; 2], 0);
+        for c in &draws {
+            assert!(c.bytes().len() <= DESKTOP_COMMAND_BYTES);
+            for (op, at) in stream_ops(c) {
+                let own = |i: usize| word(c.bytes(), at + 4 * i);
+                match op {
+                    6 if own(0) == 16 => {
+                        first = (own(4) - GRAIN_QUAD_BYTES as u32) / GRAIN_BYTES as u32;
+                    }
+                    31 => programs[own(1) as usize] = own(0),
+                    8 if own(1) == 6 => {
+                        assert_eq!(programs, [0x112, 0x113]);
+                        order.push(Some((first, own(4))));
+                    }
+                    8 if programs == [0x10e, 0x10f] => order.push(None),
+                    17 => {
+                        // The next frame begins with the desktop's own.
+                        assert_eq!(programs, [0x108, 0x109]);
+                        shown += 1;
+                        order.push(Some((u32::MAX, 0)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(shown, 1, "ordinal {ordinal}");
+        let mut expected = vec![Some((0, list))];
+        expected.extend(vec![None; count]);
+        if trail > 0 {
+            expected.push(Some((list, trail)));
+        }
+        expected.push(Some((u32::MAX, 0)));
+        assert_eq!(order, expected, "ordinal {ordinal}");
+    }
+}
+
+/// It has no place in a frame that is compared with a drawing of its own, or
+/// on its way to another view, and none beyond the end of the buffer.
+#[test]
+fn a_trail_is_refused_where_it_cannot_lie_over_the_frame() {
+    let draw = |count| GrainDraw {
+        count,
+        uniforms: [0; 20],
+    };
+    type Change = fn(&mut Composition);
+    let cases: [(u32, u32, Change, bool); 6] = [
+        (40, 3, |_| {}, true),
+        (GRAIN_MAX as u32 - 3, 3, |_| {}, true),
+        (GRAIN_MAX as u32 - 2, 3, |_| {}, false),
+        (40, 3, |s| s.ink = false, false),
+        (40, 3, |s| s.audit_ink = true, false),
+        (40, 3, |s| s.passage = true, false),
+    ];
+    for (n, (count, trail, change, fits)) in cases.into_iter().enumerate() {
+        let mut owner = desktop_with_brushes(false);
+        for ordinal in 1..=3 {
+            drawn_frame(&mut owner, ordinal);
+        }
+        owner.session.ink = true;
+        owner
+            .session
+            .set_grain_draw(Some(draw(count)), true)
+            .unwrap();
+        change(&mut owner.session);
+        assert_eq!(owner.session.set_trail(trail).is_ok(), fits, "case {n}");
+    }
+}
+
 fn window(id: u16, x: i32, tile: u32) -> WindowQuad {
     WindowQuad {
         wayland_commit: None,
+        client_layer: None,
+        hold_witness: false,
         shared: None,
         id,
         rect: [x, 0, 32, 16],
@@ -3251,6 +3778,76 @@ fn window(id: u16, x: i32, tile: u32) -> WindowQuad {
         server_frame: true,
         focused: false,
         slice: [0; 3],
+        pose: None,
+    }
+}
+
+#[test]
+fn only_the_identical_single_client_commit_can_keep_its_pixels() {
+    let mut q = window(2, 0, 0);
+    let commit = abi::klog2::DawnSurfaceCommit {
+        commit: 11,
+        buffer: 7,
+        ..Default::default()
+    };
+    assert!(!q.keeps_client(&q));
+    q.wayland_commit = Some(commit);
+    assert!(!q.keeps_client(&q));
+    q.client_layer = Some(([0, 0, 32, 16], 1, 32));
+    assert!(q.keeps_client(&q));
+    let mut moved = q;
+    moved.rect[0] += 100;
+    assert!(moved.keeps_client(&q));
+    moved.hold_witness = true;
+    assert!(moved.keeps_client(&q) && q.keeps_client(&moved));
+    assert!(moved.visible_commit().is_none());
+    assert_eq!(q.visible_commit(), Some(commit));
+    let changed = abi::klog2::DawnSurfaceCommit {
+        commit: 12,
+        ..commit
+    };
+    assert!(changed.same_configure(commit));
+    for other in [
+        WindowQuad {
+            wayland_commit: Some(changed),
+            ..q
+        },
+        WindowQuad {
+            wayland_commit: None,
+            ..q
+        },
+        WindowQuad {
+            client_layer: None,
+            ..q
+        },
+        WindowQuad {
+            client_layer: Some(([1, 0, 32, 16], 1, 32)),
+            ..q
+        },
+        WindowQuad {
+            client_layer: Some(([0, 0, 32, 16], 0, 32)),
+            ..q
+        },
+        WindowQuad {
+            client_layer: Some(([0, 0, 32, 16], 1, 36)),
+            ..q
+        },
+        WindowQuad { atlas: [1, 0], ..q },
+        WindowQuad {
+            rect: [0, 0, 30, 16],
+            ..q
+        },
+        WindowQuad {
+            focused: !q.focused,
+            ..q
+        },
+        WindowQuad {
+            shared: Some(SharedView::default()),
+            ..q
+        },
+    ] {
+        assert!(!q.keeps_client(&other));
+        assert!(!other.keeps_client(&q));
     }
 }
 
@@ -3270,7 +3867,7 @@ fn the_complete_desktop_backing_fits_one_allocation_at_every_supported_size() {
         let candidates = dawn_backing_candidates(framebuffer, width, height, stride).unwrap();
         // Most complete first, each later one strictly smaller.
         assert!(candidates.windows(2).all(|pair| pair[0] > pair[1]));
-        assert_eq!(candidates[4], framebuffer + 2);
+        assert_eq!(candidates[5], framebuffer + 2);
         let (index, layout) =
             GpuDmaBackingLayoutV1::first_fitting(width, height, stride, &candidates).unwrap();
         assert_eq!(
@@ -3282,12 +3879,280 @@ fn the_complete_desktop_backing_fits_one_allocation_at_every_supported_size() {
     }
     // The pipeline itself takes a scanout of the largest size.
     assert!(MAX_OUTPUT_BYTES >= 3840 * 2160 * 4);
-    // 1280x720 keeps the pages it always had.
+    // 1280x720 has the pages it always had, and the overlays' rows.
     let base = dawn_backing_candidates(900, 1280, 720, 5120).unwrap();
-    assert_eq!(
-        base[0],
-        900 * 2 + 2 + GRAIN_BUFFER_BYTES.div_ceil(4096) + 500 + 80
-    );
+    let before = 900 * 2 + 2 + GRAIN_BUFFER_BYTES.div_ceil(4096) + 500 + 80;
+    assert_eq!(base[..2], [before + 900, before]);
+}
+
+#[test]
+fn six_large_windows_leave_the_overlays_and_cursor_their_own_rows() {
+    use libos_common::dma::GpuDmaBackingLayoutV1;
+    for (width, height) in [(1920u32, 1080u32), (2560, 1440), (3840, 2160)] {
+        let stride = width * 4;
+        let bytes = stride * height;
+        let candidates =
+            dawn_backing_candidates((bytes as usize).div_ceil(4096), width, height, stride)
+                .unwrap();
+        let (index, layout) =
+            GpuDmaBackingLayoutV1::first_fitting(width, height, stride, &candidates).unwrap();
+        assert_eq!(index, 0);
+        let cfg = Config {
+            output_width: width,
+            output_height: height,
+            output_stride: stride,
+            backing_bytes: bytes,
+            sources: [
+                SurfaceGeometry {
+                    width: 16,
+                    height: 16,
+                    stride: 64,
+                },
+                SurfaceGeometry {
+                    width,
+                    height,
+                    stride,
+                },
+            ],
+            ..config()
+        };
+        let pipe = Composition::dawn_desktop(cfg, 1, &caps(), layout.queue_offset()).unwrap();
+        let geometry = pipe.atlas_geometry().unwrap();
+        let limit = window_atlas_rows(height as usize, geometry.height as usize);
+        // Include server decorations at the largest supported desktop scale.
+        let mut x = 0;
+        let mut y = 0;
+        for _ in 0..6 {
+            if x + 1102 > width {
+                x = 0;
+                y += 890;
+            }
+            assert!(y + 890 <= limit, "{width}x{height}");
+            x += 1102;
+        }
+        assert!(y + 890 + overlay_atlas_rows(height) as usize <= geometry.height as usize);
+        if (width, height) == (2560, 1440) {
+            // Six real Files windows on a 2x desktop each need their own shelf.
+            assert!(limit >= 6 * 1382);
+            assert!(limit + 720 + 64 <= geometry.height as usize);
+        }
+        let (start, len) = pipe.atlas_backing().unwrap();
+        let (boot, size) = pipe.boot_backing().unwrap();
+        assert!(start + u64::from(len) <= boot);
+        assert!(boot + u64::from(size) <= cfg.backing_iova + layout.queue_offset() as u64);
+        assert_eq!(
+            window_atlas_rows(height as usize, height as usize + 64),
+            height as usize
+        );
+    }
+}
+
+#[test]
+fn six_scaled_uhd_clients_keep_separate_gpu_tiles_and_bounded_native_uploads() {
+    use libos_common::dma::GpuDmaBackingLayoutV1;
+    let g = SurfaceGeometry {
+        width: 3840,
+        height: 2160,
+        stride: 15360,
+    };
+    let cfg = Config {
+        output_width: g.width,
+        output_height: g.height,
+        output_stride: g.stride,
+        backing_bytes: g.stride * g.height,
+        sources: [
+            SurfaceGeometry {
+                width: 16,
+                height: 16,
+                stride: 64,
+            },
+            g,
+        ],
+        ..config()
+    };
+    let budgets = dawn_backing_candidates(8100, g.width, g.height, g.stride).unwrap();
+    let (index, layout) =
+        GpuDmaBackingLayoutV1::first_fitting(g.width, g.height, g.stride, &budgets).unwrap();
+    assert_eq!(index, 0);
+    assert!(layout.total_pages() <= 32768);
+    let mut caps = caps();
+    put(&mut caps, 260, 1 << 8);
+    let mut owner = Owner {
+        session: Composition::dawn_desktop(cfg, 1, &caps, layout.queue_offset()).unwrap(),
+        ..Owner::new()
+    };
+    let atlas = owner.session.atlas_geometry().unwrap();
+    assert!(atlas.width >= 1976 * 2);
+    let limit = window_atlas_rows(g.height as usize, atlas.height as usize);
+    assert!(limit >= 1456 * 3 && limit + 960 + 64 <= atlas.height as usize);
+    let mut slot = None;
+    let mut ranges = Vec::new();
+    while owner.session.phase() != Phase::Ready {
+        let c = owner.command();
+        if word(c.bytes(), 0) == 0x106 {
+            let id = word(c.bytes(), 24);
+            let base = u64::from_le_bytes(c.bytes()[32..40].try_into().unwrap());
+            let size = word(c.bytes(), 40);
+            if id == cfg.source_resources[1] {
+                slot = Some((base, size));
+            }
+            if base != cfg.backing_iova {
+                ranges.push((base, base + size as u64));
+            }
+        }
+    }
+    ranges.sort_unstable();
+    assert!(ranges.windows(2).all(|p| p[0].1 <= p[1].0));
+    assert!(ranges[0].0 >= cfg.backing_iova + cfg.backing_bytes as u64);
+    assert!(ranges.last().unwrap().1 <= cfg.backing_iova + layout.queue_offset() as u64);
+    let (base, size) = slot.unwrap();
+    assert!(size < cfg.backing_bytes);
+    let clients: [WindowQuad; 6] = core::array::from_fn(|i| WindowQuad {
+        rect: [200, 150, 1976, 1456],
+        atlas: [i as u32 % 2 * 1976, i as u32 / 2 * 1456],
+        ..window(i as u16 + 1, 0, 0)
+    });
+    let tile = TextureRegion {
+        x: 1976,
+        y: 2912,
+        width: 1976,
+        height: 1456,
+    };
+    for ordinal in 1..=6 {
+        let mut source = inputs(ordinal as u64).map(|s| SurfaceInput { x: 0, y: 0, ..s });
+        let mut damage = TextureRegion::full(g);
+        if ordinal > 3 {
+            for s in &mut source {
+                s.identity.bgra_digest = None;
+            }
+            damage = if ordinal == 4 {
+                TextureRegion {
+                    x: 7,
+                    y: 9,
+                    width: 3800,
+                    height: 2101,
+                }
+            } else if ordinal == 5 {
+                TextureRegion {
+                    x: 3824,
+                    y: 20,
+                    width: 16,
+                    height: 2140,
+                }
+            } else {
+                TextureRegion::full(g)
+            };
+            owner.session.set_desktop_damage(Some(damage)).unwrap();
+            if ordinal == 4 {
+                let zone = WindowQuad {
+                    atlas: [atlas.width - 9, limit as u32],
+                    rect: [0, 0, 2000, 1700],
+                    slice: [4, 9, 10],
+                    ..window(CARRY_QUAD_IDS[0], 0, 0)
+                };
+                let mut full = clients.to_vec();
+                full.push(zone);
+                owner.session.set_windows(&full, None).unwrap();
+                for invalid in [
+                    WindowQuad {
+                        atlas: [atlas.width - 8, limit as u32],
+                        ..zone
+                    },
+                    WindowQuad {
+                        atlas: [0, atlas.height - 9],
+                        ..zone
+                    },
+                    WindowQuad {
+                        slice: [5, 9, 10],
+                        ..zone
+                    },
+                    WindowQuad {
+                        slice: [1, 0, 10],
+                        ..zone
+                    },
+                    WindowQuad {
+                        rect: [0, 0, 8, 10],
+                        ..zone
+                    },
+                    WindowQuad {
+                        slice: [0; 3],
+                        ..zone
+                    },
+                ] {
+                    assert_eq!(
+                        owner.session.set_windows(&[invalid], None),
+                        Err(Error::Geometry)
+                    );
+                    assert_eq!(owner.session.windows(), full.as_slice());
+                }
+            }
+            owner.session.set_windows(&clients, Some(tile)).unwrap();
+        }
+        owner.session.begin_frame(ordinal, source).unwrap();
+        let mut y = damage.y;
+        let mut uploads = 0;
+        let mut tiles = 0;
+        for _ in 0..80 {
+            if let Some(spec) = owner.session.staging() {
+                if spec.kind == StagingKind::Source(1) {
+                    assert_eq!(spec.iova, base);
+                    let r = spec.region.unwrap();
+                    assert_eq!([r.x, r.y, r.width], [damage.x, y, damage.width]);
+                    assert_eq!(spec.bytes, r.width * r.height * 4);
+                    assert!(spec.bytes <= size);
+                    assert_eq!(spec.identity, Some(source[1].identity));
+                }
+                owner.session.staged(spec).unwrap();
+            }
+            match owner.session.phase() {
+                Phase::Ready => break,
+                Phase::Pixels => {
+                    owner
+                        .session
+                        .retain_readback(
+                            7,
+                            ordinal,
+                            PixelDigests {
+                                rgb: [1; 32],
+                                bgra: [2; 32],
+                            },
+                        )
+                        .unwrap();
+                    continue;
+                }
+                _ => {}
+            }
+            let c = owner.command();
+            match c.phase {
+                Phase::Frame(1) => {
+                    let v = c.bytes();
+                    assert_eq!(word(v, 24), damage.x);
+                    assert_eq!(word(v, 28), y);
+                    assert_eq!(word(v, 36), damage.width);
+                    assert_eq!((word(v, 48), word(v, 52)), (0, 0));
+                    assert_eq!(word(v, 64), damage.width * 4);
+                    assert!(word(v, 68) <= size);
+                    y += word(v, 40);
+                    uploads += 1;
+                }
+                Phase::WindowTransfer => {
+                    assert_eq!(word(c.bytes(), 64), atlas.stride);
+                    assert_eq!(word(c.bytes(), 48), tile.offset(atlas.stride) as u32);
+                    tiles += 1;
+                }
+                Phase::DesktopDraw => assert_eq!(y, damage.y + damage.height),
+                _ => {}
+            }
+        }
+        assert_eq!(owner.session.phase(), Phase::Ready);
+        assert_eq!(y, damage.y + damage.height);
+        assert_eq!(tiles, u32::from(ordinal > 3));
+        if ordinal == 5 {
+            assert_eq!(uploads, 1);
+        } else {
+            assert!(uploads > 1);
+        }
+    }
 }
 
 #[test]

@@ -106,11 +106,19 @@ fn stat(nr: usize, dest: u64, path: &str, node: &FsNode) -> Result<isize, isize>
 }
 
 fn pinned(pid: u32, fd: i32) -> Result<PublicFile, isize> {
-    with_fds(pid, |fds| fds.pinned_description(fd).cloned())
+    with_fds(pid, |fds| {
+        let entry = fds.get(fd).ok_or(-abi::errno::EBADF)?;
+        if entry.name_only() {
+            return Err(-abi::errno::EBADF);
+        }
+        descriptions::pinned_file(&entry.kind)
+            .cloned()
+            .ok_or(-abi::errno::EACCES)
+    })
 }
 
 fn stat_fd(pid: u32, nr: usize, fd: i32, dest: u64) -> Result<isize, isize> {
-    let file = pinned(pid, fd)?;
+    let file = with_fds(pid, |fds| fds.pinned_description(fd).cloned())?;
     stat(nr, dest, &file.path, &file.node)
 }
 
@@ -308,9 +316,11 @@ pub(crate) fn effect(pid: u32, nr: usize, tf: &TrapFrame) -> Result<isize, isize
         }
         Public::Seek { offset, whence } => {
             let file = pinned(pid, fd)?;
-            let position =
-                abi::linux_descriptor::seek_position(offset, whence).ok_or(-abi::errno::EINVAL)?;
-            Ok(file.position.seek(position) as isize)
+            use abi::linux_descriptor::Seek;
+            match Seek::decode(offset, whence).ok_or(-abi::errno::EINVAL)? {
+                Seek::Set(position) => Ok(file.position.seek(position) as isize),
+                Seek::Current(delta) => file.position.shift(delta),
+            }
         }
         Public::Read(read) => pinned(pid, fd)?.read(read.address, read.count, read.offset),
         Public::Stat(out) => stat_fd(pid, nr, fd, out),

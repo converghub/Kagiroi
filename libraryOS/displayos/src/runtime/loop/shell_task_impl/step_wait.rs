@@ -425,10 +425,11 @@
         }
         crate::runtime::tasks::service_dawn_boot_frame();
         crate::drivers::virtio_gpu::compare_idle_dawn_sample();
-        let pending_gpu=crate::drivers::virtio_gpu::dawn_frame_in_flight();
+        let pending_sample = crate::drivers::virtio_gpu::poll_dawn_window_sample();
+        let pending_gpu = pending_sample || crate::drivers::virtio_gpu::dawn_frame_in_flight();
         let animating=ui::window::shell_boot_active() || ui::window::shell_fx_active()
             || ui::window::shell_in_motion() || ui::window::shell_sliding()
-            || ui::window::shell_flying();
+            || ui::window::shell_flying() || ui::compositor::windows_rising();
         // A drag held above or below the terminal scrolls it on time.
         ui::terminal::tuning::step(now);
         if let Some(at) = ui::terminal::tuning::deadline() {
@@ -445,13 +446,33 @@
             wait_plan.add_render(WaitSet::TIMER0);
             orch_rt.arm_timer(at);
         }
-        // The list Alt+Tab shows goes away on time.
-        if let Some(at) = ui::shell_menu::switcher_deadline() {
+        // The sheet of what is open comes, goes and is looked at again.
+        if let Some(at) = ui::shell_overview::deadline() {
+            wait_plan.add_render(WaitSet::TIMER0);
+            orch_rt.arm_timer(at);
+        }
+        // The first guide comes, turns its pages and settles what is chosen.
+        if let Some(at) = ui::shell_welcome::deadline() {
             wait_plan.add_render(WaitSet::TIMER0);
             orch_rt.arm_timer(at);
         }
         // The cards of the notices move, run out and fold on time.
         if let Some(at) = ui::shell_toast::deadline() {
+            wait_plan.add_render(WaitSet::TIMER0);
+            orch_rt.arm_timer(at);
+        }
+        // The search comes, grows and goes at the display's pace.
+        if let Some(at) = ui::shell_search::deadline() {
+            wait_plan.add_render(WaitSet::TIMER0);
+            orch_rt.arm_timer(at);
+        }
+        // A card of the bar comes, goes over to the next sign and goes.
+        if let Some(at) = ui::shell_bar::deadline() {
+            wait_plan.add_render(WaitSet::TIMER0);
+            orch_rt.arm_timer(at);
+        }
+        // The signs of the dock move at the display's pace.
+        if let Some(at) = ui::shell_dock::deadline() {
             wait_plan.add_render(WaitSet::TIMER0);
             orch_rt.arm_timer(at);
         }

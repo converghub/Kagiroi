@@ -101,6 +101,15 @@ pub trait Backend {
     /// Everything accepted so far is as durable as the backend declares.
     fn sync(&mut self) -> Result<()>;
 
+    /// Do one bounded portion of any preparation needed for a read-only
+    /// open. A false result means there is more work and no description
+    /// was acquired. Each caller must still resolve the name and check its
+    /// rights on resumption, and call `retain` before exposing a handle.
+    /// Backends may perform the whole check in `retain` as usual.
+    fn prepare_retain(&mut self, _node: NodeId) -> Result<bool> {
+        Ok(true)
+    }
+
     /// An open description holds the node: its contents stay readable after
     /// its last name is removed, until the matching release.
     fn retain(&mut self, node: NodeId) -> Result<()>;

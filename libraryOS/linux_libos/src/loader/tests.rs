@@ -12,17 +12,37 @@ pub(crate) struct Memory {
     pub files: Vec<(Which, Vec<u8>)>,
     pub take_files: bool,
     pub written: Vec<u64>,
+    take_zeroes: bool,
+    zero_spans: Vec<Range<u64>>,
+    page_budget: Option<usize>,
 }
 
 impl Image for Memory {
     fn map(&mut self, page: u64, perm: u32) -> Result<(), Errno> {
         assert_eq!(page % PAGE, 0);
+        assert!(self.zero_spans.iter().all(|span| !span.contains(&page)));
         let entry = self
             .pages
             .entry(page)
             .or_insert_with(|| (0, vec![0; PAGE as usize]));
         entry.0 |= perm;
+        if let Some(limit) = self.page_budget {
+            assert!(self.pages.len() <= limit, "unexpected eager allocation");
+        }
         Ok(())
+    }
+    fn map_zero(&mut self, pages: Range<u64>) -> Result<bool, Errno> {
+        if !self.take_zeroes {
+            return Ok(false);
+        }
+        assert!(abi::image_replacement::own_zero_range_v1(
+            pages.start,
+            pages.end - pages.start
+        ));
+        assert!(self.pages.range(pages.clone()).next().is_none());
+        assert!(self.zero_spans.iter().all(|span| !overlap(span, &pages)));
+        self.zero_spans.push(pages);
+        Ok(true)
     }
     fn write(&mut self, address: u64, bytes: &[u8]) -> Result<(), Errno> {
         for (i, b) in bytes.iter().enumerate() {
@@ -129,6 +149,18 @@ fn parsed(bytes: &[u8]) -> Result<Elf, Errno> {
 
 fn stack() -> Stack {
     Stack::new(STACK_TOP, 256).unwrap()
+}
+
+#[test]
+fn production_stack_has_two_mebibytes_below_startup_data_and_a_separate_guard() {
+    let pages = abi::image_replacement::INITIAL_STACK_PAGES_V1 as u64;
+    let stack = Stack::new(STACK_TOP, pages).unwrap();
+    let vdso = vdso_placement(&stack, &(0..PAGE), None).unwrap();
+    assert_eq!(vdso + 2 * PAGE, stack.start);
+    // Budget the full argument allowance and another page for auxv, random
+    // bytes and alignment. The top page is not available to the program.
+    let usable = stack.top - stack.start - startup_room(stack.bytes()) - PAGE;
+    assert!(usable >= 2 * 1024 * 1024);
 }
 
 fn aux() -> Aux<'static> {
@@ -549,4 +581,234 @@ fn the_interpreter_name_is_read_plain_and_absolute() {
     assert_eq!(placed.receipt().interp_bias, INTERP_BASE);
     assert_eq!(placed.receipt().entry, INTERP_BASE + 0x1040);
     assert_eq!(placed.receipt().main_entry, LOAD_BASE + 0x40);
+}
+
+/// The file is only two pages. The size and alignment of its last PT_LOAD
+/// determine the layout and the amount of zero memory it needs.
+fn zero_pie(end: u64, alignment: u64, interp: bool) -> Vec<u8> {
+    let mut headers = vec![
+        (PT_LOAD, PF_R | PF_X, 0, 0, PAGE, PAGE),
+        (PT_LOAD, PF_R | PF_W, PAGE, PAGE, 73, end - PAGE),
+    ];
+    if interp {
+        headers.push((PT_INTERP, PF_R, 512, 0, 4, 4));
+    }
+    let mut bytes = elf(ET_DYN, 0x100, &headers, 2 * PAGE as usize, 37);
+    bytes[64 + PHDR + 48..64 + 2 * PHDR].copy_from_slice(&alignment.to_le_bytes());
+    if interp {
+        bytes[512..516].copy_from_slice(b"/ld\0");
+    }
+    bytes
+}
+
+fn zero_plan(main: &Elf, carried: &[Range<u64>]) -> Result<Plan, Errno> {
+    let args = Args {
+        argv: &["a"][..],
+        envp: &[][..] as &[&str],
+        execfn: b"/a",
+        aux: aux(),
+        random: [0; 16],
+    };
+    let interp = main.interp.map(|_| parsed(&pie()).unwrap());
+    let vdso = vdso_placement(&stack(), &(0..0), None);
+    plan(main, interp.as_ref(), stack(), vdso, carried, &args)
+}
+
+#[test]
+fn an_oversized_pie_fits_only_above_the_actual_linker_and_below_the_break() {
+    let normal = LOAD_LIMIT - LOAD_BASE;
+    let window = LOAD_LIMIT - INTERP_BASE;
+    let base = |end, align, interp| {
+        let main = parsed(&zero_pie(end, align, interp)).unwrap();
+        zero_plan(&main, &[]).map(|p| p.main.bias)
+    };
+    assert_eq!(base(normal - 1, PAGE, false), Ok(LOAD_BASE));
+    assert_eq!(base(normal, PAGE, false), Ok(LOAD_BASE - PAGE));
+    assert_eq!(base(normal + 1, 65536, false), Ok(LOAD_BASE - 65536));
+    assert_eq!(base(window - 1, 0, false), Ok(INTERP_BASE));
+    assert_eq!(base(window, 1, false), Err(ENOEXEC));
+    assert_eq!(base(u64::MAX, PAGE, false), Err(ENOEXEC));
+    assert_eq!(base(normal, 3 * PAGE, false), Err(ENOEXEC));
+    assert_eq!(base(normal, 1 << 63, false), Err(ENOEXEC));
+    // The dynamic linker occupies seven pages after rounding.
+    let linker = 7 * PAGE;
+    assert_eq!(
+        base(window - linker - 1, PAGE, true),
+        Ok(INTERP_BASE + linker)
+    );
+    assert_eq!(base(window - linker, PAGE, true), Err(ENOEXEC));
+    let main = parsed(&zero_pie(normal, PAGE, true)).unwrap();
+    assert_eq!(
+        zero_plan(&main, &[LOAD_BASE - PAGE..LOAD_BASE]),
+        Err(ENOEXEC)
+    );
+    // Still page aligned, but not congruent modulo p_align.
+    let mut bytes = zero_pie(normal, 65536, false);
+    bytes[64 + PHDR + 16..64 + PHDR + 24].copy_from_slice(&(2 * PAGE).to_le_bytes());
+    assert_eq!(zero_plan(&parsed(&bytes).unwrap(), &[]), Err(ENOEXEC));
+}
+
+#[test]
+fn an_aligned_pie_reserves_its_large_zero_area_and_keeps_both_partial_pages() {
+    let extent = 640 << 20;
+    let mut file = Bytes(zero_pie(extent + 271, 65536, true));
+    let main = parsed(&file.0).unwrap();
+    let plan = zero_plan(&main, &[LOAD_LIMIT..LOAD_LIMIT + PAGE]).unwrap();
+    let small = zero_plan(&parsed(&zero_pie(4 * PAGE, 65536, true)).unwrap(), &[]).unwrap();
+    let base = LOAD_LIMIT - extent - 65536;
+    assert_eq!(plan.main.extent, base..base + extent + PAGE);
+    assert_eq!(plan.main.phdr, base + 64);
+    assert_eq!(plan.receipt().main_entry, base + 0x100);
+    assert_eq!(plan.receipt().entry, INTERP_BASE + 0x1040);
+    assert_eq!(plan.sp, small.sp);
+    assert_eq!(plan.vdso, small.vdso);
+    let mut image = Memory {
+        take_files: true,
+        files: vec![(Which::Main, file.0.clone())],
+        take_zeroes: true,
+        page_budget: Some(3),
+        ..Default::default()
+    };
+    load_segments(
+        &mut image,
+        Which::Main,
+        &main,
+        &mut file,
+        &plan.main,
+        &mut [0; 512],
+    )
+    .unwrap();
+    assert_eq!(image.zero_spans, [base + 2 * PAGE..base + extent]);
+    assert_eq!(image.by_reference[&base], (Which::Main, 0));
+    assert_eq!(image.pages.len(), 3);
+    assert_eq!(image.bytes(base + PAGE, 73), file.0[PAGE as usize..][..73]);
+    assert_eq!(image.bytes(base + PAGE + 73, 80), vec![0; 80]);
+    assert_eq!(image.bytes(base + extent, 271), vec![0; 271]);
+    let mut declined = Memory {
+        page_budget: Some(2),
+        ..Default::default()
+    };
+    assert_eq!(
+        load_segments(
+            &mut declined,
+            Which::Main,
+            &main,
+            &mut file,
+            &plan.main,
+            &mut [0; 512],
+        ),
+        Err(ENOEXEC)
+    );
+}
+
+#[test]
+fn a_shifted_read_only_zero_area_cannot_turn_into_bulk_eager_allocations() {
+    let mut file = Bytes(zero_pie(640 << 20, PAGE, false));
+    file.0[64 + PHDR + 4..64 + PHDR + 8].copy_from_slice(&PF_R.to_le_bytes());
+    let main = parsed(&file.0).unwrap();
+    let plan = zero_plan(&main, &[]).unwrap();
+    let mut image = Memory {
+        take_zeroes: true,
+        page_budget: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(
+        load_segments(
+            &mut image,
+            Which::Main,
+            &main,
+            &mut file,
+            &plan.main,
+            &mut [0; 512],
+        ),
+        Err(ENOEXEC)
+    );
+    assert!(image.zero_spans.is_empty());
+}
+
+#[test]
+fn a_shared_page_splits_zero_reservations_and_preserves_the_eager_image() {
+    let middle = PAGE + MIN_ZERO_SPAN;
+    let headers = [
+        (PT_LOAD, PF_R | PF_X, 0, 0, PAGE, PAGE),
+        (PT_LOAD, PF_R | PF_W, PAGE + 23, middle + 23, 11, 11),
+        (
+            PT_LOAD,
+            PF_R | PF_W,
+            PAGE,
+            PAGE,
+            0,
+            2 * MIN_ZERO_SPAN + PAGE,
+        ),
+    ];
+    let mut file = Bytes(elf(ET_DYN, 0x100, &headers, 2 * PAGE as usize, 7));
+    let main = parsed(&file.0).unwrap();
+    let plan = zero_plan(&main, &[]).unwrap();
+    let mut lazy = Memory {
+        take_zeroes: true,
+        ..Default::default()
+    };
+    let mut eager = Memory::default();
+    for image in [&mut lazy, &mut eager] {
+        load_segments(
+            image,
+            Which::Main,
+            &main,
+            &mut file,
+            &plan.main,
+            &mut [0; 256],
+        )
+        .unwrap();
+    }
+    let shared = LOAD_BASE + middle;
+    assert_eq!(
+        lazy.zero_spans,
+        [
+            LOAD_BASE + PAGE..shared,
+            shared + PAGE..shared + PAGE + MIN_ZERO_SPAN
+        ]
+    );
+    assert_eq!(lazy.pages.len(), 2);
+    assert_eq!(lazy.bytes(shared, 34), vec![0; 34]);
+    for span in core::mem::take(&mut lazy.zero_spans) {
+        for page in span.step_by(PAGE as usize) {
+            lazy.map(page, PERM_R | PERM_W).unwrap();
+        }
+    }
+    assert_eq!(lazy.pages, eager.pages);
+}
+
+#[test]
+fn small_runs_and_pages_with_different_rights_are_never_anon_rw_spans() {
+    for (rights, len) in [
+        (PF_R | PF_W, MIN_ZERO_SPAN - PAGE),
+        (PF_R, MIN_ZERO_SPAN),
+        (PF_W, MIN_ZERO_SPAN),
+        (PF_R | PF_X, MIN_ZERO_SPAN),
+        (PF_R | PF_W | PF_X, MIN_ZERO_SPAN),
+    ] {
+        let headers = [
+            (PT_LOAD, PF_R | PF_X, 0, 0, PAGE, PAGE),
+            (PT_LOAD, rights, PAGE, PAGE, 0, len),
+        ];
+        let mut file = Bytes(elf(ET_DYN, 0x100, &headers, PAGE as usize, 42));
+        let main = parsed(&file.0).unwrap();
+        let plan = zero_plan(&main, &[]).unwrap();
+        let mut image = Memory {
+            take_zeroes: true,
+            ..Default::default()
+        };
+        load_segments(
+            &mut image,
+            Which::Main,
+            &main,
+            &mut file,
+            &plan.main,
+            &mut [0; 512],
+        )
+        .unwrap();
+        assert_eq!(plan.main.bias, LOAD_BASE);
+        assert!(image.zero_spans.is_empty());
+        assert_eq!(image.pages[&(LOAD_BASE + PAGE)].0, segment_perm(rights));
+    }
 }

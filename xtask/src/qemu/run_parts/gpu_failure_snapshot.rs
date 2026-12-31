@@ -1,4 +1,5 @@
-//! Fixed register-only snapshot after a failed GPU capture; never acceptance.
+//! Fixed register-only snapshot after a failed capture or target start.
+//! Never acceptance.
 use super::{ExactPrimarySerialRuntimeV1, ExactPrimarySerialStartedV1};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -33,7 +34,9 @@ fn pause_with(query: &mut impl FnMut(&str, Option<Value>) -> Result<Value>) -> R
     }
     Ok(json!({"paused_status":status,"cpus":cpus}))
 }
-fn observe_with(mut query: impl FnMut(&str, Option<Value>) -> Result<Value>) -> Result<Value> {
+pub(in crate::qemu) fn observe_with(
+    mut query: impl FnMut(&str, Option<Value>) -> Result<Value>,
+) -> Result<Value> {
     let paused = pause_with(&mut query)?;
     let text = read_fixed_registers(&mut query)?;
     Ok(

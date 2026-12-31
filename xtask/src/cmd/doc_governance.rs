@@ -282,16 +282,34 @@ fn generate_doc_index(output: &Path, matrix_output: &Path) -> Result<usize> {
 }
 
 pub fn check_doc_lint() -> Result<()> {
-    let (docs, edges) = run_doc_lint()?;
+    check_doc_lint_for(RunbookIndex::Checkout)
+}
+
+enum RunbookIndex {
+    Checkout,
+    #[cfg(test)]
+    DocumentCandidate,
+}
+
+fn check_doc_lint_for(index: RunbookIndex) -> Result<()> {
+    let (docs, edges) = run_doc_lint_for(index)?;
     println!("doc-lint passed: {docs} docs, {edges} governed dependency edges");
     Ok(())
 }
 
 /// Runbooks, workflows and their helpers start builds through the broker.
 /// `kagiroi-broker --check-instructions` runs the same scanner.
-fn runbook_command_failures(root: &Path) -> Result<Vec<String>> {
+fn runbook_command_failures(root: &Path, index: RunbookIndex) -> Result<Vec<String>> {
+    // Only the isolated document test can request its private index. Never
+    // select a different instruction inventory based on an ambient Git setting.
+    let options: &[&str] = match index {
+        RunbookIndex::Checkout => &[],
+        #[cfg(test)]
+        RunbookIndex::DocumentCandidate => &["--isolated-document"],
+    };
     let output = Command::new("python3")
         .args(["-I", "-S", RUNBOOK_COMMAND_SCANNER])
+        .args(options)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -318,6 +336,10 @@ fn runbook_command_failures(root: &Path) -> Result<Vec<String>> {
 
 /// Runs every doc-lint rule and returns `(docs, governed dependency edges)`.
 pub fn run_doc_lint() -> Result<(usize, usize)> {
+    run_doc_lint_for(RunbookIndex::Checkout)
+}
+
+fn run_doc_lint_for(index: RunbookIndex) -> Result<(usize, usize)> {
     let root = workspace_root();
     let entries = collect_doc_entries(&root)?;
     let repo_paths = RepoPathIndex::load(&root)?;
@@ -404,7 +426,7 @@ pub fn run_doc_lint() -> Result<(usize, usize)> {
         }
     }
 
-    failures.extend(runbook_command_failures(&root)?);
+    failures.extend(runbook_command_failures(&root, index)?);
 
     for entry in &entries {
         if entry.status == "deprecated"
@@ -1692,7 +1714,7 @@ mod tests {
     #[ignore = "run by the isolated document gate"]
     fn candidate_document_governance() -> anyhow::Result<()> {
         super::check_doc_index_current()?;
-        super::check_doc_lint()
+        super::check_doc_lint_for(super::RunbookIndex::DocumentCandidate)
     }
 
     use super::{

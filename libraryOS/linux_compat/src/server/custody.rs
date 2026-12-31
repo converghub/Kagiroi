@@ -47,6 +47,35 @@ const MAX_FAILED_REDEMPTIONS: u8 = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rights(u8);
 
+/// The client removes irrelevant open flags before name resolution. Check
+/// that contract here too, before a mount can create or truncate anything.
+pub(super) fn path_open(flags: u32) -> Result<bool, isize> {
+    use abi::boot_view::{O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW, O_PATH};
+    if flags & O_PATH == 0 {
+        return Ok(false);
+    }
+    if flags & !(O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) != 0 {
+        return Err(-EINVAL);
+    }
+    Ok(true)
+}
+
+/// A name-only reference has no data, cursor, mapping or mutation rights.
+/// Closing one does not flush a file opened by another description.
+pub(super) fn path_operation(request: &WorkspaceRequest<'_>) -> Option<Result<i64, isize>> {
+    match request.operation {
+        Op::Stat
+        | Op::Statx
+        | Op::Statfs
+        | Op::Getcwd
+        | Op::Readlink
+        | Op::AccessDescription
+        | Op::Close => None,
+        Op::Sync if request.header.flags == abi::linux_workspace::SYNC_ON_CLOSE => Some(Ok(0)),
+        _ => Some(Err(-EBADF)),
+    }
+}
+
 impl Rights {
     pub(crate) const NONE: Self = Self(0);
     pub(crate) const READ: Self = Self(1);
@@ -55,6 +84,9 @@ impl Rights {
 
     /// The access mode of an open description. Mode 3 never reaches a mount.
     pub(crate) fn of_open_flags(flags: u32) -> Self {
+        if flags & abi::boot_view::O_PATH != 0 {
+            return Self::NONE;
+        }
         match flags & 3 {
             0 => Self::READ,
             1 => Self::WRITE,

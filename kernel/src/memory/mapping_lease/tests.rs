@@ -2286,17 +2286,19 @@ fn chroot_ftruncate_only_resizes_the_owned_writable_memfd_with_its_size_seals() 
         .find("FdKind::Shm{obj}ifwritable(entry.flags)&&obj.lock().accessible_memfd(st.creds)")
         .unwrap();
     let pinned = resize.find("Ok(entry.clone())").unwrap();
-    let resize_at = resize
-        .find("resize_captured::<ResidentFiles>(pid,fd,size,false,captured)")
-        .unwrap();
+    let resize_at = resize.find("resize_captured(size,false,captured)").unwrap();
     assert!(capture < grant && grant < pinned && pinned < resize_at);
     assert!(resize.contains("FdKind::Shm{..}=>Err(-abi::errno::EBADF)"));
     assert!(resize.contains("_=>Err(-abi::errno::EACCES)"));
-    let object = rust_function_body(file, "fn resize_captured<");
-    assert!(
-        object.find("if !writable(captured.flags)").unwrap()
-            < object.find("obj.lock().ensure_len(length)?").unwrap()
-    );
+    let object = rust_function_body(file, "fn resize_captured(");
+    let permission = object.find("if !writable(captured.flags)").unwrap();
+    let lock = object.find("let mut object = obj.lock()").unwrap();
+    let bound = object
+        .find("if !grow_only || object.len() < length")
+        .unwrap();
+    let resize = object.find("object.ensure_len(length)?").unwrap();
+    assert!(permission < lock && lock < bound && bound < resize);
+    assert!(!object.contains("offset") && !object.contains("seek("));
     let backing = rust_function_body(state, "fn ensure_len(");
     assert!(backing.contains("new_len > self.size && (self.seals & F_SEAL_GROW) != 0"));
     assert!(backing.contains("new_len < self.size && (self.seals & F_SEAL_SHRINK) != 0"));
@@ -2563,6 +2565,28 @@ fn invalid_detach_reason_is_side_effect_free() {
     );
     assert_eq!(registry.incarnation_for_pid(2), Some(incarnation));
     assert_eq!(registry.live_lease_count_for_pid(2), 1);
+}
+
+/// A leader goes on alone in an image only once no execution outside its
+/// group, such as a child that still borrows the space, is left in it.
+#[test]
+fn a_root_is_held_by_a_group_alone_only_without_any_other_member() {
+    let mut registry = MappingLeaseRegistry::new();
+    let root = 0x4251_0000;
+    let (leader, thread, child) = (0x0001_0040, 0x0001_0041, 0x0001_0042);
+    registry
+        .attach_pids(&[leader, thread, child], identity(root))
+        .unwrap();
+    assert!(registry.root_held_only_by(root, &[child, thread, leader]));
+    assert!(!registry.root_held_only_by(root, &[leader, thread]));
+    for (gone, group) in [(child, &[leader, thread][..]), (thread, &[leader][..])] {
+        registry
+            .detach_pid(gone, MAPPING_LEASE_INVALIDATION_OWNER_TEARDOWN)
+            .unwrap();
+        assert!(registry.root_held_only_by(root, group));
+    }
+    assert!(!registry.root_held_only_by(root, &[]));
+    assert!(!registry.root_held_only_by(root + 0x1000, &[leader]));
 }
 
 #[test]

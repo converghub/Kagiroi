@@ -1,5 +1,5 @@
 use core::sync::atomic::{
-    AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering as AtomicOrdering,
+    AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering as AtomicOrdering,
 };
 
 use crate::drivers::framebuffer::{self, ClipRect};
@@ -18,9 +18,9 @@ use crate::ui::window::{self, Window};
 use abi::gsp::{GspAlphaMode, GspRenderItem, GspTransform};
 
 use super::damage::{
-    dmg_union, draw_diag_overlay, draw_side_panel_widgets, intersects,
-    merge_damage_rects, metrics_on_present, rdtsc, tick_ext_demo, union, DAMAGE, EXT_DEMO,
-    FORCE_PRESENT_HITS, LAST_PRESENT_TSC, PRESENT_CALLS_TOTAL,
+    dmg_union, draw_diag_overlay, draw_side_panel_widgets, fold, intersects,
+    merge_damage_rects, metrics_on_present, rdtsc, tick_ext_demo, union, Holders, DAMAGE,
+    EXT_DEMO, FORCE_PRESENT_HITS, LAST_PRESENT_TSC, PRESENT_CALLS_TOTAL,
 };
 use super::scene::*;
 use crate::util::sync::Mutex;
@@ -259,6 +259,20 @@ fn draw_stage_log(call_idx: u32, stage: &'static str) {
     if call_idx <= 8 {
         crate::serial_println!("[GUI] stage={} call={}", stage, call_idx);
     }
+}
+
+/// Whether a window other than the desktop fills the screen.
+pub(crate) fn fullscreen_window() -> bool {
+    let Some((w, h)) = framebuffer::fb_size() else {
+        return false;
+    };
+    let fills = |rect: window::Rect| {
+        rect.x <= 0 && rect.y <= 0 && rect.x + rect.w >= w as i32 && rect.y + rect.h >= h as i32
+    };
+    let wins = WINS.lock();
+    wins.list
+        .iter()
+        .any(|w| w.id != DESKTOP_WINDOW && w.visible && !w.retired && fills(w.shown_rect()))
 }
 
 fn exclusive_surfv2_fullscreen_window() -> Option<u16> {
@@ -590,8 +604,14 @@ fn update_direct_scanout(
         crate::drivers::virtio_gpu::is_active() && crate::drivers::virtio_gpu::is_healthy();
     let overlay_block =
         crate::ui::shell_palette::is_open()
-            || crate::ui::shell_menu::anything_shown()
+            || crate::ui::shell_search::anything_shown()
+            || crate::ui::shell_menu::is_open()
+            || crate::ui::shell_overview::anything_shown()
+            || crate::ui::shell_welcome::anything_shown()
             || crate::ui::shell_toast::anything_shown()
+            || crate::ui::shell_dock::anything_shown()
+            || crate::ui::shell_bar::anything_shown()
+            || windows_rising()
             || crate::ui::client_ime::anything_shown();
     let gpu_full_mode = renderer_mode_is_gpu_full();
     let layout_mode = selected_gpu_full_layout_mode();

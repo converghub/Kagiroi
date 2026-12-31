@@ -399,3 +399,31 @@ fn only_a_verified_entry_of_this_lane_grants_its_gates() {
 fn write_ledger(dir: &Path, ledger: &Ledger) {
     write_value(dir, &serde_json::to_value(ledger).unwrap());
 }
+
+// The dispatcher's bounds: never more runs than the ledger has roots and
+// budget for, the ones outside it within half of what the ledger leaves.
+#[test]
+fn the_run_limits_follow_the_ledger_and_the_memory_it_leaves() {
+    let config = HostRamConfig::default();
+    let of = |memory: u64| {
+        let limits = RunLimits::of(&config, Some(memory));
+        (limits.total, limits.outside_ledger)
+    };
+    assert_eq!(of(64 * GIB), (4, 2));
+    assert_eq!(of(32 * GIB), (2, 1));
+    assert_eq!(of(16 * GIB), (1, 1));
+    assert_eq!(of(GIB), (1, 1));
+    // More memory adds no root: the ledger's own count is the ceiling.
+    assert_eq!(of(512 * GIB), (4, 4));
+    let narrow = HostRamConfig {
+        max_root_grants: 2,
+        ..config.clone()
+    };
+    assert_eq!(RunLimits::of(&narrow, Some(512 * GIB)).total, 2);
+    assert_eq!(RunLimits::of(&config, None), RunLimits::default());
+    // An owner's lower bound lowers both, and none raises them.
+    let host = RunLimits::of(&config, Some(64 * GIB));
+    assert_eq!(host.at_most(1), RunLimits::default());
+    assert_eq!(host.at_most(3).outside_ledger, 2);
+    assert_eq!(host.at_most(64), host);
+}

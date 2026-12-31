@@ -52,12 +52,17 @@ pub fn set_window_pos(id: u16, x: i32, y: i32) -> bool {
     for w in wins.list.iter_mut() {
         if w.id == id && !w.retired {
             let before = w.footprint();
+            let client = w.ext.is_some() && w.visible && w.held.is_none()
+                && !window_is_initial_dawn_workspace(w);
             w.rect.x = x;
             w.rect.y = y;
             w.held = None;
             let d = union(before, w.footprint());
-            // Only its place changed: what it shows stays as it was.
-            DAMAGE.lock().add_arranged(d);
+            if client {
+                DAMAGE.lock().add_client_move(d);
+            } else {
+                DAMAGE.lock().add_arranged(d);
+            }
             *DIRTY.lock() = true;
             return true;
         }
@@ -165,6 +170,14 @@ pub(crate) fn window_has_server_chrome(id: u16) -> bool {
         .iter()
         .find(|w| w.id == id && !w.retired)
         .is_some_and(|w| w.has_server_chrome())
+}
+
+pub(crate) fn client_resize_pages(id: u16, target: window::Rect) -> Option<u64> {
+    WINS.lock()
+        .list
+        .iter()
+        .find(|w| w.id == id && !w.retired && w.owner.is_some())
+        .map(|w| w.frame.resize_pages(target))
 }
 
 pub(crate) fn ensure_wayland_window(
@@ -412,6 +425,24 @@ pub fn terminal_window(number: u16) -> Option<u16> {
     TERMINAL_WINDOWS.get(at as usize).map(|(id, _)| *id)
 }
 
+/// How large a terminal's window opens on a desk, and the Memo's, in units.
+const TERMINAL_SIZE: (i32, i32) = (760, 480);
+const MEMO_SIZE: (i32, i32) = (660, 500);
+
+/// Where a window of the desktop's own opens on a desk: `size` units large,
+/// or as large as `area` lets it, beside those that stand there. `None` on
+/// the bench, where it fills the work area.
+fn desk_window_rect(id: u16, area: window::Rect, size: (i32, i32)) -> Option<window::Rect> {
+    if !crate::ui::shell::shell_ui().desk {
+        return None;
+    }
+    let scale = crate::ui::shell::shell_scale();
+    let own = |units: i32, room: i32| scale.px(units).min(room - scale.px(24)).max(200);
+    let (w, h) = (own(size.0, area.w), own(size.1, area.h));
+    let (x, y) = opening_place((w, h), id);
+    Some(window::Rect { x, y, w, h })
+}
+
 /// Opens a window for another terminal in front of the others and gives it
 /// the keyboard: the shell starts a terminal in it. Terminal `number`'s, or
 /// the first that is free. Returns its id; `None` when there is none or no
@@ -431,15 +462,17 @@ pub fn open_terminal_window(number: Option<u16>) -> Option<u16> {
         w: 720,
         h: 440,
     });
-    // Each a step further in, so that the title bars of those behind it can
-    // be seen and pressed.
-    let step = 24 * i32::from(terminal_number(id).unwrap_or(2) - 2);
-    let rect = window::Rect {
-        x: area.x + 24 + step,
-        y: area.y + 24 + step,
-        w: (area.w - 48 - step).max(320),
-        h: (area.h - 48 - step).max(200),
-    };
+    let rect = desk_window_rect(id, area, TERMINAL_SIZE).unwrap_or_else(|| {
+        // Each a step further in, so that the title bars of those behind it
+        // can be seen and pressed.
+        let step = 24 * i32::from(terminal_number(id).unwrap_or(2) - 2);
+        window::Rect {
+            x: area.x + 24 + step,
+            y: area.y + 24 + step,
+            w: (area.w - 48 - step).max(320),
+            h: (area.h - 48 - step).max(200),
+        }
+    });
     if !ensure_window_with_owner(id, rect, title, None) {
         return None;
     }
@@ -453,7 +486,7 @@ pub fn open_terminal_window(number: Option<u16>) -> Option<u16> {
 /// The window documents are written in (`ui::memo`).
 pub const MEMO_WINDOW: u16 = 47;
 
-/// Opens the Memo window in front of the others and gives it the keyboard,
+/// Opens the window of the notes in front of the others and gives it the keyboard,
 /// or brings it there when it is open. False when there is no room for
 /// another window, or for its pixels: a window without any would take what
 /// is typed and show nothing.
@@ -465,13 +498,13 @@ pub fn open_memo_window() -> bool {
             w: 720,
             h: 440,
         });
-        let rect = window::Rect {
+        let rect = desk_window_rect(MEMO_WINDOW, area, MEMO_SIZE).unwrap_or(window::Rect {
             x: area.x + 32,
             y: area.y + 20,
             w: (area.w - 64).max(360),
             h: (area.h - 40).max(240),
-        };
-        if !ensure_window_with_owner(MEMO_WINDOW, rect, "Memo", None) {
+        });
+        if !ensure_window_with_owner(MEMO_WINDOW, rect, "ノート", None) {
             return false;
         }
     }
@@ -519,6 +552,64 @@ pub fn minimize_window(id: u16) -> bool {
     crate::ui::shell_palette::follow_tiles();
     crate::ui::shell_feed::request_refresh();
     true
+}
+
+/// Puts every window behind its tab: what lies under them is seen whole.
+pub fn minimize_all() {
+    let shown: heapless::Vec<u16, 16> = WINS
+        .lock()
+        .list
+        .iter()
+        .filter(|w| w.visible && !w.retired && !w.is_popup())
+        .map(|w| w.id)
+        .take(16)
+        .collect();
+    for id in shown {
+        let _ = minimize_window(id);
+    }
+}
+
+/// The windows the home was cleared of, the one in front last, with the
+/// client each belonged to then.
+static CLEARED: crate::util::sync::Mutex<alloc::vec::Vec<(u16, Option<window::ownership::WindowLease>)>> =
+    crate::util::sync::Mutex::new(alloc::vec::Vec::new());
+
+/// Clears the home: puts every window away. When none is out, those that
+/// went that way come back as they lay, and the front one gets the keyboard.
+pub fn clear_or_restore() {
+    let (out, away) = {
+        let wins = WINS.lock();
+        let of = |minimized: bool| -> alloc::vec::Vec<(u16, Option<window::ownership::WindowLease>)> {
+            wins.list
+                .iter()
+                .filter(|w| !w.retired && !w.is_popup() && !tile_host(w.id))
+                .filter(|w| if minimized { w.minimized } else { w.visible })
+                .map(|w| (w.id, w.owner))
+                .collect()
+        };
+        (of(false), of(true))
+    };
+    let mut cleared = CLEARED.lock();
+    // What was brought back or closed since is none of them any more.
+    cleared.retain(|one| away.contains(one));
+    if !out.is_empty() {
+        cleared.retain(|one| !out.contains(one));
+        cleared.extend(out);
+        drop(cleared);
+        minimize_all();
+        return;
+    }
+    let back = core::mem::take(&mut *cleared);
+    drop(cleared);
+    for (id, _) in &back {
+        let _ = set_window_visible(*id, true);
+    }
+    if let Some((front, _)) = back.last() {
+        reflow_tiles();
+        bring_to_front(*front);
+        set_focus(Some(*front));
+    }
+    crate::ui::shell_feed::request_refresh();
 }
 
 fn set_window_minimized(id: u16) -> bool {
@@ -682,7 +773,15 @@ pub(crate) fn wayland_pointer_target(
     x: i32,
     y: i32,
 ) -> Option<(window::ownership::WindowLease, i32, i32)> {
-    let palette = crate::ui::shell_palette::is_open();
+    // The dock and the cards of the bar lie over the windows, and the first
+    // guide has every press.
+    if crate::ui::shell_welcome::is_open()
+        || crate::ui::shell_dock::covers(x, y)
+        || crate::ui::shell_bar::covers(x, y)
+    {
+        return None;
+    }
+    let palette = crate::ui::shell_palette::hides_windows();
     let wins = WINS.lock();
     let w = wins
         .list
@@ -699,7 +798,7 @@ pub(crate) fn wayland_pointer_target(
 /// The topmost window whose rectangle, grown by `margin` on every side,
 /// holds (x, y): the one whose frame's edge band lies there.
 pub fn topmost_near(x: i32, y: i32, margin: i32) -> Option<u16> {
-    let palette_open = crate::ui::shell_palette::is_open();
+    let palette_open = crate::ui::shell_palette::hides_windows();
     let wins = WINS.lock();
     wins.list
         .iter()
@@ -720,7 +819,7 @@ pub fn topmost_near(x: i32, y: i32, margin: i32) -> Option<u16> {
 pub(crate) const DESKTOP_WINDOW: u16 = SHELL_WINDOW_ID;
 
 pub fn topmost_at(x: i32, y: i32) -> Option<u16> {
-    let palette_open = crate::ui::shell_palette::is_open();
+    let palette_open = crate::ui::shell_palette::hides_windows();
     let wins = WINS.lock();
     for w in wins.list.iter().rev() {
         if !w.visible_in_workspace(palette_open) {
@@ -1147,6 +1246,7 @@ pub fn set_resize_preview(id: u16, rect: Option<window::Rect>) {
         let mut preview = RESIZE_PREVIEW.lock();
         let before = match *preview {
             Some((shown, r)) if shown == id => Some(r),
+            _ if rect.is_none() => return,
             _ => committed,
         };
         *preview = rect.map(|r| (id, r));
@@ -1218,16 +1318,29 @@ fn note_composed(px: u64, full: bool) {
 /// a boundary would take). The shell draws each image once
 /// (`ui::shell::render_carry_*`); a move of the pointer only moves it and
 /// damages where it was and where it is now.
-pub(crate) const CARRY_ZONE: usize = 0;
-pub(crate) const CARRY_GHOST: usize = 1;
+pub(crate) const CARRY_ZONE: usize = 3;
+pub(crate) const CARRY_GHOST: usize = 4;
+/// The dock of a desk (`ui::shell_dock`), over the windows and under
+/// everything else that lies over them.
+pub(crate) const CARRY_DOCK: usize = 0;
+/// The first guide (`ui::shell_welcome`), over the windows and the dock.
+pub(crate) const CARRY_WELCOME: usize = 1;
+/// The open sheet of a desk: the search, the messages (`ui::shell_search`).
+pub(crate) const CARRY_SEARCH: usize = 2;
+/// The size proposed from the keyboard, above the client's own picture.
+pub(crate) const CARRY_RESIZE: usize = 5;
 /// The candidates of what is composed in a client's field (`ui::client_ime`).
-pub(crate) const CARRY_CANDIDATES: usize = 2;
+pub(crate) const CARRY_CANDIDATES: usize = 6;
 /// The open menu (`ui::shell_menu`), above what is carried.
-pub(crate) const CARRY_MENU: usize = 3;
-/// The list of windows Alt+Tab shows for a moment.
-pub(crate) const CARRY_SWITCHER: usize = 4;
-/// The cards of the notices (`ui::shell_toast`), above everything else.
-pub(crate) const CARRY_TOAST: usize = 5;
+pub(crate) const CARRY_MENU: usize = 7;
+/// The pictures of what is open (`ui::shell_overview`).
+pub(crate) const CARRY_OVERVIEW: usize = 8;
+/// The cards of the notices (`ui::shell_toast`), above everything else but
+/// the card of the bar, which they make room for.
+pub(crate) const CARRY_TOAST: usize = 9;
+/// The card of a sign of the bar (`ui::shell_bar`).
+pub(crate) const CARRY_BAR: usize = 10;
+const CARRY_SLOTS: usize = 11;
 
 pub(crate) struct CarryPiece {
     x: i32,
@@ -1248,8 +1361,11 @@ impl CarryPiece {
     }
 }
 
-static CARRY: Mutex<[Option<CarryPiece>; 6]> = Mutex::new([const { None }; 6]);
+static CARRY: Mutex<[Option<CarryPiece>; CARRY_SLOTS]> = Mutex::new([const { None }; CARRY_SLOTS]);
 static CARRY_GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Whether the scene or the framebuffer shows each piece. Locked after
+/// `CARRY`.
+static CARRY_HOLDERS: Mutex<Holders<CARRY_SLOTS>> = Mutex::new(Holders::new());
 
 /// Shows carry piece `slot` with its top left at `at` on the screen, with
 /// `image` as its new image or with the one it has; `None` takes it away.
@@ -1306,30 +1422,51 @@ pub(crate) fn set_carry_piece(
     *DIRTY.lock() = true;
 }
 
+/// The frame about to be drawn shows the pieces of `staged` in its scene
+/// (as `CARRY_IN_SCENE` says it) and the rest in the framebuffer: what has
+/// to be drawn again for the pieces that changed sides joins its damage,
+/// `rects`, unless it is drawn whole (`full`), and what it presents.
+fn damage_for_carry(staged: u16, full: bool, rects: &mut [ClipRect; 16], len: &mut usize) {
+    let again = {
+        let pieces = CARRY.lock();
+        let at = core::array::from_fn(|slot| {
+            pieces[slot].as_ref().map(|piece| {
+                let r = piece.rect();
+                ClipRect { x: r.x, y: r.y, w: r.w, h: r.h }
+            })
+        });
+        CARRY_HOLDERS.lock().hand_over(staged, &at)
+    };
+    let mut damage = DAMAGE.lock();
+    for r in again.into_iter().flatten() {
+        damage.add_arranged(r);
+        if !full {
+            fold(rects, len, r);
+        }
+    }
+    drop(damage);
+    merge_overlapping_damage(rects, len);
+}
+
 /// Draws the carry pieces the scene does not show (`staged`, as
 /// `CARRY_IN_SCENE` says it) over what this frame drew: inside `damage`,
 /// or everywhere with `full`, and within `bounds`. Each pixel is blended
 /// once, also where damage overlaps.
-fn draw_carry_pieces(damage: &[ClipRect], full: bool, staged: u8, bounds: ClipRect) {
+fn draw_carry_pieces(damage: &[ClipRect], full: bool, staged: u16, bounds: ClipRect) {
     let pieces = CARRY.lock();
+    let mut holders = CARRY_HOLDERS.lock();
     let mut row: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
     for (slot, piece) in pieces.iter().enumerate() {
-        let Some(piece) = piece else {
-            continue;
-        };
-        if staged & (1 << slot) != 0 {
-            continue;
-        }
-        let r = piece.rect();
-        let Some(area) = intersect_clip(
-            ClipRect {
-                x: r.x,
-                y: r.y,
-                w: r.w,
-                h: r.h,
-            },
-            bounds,
-        ) else {
+        let shown = piece
+            .as_ref()
+            .filter(|_| staged & (1 << slot) == 0)
+            .and_then(|piece| {
+                let r = piece.rect();
+                let r = ClipRect { x: r.x, y: r.y, w: r.w, h: r.h };
+                Some((piece, intersect_clip(r, bounds)?))
+            });
+        holders.drew(slot, shown.map(|(_, area)| area));
+        let Some((piece, area)) = shown else {
             continue;
         };
         for y in area.y..area.y + area.h {
@@ -1416,6 +1553,7 @@ fn apply_focus(next: Option<u16>) {
         return;
     }
     *FOCUSED.lock() = next;
+    crate::ui::window_keys::focus_changed(next);
     // The frames of the window that lost the focus and of the one that got
     // it change color, and a translucent client is blended otherwise while
     // it has the focus. Dawn's own surface shows its focus itself.
@@ -1455,16 +1593,19 @@ fn focus_frontmost_visible() {
     apply_focus(next);
 }
 
-/// Alt+Tab: the keyboard goes to the next window in the order of the tabs,
-/// with the first terminal before them. The order does not change as windows
-/// are raised, so every window is reached once per lap, also one behind its
-/// tab.
-pub fn alt_tab_cycle() {
-    let order = open_tab_order();
-    let next = window::presence::next_window(&order, focused_id(), SHELL_WINDOW_ID);
-    crate::ui::shell_palette::pick(next);
-    crate::serial_println!("[GUI] alt_tab visible={} next={}", order.len() + 1, next);
-    crate::ui::shell_menu::show_switcher(next);
+/// The window that has the keyboard, or whose dialog has it. `None` while
+/// the desktop has it.
+pub(crate) fn window_in_use() -> Option<u16> {
+    let mut at = focused_id().filter(|id| *id != SHELL_WINDOW_ID)?;
+    let wins = WINS.lock();
+    // Each step goes to another window: a ring of dialogs ends here.
+    for _ in 0..wins.list.len() {
+        match wins.list.iter().find(|w| w.id == at)?.transient_for {
+            Some(parent) => at = parent,
+            None => break,
+        }
+    }
+    Some(at)
 }
 
 /// The `n`th tab's window gets the keyboard, counted from 1: the first
@@ -1626,6 +1767,11 @@ fn refresh_window_frames() {
 /// Redraws Dawn for a change inside the open palette and damages only the
 /// sheet: the rest of the surface is drawn again but shows the same pixels.
 pub fn refresh_shell_sheet() {
+    if crate::ui::shell_search::lies_over(&crate::ui::shell::shell_ui()) {
+        // It is no part of the shell's surface there.
+        crate::ui::runtime::request_render(crate::ui::runtime::RenderRequest::dirty("sheet"));
+        return;
+    }
     with_window_mut(SHELL_WINDOW_ID, |win| {
         if !win.visible || !window::refresh_dynamic_surface(win) {
             return false;
@@ -1776,32 +1922,51 @@ fn shell_feed_sample(now_ms: u64) {
     reflow_tiles();
 }
 
-/// The windows that were in view when the shell last looked, to tell which
-/// ones came and which ones went: id, rectangle, title, server chrome.
-static FX_SEEN: crate::util::sync::Mutex<Option<heapless::Vec<(u16, window::Rect, &'static str, bool), 16>>> =
+/// The windows that were open when the shell last looked, to tell what became
+/// of them since.
+static FX_SEEN: crate::util::sync::Mutex<Option<heapless::Vec<SeenWindow, 16>>> =
     crate::util::sync::Mutex::new(None);
 
 /// Starts the arrival of a window that came into view since the last look,
 /// or the leaving of one that went. One effect at a time: of several
-/// changes at once the first one is shown. Called before windows are drawn,
-/// so that an arriving window is veiled before its first frame.
+/// changes at once the first one is shown. On a desk every window goes its
+/// own way instead, also one that is put away or called back
+/// (`rise_watch`). Called before windows are drawn, so that an arriving
+/// window is veiled, or on its way, before its first frame.
 pub fn shell_fx_watch() {
-    let mut now: heapless::Vec<(u16, window::Rect, &'static str, bool), 16> = heapless::Vec::new();
+    use crate::ui::shell::ShellStandsV1;
+    let mut now: heapless::Vec<SeenWindow, 16> = heapless::Vec::new();
     // Stepping aside for a view and going behind a tab, and coming back from
     // either, is no leaving and no arrival.
     let aside = stepped_aside();
+    let focused = *FOCUSED.lock();
     {
         let wins = WINS.lock();
         for w in wins.list.iter() {
-            let shown = w.visible || w.minimized || aside.contains(&w.id);
-            if !w.retired && !w.is_popup() && shown && w.id != SHELL_WINDOW_ID && !tile_host(w.id) {
-                let _ = now.push((w.id, w.rect, w.title, w.has_server_chrome()));
+            if w.retired || w.is_popup() || w.id == SHELL_WINDOW_ID || tile_host(w.id) {
+                continue;
             }
+            let stands = if w.visible {
+                ShellStandsV1::Out
+            } else if w.minimized {
+                ShellStandsV1::Away
+            } else if aside.contains(&w.id) {
+                ShellStandsV1::Aside
+            } else {
+                continue;
+            };
+            let _ = now.push(SeenWindow {
+                id: w.id,
+                rect: w.rect,
+                title: w.title,
+                chrome: w.has_server_chrome(),
+                stands,
+                dialog: w.transient_for.is_some(),
+                front: focused == Some(w.id),
+            });
         }
     }
-    let mut seen = FX_SEEN.lock();
-    let before = seen.replace(now.clone());
-    drop(seen);
+    let before = FX_SEEN.lock().replace(now.clone());
     // The first look has nothing to compare with: what is open then did
     // not just arrive.
     let Some(before) = before else {
@@ -1810,15 +1975,19 @@ pub fn shell_fx_watch() {
     if window::shell_boot_active() || !crate::ui::shell_feed::shell_active() {
         return;
     }
+    if can_rise() {
+        rise_watch(&before, &now);
+        return;
+    }
     // A docked panel changing hands neither arrives nor leaves
     // (`window::panel_dock`): its picture stays in place throughout.
-    let came = now.iter().find(|(id, ..)| {
-        !before.iter().any(|(old, ..)| old == id) && !window::panel_dock::quiet_window(*id, true)
+    let came = now.iter().find(|w| {
+        !before.iter().any(|old| old.id == w.id) && !window::panel_dock::quiet_window(w.id, true)
     });
-    let went = before.iter().find(|(id, ..)| {
-        !now.iter().any(|(new, ..)| new == id) && !window::panel_dock::quiet_window(*id, false)
+    let went = before.iter().find(|w| {
+        !now.iter().any(|new| new.id == w.id) && !window::panel_dock::quiet_window(w.id, false)
     });
-    let Some(&(id, rect, title, chrome)) = came.or(went) else {
+    let Some(&SeenWindow { id, rect, title, chrome, .. }) = came.or(went) else {
         return;
     };
     let started = WINS.lock().list.iter()
@@ -1945,8 +2114,10 @@ pub(crate) fn shell_light_tick() {
         && !window::shell_in_motion()
         && !*DIRTY.lock()
         && !crate::ui::dawn::dawn_runtime_input_critical_background_active();
+    // A desk has a sky of its own, and stands still.
+    let desk = crate::ui::shell::shell_ui().desk;
     crate::drivers::virtio_gpu::update_dawn_light(
-        config.glows(),
+        config.glows().filter(|_| !desk),
         config.motion,
         orchestrator::monotonic_ms(),
         animate,
@@ -1955,7 +2126,11 @@ pub(crate) fn shell_light_tick() {
 
 /// Wakes the render queue without painting a frame during the main loop.
 pub(crate) fn shell_frame_due(now: u64, pointer_critical: bool) -> bool {
-    if window::shell_sliding() || window::shell_fx_active() || window::shell_flying() {
+    if window::shell_sliding()
+        || window::shell_fx_active()
+        || window::shell_flying()
+        || windows_rising()
+    {
         return true;
     }
     if pointer_critical {
@@ -2189,6 +2364,109 @@ pub fn window_summaries(out: &mut [WindowSummary]) -> usize {
         n += 1;
     }
     n
+}
+
+/// An open window as the dock has to know it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpenWindow {
+    pub id: u16,
+    pub title: &'static str,
+    pub focused: bool,
+    /// Behind its tab.
+    pub minimized: bool,
+    /// Out of view for as long as another view has the work area.
+    pub aside: bool,
+    /// Its program is a client.
+    pub external: bool,
+}
+
+/// The open windows, the one in front first. The desktop is none of them.
+pub(crate) fn open_windows() -> alloc::vec::Vec<OpenWindow> {
+    let aside = stepped_aside();
+    let focused = *FOCUSED.lock();
+    let wins = WINS.lock();
+    wins.list
+        .iter()
+        .rev()
+        .filter(|w| w.id != SHELL_WINDOW_ID && !w.retired && !w.is_popup())
+        .filter(|w| w.transient_for.is_none())
+        .filter(|w| w.presence(aside.contains(&w.id)).is_open())
+        .map(|w| OpenWindow {
+            id: w.id,
+            title: w.title,
+            focused: focused == Some(w.id),
+            minimized: w.minimized,
+            aside: aside.contains(&w.id),
+            external: w.owner.is_some(),
+        })
+        .collect()
+}
+
+/// What window `id` shows, no larger than `most`. `None` when it has no
+/// pixels to read.
+pub(crate) fn window_miniature(id: u16, most: (usize, usize)) -> Option<crate::ui::shell::Image> {
+    let wins = WINS.lock();
+    let w = wins.list.iter().find(|w| w.id == id && !w.retired)?;
+    let small = |px: &[u32], stride: usize, from: (usize, usize)| {
+        if from.0 == 0 || from.1 == 0 {
+            return None;
+        }
+        // The side that is too long decides; a small window stays as it is.
+        let (w, h) = if from.0 * most.1 > from.1 * most.0 {
+            let w = from.0.min(most.0);
+            (w, from.1 * w / from.0)
+        } else {
+            let h = from.1.min(most.1);
+            (from.0 * h / from.1, h)
+        };
+        Some(crate::ui::shell::reduced(
+            px,
+            stride,
+            from,
+            (w.max(1), h.max(1)),
+        ))
+    };
+    if let Some(ext) = w.ext {
+        if ext.is_null() || ext.stride < ext.w || ext.h == 0 {
+            return None;
+        }
+        // A client that draws its own frame leaves room for a shadow around
+        // it: only what lies in the window is shown.
+        let (drawn, own) = (w.client_rect_for(w.rect), w.rect);
+        let (buffer_w, buffer_h) = (ext.w as usize, ext.h as usize);
+        let (x, y) = if w.has_server_chrome() {
+            (0, 0)
+        } else {
+            (
+                (own.x - drawn.x).max(0) as usize,
+                (own.y - drawn.y).max(0) as usize,
+            )
+        };
+        if x >= buffer_w || y >= buffer_h {
+            return None;
+        }
+        let (cols, rows) = if w.has_server_chrome() {
+            (buffer_w, buffer_h)
+        } else {
+            (
+                (own.w.max(0) as usize).min(buffer_w - x),
+                (own.h.max(0) as usize).min(buffer_h - y),
+            )
+        };
+        if rows == 0 || cols == 0 {
+            return None;
+        }
+        let stride = ext.stride as usize;
+        // Safety: a window that is not retired has its client's pool mapped
+        // for as long as the list is locked, and `ext` describes it.
+        let px = unsafe {
+            core::slice::from_raw_parts(ext.pixels.add(y * stride + x), (rows - 1) * stride + cols)
+        };
+        return small(px, stride, (cols, rows));
+    }
+    let px = window::surf_slice(w.surf_off, w.surf_w, w.surf_h)?;
+    let stride = w.surf_w.max(0) as usize;
+    small(px, stride, (stride, w.surf_h.max(0) as usize))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

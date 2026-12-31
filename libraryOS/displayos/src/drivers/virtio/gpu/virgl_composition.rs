@@ -52,7 +52,7 @@ pub(crate) const FLIGHT_STEPS: usize = world::FLIGHT_STEPS;
 
 pub(crate) const CAPSET_BYTES: usize = 308;
 /// Scene, boot, windows (including shared), grains, fixed pipeline.
-pub(crate) const CLEANUP_COMMANDS: usize = world::CLEANUP + 3 + 5 + 12 + 6 + 21;
+pub(crate) const CLEANUP_COMMANDS: usize = world::CLEANUP + 3 + 5 + 13 + 6 + 21;
 // Retained probe transcripts use the original fixed-size packet.
 pub(crate) const COMMAND_BYTES: usize = 128;
 // Fit both the indexed world and its UI resolve in the second queue
@@ -144,32 +144,67 @@ pub(crate) fn boot_texture_bytes(width: u32, height: u32) -> Option<usize> {
 pub(crate) const MAX_OUTPUT_BYTES: u32 =
     ((abi::syscall::EXO_ALLOC_UNMAPPED_RAM_MAX_PAGES_V1 - 2) * 4096) as u32;
 /// What each candidate of `dawn_backing_candidates` holds, in its order.
-pub(crate) const DAWN_BACKING_NAMES: [&str; 5] = [
+pub(crate) const DAWN_BACKING_NAMES: [&str; 6] = [
     "complete",
+    "no-overlay-rows",
     "no-cursor-rows",
     "no-boot-texture",
     "no-atlas",
     "no-grains",
 ];
+// A 2x Files surface includes a 128px margin on each side. Pack two
+// 1976x1456 surfaces per shelf independently of the 3840px scanout pitch.
+// Only the transfer staging is banded. Both GPU targets, the desktop
+// texture and both witness reads keep their full resolution.
+const UHD_WINDOW_ROWS: u32 = 3 * 1456;
+const UHD_ATLAS: SurfaceGeometry = SurfaceGeometry {
+    width: 3968,
+    height: UHD_WINDOW_ROWS + 960 + CURSOR_ATLAS_ROWS,
+    stride: 3968 * 4,
+};
+const UHD_UPLOAD_ROWS: u32 = 384;
+
+fn native_uhd(width: u32, height: u32, stride: u32) -> bool {
+    !raster::SPLIT && (width, height) == raster::OUTPUT && stride == width * 4
+}
+
+fn uhd_resource_pages(width: u32, height: u32, stride: u32) -> Option<usize> {
+    let pages = |bytes: u32| (bytes as usize).div_ceil(4096);
+    // One light page and one vertex page. The ring lives outside this budget.
+    Some(
+        2 + GRAIN_BUFFER_BYTES.div_ceil(4096)
+            + boot_texture_bytes(width, height)?.div_ceil(4096)
+            + pages(stride.checked_mul(UHD_UPLOAD_ROWS)?)
+            + pages(UHD_ATLAS.stride * UHD_ATLAS.height),
+    )
+}
+
 /// Resource pages the desktop renderer asks for beside the scanout staging,
-/// most complete first: the desktop texture and the window atlas (one
-/// framebuffer each), the vertex pages, the grains, the boot texture and the
-/// cursor rows of the atlas. Later candidates drop parts from the end.
+/// most complete first: the desktop texture, a window atlas sized for the
+/// output, the vertex pages, the grains, the boot texture, and
+/// the atlas' rows for the cursor and for what lies over the windows. Later
+/// candidates drop parts from the end.
 pub(crate) fn dawn_backing_candidates(
     framebuffer_pages: usize,
     width: u32,
     height: u32,
     stride: u32,
-) -> Option<[usize; 5]> {
+) -> Option<[usize; 6]> {
     let grains = GRAIN_BUFFER_BYTES.div_ceil(4096);
     let two = framebuffer_pages.checked_mul(2)?;
     let complete =
         two.checked_add(2 + grains + boot_texture_bytes(width, height)?.div_ceil(4096))?;
-    let cursor = (stride as usize)
-        .checked_mul(CURSOR_ATLAS_ROWS as usize)?
-        .div_ceil(4096);
+    let rows = |rows: u32| {
+        let bytes = (stride as usize).checked_mul(rows as usize)?;
+        complete.checked_add(bytes.div_ceil(4096))
+    };
     Some([
-        complete.checked_add(cursor)?,
+        if native_uhd(width, height, stride) {
+            uhd_resource_pages(width, height, stride)?
+        } else {
+            rows(full_atlas_extra_rows(width, height))?
+        },
+        rows(CURSOR_ATLAS_ROWS)?,
         complete,
         two.checked_add(2 + grains)?,
         framebuffer_pages.checked_add(2 + grains)?,
@@ -208,7 +243,39 @@ pub(crate) struct SharedUpload {
 const WINDOW_SHADERS: [u32; 2] = [0x10e, 0x10f];
 // Keep the hardware cursor tile addressable alongside a maximized window.
 pub(crate) const CURSOR_ATLAS_ROWS: u32 = 64;
-pub(crate) const MAX_WINDOW_QUADS: usize = 10;
+/// The atlas' rows beside one framebuffer of windows, the cursor's among
+/// them: a dock with its signs grown, the tallest menu and a notice stand
+/// there over a window that fills the screen. The largest display has as
+/// many as one allocation still holds.
+pub(crate) const fn overlay_atlas_rows(height: u32) -> u32 {
+    CURSOR_ATLAS_ROWS + if height < 1440 { height } else { 1440 }
+}
+// A scaled client can occupy almost the entire work area (e.g. Files
+// at 1976x1382 on a 2560x1440 desktop). Budget a shelf per such window
+// and half a screen of overlays. Native UHD uses the wider atlas above.
+fn full_atlas_extra_rows(width: u32, height: u32) -> u32 {
+    if (1920..=2560).contains(&width) && (900..=1440).contains(&height) {
+        5 * height + height / 2 + CURSOR_ATLAS_ROWS
+    } else {
+        overlay_atlas_rows(height)
+    }
+}
+
+/// Reserve space for overlays and the client's pointer, including when the
+/// allocator could only provide an older, smaller layout.
+pub(crate) fn window_atlas_rows(screen: usize, rows: usize) -> usize {
+    if screen == raster::OUTPUT.1 as usize && rows == UHD_ATLAS.height as usize {
+        return UHD_WINDOW_ROWS as usize;
+    }
+    let six = screen.saturating_mul(6);
+    if rows.saturating_sub(screen / 2 + CURSOR_ATLAS_ROWS as usize) >= six {
+        return six;
+    }
+    rows.saturating_sub(overlay_atlas_rows(screen as u32) as usize)
+        .max(screen.min(rows))
+}
+
+pub(crate) const MAX_WINDOW_QUADS: usize = 11;
 pub(crate) const SHARED_CURSOR_ID: u16 = u16::MAX - 6;
 /// The pointer's own image (`framebuffer::cursor_sprite`), above everything.
 pub(crate) const SOFT_CURSOR_ID: u16 = u16::MAX;
@@ -230,16 +297,82 @@ pub(crate) const TERMINAL_CELLS_ID: u16 = u16::MAX - 5;
 /// The quads of what the pointer carries over the shell (a ghost, a zone
 /// or its edges), between the windows and the cursor. Below every other
 /// id of the compositor's own, above every window's.
-pub(crate) const CARRY_QUAD_IDS: [u16; 5] = [
+pub(crate) const CARRY_QUAD_IDS: [u16; 6] = [
+    u16::MAX - 12,
     u16::MAX - 11,
     u16::MAX - 10,
     u16::MAX - 9,
     u16::MAX - 8,
     u16::MAX - 7,
 ];
+/// How a window is drawn on its way in or out, instead of where it stands.
+/// In fixed point, so that two quads compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WindowPose {
+    /// Its size, of its own, in 65536ths.
+    scale: [i32; 2],
+    /// How far the quad's own top left goes with that, in 256ths of a pixel.
+    shift: [i32; 2],
+    /// How opaque it is, in 65536ths.
+    strength: i32,
+}
+
+impl WindowPose {
+    const REST: Self = Self {
+        scale: [1 << 16; 2],
+        shift: [0; 2],
+        strength: 1 << 16,
+    };
+
+    /// A quad at `rect` that is `scale` as large and `strength` opaque. The
+    /// point `about` of the screen, in pixels, goes by `shift` and
+    /// everything of the quad with it.
+    pub fn new(
+        scale: (f32, f32),
+        shift: (f32, f32),
+        strength: f32,
+        about: (f32, f32),
+        rect: [i32; 4],
+    ) -> Self {
+        let fixed = |v: f32, one: i32| (v * one as f32) as i32;
+        let goes = |about: f32, at: i32, scale: f32, shift: f32| {
+            fixed((about - at as f32) * (1. - scale) + shift, 256)
+        };
+        Self {
+            scale: [fixed(scale.0, 1 << 16), fixed(scale.1, 1 << 16)],
+            shift: [
+                goes(about.0, rect[0], scale.0, shift.0),
+                goes(about.1, rect[1], scale.1, shift.1),
+            ],
+            strength: fixed(strength.clamp(0., 1.), 1 << 16),
+        }
+    }
+
+    /// What the vertex program sizes and moves the quad by.
+    fn placing(self) -> [u32; 4] {
+        [
+            self.scale[0] as f32 / 65536.,
+            self.scale[1] as f32 / 65536.,
+            self.shift[0] as f32 / 256.,
+            self.shift[1] as f32 / 256.,
+        ]
+        .map(f32::to_bits)
+    }
+
+    fn strength(self) -> f32 {
+        self.strength as f32 / 65536.
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct WindowQuad {
     pub wayland_commit: Option<abi::klog2::DawnSurfaceCommit>,
+    // A moving surface may keep its authenticated client pixels, but it
+    // cannot witness a presentation until it is actually visible in place.
+    pub hold_witness: bool,
+    // For a single client plane, its destination relative to the tile,
+    // alpha mode and stride. Never retain a client pointer in the atlas.
+    pub client_layer: Option<([i32; 4], u32, usize)>,
     pub shared: Option<SharedView>,
     pub id: u16,
     pub rect: [i32; 4],
@@ -253,6 +386,29 @@ pub(crate) struct WindowQuad {
     /// corners as they are, the row and column at `border` repeated). A
     /// border of 0: the tile is the whole image, one texel per pixel.
     pub slice: [u32; 3],
+    /// `None` for a window that stands still.
+    pub pose: Option<WindowPose>,
+}
+
+impl WindowQuad {
+    pub(crate) fn visible_commit(&self) -> Option<abi::klog2::DawnSurfaceCommit> {
+        self.wayland_commit.filter(|_| !self.hold_witness)
+    }
+
+    /// An unchanged configure can have many different buffer commits.
+    /// A second CPU layer (e.g. the backing of an undersized buffer)
+    /// prevents reusing the client's pixels even when the commit matches.
+    pub(crate) fn keeps_client(&self, old: &Self) -> bool {
+        self.client_layer.is_some()
+            && self.wayland_commit.is_some()
+            && self.wayland_commit == old.wayland_commit
+            && Self {
+                rect: [self.rect[0], self.rect[1], old.rect[2], old.rect[3]],
+                pose: self.pose,
+                hold_witness: self.hold_witness,
+                ..*old
+            } == *self
+    }
 }
 
 const OK: u32 = 0x1100;
@@ -528,6 +684,8 @@ pub(crate) struct Composition {
     grain_buffer: Option<GrainBuffer>,
     grain_draw: Option<GrainDraw>,
     upload_grains: bool,
+    /// Brushes behind those of `grain_draw`, drawn over everything else.
+    trail: u32,
     pub audit: bool,
     pub audit_windows: bool,
     pub audit_ink: bool,
@@ -537,6 +695,9 @@ pub(crate) struct Composition {
     world: world::World,
     observed: scanout::Commands,
     backings: [u64; 3],
+    // Only a completed transfer advances the row and frees the DMA slot.
+    banded_ui: bool,
+    ui_rows_sent: u32,
     desktop_damage: Option<TextureRegion>,
     frame: Option<FrameFacts>,
     prior_inputs: Option<[SurfaceInput; 2]>,
@@ -584,14 +745,37 @@ impl Composition {
             next_id = next_id.checked_add(1).ok_or(Error::Identity)?;
             Ok((id, iova))
         };
+        let banded_ui = native_uhd(
+            config.output_width,
+            config.output_height,
+            config.output_stride,
+        ) && config.sources[1]
+            == (SurfaceGeometry {
+                width: config.output_width,
+                height: config.output_height,
+                stride: config.output_stride,
+            })
+            && config.sources[0]
+                .stride
+                .checked_mul(config.sources[0].height)
+                .is_some_and(|n| n <= 4096)
+            && uhd_resource_pages(
+                config.output_width,
+                config.output_height,
+                config.output_stride,
+            )
+            .and_then(|pages| pages.checked_mul(4096))
+            .and_then(|bytes| bytes.checked_add(config.backing_bytes as usize))
+            .is_some_and(|end| end <= queue_offset);
         let mut backings = [0; 3];
         for (i, geometry) in config.sources.iter().enumerate() {
-            (config.source_resources[i], backings[i]) = reserve(
-                geometry
-                    .stride
-                    .checked_mul(geometry.height)
-                    .ok_or(Error::Geometry)?,
-            )?;
+            let rows = if i == 1 && banded_ui {
+                UHD_UPLOAD_ROWS
+            } else {
+                geometry.height
+            };
+            (config.source_resources[i], backings[i]) =
+                reserve(geometry.stride.checked_mul(rows).ok_or(Error::Geometry)?)?;
         }
         (config.vertex_resource, backings[2]) = reserve(VERTEX_BYTES as u32)?;
         let mut pipeline = Self::with_mode(config, features, caps, ObservationMode::DawnDesktop)?;
@@ -616,18 +800,28 @@ impl Composition {
             .ok_or(Error::Backing)?;
         let boot_bytes = boot_texture_bytes(config.output_width, config.output_height)
             .ok_or(Error::Backing)? as u64;
-        let extended = config
-            .output_stride
-            .checked_mul(CURSOR_ATLAS_ROWS)
-            .and_then(|extra| config.backing_bytes.checked_add(extra));
-        let atlas_bytes = extended
-            .filter(|bytes| {
+        pipeline.banded_ui = banded_ui;
+        let atlas_bytes = if banded_ui {
+            UHD_ATLAS.stride * UHD_ATLAS.height
+        } else {
+            [
+                full_atlas_extra_rows(config.output_width, config.output_height),
+                overlay_atlas_rows(config.output_height),
+                CURSOR_ATLAS_ROWS,
+            ]
+            .into_iter()
+            .filter_map(|rows| {
+                let extra = config.output_stride.checked_mul(rows)?;
+                config.backing_bytes.checked_add(extra)
+            })
+            .find(|bytes| {
                 atlas_offset
                     .checked_add(u64::from(*bytes).div_ceil(4096) * 4096)
                     .and_then(|end| end.checked_add(boot_bytes))
                     .is_some_and(|end| end <= queue_offset as u64)
             })
-            .unwrap_or(config.backing_bytes);
+            .unwrap_or(config.backing_bytes)
+        };
         if atlas_offset
             .checked_add(u64::from(atlas_bytes))
             .is_some_and(|end| end <= queue_offset as u64)
@@ -717,6 +911,9 @@ impl Composition {
         }
     }
     pub fn atlas_geometry(&self) -> Option<SurfaceGeometry> {
+        if self.banded_ui {
+            return self.atlas.map(|_| UHD_ATLAS);
+        }
         Some(SurfaceGeometry {
             width: self.config.output_width,
             height: self.atlas?.bytes.checked_div(self.config.output_stride)?,
@@ -744,6 +941,21 @@ impl Composition {
         let g = self.atlas_geometry().ok_or(Error::Backing)?;
         if change.is_some_and(|r| !r.fits(g))
             || quads.iter().any(|q| {
+                // Stretched zones need only their own nine-slice tile on
+                // the last shelf. Keep both borders and the center texel.
+                let [border, tw, th] = q.slice;
+                let (width, height) = if border == 0 {
+                    (q.rect[2] as u32, q.rect[3] as u32)
+                } else {
+                    if q.shared.is_some()
+                        || border.saturating_mul(2) >= tw.min(th)
+                        || tw > q.rect[2] as u32
+                        || th > q.rect[3] as u32
+                    {
+                        return true;
+                    }
+                    (tw, th)
+                };
                 q.shared.is_some_and(|view| {
                     let [x, y, w, h] = view.rect;
                     view.slot > MAX_WINDOW_QUADS
@@ -758,12 +970,8 @@ impl Composition {
                         || y.checked_add(h).is_none_or(|end| end > q.rect[3])
                 }) || q.rect[2] <= 0
                     || q.rect[3] <= 0
-                    || q.atlas[0]
-                        .checked_add(q.rect[2] as u32)
-                        .is_none_or(|v| v > g.width)
-                    || q.atlas[1]
-                        .checked_add(q.rect[3] as u32)
-                        .is_none_or(|v| v > g.height)
+                    || q.atlas[0].checked_add(width).is_none_or(|v| v > g.width)
+                    || q.atlas[1].checked_add(height).is_none_or(|v| v > g.height)
             })
         {
             return Err(Error::Geometry);
@@ -814,7 +1022,7 @@ impl Composition {
         self.prior_inputs.map(|inputs| inputs[0])
     }
     fn first_upload(&self) -> Phase {
-        if self.upload_grains {
+        if self.upload_grains || self.trail > 0 {
             Phase::Staging(StagingKind::Grains)
         } else {
             self.first_texture()
@@ -854,7 +1062,38 @@ impl Composition {
         }
         self.grain_draw = draw;
         self.upload_grains = upload && draw.is_some();
+        self.trail = 0;
         Ok(())
+    }
+    /// The frame's trail: so many brushes right behind the shell's list,
+    /// which lie over its windows too. They are new in every frame, and go
+    /// to the device alone as long as the list stays.
+    pub fn set_trail(&mut self, count: u32) -> Result<(), Error> {
+        self.next_desktop_frame()?;
+        let fits = self.grain_draw.is_some_and(|draw| {
+            draw.count
+                .checked_add(count)
+                .is_some_and(|n| n as usize <= self.grain_capacity())
+        });
+        if count > 0 && !(fits && self.ink && !self.passage && !self.audit_ink) {
+            return self.fail(Error::Geometry);
+        }
+        self.trail = count;
+        Ok(())
+    }
+    /// Where the brushes the device gets for this frame begin in their
+    /// buffer, and how many bytes they are: the list with the trail behind
+    /// it, or the trail alone.
+    fn grain_span(&self) -> Option<(u32, u32)> {
+        let draw = self.grain_draw?;
+        let count = draw.count.checked_add(self.trail)?;
+        let end = GrainDraw { count, ..draw }.bytes()?;
+        let from = if self.upload_grains { 0 } else { draw.bytes()? };
+        Some((from, end.checked_sub(from).filter(|n| *n > 0)?))
+    }
+    /// Whether the list itself goes to the device in this frame.
+    pub fn uploads_list(&self) -> bool {
+        self.upload_grains
     }
 
     pub fn pixel_witness_required(&self, ordinal: u32) -> bool {
@@ -965,6 +1204,7 @@ impl Composition {
             grain_buffer: None,
             grain_draw: None,
             upload_grains: false,
+            trail: 0,
             audit: false,
             audit_windows: false,
             audit_ink: false,
@@ -974,6 +1214,8 @@ impl Composition {
             world: world::World::default(),
             observed: scanout::Commands::default(),
             backings: [config.backing_iova; 3],
+            banded_ui: false,
+            ui_rows_sent: 0,
             desktop_damage: None,
             frame: None,
             prior_inputs: None,
@@ -1080,14 +1322,51 @@ impl Composition {
             self.first_upload()
         }
     }
+    // Narrow updates can still travel in one command. Pack only changed
+    // columns at offset zero. The second result marks the last band.
+    fn ui_band(&self) -> Option<(TextureRegion, bool)> {
+        if !self.banded_ui {
+            return None;
+        }
+        let g = self.config.sources[1];
+        let region = if self.frame?.inputs[1].identity.bgra_digest.is_some() {
+            TextureRegion::full(g)
+        } else {
+            self.desktop_damage.unwrap_or(TextureRegion::full(g))
+        };
+        let capacity = g.width * UHD_UPLOAD_ROWS / region.width;
+        let left = region.height - self.ui_rows_sent;
+        Some((
+            TextureRegion {
+                y: region.y + self.ui_rows_sent,
+                height: left.min(capacity),
+                ..region
+            },
+            left <= capacity,
+        ))
+    }
     pub fn staging(&self) -> Option<StagingSpec> {
         let Phase::Staging(kind) = self.phase else {
             return None;
         };
         let frame = self.frame?;
+        if kind == StagingKind::Source(1)
+            && let Some((region, _)) = self.ui_band()
+        {
+            return Some(StagingSpec {
+                generation: self.config.lifecycle_generation,
+                ordinal: frame.ordinal,
+                kind,
+                iova: self.backings[1],
+                bytes: region.width * region.height * 4,
+                stride: region.width * 4,
+                identity: Some(frame.inputs[1].identity),
+                region: Some(region),
+            });
+        }
         let (bytes, stride, identity) = match kind {
             StagingKind::World(id) => (self.block_size(id)?, 0, None),
-            StagingKind::Grains => (self.grain_draw?.bytes()?, 0, None),
+            StagingKind::Grains => (self.grain_span()?.1, 0, None),
             StagingKind::Source(i) => {
                 let source = *self.config.sources.get(i as usize)?;
                 (
@@ -1103,7 +1382,11 @@ impl Composition {
             ordinal: frame.ordinal,
             kind,
             iova: match kind {
-                StagingKind::Grains | StagingKind::World(_) => self.grain_buffer?.iova,
+                StagingKind::Grains => self
+                    .grain_buffer?
+                    .iova
+                    .checked_add(self.grain_span()?.0.into())?,
+                StagingKind::World(_) => self.grain_buffer?.iova,
                 StagingKind::Source(i) => self.backings[i as usize],
                 StagingKind::Vertices => self.backings[2],
             },
@@ -1118,6 +1401,9 @@ impl Composition {
                 None
             },
         })
+    }
+    pub fn packs_ui_band(&self) -> bool {
+        self.banded_ui && self.phase == Phase::Staging(StagingKind::Source(1))
     }
     /// The owner has copied/hashed the exact owned data into this staging range.
     pub fn staged(&mut self, spec: StagingSpec) -> Result<(), Error> {
@@ -1405,7 +1691,14 @@ impl Composition {
             let g = cfg.sources[i];
             return Ok(match (step - 2) % 3 {
                 0 => self.create_resource(id, g, false, fence),
-                1 => self.attach_backing(id, self.backings[i], g.stride * g.height, fence),
+                1 => {
+                    let rows = if i == 1 && self.banded_ui {
+                        UHD_UPLOAD_ROWS
+                    } else {
+                        g.height
+                    };
+                    self.attach_backing(id, self.backings[i], g.stride * rows, fence)
+                }
                 _ => self.resource_op(0x202, id, fence),
             });
         }
@@ -1641,7 +1934,9 @@ impl Composition {
                 ],
                 fence,
             ),
-            // A render target the guest never transfers needs no backing.
+            // The render target shares the output's memory: a window witness
+            // reads what lies beneath the windows from here, so that the
+            // scanout never holds a frame without them.
             4 => Ok(self.create_resource(
                 self.frame_resource()?,
                 SurfaceGeometry {
@@ -1652,8 +1947,14 @@ impl Composition {
                 false,
                 fence,
             )),
-            5 => Ok(self.resource_op(0x202, self.frame_resource()?, fence)),
-            6 => self.submit(
+            5 => Ok(self.attach_backing(
+                self.frame_resource()?,
+                self.config.backing_iova,
+                self.config.backing_bytes,
+                fence,
+            )),
+            6 => Ok(self.resource_op(0x202, self.frame_resource()?, fence)),
+            7 => self.submit(
                 &[
                     cmd(1, 8, 5),
                     FRAME_SURFACE,
@@ -1680,7 +1981,8 @@ impl Composition {
             8 => Ok(self.resource_op(0x102, self.shared_resource()?, fence)),
             9 => self.submit(&[cmd(3, 8, 1), FRAME_SURFACE], fence),
             10 => Ok(self.resource_op(0x203, self.frame_resource()?, fence)),
-            11 => Ok(self.resource_op(0x102, self.frame_resource()?, fence)),
+            11 => Ok(self.resource_op(0x107, self.frame_resource()?, fence)),
+            12 => Ok(self.resource_op(0x102, self.frame_resource()?, fence)),
             _ => Err(Error::Order),
         }
     }
@@ -1698,9 +2000,12 @@ impl Composition {
             .checked_add(3)
             .ok_or(Error::Identity)
     }
-    /// Sampled frames are read from the scanout itself, so they stay on it.
+    /// Frames whose sample is read before the frame is complete stay on the
+    /// scanout. A window witness is drawn like any other frame: what lies
+    /// beneath the windows is read from the target it is drawn on, the
+    /// finished frame from the scanout.
     fn frame_target(&self) -> u32 {
-        if self.atlas.is_some() && !(self.audit || self.audit_windows || self.audit_ink) {
+        if self.atlas.is_some() && !(self.audit || self.audit_ink) {
             FRAME_SURFACE
         } else {
             SURFACE
@@ -1794,21 +2099,23 @@ impl Composition {
     }
     fn window_transfer(&self, fence: u64) -> Result<Command, Error> {
         let r = self.window_change.ok_or(Error::Order)?;
+        let stride = self.atlas_geometry().ok_or(Error::Backing)?.stride;
         let mut c = self.transfer(
             0x205,
             self.atlas.ok_or(Error::Backing)?.id,
             r.width,
             r.height,
-            self.config.output_stride,
+            stride,
             fence,
         );
         c.word(24, r.x);
         c.word(28, r.y);
-        c.wide(48, r.offset(self.config.output_stride));
+        c.wide(48, r.offset(stride));
         Ok(c)
     }
-    fn append_window(&self, index: u8, s: &mut CommandStream) -> Result<(), Error> {
+    fn append_window(&self, index: u8, bind: bool, s: &mut CommandStream) -> Result<(), Error> {
         let q = self.windows().get(index as usize).ok_or(Error::Order)?;
+        let pose = q.pose.unwrap_or(WindowPose::REST);
         let (w, h) = raster::logical(self.config.output_width, self.config.output_height);
         let (w, h) = (w as f32, h as f32);
 
@@ -1818,11 +2125,11 @@ impl Composition {
             .zip(q.rect.map(|v| v as f32).into_iter().chain([
                 q.atlas[0] as f32,
                 q.atlas[1] as f32,
-                q.focused as u8 as f32,
+                pose.strength(),
                 q.server_frame as u8 as f32,
                 2. / w,
                 2. / h,
-                1. / self.config.output_width as f32,
+                1. / self.atlas_geometry().ok_or(Error::Backing)?.width as f32,
                 1. / self.atlas_geometry().ok_or(Error::Backing)?.height as f32,
                 q.radius as f32,
                 if q.server_frame { 9. } else { 0. },
@@ -1840,14 +2147,17 @@ impl Composition {
         }
         // Adjacent inline quads all use this same vertex stream, sampler
         // and shader pair. Standalone draws always establish their own.
-        let bind = index == 0 || index >= self.inline_windows();
         for (stage, shader) in WINDOW_SHADERS.into_iter().enumerate() {
             if bind {
                 s.push(31, &[shader, stage as u32])?;
             }
             constants[0] = stage as u32;
             if stage == 0 {
-                s.push(12, &constants)?;
+                // It reads no place in the atlas: what it sizes and moves
+                // the quad by takes that room.
+                let mut placed = constants;
+                placed[6..10].copy_from_slice(&pose.placing());
+                s.push(12, &placed)?;
             }
         }
         let region = q.shared.unwrap_or_default();
@@ -1890,20 +2200,59 @@ impl Composition {
             self.finish_desktop_layer(s)?;
         }
         if index + 1 == self.num_windows {
-            for (stage, shader) in SHADERS.into_iter().enumerate() {
-                s.push(31, &[shader, stage as u32])?;
+            if self.trail > 0 {
+                self.append_trail(s)?;
             }
+            Self::bind_desktop(s)?;
             self.append_present(s)?;
         }
         Ok(())
+    }
+    /// The programs every frame begins with.
+    fn bind_desktop(s: &mut CommandStream) -> Result<(), Error> {
+        for (stage, shader) in SHADERS.into_iter().enumerate() {
+            s.push(31, &[shader, stage as u32])?;
+        }
+        Ok(())
+    }
+    /// The last draw of a frame, with the shell's own programs. The place of
+    /// the terminal's text is not left out: the trail passes over it.
+    fn append_trail(&self, s: &mut CommandStream) -> Result<(), Error> {
+        let draw = self.grain_draw.ok_or(Error::Order)?;
+        let buffer = self.grain_buffer.ok_or(Error::Backing)?;
+        s.push(2 | (5 << 8), &[GRAIN_ELEMENTS])?;
+        let mut constants = [0; 18];
+        constants[2..].copy_from_slice(&draw.uniforms[..16]);
+        constants[10..14].fill(0);
+        for (stage, shader) in INK_SHADERS.into_iter().enumerate() {
+            s.push(31, &[shader, stage as u32])?;
+            constants[0] = stage as u32;
+            s.push(12, &constants)?;
+        }
+        s.push(10, &[1, 0, BOOT_VIEW, 0])?;
+        Self::instance_batch(s, buffer.id, 6, draw.count, self.trail)?;
+        s.push(2 | (5 << 8), &[ELEMENTS])
     }
     fn window_draw(&self, index: u8, fence: u64) -> Result<Command, Error> {
         let mut stream = CommandStream::new();
         if index == 0 && self.passage_windows() > 0 {
             self.begin_desktop_layer(&mut stream)?;
         }
-        self.append_window(index, &mut stream)?;
+        for i in index..self.window_batch_end(index) {
+            self.append_window(i, i == index, &mut stream)?;
+        }
         self.submit(&stream.words[..stream.len], fence)
+    }
+    // A separate packet can hold the entire atlas list (64 words per
+    // additional quad, plus the first binding, trail and one final copy).
+    // A transition changes shaders between its desktop and overlay. Keep
+    // those commands, and the independent Ink comparison, on their own.
+    fn window_batch_end(&self, index: u8) -> u8 {
+        if self.passage || self.audit_ink {
+            index + 1
+        } else {
+            self.num_windows
+        }
     }
     fn inline_windows(&self) -> u8 {
         if self.audit || self.audit_windows || self.audit_ink || self.passage_windows() > 0 {
@@ -1912,11 +2261,13 @@ impl Composition {
             // The transition overlay and the two corridor layers can leave
             // less than two window draws plus present in the desktop packet.
             self.num_windows.min(1)
-        } else if self.ink || self.boot.is_some() {
-            // The boot table and the grains leave room for two windows and the present copy.
+        } else if self.active_projection().is_some() {
             self.num_windows.min(2)
+        } else if self.ink || self.boot.is_some() {
+            // Leave space for the shell, its resolve and the trail.
+            self.num_windows.min(8)
         } else {
-            self.num_windows.min(3)
+            self.num_windows
         }
     }
     fn grain_init(&self, step: u8, fence: u64) -> Result<Command, Error> {
@@ -2030,9 +2381,13 @@ impl Composition {
             self.append_instances(&mut stream, false)?;
         }
         for i in 0..self.inline_windows() {
-            self.append_window(i, &mut stream)?;
+            self.append_window(i, i == 0, &mut stream)?;
         }
         if self.num_windows == 0 {
+            if self.trail > 0 {
+                self.append_trail(&mut stream)?;
+                Self::bind_desktop(&mut stream)?;
+            }
             self.append_present(&mut stream)?;
         }
         self.submit(&stream.words[..stream.len], fence)
@@ -2095,9 +2450,7 @@ impl Composition {
                 stream.push(2 | (1 << 8), &[BLEND])?;
             }
             stream.push(2 | (5 << 8), &[ELEMENTS])?;
-            for (i, id) in SHADERS.into_iter().enumerate() {
-                stream.push(31, &[id, i as u32])?;
-            }
+            Self::bind_desktop(stream)?;
         }
         Ok(())
     }
@@ -2129,12 +2482,40 @@ impl Composition {
         Ok(())
     }
 
+    /// The whole of `target`, the scanout or the surface frames are drawn on,
+    /// comes back into the output's memory.
+    fn read_back(&self, target: u32, fence: u64) -> Command {
+        let cfg = self.config;
+        self.transfer(
+            0x206,
+            target,
+            cfg.output_stride / 4,
+            cfg.output_height,
+            cfg.output_stride,
+            fence,
+        )
+    }
     fn frame_command(&self, step: u8, fence: u64) -> Result<Command, Error> {
         let cfg = self.config;
         match step {
             0 | 1 => {
                 let i = step as usize;
                 let g = cfg.sources[i];
+                if i == 1
+                    && let Some((band, _)) = self.ui_band()
+                {
+                    let mut c = self.transfer(
+                        0x205,
+                        cfg.source_resources[i],
+                        band.width,
+                        band.height,
+                        band.width * 4,
+                        fence,
+                    );
+                    c.word(24, band.x);
+                    c.word(28, band.y);
+                    return Ok(c);
+                }
                 let region = if i == 1
                     && self.frame.ok_or(Error::Order)?.inputs[1]
                         .identity
@@ -2175,14 +2556,7 @@ impl Composition {
             ),
             6 | 9 => self.submit(&[cmd(10, 0, 3), 1, 0, VIEWS[usize::from(step == 9)]], fence),
             7 | 10 => self.submit(&[cmd(8, 0, 12), 0, 4, 5, 0, 1, 0, 0, 0, 0, 0, 3, 0], fence),
-            11 => Ok(self.transfer(
-                0x206,
-                cfg.output_resource,
-                cfg.output_stride / 4,
-                cfg.output_height,
-                cfg.output_stride,
-                fence,
-            )),
+            11 => Ok(self.read_back(cfg.output_resource, fence)),
             12 => {
                 let mut c = self.control(0x104, 48, false, fence);
                 c.word(32, cfg.output_width);
@@ -2304,22 +2678,22 @@ impl Composition {
             Phase::WindowCleanup(step) => self.window_cleanup(step, fence),
             Phase::GrainInit(step) => self.grain_init(step, fence),
             Phase::GrainCleanup(step) => self.grain_cleanup(step, fence),
-            Phase::GrainTransfer => Ok(self.transfer(
-                0x205,
-                self.grain_buffer.ok_or(Error::Backing)?.id,
-                self.grain_draw
-                    .ok_or(Error::Order)?
-                    .bytes()
-                    .ok_or(Error::Backing)?,
-                1,
-                0,
-                fence,
-            )),
+            Phase::GrainTransfer => {
+                let id = self.grain_buffer.ok_or(Error::Backing)?.id;
+                let (from, bytes) = self.grain_span().ok_or(Error::Order)?;
+                let mut c = self.transfer(0x205, id, bytes, 1, 0, fence);
+                c.word(24, from);
+                c.wide(48, from.into());
+                Ok(c)
+            }
             Phase::Bootstrap(step) => self.bootstrap(step, fence),
             Phase::Shader { kind, offset } => self.shader(kind, offset, fence),
             Phase::Frame(step) => self.frame_command(step, fence),
             Phase::DesktopDraw => self.desktop_draw(fence),
             Phase::AuditDraw => self.draw_audit_grains(fence),
+            Phase::WindowRead(false) if self.frame_target() == FRAME_SURFACE => self
+                .frame_resource()
+                .map(|target| self.read_back(target, fence)),
             Phase::AuditRead(_) | Phase::WindowRead(_) | Phase::InkRead | Phase::Picture => {
                 self.frame_command(11, fence)
             }
@@ -2463,7 +2837,7 @@ impl Composition {
                     self.first_upload()
                 };
             }
-            Phase::WindowInit(6) => self.phase = Phase::Shader { kind: 4, offset: 0 },
+            Phase::WindowInit(7) => self.phase = Phase::Shader { kind: 4, offset: 0 },
             Phase::WindowInit(step) => self.phase = Phase::WindowInit(step + 1),
             Phase::SharedUpload(5) => {
                 self.shared_created = true;
@@ -2472,7 +2846,7 @@ impl Composition {
             }
             Phase::SharedUpload(step) => self.phase = Phase::SharedUpload(step + 1),
             Phase::WindowCleanup(5) if !self.shared_created => self.phase = Phase::WindowCleanup(9),
-            Phase::WindowCleanup(11) => {
+            Phase::WindowCleanup(12) => {
                 self.phase = if self.grain_buffer.is_some() {
                     Phase::GrainCleanup(0)
                 } else {
@@ -2491,8 +2865,9 @@ impl Composition {
                 self.phase = Phase::WindowPixels(result);
             }
             Phase::WindowDraw(index) => {
-                self.phase = if index + 1 < self.num_windows {
-                    Phase::WindowDraw(index + 1)
+                let end = self.window_batch_end(index);
+                self.phase = if end < self.num_windows {
+                    Phase::WindowDraw(end)
                 } else if self.audit_windows {
                     Phase::WindowRead(true)
                 } else {
@@ -2555,7 +2930,14 @@ impl Composition {
                 }
                 self.phase = Phase::AuditPixels(result);
             }
+            Phase::Frame(1) if self.ui_band().is_some_and(|(_, last)| !last) => {
+                self.ui_rows_sent += self.ui_band().ok_or(Error::Order)?.0.height;
+                self.phase = Phase::Staging(StagingKind::Source(1));
+            }
             Phase::Frame(step) => {
+                if step == 1 {
+                    self.ui_rows_sent = 0;
+                }
                 let frame = self.frame.as_mut().unwrap();
                 match step {
                     0..=2 => frame.uploads[step as usize] = Some(terminal),

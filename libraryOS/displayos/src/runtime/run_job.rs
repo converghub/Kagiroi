@@ -30,7 +30,7 @@
 mod lifecycle;
 
 use super::launch_report::{self, Origin, Phase, Voice};
-use super::launch_report_core::{exit_words, is_crash, refusal_words};
+use super::launch_report_core::{exit_words, fall_words, is_crash, refusal_words};
 use super::panel_asks;
 use super::run_job_core::{
     Frame, Frames, Gate, RunPeer, StopMove, Stopping, Typed, lets_ask, runner_args, runner_args_in,
@@ -2127,9 +2127,9 @@ impl Job {
                     crate::ui::shell_feed::notify(
                         crate::ui::shell::ShellNoticeKindV1::Attention,
                         &format!(
-                            "{} が異常終了しました（{}）",
+                            "{} が止まりました（{}）",
                             self.label,
-                            exit_words(status)
+                            fall_words(status, None)
                         ),
                     );
                 }

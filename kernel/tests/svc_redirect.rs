@@ -244,3 +244,77 @@ fn data_abort_requires_a_synchronous_entry_bound_to_the_same_root() {
     table.register(PID, ROOT, libos_config()).unwrap();
     assert_eq!(table.lookup_signal(PID, ROOT), None);
 }
+
+#[test]
+fn redirect_stacks_are_private_to_an_exact_task_and_registration() {
+    use abi::svc_redirect::SvcRedirectStackV1 as Stack;
+    let table = SvcRedirectTableV1::<32>::new();
+    let area = Stack::new(0x8000, 0x2000).unwrap();
+    let child = PID + 1;
+    let other = PID + 32;
+    assert!(table.set_stack(PID, ROOT, area).is_err());
+    table.register(PID, ROOT, config()).unwrap();
+    assert!(table.set_stack(other, ROOT, area).is_err());
+    assert!(table.set_stack(PID, ROOT + 1, area).is_err());
+    table.set_stack(PID, ROOT, area).unwrap();
+    assert_eq!(table.target(PID, ROOT), Some((config(), area)));
+    for root in [ROOT, ROOT + 0x2000] {
+        table.inherit(PID, ROOT, child, root);
+        assert_eq!(table.target(child, root), Some((config(), Stack::NONE)));
+        table.set_stack(child, root, area).unwrap();
+        table.clear(child);
+        assert_eq!(table.target(child, root), None);
+        assert_eq!(table.target(PID, ROOT), Some((config(), area)));
+    }
+    table.register(PID, ROOT, config()).unwrap();
+    assert_eq!(table.target(PID, ROOT), Some((config(), Stack::NONE)));
+    table.set_stack(PID, ROOT, area).unwrap();
+    assert_eq!(table.target(PID, ROOT + 1), None);
+    assert_eq!(table.target(PID, ROOT), None);
+}
+
+#[test]
+fn a_redirect_preserves_the_interrupted_sp_and_never_reuses_a_nested_frame() {
+    use abi::svc_redirect::{SvcRedirectStackV1 as Stack, svc_redirect_frame_address_v1};
+    for (base, len) in [
+        (0, 4096),
+        (0x1000, 0),
+        (0x1001, 4096),
+        (0x1000, 4095),
+        (0x1000, 544),
+        (u64::MAX - 15, 4096),
+        (1 << 56, 4096),
+    ] {
+        assert_eq!(Stack::new(base, len), None);
+    }
+    let cleared = Stack::new(0, 0).unwrap();
+    let area = Stack::new(0x8000, 4096).unwrap();
+    assert_eq!(cleared.select(512), Some(512));
+    assert_eq!(area.select(512), Some(0x9000));
+    assert_eq!(area.select(0x8000), None);
+    assert_eq!(area.select(0x8000 + 559), None);
+    assert_eq!(area.select(0x8000 + 560), Some(0x8000 + 560));
+    for sp in 0x8000..=0x9000 {
+        if let Some(top) = area.select(sp) {
+            let frame = svc_redirect_frame_address_v1(top).unwrap();
+            assert!(frame >= 0x8000 && frame + 560 <= sp);
+        } else {
+            assert!(sp < 0x8000 + 560);
+        }
+    }
+    let trap = include_str!("../src/arch/aarch64/syscall/trap_entry.rs");
+    let enter = function_body(trap, "fn svc_redirect_enter(");
+    let mut tail = enter;
+    for needle in [
+        "current_target(pid)",
+        "let interrupted_sp = sp;",
+        "stack.select(interrupted_sp).unwrap_or(0)",
+        "svc_redirect_frame_address_v1(sp)",
+        "sp: interrupted_sp,",
+        "copy_bytes_to_user_classified(frame_at, bytes)",
+    ] {
+        tail = tail.split_once(needle).expect("ordered redirect").1;
+    }
+    assert!(trap.contains("SVC_REDIRECT_OP_STACK_V1 if (3..6).all(|i| tf.x(i) == 0)"));
+    assert!(trap.contains("validate_user_range(base, len as usize)"));
+}

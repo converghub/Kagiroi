@@ -13,12 +13,12 @@ use crate::runtime::run_job;
 use crate::ui;
 
 mod route;
-pub(crate) use route::dispatch;
+pub(crate) use route::{OverAll, dispatch, ends_on_desk, over_all};
 
 /// A key typed while the program draws in the active terminal.
 pub(crate) fn key(event: &KeyEvent, now_ms: u64) {
     let modes = ui::terminal::program_modes().unwrap_or(ui::terminal::ProgramModes::START);
-    let shift = crate::drivers::keyboard::shift_is_held();
+    let shift = crate::ui::runtime::key_with_shift();
     if matches!(event, KeyEvent::CtrlV) && !shift {
         paste(modes);
         return;

@@ -361,6 +361,88 @@ fn arranged_damage_is_drawn_but_is_no_content_damage() {
 }
 
 #[test]
+fn client_move_only_spares_the_desktop_if_both_frames_keep_the_client_in_the_scene() {
+    let mut d = damage_set::Damage::<4>::new();
+    let moved = ClipRect {
+        x: 500,
+        y: 300,
+        w: 2000,
+        h: 1456,
+    };
+    let cursor = ClipRect {
+        x: 780,
+        y: 620,
+        w: 32,
+        h: 32,
+    };
+    let typed = ClipRect {
+        x: 932,
+        y: 680,
+        w: 64,
+        h: 20,
+    };
+    d.add_client_move(moved);
+    assert_eq!(d.for_desktop(true), &[moved]);
+    d.add_arranged(cursor);
+    d.add(typed);
+    assert_eq!(d.for_desktop(true), &[cursor, typed]);
+    assert_eq!(d.for_desktop(false), &[moved]);
+    assert_eq!(&d.content[..d.content_n], &[typed]);
+    d.clear();
+    assert!(d.for_desktop(true).is_empty());
+    d.add_arranged(moved);
+    d.add(typed);
+    assert_eq!(d.for_desktop(true), &[moved]);
+}
+
+#[test]
+fn a_piece_is_drawn_again_where_it_goes_from_the_framebuffer_into_the_scene_or_back() {
+    let dock = ClipRect {
+        x: 24,
+        y: 380,
+        w: 144,
+        h: 760,
+    };
+    let card = ClipRect {
+        x: 1810,
+        y: 80,
+        w: 730,
+        h: 280,
+    };
+    let at = [Some(dock), None, Some(card)];
+    let again =
+        |places: [Option<ClipRect>; 3]| -> Vec<ClipRect> { places.into_iter().flatten().collect() };
+    let mut held: damage_set::Holders<3> = damage_set::Holders::new();
+    // A page arrives: the scene shows nothing and both are drawn into the
+    // framebuffer, frame after frame, with nothing to draw again for it.
+    for _ in 0..3 {
+        assert_eq!(again(held.hand_over(0, &at)), []);
+        held.drew(0, Some(dock));
+        held.drew(1, None);
+        held.drew(2, Some(card));
+    }
+    // It has arrived and the scene shows both: what they lay on is drawn
+    // again without them, once. The terminal's text shows the framebuffer,
+    // and a notice had twice its shadow there until the text was drawn again.
+    assert_eq!(again(held.hand_over(0b101, &at)), [dock, card]);
+    for slot in 0..3 {
+        held.drew(slot, None);
+    }
+    assert_eq!(again(held.hand_over(0b101, &at)), []);
+    // The scene has no room for the card: the framebuffer has to show it,
+    // where nothing else changed.
+    assert_eq!(again(held.hand_over(0b001, &at)), [card]);
+    held.drew(2, Some(card));
+    assert_eq!(again(held.hand_over(0b001, &at)), []);
+    // Taken away while the framebuffer held it: its going damaged its place,
+    // and a card that comes later finds nothing of it.
+    let gone = [Some(dock), None, None];
+    assert_eq!(again(held.hand_over(0b001, &gone)), []);
+    held.drew(2, None);
+    assert_eq!(again(held.hand_over(0b101, &at)), []);
+}
+
+#[test]
 fn every_terminal_global_is_kept_per_session_or_listed_as_shared() {
     // A global the session switch does not exchange would leak from one
     // terminal into another (`ui/terminal/session.rs`).

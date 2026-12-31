@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -170,6 +171,19 @@ class UpdateTests(unittest.TestCase):
         self.store.apply()
         self.assertEqual(self.push("1.0", "three")[0]["version"], "1.0+3")
 
+    def test_pushing_a_shelf_recipe_requires_the_same_complete_files_as_install(self):
+        folder = update.ROOT / update.SHELF / "assemblium"
+        with patch.object(update.runpy, "run_path", return_value={"shelf_payload": dict}):
+            with self.assertRaisesRegex(update.Failed, "準備"):
+                update.push(self.disk, folder, say=lambda _: None)
+            self.assertIsNone(self.store.staged)
+        payload = {"lib/kapp": (b"arm", 0o755), "lib/assemblium.x64": (b"elf", 0o444)}
+        with patch.object(update.runpy, "run_path", return_value={"shelf_payload": lambda: payload}):
+            complete = update.shelf_source(folder, self.root)
+            expected = update.sealed(complete, self.store("image", "list"), self.root)
+            pushed = update.push(self.disk, folder, say=lambda _: None)
+            self.assertEqual(pushed["id"], expected["id"])
+
     def test_an_update_starts_from_what_the_desktop_uses_now(self):
         self.push("1.0", "one")
         self.store.apply()
@@ -179,6 +193,23 @@ class UpdateTests(unittest.TestCase):
         self.push("3.0", "three")
         self.assertEqual(self.store.staged["user"], 4)
         self.assertEqual(self.names("user"), {"clock": "3.0"})
+
+    def test_a_build_answered_from_an_earlier_one_whose_output_is_gone_runs_again(self):
+        for builds_on, asked in ((1, 1), (2, 2), (3, 2)):
+            scopes, output = [], self.root / f"program-{builds_on}"
+
+            def broker(words, **_):
+                scopes.append(words[words.index("--scope") + 1])
+                if len(scopes) == builds_on:
+                    output.touch()
+                return SimpleNamespace(returncode=0, stdout="")
+            with patch.object(update, "ROOT", self.root), patch.object(update.subprocess, "run", broker):
+                if output.name == "program-3":
+                    with self.assertRaises(update.Failed):
+                        update.cargo_build(output.name, "tool")
+                else:
+                    self.assertEqual(update.cargo_build(output.name, "tool").returncode, 0)
+            self.assertEqual((len(scopes), len(set(scopes))), (asked, asked))
 
     def test_a_start_tidies_the_disk_and_leaves_room_for_updates(self):
         os.truncate(self.disk, update.STORELESS_BYTES)
@@ -570,6 +601,96 @@ def shelf_part(path):
     module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class AssembliumShelfTests(unittest.TestCase):
+    def setUp(self):
+        self.reader = shelf_part("assemblium/lib/reader.py")
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.folder = update.ROOT / update.SHELF / "assemblium"
+
+    def test_shelf_skips_missing_or_invalid_inputs_and_preserves_other_apps(self):
+        with patch.object(update.runpy, "run_path", return_value={"shelf_payload": dict}):
+            self.assertIsNone(update.shelf_source(self.folder, self.home))
+        with patch.object(update.runpy, "run_path", side_effect=ValueError("not valid")), \
+                patch.object(update.sys, "stderr"):
+            self.assertIsNone(update.shelf_source(self.folder, self.home))
+            self.assertTrue((update.shelf_source(self.folder.parent / "memo", self.home) / "bin/memo").is_file())
+
+    def test_runner_is_executable_and_upstream_is_data(self):
+        raw = {"lib/kapp": (b"arm", 0o755), "lib/assemblium.x64": (b"elf", 0o444)}
+        with patch.object(update.runpy, "run_path", return_value={"shelf_payload": lambda: raw}):
+            path = update.shelf_source(self.folder, self.home)
+        for name, (content, mode) in raw.items():
+            self.assertEqual((path / name).read_bytes(), content)
+            self.assertEqual((path / name).stat().st_mode & 0o777, mode)
+        self.assertTrue(os.access(path / "bin/assemblium", os.X_OK))
+        self.assertIn(b"border-radius", (path / "lib/layout.html").read_bytes())
+
+    def test_css_sample_returns_to_the_original_input_and_view(self):
+        r = self.reader
+        for text in ("", "  <h1>夜明け</h1> ", "/home/fixture/test.html", "/workspace/test.html"):
+            for view in r.VIEWS:
+                value, mode, saved = r.toggle_example(text, view, ("", "本文"))
+                self.assertEqual((value, mode), (r.LAYOUT, r.PREVIEW))
+                self.assertEqual(r.toggle_example(value, "リンク", saved), (text, view, ("", "本文")))
+
+    def test_input_is_selected_by_the_reader(self):
+        for value in ("https://example.org/", "file:///home/fixture/page.html", "../a.html", "/home/../a.html",
+                      "/tmp/out.html", "/home/fixture/a.txt", "--mcp", "<p>" + "x" * 1048576):
+            with self.assertRaises(ValueError):
+                self.reader.document(value)
+        self.assertEqual(self.reader.document(" <p>夜</p> ")[1], "<p>夜</p>".encode())
+        self.assertNotEqual(self.reader.document("")[1], self.reader.document("kagiroi:layout")[1])
+
+    def test_one_fixed_input_per_view_even_if_the_page_contains_options(self):
+        reader = self.reader
+        html = "<p>--help --mcp --header</p>"
+        with patch.object(Path, "home", return_value=self.home), \
+                patch.object(reader.subprocess, "run") as run:
+            def command(argv, **opts):
+                self.assertEqual(Path(argv[3]).read_bytes(), html.encode())
+                self.assertEqual(argv[:3], [reader.HERE / "kapp", reader.HERE / "assemblium.x64", "--file"])
+                self.assertEqual(argv[4:7], ["--no-input", "--", "--headless"])
+                self.assertEqual(argv[-1], "file:///input/page.html")
+                self.assertNotIn("--header", argv)
+                self.assertNotIn("--mcp", argv)
+                return SimpleNamespace(stdout=b"output", stderr=b"", returncode=0)
+            run.side_effect = command
+            for view in ("本文", "リンク", "Markdown", "読み上げ構造"):
+                self.assertEqual(reader.render(html, view)[1], "output")
+                self.assertIn(reader.VIEWS[view], run.call_args.args[0])
+            self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_preview_allows_only_one_local_render_and_rejects_a_wrong_reply(self):
+        r = self.reader
+        with patch.object(Path, "home", return_value=self.home), \
+                patch.object(r.subprocess, "run") as run:
+            run.return_value = SimpleNamespace(stdout=b"{}", stderr=b"", returncode=0)
+            self.assertEqual(r.render('<a href="https://example.org/">web</a>', r.PREVIEW)[2], 0)
+            msg = json.loads(run.call_args.kwargs["input"])
+            self.assertEqual(msg["method"], "tools/call")
+            self.assertEqual(msg["params"], {"name": "assemblium_screenshot", "arguments": {
+                "url": "file:///input/page.html", "width": r.WIDTH, "height": r.HEIGHT}})
+            self.assertEqual(list(self.home.iterdir()), [])
+        png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + r.WIDTH.to_bytes(4, "big") + r.HEIGHT.to_bytes(4, "big")
+        for data in (b"no", png[:-1], png[:19] + b"\0" + png[20:]):
+            item = {"type": "image", "mimeType": "image/png", "data": r.base64.b64encode(data).decode()}
+            with self.assertRaises(ValueError):
+                r.screenshot(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [item]}}))
+
+    def test_timeout_and_child_failure_do_not_display_partial_results(self):
+        r = self.reader
+        with patch.object(Path, "home", return_value=self.home), \
+                patch.object(r.subprocess, "run") as run:
+            run.side_effect = r.subprocess.TimeoutExpired("kapp", 15)
+            self.assertEqual(r.render("", "本文")[0], "時間切れ")
+            run.side_effect = None
+            run.return_value = SimpleNamespace(returncode=1, stdout=b"partial", stderr=b"")
+            self.assertEqual(r.render("", "本文")[2], 0)
+            self.assertEqual(list(self.home.iterdir()), [])
 
 
 class ShelfTests(unittest.TestCase):

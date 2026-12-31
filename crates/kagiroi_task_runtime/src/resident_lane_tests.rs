@@ -96,6 +96,7 @@ impl Fixture {
             task_dir: self.dir.clone(),
             request: self.task.request.clone(),
             stop: Arc::new(AtomicBool::new(false)),
+            outside_isolation: false,
         }
     }
 

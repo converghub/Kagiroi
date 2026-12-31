@@ -12,7 +12,7 @@ use alloc::string::String;
 pub(crate) const NOTE_FORMS: &str = "list | note add <name> <text...> | note show <name>
 note rename <name> <new name> | note rm <name> | note restore <name>
 note purge [yes]   （空白のある名前は \"引用符\" で囲む）
-memo [name]        （メモの窓を開く）";
+memo [name]        （ノートの窓を開く）";
 
 /// What one line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ pub(crate) fn note_result(news: &News, index: Option<&Index>) -> String {
             ..
         } => {
             if *version == 0 {
-                return format!("{title}: まだ保存していません。文はメモの窓にあります。\n");
+                return format!("{title}: まだ保存していません。文はノートの窓にあります。\n");
             }
             let (mut out, hidden) = printable(text);
             if !out.ends_with('\n') {

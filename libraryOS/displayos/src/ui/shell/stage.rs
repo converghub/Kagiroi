@@ -281,9 +281,7 @@ impl ShellStageV1 {
             let arriving = snap.notices.newest().is_some_and(|notice| {
                 now.saturating_sub(notice.at_ms) < super::SHELL_NOTICE_ARRIVE_MS + 200
             });
-            let wave = snap.ui.ripple.is_some_and(|press| {
-                now.saturating_sub(press.at_ms) < super::SHELL_RIPPLE_MS + 100
-            });
+            let wave = snap.ui.ripple.is_some_and(|press| press.runs(now));
             let grip = super::pointer::shell_grip_moving(&snap.ui, now);
             // The parts view's samples move every frame while they play.
             let parts = super::parts::moving_at(&at, &snap);

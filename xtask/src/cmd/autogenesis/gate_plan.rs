@@ -5,11 +5,12 @@ use autogenesis_core::fault_matrix_gate::{
     FAULT_MATRIX_PLAN_PATH, fault_matrix_coverage_value, fault_matrix_gate,
 };
 use autogenesis_core::gate_plan::{
-    ChildArtifactObservation, ChildExecutionInput, GateContinuation, GateExecutionFacts,
-    GateExecutionPolicy, HOST_TEST_GATE_SCHEMA, NextGate, RunBudget,
-    STRUCTURED_VERIFICATION_RECEIPT_ROLE, ValidatedChildVerdict, artifact_subject_digest,
-    collected_gate_result_verdict, decide_after_gate, gate_execution_completion_verdict,
-    is_cargo_test_command, is_direct_cargo_invocation, next_gate_after_failure,
+    ChildArtifactObservation, ChildExecutionInput, GATES_LEFT_OUTSIDE_ISOLATION_REASON,
+    GateContinuation, GateExecutionFacts, GateExecutionPolicy, HOST_TEST_GATE_SCHEMA, NextGate,
+    RunBudget, STRUCTURED_VERIFICATION_RECEIPT_ROLE, ValidatedChildVerdict,
+    artifact_subject_digest, collected_gate_result_verdict, decide_after_gate,
+    gate_execution_completion_verdict, is_cargo_test_command, is_direct_cargo_invocation,
+    left_outside_isolation, next_gate_after_failure, only_gates_left_outside_isolation,
 };
 #[cfg(test)]
 use autogenesis_core::gate_plan::{
@@ -340,7 +341,17 @@ fn run_gate_plan_inner(
                     stopped.is_some(),
                 );
                 all_passed = passed;
-                execution_blocking_reason = reason;
+                // Every gate the isolated lane can run passed; the others
+                // were left. Never a pass, and named apart from a failure.
+                execution_blocking_reason = if reason == "INVALIDATED_GATE_FAILED"
+                    && source_generation_unchanged
+                    && not_run.is_empty()
+                    && only_gates_left_outside_isolation(&measurements, satisfied)
+                {
+                    GATES_LEFT_OUTSIDE_ISOLATION_REASON
+                } else {
+                    reason
+                };
             }
             let mut result_contract = None;
             if let Some(reuse) = &reuse
@@ -2150,7 +2161,7 @@ fn prepare_gate_dispatch<'a>(
     let (launch, candidate_execution) = match isolated {
         None => (expectation_complete.then_some(GateLaunch::Host), None),
         Some(CandidateExecution::SeatbeltCargo) => {
-            match autogenesis_core::gate_executor::cargo_gate_args(command) {
+            match autogenesis_core::gate_executor::seatbelt_cargo_args(command) {
                 Some(cargo_args) if expectation_complete => (
                     Some(GateLaunch::Isolated(cargo_args)),
                     Some(CANDIDATE_EXECUTION_SEATBELT_RUST_CARGO),
@@ -2551,7 +2562,13 @@ impl GateRunState {
             self.halted = true;
             return Ok(());
         }
-        if failed {
+        // A gate the isolated lane cannot run started nothing, so it tells
+        // nothing about the gates after it: they run, and it stays unmet.
+        let left = failed
+            && candidate_execution == Some(CANDIDATE_EXECUTION_NOT_ISOLATABLE)
+            && observed_generation == source_generation
+            && self.measurements.last().is_some_and(left_outside_isolation);
+        if failed && !left {
             // #239 a: the canonical cycle decides from what was observed,
             // before the verdict's single reason, whether the next
             // independent gate may still run.
@@ -2629,6 +2646,16 @@ fn failed_gate_output_diagnostic(verdict: &Value, stdout: &[u8], stderr: &[u8]) 
             "tail": String::from_utf8_lossy(&bytes[start..]),
         })
     };
+    // Capture libtest's failure identities before the byte tail drops the
+    // per-test result lines. Do not forward panic messages to residents.
+    let tests = libtest_report_value(stdout, 1);
+    let failed_tests = tests["failure_index"]["records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["test_name"].as_str())
+        .take(32)
+        .collect::<Vec<_>>();
     Some(json!({
         "role": "diagnostic_fallback",
         "acceptance_eligible": false,
@@ -2636,6 +2663,7 @@ fn failed_gate_output_diagnostic(verdict: &Value, stdout: &[u8], stderr: &[u8]) 
         "gate_id": verdict.get("gate_id"),
         "producer_run_id": verdict.get("producer_run_id"),
         "blocking_reason": verdict.get("blocking_reason"),
+        "failed_tests": failed_tests,
         "stdout": stream(stdout),
         "stderr": stream(stderr),
     }))

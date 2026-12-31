@@ -17,7 +17,7 @@ use super::super::{
 
 /// How the face shows at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in super::super) struct Segments<'a> {
+pub(in super::super::super) struct Segments<'a> {
     pub labels: &'a [&'a str],
     /// Where the raised piece stands, in segments from the left; between
     /// two while it moves, and a little past one on its spring.
@@ -31,17 +31,23 @@ pub(in super::super) struct Segments<'a> {
 }
 
 /// How high the face is.
-pub(in super::super) fn height(th: &ShellThemeV1) -> i32 {
+pub(in super::super::super) fn height(th: &ShellThemeV1) -> i32 {
     scaled(th, 30)
 }
 
-/// Where each segment of `labels` lies in a face starting at `x`.
-pub(in super::super) fn spans(th: &ShellThemeV1, labels: &[&str], x: i32) -> [(i32, i32); 6] {
-    let mut out = [(0, 0); 6];
+/// Where each segment of `labels` lies in a face starting at `x`. One that
+/// says a single sign takes less room than one with words.
+pub(in super::super::super) fn spans(
+    th: &ShellThemeV1,
+    labels: &[&str],
+    x: i32,
+) -> [(i32, i32); 8] {
+    let mut out = [(0, 0); 8];
     let inset = scaled(th, 3);
     let mut at = x + inset;
     for (slot, label) in out.iter_mut().zip(labels) {
-        let w = (paint::measure(label, th.text(12, [0; 3])) + scaled(th, 28)).max(scaled(th, 56));
+        let least = scaled(th, if label.chars().count() == 1 { 40 } else { 56 });
+        let w = (paint::measure(label, th.text(12, [0; 3])) + scaled(th, 28)).max(least);
         *slot = (at, w);
         at += w;
     }
@@ -49,14 +55,18 @@ pub(in super::super) fn spans(th: &ShellThemeV1, labels: &[&str], x: i32) -> [(i
 }
 
 /// How wide a face of `labels` is.
-pub(in super::super) fn width(th: &ShellThemeV1, labels: &[&str]) -> i32 {
+pub(in super::super::super) fn width(th: &ShellThemeV1, labels: &[&str]) -> i32 {
     let s = spans(th, labels, 0);
     let last = s[labels.len().saturating_sub(1)];
     last.0 + last.1 + scaled(th, 3)
 }
 
 /// The face in `r` as `seg` says.
-pub(in super::super) fn draw_segments(surface: &mut Surface<'_>, r: ShellRect, seg: &Segments<'_>) {
+pub(in super::super::super) fn draw_segments(
+    surface: &mut Surface<'_>,
+    r: ShellRect,
+    seg: &Segments<'_>,
+) {
     let th = surface.th;
     let radius = scaled(&th, 8);
     paint::fill_round_rect(surface, r, radius, th.line, if th.dark() { 14 } else { 16 });
@@ -279,7 +289,7 @@ fn press(tried: &ShellPartsTryV1, control: u8, now_ms: u64) -> Option<ShellParts
     Some(tried.valued(u16::from(control), now_ms).with_spring(spring))
 }
 
-pub(in super::super) const PART: PartV1 = PartV1 {
+pub(in super::super::super) const PART: PartV1 = PartV1 {
     id: "segmented-control",
     group: ShellPartGroupV1::Base,
     name: "区切られた選択",

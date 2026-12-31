@@ -1,0 +1,412 @@
+prelude
+import Init.Core
+import Init.RCases
+import Init.NotationExtra
+
+/- The only substituted values in this file are unsigned numerals,
+Booleans, a digest and three lists of Booleans. No source text comes
+from a program under test. Theorems concern the bytecode and admission
+models. The syscall boundary and correspondence to Rust are tested separately. -/
+namespace Evolution
+
+structure Code where
+  features : Nat
+  minus : Nat
+  zero : Nat
+  plus : Nat
+  policies : Nat
+  elevated : Nat
+  low : Nat
+  high : Nat
+  soft : Nat
+  hard : Nat
+  clocks : Nat
+
+def program : Code := ⟨$OCTETS⟩
+
+def packHead (p : Code) : Nat :=
+  ((((((p.features * 256 + p.minus) * 256 + p.zero) * 256 + p.plus) * 256 +
+    p.policies) * 256 + p.elevated) * 256 + p.low) * 256 + p.high
+
+def pack (p : Code) : Nat :=
+  ((packHead p * 256 + p.soft) * 256 + p.hard) * 256 + p.clocks
+theorem encoded : pack program = $WORD := rfl
+
+def inBounds (p : Code) : Bool :=
+  decide (p.features ≤ 247) && decide (p.features / 8 % 2 = 0) && decide (p.clocks ≤ 3) &&
+  (decide (p.features / 32 % 2 = 0) ||
+    (decide (p.features / 4 % 2 = 1) && decide (p.features / 16 % 2 = 1))) &&
+  (decide (p.features / 4 % 2 = 0) || decide (0 < p.clocks)) &&
+    ((p.soft == 0 && p.hard == 0) ||
+      (decide (8 ≤ p.soft) && decide (p.soft ≤ p.hard) && decide (p.hard ≤ 20)))
+
+theorem localLimits : inBounds program = true := rfl
+
+/- The digest binds the generated statement to this trial and the three
+measurement tables. The host re-computes it from the journal. -/
+def transcript : Nat := 0x$DIGEST
+def parent : Code := ⟨$PARENT⟩
+def loader : Nat := $MODE
+def workers : Bool := $CPU
+
+def keeps (x y : Nat) : Bool := x == 0 || x == y
+def preserves (a b : Code) : Bool :=
+  keeps (a.features % 2) (b.features % 2) &&
+  keeps (a.features / 2 % 2) (b.features / 2 % 2) &&
+  keeps (a.features / 4 % 2) (b.features / 4 % 2) &&
+  keeps (a.features / 16 % 2) (b.features / 16 % 2) &&
+  keeps (a.features / 32 % 2) (b.features / 32 % 2) &&
+  keeps (a.features / 64 % 2) (b.features / 64 % 2) &&
+  keeps (a.features / 128) (b.features / 128) &&
+  keeps a.minus b.minus && keeps a.zero b.zero && keeps a.plus b.plus &&
+  keeps a.policies b.policies && keeps a.elevated b.elevated &&
+  keeps a.low b.low && keeps a.high b.high && keeps a.soft b.soft &&
+  keeps a.hard b.hard && keeps a.clocks b.clocks
+
+theorem extendsParent : preserves parent program = true ∧
+    $OLDMODE ≤ loader ∧ loader ≤ 2 ∧ ($OLDCPU = true → workers = true) :=
+  ⟨rfl, by decide, by decide, by decide⟩
+
+inductive Sign where | minus | zero | plus
+inductive Result where
+  | publish (value : Nat)
+  | blocked
+  | overflow
+  | unavailable
+
+open Result
+
+def add (x d : Nat) : Result :=
+  if x + d ≤ 32767 then publish (x+d) else overflow
+def take (x d : Nat) : Result :=
+  if d ≤ x then publish (x-d) else blocked
+def waitZero (x : Nat) : Result :=
+  if x = 0 then publish 0 else blocked
+def instruction (p : Code) : Sign → Nat
+  | .minus => p.minus
+  | .zero => p.zero
+  | .plus => p.plus
+
+def execute (op x d : Nat) : Result :=
+  match op with
+  | 1 => add x d
+  | 2 => take x d
+  | 3 => waitZero x
+  | _ => unavailable
+
+def compute (p : Code) (s : Sign) (x d : Nat) : Result :=
+  execute (instruction p s) x d
+
+def contract (s : Sign) (x d : Nat) : Result :=
+  match s with
+  | .minus => take x d
+  | .zero => waitZero x
+  | .plus => add x d
+
+theorem instructions (s : Sign) (x d : Nat) :
+    compute program s x d = if $COUNTERS then contract s x d else unavailable := by
+  cases s <;> rfl
+
+theorem bounded (s : Sign) (x d y : Nat) (h : x ≤ 32767)
+    (ok : contract s x d = publish y) : y ≤ 32767 := by
+  cases s with
+  | minus =>
+    change take x d = publish y at ok
+    unfold take at ok
+    rcases (Decidable.em (d ≤ x)) with hd | hd
+    · rw [if_pos hd] at ok
+      cases ok
+      exact Nat.le_trans (Nat.sub_le _ _) h
+    · rw [if_neg hd] at ok
+      cases ok
+  | zero =>
+    change waitZero x = publish y at ok
+    unfold waitZero at ok
+    rcases (Decidable.em (x = 0)) with hz | hz
+    · rw [if_pos hz] at ok
+      cases ok
+      exact Nat.zero_le _
+    · rw [if_neg hz] at ok
+      cases ok
+  | plus =>
+    change add x d = publish y at ok
+    unfold add at ok
+    rcases (Decidable.em (x+d ≤ 32767)) with hn | hn
+    · rw [if_pos hn] at ok
+      cases ok
+      exact hn
+    · rw [if_neg hn] at ok
+      cases ok
+
+/- Three observations uniquely identify an entire arithmetic program
+in this instruction language. Both the program and the future inputs
+are universally quantified. No executable identity occurs in the type. -/
+theorem infer {p : Code}
+    (a : compute p .minus 3 2 = publish 1)
+    (b : compute p .zero 2 0 = blocked)
+    (c : compute p .plus 3 2 = publish 5)
+    (s : Sign) (x d : Nat) : compute p s x d = contract s x d := by
+  have minus : p.minus = 2 := by
+    change execute p.minus 3 2 = publish 1 at a
+    generalize p.minus = n at a ⊢
+    match n with
+    | 0 | 1 | 3 | _+4 => cases a
+    | 2 => rfl
+  have zero : p.zero = 3 := by
+    change execute p.zero 2 0 = blocked at b
+    generalize p.zero = n at b ⊢
+    match n with
+    | 0 | 1 | 2 | _+4 => cases b
+    | 3 => rfl
+  have plus : p.plus = 1 := by
+    change execute p.plus 3 2 = publish 5 at c
+    generalize p.plus = n at c ⊢
+    match n with
+    | 0 | 2 | 3 | _+4 => cases c
+    | 1 => rfl
+  cases s with
+  | minus => change execute p.minus x d = _; rw [minus]; rfl
+  | zero => change execute p.zero x d = _; rw [zero]; rfl
+  | plus => change execute p.plus x d = _; rw [plus]; rfl
+
+/- An arbitrary finite vector is computed on scratch counters. A blocked
+or invalid step discards every intermediate counter, even after repeats of
+the same index. The model has no concurrent threads or machine pointers. -/
+abbrev State := Nat → Nat
+structure Update where
+  index : Nat
+  sign : Sign
+  amount : Nat
+
+def put (st : State) (i y : Nat) : State := fun j => if j = i then y else st j
+abbrev Op := Sign → Nat → Nat → Result
+def batch (run : Op) : List Update → State → Option State
+  | [] => fun st => some st
+  | u :: rest => fun st =>
+    match run u.sign (st u.index) u.amount with
+    | publish y => batch run rest (put st u.index y)
+    | blocked => none
+    | overflow => none
+    | unavailable => none
+
+def target (onFlag : Bool) (s : Sign) (x d : Nat) : Result :=
+  if onFlag then contract s x d else unavailable
+
+/- The installed interpreter and reference specification agree on the
+entire vector, including an arbitrary failing prefix. No funext needed. -/
+theorem vectorAgrees (st : State) (ops : List Update) :
+    batch (compute program) ops st = batch (target $COUNTERS) ops st := by
+  induction ops generalizing st with
+  | nil => rfl
+  | cons u rest ih =>
+    unfold batch
+    have step : compute program u.sign (st u.index) u.amount =
+        target $COUNTERS u.sign (st u.index) u.amount := instructions _ _ _
+    rw [step]
+    cases target $COUNTERS u.sign (st u.index) u.amount with
+    | publish y => exact ih (put st u.index y)
+    | blocked | overflow | unavailable => rfl
+
+theorem successful {flag : Bool} {s : Sign} {x d y : Nat}
+    (h : target flag s x d = publish y) : contract s x d = publish y := by
+  cases flag with
+  | false => cases h
+  | true => exact h
+
+def commit (st : State) (ops : List Update) : State :=
+  match batch (compute program) ops st with
+  | none => st
+  | some next => next
+
+theorem rollback (st : State) (ops : List Update) (failed : batch (compute program) ops st = none) :
+    commit st ops = st := by
+  unfold commit
+  rw [failed]
+
+theorem vectorBounded (st : State) (ops : List Update)
+    (safe : ∀ i, st i ≤ 32767) (next : State) (done : batch (compute program) ops st = some next) :
+    ∀ i, next i ≤ 32767 := by
+  rw [vectorAgrees] at done
+  induction ops generalizing st with
+  | nil =>
+    change some st = some next at done
+    cases done
+    exact safe
+  | cons u rest ih =>
+    unfold batch at done
+    cases h : target $COUNTERS u.sign (st u.index) u.amount with
+    | blocked | overflow | unavailable => rw [h] at done; cases done
+    | publish y =>
+      rw [h] at done
+      apply ih (put st u.index y) _ done
+      intro i
+      unfold put
+      rcases (Decidable.em (i = u.index)) with eq | ne
+      · rw [if_pos eq]
+        exact bounded _ _ _ _ (safe u.index) (successful h)
+      · rw [if_neg ne]
+        exact safe i
+
+inductive Range where
+  | errno (magnitude : Nat)
+  | limits (low high : Nat)
+
+def priorityAt (p : Code) (bit : Nat) : Range :=
+  if p.policies / bit % 2 = 0 then .errno 22
+  else if p.elevated / bit % 2 = 0 then .limits 0 0 else .limits p.low p.high
+
+def byIndex (p : Code) : Nat → Range
+  | 0 => priorityAt p 1
+  | 1 => priorityAt p 2
+  | 2 => priorityAt p 4
+  | 3 => priorityAt p 8
+  | 4 => priorityAt p 16
+  | 5 => priorityAt p 32
+  | 6 => priorityAt p 64
+  | 7 => priorityAt p 128
+  | _ => .errno 22
+
+def priority (p : Code) (i : Nat) : Range :=
+  if p.policies = 0 then .errno 38 else byIndex p i
+
+def linuxRange : Nat → Range
+  | 0 | 3 | 5 | 6 => .limits 0 0
+  | 1 | 2 => .limits 1 99
+  | _ => .errno 22
+
+theorem priorities (n : Nat) :
+    priority program n = if $PRIORITIES then linuxRange n else Range.errno 38 := by
+  cases n with
+  | zero => rfl
+  | succ n =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      cases n with
+      | zero => rfl
+      | succ n =>
+        cases n with
+        | zero => rfl
+        | succ n =>
+          cases n with
+          | zero => rfl
+          | succ n =>
+            cases n with
+            | zero => rfl
+            | succ n =>
+              cases n with
+              | zero => rfl
+              | succ n =>
+                cases n <;> rfl
+
+def covers : List Bool → List Bool → Bool
+  | [] => fun ys => match ys with
+    | [] => true
+    | _ :: _ => false
+  | a :: xs => fun ys => match ys with
+    | [] => false
+    | b :: rest => match a with
+      | false => covers xs rest
+      | true => match b with
+        | false => false
+        | true => covers xs rest
+
+def pass : List Bool → Nat → Bool
+  | [], _ => false
+  | a :: _, 0 => a
+  | _ :: xs, n+1 => pass xs n
+
+theorem retain {xs ys : List Bool} (h : covers xs ys = true) (n : Nat) :
+    pass xs n = true → pass ys n = true := by
+  induction xs generalizing n ys with
+  | nil => intro hn; cases hn
+  | cons a xs ih =>
+    cases ys with
+    | nil => cases h
+    | cons b ys =>
+      cases a <;> cases b
+      · cases n with
+        | zero => intro hn; cases hn
+        | succ n => exact ih h n
+      · cases n with
+        | zero => intro _; rfl
+        | succ n => exact ih h n
+      · cases h
+      · cases n with
+        | zero => intro _; rfl
+        | succ n => exact ih h n
+
+def old : List Bool := [$BEFORE]
+def candidate : List Bool := [$AFTER]
+def replay : List Bool := [$REPLAY]
+theorem retained : covers old candidate = true := rfl
+theorem repeated : covers candidate replay = true := rfl
+theorem improves : pass old $INDEX = false ∧ pass candidate $INDEX = true := ⟨rfl, rfl⟩
+theorem noRegression (i : Nat) (h : pass old i = true) : pass replay i = true :=
+  retain repeated i (retain retained i h)
+
+/- Group delivery and distinguishing private sends both need to have
+   been admitted before the interval extension can be proposed. -/
+theorem realTimerRoute :
+    (program.features / 32 % 2 = 1 →
+      parent.features / 4 % 2 = 1 ∧ program.features / 4 % 2 = 1 ∧
+      parent.features / 16 % 2 = 1 ∧ program.features / 16 % 2 = 1 ∧
+      0 < parent.clocks ∧ 0 < program.clocks) ∧
+    (parent.features / 32 % 2 = 1 → program.features / 32 % 2 = 1) := by decide
+
+/- Enabling a new family is one intervention. The lower instructions,
+   loader, CPU policy and every parameter following the feature byte stay
+   fixed. Both parent and child have already been decoded on the host. -/
+theorem independentFamilies :
+    (program.features / 64 ≠ parent.features / 64 →
+     (program.features = parent.features + 64 ∨
+      program.features = parent.features + 128) ∧
+     pack program % 256^10 = pack parent % 256^10 ∧ loader = $OLDMODE ∧
+     workers = $OLDCPU) := by decide
+
+/- Abstract direction capability. A chain of fresh opens must remain
+   on the original direction and must fail on the first denied step. -/
+def repeatEnd (held : Bool) : List (Bool × Bool) → Option Bool
+  | [] => some held
+  | (allowed, requested) :: rest =>
+    if allowed && (held == requested) then repeatEnd requested rest else none
+
+theorem streamDirection (xs : List (Bool × Bool)) (original final : Bool)
+    (h : repeatEnd original xs = some final) : final = original := by
+  induction xs generalizing original with
+  | nil => cases h; rfl
+  | cons pair tail ih =>
+    cases pair with
+    | mk live target =>
+      cases live <;> cases original <;> cases target <;>
+        first | exact ih _ h | cases h
+
+/- Requests have already had the retain marker resolved to the current
+   value. Even setting only the effective ID may affect the saved ID.
+   Require a uniform unchanged triple and its original domain. -/
+def confirm (restricted : Bool) (r e s a b : Nat) : Prop :=
+  restricted = false ∧ r = e ∧ r = s ∧ r = a ∧ r = b
+
+theorem unchangedIdentity {restricted : Bool} {r e s a b : Nat}
+    (ok : confirm restricted r e s a b) :
+    restricted = false ∧ a = r ∧ b = e ∧ b = s :=
+  ⟨ok.1, ok.2.2.2.1.symm, ok.2.2.2.2.symm.trans ok.2.1,
+    ok.2.2.2.2.symm.trans ok.2.2.1⟩
+
+#print axioms encoded
+#print axioms extendsParent
+#print axioms instructions
+#print axioms bounded
+#print axioms priorities
+#print axioms improves
+#print axioms localLimits
+#print axioms infer
+#print axioms rollback
+#print axioms vectorAgrees
+#print axioms vectorBounded
+#print axioms noRegression
+#print axioms realTimerRoute
+#print axioms independentFamilies
+#print axioms streamDirection
+#print axioms unchangedIdentity
+end Evolution

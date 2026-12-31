@@ -42,6 +42,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -123,24 +124,32 @@ def build_tool():
     """Builds the package tool. Needs the checkout's broker, which a running
     desktop holds: `push` uses what `prepare` built."""
     # It reads the debug information of whole images each time something is sent.
-    done = cargo_build("kagiroi_pkg_tool", CARGO_PROFILE_DEV_OPT_LEVEL="2")
+    done = cargo_build(TOOL, "kagiroi_pkg_tool", CARGO_PROFILE_DEV_OPT_LEVEL="2")
     if done.returncode:
         raise Failed("パッケージの道具を作れません:\n" + done.stdout[-2000:])
 
 
-def cargo_build(*package, **environment):
-    return subprocess.run(
-        ["out/broker/bin/kagiroi-broker", "--scope", "desktop-packages", "--execution-class",
-         "authority-free-local-diagnostic", "--timeout-secs", "900", "--",
-         "cargo", "build", "--package", *package],
-        cwd=ROOT, env=dict(os.environ, **environment),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+def cargo_build(output, *package, **environment):
+    """Builds `package`, whose program is `output`. For a request it has
+    completed before, the broker answers with that result and runs nothing,
+    even when the build output was reclaimed since. The scope is part of what
+    makes a request the same, so one of its own builds again."""
+    for scope in ("desktop-packages", f"desktop-packages-{time.time_ns()}"):
+        done = subprocess.run(
+            ["out/broker/bin/kagiroi-broker", "--scope", scope, "--execution-class",
+             "authority-free-local-diagnostic", "--timeout-secs", "900", "--",
+             "cargo", "build", "--package", *package],
+            cwd=ROOT, env=dict(os.environ, **environment),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if done.returncode or (ROOT / output).is_file():
+            return done
+    raise Failed(f"ビルドは成功と返りましたが、{output} がありません:\n" + done.stdout[-2000:])
 
 
 def build_commands():
     """Builds the terminal's basic commands; whether they can go on the disk.
     The desktop starts without them too, with those of the last time."""
-    done = cargo_build("kagiroi_commands", "--release", "--target", "aarch64-unknown-linux-musl")
+    done = cargo_build(COMMANDS_PROGRAM, "kagiroi_commands", "--release", "--target", "aarch64-unknown-linux-musl")
     if done.returncode:
         print("kagiroi_update: 端末の基本の命令（ls など）を作れません:\n" + done.stdout[-2000:], file=sys.stderr)
     return done.returncode == 0
@@ -304,13 +313,34 @@ def shelf_folder(folder, scratch):
     return made
 
 
+def shelf_source(folder, scratch):
+    """Normal launches never fetch or build the optional x86-64 reader."""
+    if folder.name != "assemblium":
+        return shelf_folder(folder, scratch)
+    try:
+        payload = runpy.run_path(str(ROOT / "scripts/kagiroi_assemblium.py"))["shelf_payload"]()
+        if not payload:
+            return None
+        made = shelf_folder(folder, scratch)
+        for name, (data, mode) in payload.items():
+            target = made / name
+            with target.open("xb") as out:
+                out.write(data)
+            target.chmod(mode)
+        return made
+    except (ValueError, OSError) as error:
+        print(f"kagiroi_update: Assemblium を棚から除外しました。再準備してください。{error}", file=sys.stderr)
+        return None
+
+
 def shelve(store, listing, scratch):
     """Lays the packages of `apps/shelf` on the shelf of `store`; whether that
     changed it. A shelf that cannot be laid out stays as it is: the desktop
     starts all the same."""
     try:
         folders = sorted(path.parent for path in (ROOT / SHELF).glob(f"*/{MANIFEST}"))
-        made = [sealed(shelf_folder(folder, scratch), listing, scratch) for folder in folders]
+        made = [sealed(source, listing, scratch) for folder in folders
+                if (source := shelf_source(folder, scratch)) is not None]
         return bool(made) and tool("store", "shelve", "--store", store, *(one["path"] for one in made))["changed"]
     except (Failed, OSError) as error:
         print(f"kagiroi_update: 棚はそのままです: {error}", file=sys.stderr)
@@ -532,11 +562,19 @@ def push(disk, folder, profile=None, wait=0, say=print):
     """Puts the package in `folder` on the disk as a proposal, and waits up to
     `wait` seconds for the desktop to take it."""
     supervisor = Path(folder).resolve() == (ROOT / SUPERVISOR).resolve()
+    shelf = Path(folder).resolve().parent == (ROOT / SHELF).resolve()
     name = name_of(folder)
 
     def make(listing, scratch):
         scratch = Path(tempfile.mkdtemp(dir=scratch))
-        update = packed(supervisor_folder(scratch) if supervisor else folder, listing, scratch)
+        source = supervisor_folder(scratch) if supervisor else folder
+        if shelf:
+            # A push or watch of the checkout's recipe needs exactly the same
+            # runtime, fonts and optional inputs as the desktop's shelf.
+            source = shelf_source(Path(folder).resolve(), scratch)
+            if source is None:
+                raise Failed(f"{name} の実行に必要なファイルを準備してから、もう一度試してください")
+        update = packed(source, listing, scratch)
         if update is None:
             return None
         held = current(listing, name)

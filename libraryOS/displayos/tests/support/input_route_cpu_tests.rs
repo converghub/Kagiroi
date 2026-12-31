@@ -201,7 +201,12 @@ fn a_key_typed_into_a_clients_window_is_spent_and_the_desktops_own_is_not() {
         assert!(router::route_key_event(key));
         assert!(!router::should_enqueue_key_for_shell(key));
     }
-    for key in [KeyEvent::CtrlP, KeyEvent::AltTab, KeyEvent::AltDigit(2)] {
+    for key in [
+        KeyEvent::CtrlP,
+        KeyEvent::AltTab,
+        KeyEvent::AltShiftTab,
+        KeyEvent::AltDigit(2),
+    ] {
         assert!(!router::route_key_event(key));
         assert!(router::should_enqueue_key_for_shell(key));
     }
@@ -255,13 +260,15 @@ fn routed_input_changes_only_submitted_cpu_pixels_over_consecutive_frames() {
 }
 
 #[test]
-fn the_palette_a_menu_and_arranging_own_keys_and_pointer_until_they_end() {
+fn what_lies_over_the_windows_owns_keys_and_pointer_until_it_ends() {
     let mut ring = Ring::new(8, 0);
     focus(&mut ring);
     assert!(!router::route_key_event(KeyEvent::CtrlP));
-    let owners: [fn(bool); 3] = [
+    let owners: [fn(bool); 5] = [
         |on| crate::ui::shell_palette::OPEN.set(on),
         |on| crate::ui::shell_menu::OPEN.set(on),
+        |on| crate::ui::shell_welcome::OPEN.set(on),
+        |on| crate::ui::shell_overview::OPEN.set(on),
         |on| crate::ui::window_keys::ACTIVE.set(on),
     ];
     for owner in owners {
@@ -298,7 +305,12 @@ fn keys_go_to_the_memo_window_while_it_has_the_keyboard_and_nowhere_else() {
     assert_eq!(memo::TAKEN.with(|taken| taken.borrow().len()), 5);
     assert!(ring.pop().is_none(), "no client sees them");
     // The desktop's own keys stay the desktop's.
-    for key in [KeyEvent::CtrlP, KeyEvent::AltTab, KeyEvent::F1] {
+    for key in [
+        KeyEvent::CtrlP,
+        KeyEvent::AltTab,
+        KeyEvent::AltShiftTab,
+        KeyEvent::F1,
+    ] {
         assert!(!router::route_key_event(key), "{key:?}");
         assert!(router::should_enqueue_key_for_shell(key), "{key:?}");
     }
@@ -447,6 +459,100 @@ mod spatial_input {
         assert!(Captured::record(UiInput::Key(Char('w')), true).is_none());
         assert!(ring.pop().is_none());
         assert!(!queue.switch_pending());
+    }
+
+    #[test]
+    fn a_key_keeps_the_shift_it_was_pressed_with_until_it_is_handled() {
+        let mut queue = InputQueue::<8>::new();
+        shell_palette::OPEN.set(true);
+        let pressed = [(Tab, true), (Left, false), (Right, true), (Enter, false)];
+        for (key, shift) in pressed {
+            SHIFT.set(shift);
+            assert_eq!(record(&mut queue, UiInput::Key(key)), (true, false));
+        }
+        SHIFT.set(true);
+        assert_eq!(queue.push(Captured::of_line(Tab)), (true, false));
+        // A quick hand has let go of Shift before any of them is handled.
+        SHIFT.set(false);
+        for shift in pressed.map(|(_, shift)| shift).into_iter().chain([true]) {
+            let captured = queue.pop().unwrap();
+            assert_eq!(captured.with_shift(), shift);
+            assert!(matches!(captured.deliver(), Delivery::Shell(_)));
+        }
+        shell_palette::OPEN.set(false);
+    }
+
+    /// Who handles a key out of the queue asks how it was pressed, not how
+    /// the keyboard is now.
+    #[test]
+    fn no_handler_of_a_queued_key_asks_the_keyboard_for_shift() {
+        for (name, source) in [
+            (
+                "shell_palette",
+                include_str!("../../src/ui/shell_palette.rs"),
+            ),
+            (
+                "shell_welcome",
+                include_str!("../../src/ui/shell_welcome.rs"),
+            ),
+            ("find", include_str!("../../src/shell/find.rs")),
+            ("utils", include_str!("../../src/shell/utils.rs")),
+            (
+                "program_keys",
+                include_str!("../../src/shell/program_keys.rs"),
+            ),
+            (
+                "reverse_isearch_surface",
+                include_str!("../../src/shell/commands/reverse_isearch_surface.rs"),
+            ),
+            (
+                "step_input",
+                include_str!("../../src/runtime/loop/shell_task_impl/step_input.rs"),
+            ),
+        ] {
+            assert!(!source.contains("shift_is_held"), "{name}");
+            assert!(source.contains("key_with_shift"), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_comes_over_the_serial_line_of_a_desk_is_the_terminals_whatever_has_the_keyboard() {
+        let mut queue = InputQueue::<8>::new();
+        let mut ring = Ring::new(4, 0);
+        focus(&mut ring);
+        let owners: [fn(bool); 5] = [
+            |_| {},
+            |on| memo::KEYBOARD.set(on),
+            |on| client_seat::TAKES.set(on),
+            |on| shell_palette::OPEN.set(on),
+            |on| shell_palette::CITY.set(on),
+        ];
+        for owner in owners {
+            owner(true);
+            for key in [Char('l'), Char('s'), Enter] {
+                assert_eq!(queue.push(Captured::of_line(key)), (true, false));
+            }
+            // It waits for nobody: a switch to the city is not its concern.
+            assert!(!queue.switch_pending());
+            for key in ["Char('l')", "Char('s')", "Enter"] {
+                let captured = queue.pop().unwrap();
+                assert!(captured.is_of_line());
+                let Delivery::Shell(event) = captured.deliver() else {
+                    panic!("{key} was lost");
+                };
+                assert_eq!(format!("{event:?}"), key);
+            }
+            owner(false);
+        }
+        assert!(ring.pop().is_none());
+        assert!(memo::TAKEN.with(|keys| keys.borrow().is_empty()));
+        // One of the keyboard is not marked, and goes where it always did.
+        assert!(Captured::record(UiInput::Key(Char('x')), false).is_none());
+        assert_eq!(ring.pop().unwrap().a, i32::from(b'x'));
+        shell_palette::OPEN.set(true);
+        let own = Captured::record(UiInput::Key(Char('x')), false).unwrap();
+        assert!(!own.is_of_line());
+        shell_palette::OPEN.set(false);
     }
 
     #[test]

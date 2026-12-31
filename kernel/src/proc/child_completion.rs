@@ -31,6 +31,33 @@ pub(crate) fn child_by_reported_pid(parent: u32, reported: u32) -> Option<u32> {
     })
 }
 
+/// Who takes in the children of an ending group: the nearest ancestor in
+/// its own domain that asked for orphans, otherwise the domain's first
+/// process, if it has one. `parent_of` gives a live group's parent, whether
+/// it is in the same domain and whether it asked.
+#[cfg(any(test, kagiroi_linux_personality_active))]
+pub(crate) fn adopter(
+    pid: u32,
+    parent: u32,
+    init: Option<u32>,
+    groups: usize,
+    parent_of: impl Fn(u32) -> Option<(u32, bool, bool)>,
+) -> Option<u32> {
+    let mut at = parent;
+    // No chain is longer than the number of groups.
+    for _ in 0..groups {
+        if at == 0 || Some(at) == init || at == pid {
+            break;
+        }
+        match parent_of(at) {
+            Some((_, true, true)) => return Some(at),
+            Some((next, true, false)) => at = next,
+            _ => break,
+        }
+    }
+    init
+}
+
 // PROC_STATE stays held while live children and the ledger follow their new
 // parent. Staging a terminal record uses the same lock order.
 #[cfg(kagiroi_linux_personality_active)]
@@ -157,6 +184,39 @@ mod tests {
         assert!(store.consume_if(CHILD, |value| child_record_matches(value, 2, Some(9))));
         assert_eq!(store.read(CHILD, true), CompletionState::Missing);
         assert_eq!(store.matching(|_| true).count(), 0);
+    }
+
+    #[test]
+    fn orphans_go_to_the_nearest_ancestor_that_asked_in_the_same_domain() {
+        // Group, parent, same domain, asked. 1 is the domain's first process.
+        let of = |groups: &'static [(u32, u32, bool, bool)]| {
+            move |at| {
+                let found = groups.iter().find(|group| group.0 == at)?;
+                Some((found.1, found.2, found.3))
+            }
+        };
+        let plain = of(&[
+            (1, 0, true, false),
+            (2, 1, true, false),
+            (3, 2, true, false),
+        ]);
+        assert_eq!(adopter(4, 3, Some(1), 4, plain), Some(1));
+        let nested = of(&[(1, 0, true, false), (2, 1, true, true), (3, 2, true, true)]);
+        assert_eq!(adopter(4, 3, Some(1), 4, nested), Some(3));
+        assert_eq!(adopter(3, 2, Some(1), 4, nested), Some(2));
+        // The ending group's own request ends with it.
+        assert_eq!(adopter(2, 1, Some(1), 4, nested), Some(1));
+        // An asking ancestor outside the domain takes nothing.
+        let outside = of(&[(9, 1, false, true), (3, 9, true, false)]);
+        assert_eq!(adopter(4, 3, Some(2), 3, outside), Some(2));
+        // A parent that is gone, and a chain that never ends.
+        assert_eq!(adopter(4, 8, Some(1), 3, plain), Some(1));
+        let ring = of(&[(5, 6, true, false), (6, 5, true, false)]);
+        assert_eq!(adopter(4, 5, Some(1), 3, ring), Some(1));
+        // A domain without a first process: only who asked takes them in.
+        assert_eq!(adopter(4, 3, None, 4, nested), Some(3));
+        assert_eq!(adopter(4, 3, None, 4, plain), None);
+        assert_eq!(adopter(4, 0, None, 4, nested), None);
     }
 
     #[test]

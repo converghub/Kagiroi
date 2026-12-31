@@ -266,14 +266,54 @@ categories:
       # kernel/src/cap/res_table.rs
       # kernel/src/proc/retained_exit.rs sha256=37b72aeb500015b857416750438e33da3ef9693f1110cd82042203147ee5e482
       # kernel/src/sched/execution_creation.rs sha256=bc1f522cb13e08bdb0d9d4d12e8aa0eae15bd24e0fa27508487bbc3aaea31493
+      - path: "kernel/src/sched/reservation.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "7a318e2b223cba784c22b9ed1a1336959923a9e8901fec1827b052171b4760cc"
+        kernel_fact: "Admission and the actual reservation core mask are held in the scheduler. Changing a reservation cannot strand an execution whose selected cores are disjoint."
+        policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+        policy_function: "sched_setaffinity"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "cpu_selection_and_observation_are_checked_self_operations"
+      - path: "kernel/src/arch/aarch64/usermode/context.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "5dcadda05efb03cdbc6de40d62ff78de3c480c441009811694bc1548d6f09b6a"
+        kernel_fact: "If a CPU choice excludes the current core, exception return must publish the saved frame for dispatch before another user instruction."
+        policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+        policy_function: "sched_setaffinity"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "cpu_selection_and_observation_are_checked_self_operations"
+      - path: "kernel/src/sched/config.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "c3ff305c08fe0cb0df1d7b6875380299f49002b438bada4ae59d705a8c976030"
+        kernel_fact: "The scheduler protects each generation and stores allocation and choice together. Neither selection nor transfer may widen a grant."
+        policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+        policy_function: "sched_setaffinity"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "cpu_selection_and_observation_are_checked_self_operations"
+      # Prior ownership evidence for kernel/src/arch/aarch64/fido_device.rs
+      # responsibility: isolation
+      # source_sha256: "08e43bb706d001e41ce6005044a32c732e401408f607e5ae714377e14f686b9a"
+      # kernel_fact: "The libOS selects a claim or a probe and renders the reply. The kernel binds the real leader, live grant, root, filter and device generation at claim time and again on held reads."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "hidraw_path"
+      # test_file: "kernel/tests/linux_uevent_monitor.rs"
+      # test_name: "a_numberless_device_claim_rechecks_the_exact_subject_and_current_device"
       - path: "kernel/src/arch/aarch64/fido_device.rs"
-        responsibility: isolation
-        source_sha256: "08e43bb706d001e41ce6005044a32c732e401408f607e5ae714377e14f686b9a"
-        kernel_fact: "The libOS selects a claim or a probe and renders the reply. The kernel binds the real leader, live grant, root, filter and device generation at claim time and again on held reads."
+        responsibility: protection
+        source_sha256: "a4f301f39184bbb0ec22bb3defb12372de29b5276c3523156b0282fdd3fa588f"
+        kernel_fact: "The live handle and immutable access are checked against the current device grant. Only the captured open description supplies status for a held handle."
         policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
         policy_function: "hidraw_path"
-        test_file: "kernel/tests/linux_uevent_monitor.rs"
-        test_name: "a_numberless_device_claim_rechecks_the_exact_subject_and_current_device"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      - path: "kernel/src/arch/aarch64/fido_events.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "b74053e1cb1fb921bc78796bc15941053d2ac274d72a9dc0cf9077322fdff307"
+        kernel_fact: "A granted event subscription gets an independent description for its bell. Allocation in the subject table is bounded before publication."
+        policy_owner: "libraryOS/linux_libos/src/image/uevent.rs"
+        policy_function: "create"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
       - path: "kernel/src/arch/aarch64/syscall/el0_abort_access.rs"
         responsibility: isolation
         source_sha256: "268e10c9b16e05d44683df11e05777e52dac01f9f8e2765cbcf340f944040aba"
@@ -288,14 +328,20 @@ categories:
       # libraryOS/displayos/src/storage/live_source.rs (RepairWatch::observe)
       # selects the source and the repair. kernel/tests/el1_handoff.rs
       # only_a_completed_and_healthy_return_reports_the_exact_counter_pair.
+      # Previous owner for ce2bd59320a6d999c1bb85ee9235ff67cb4e3cf8de364017a79170e7a92ea4b6
+      # kernel_fact: "The trap binds the current subject once. Reserved tasks leave before the fixed swap or address pin. Only an enrolled process reaches the low calling convention. The newer-code call exists only with aarch64-live-kernel and answers the fixed DisplayOS alone. A blocked DisplayOS handoff retries only after dropping temporary dispatch custody."
+      # policy_owner: "libraryOS/displayos/src/runtime/tasks/wayland_runtime/wayland_dispatch.rs"
+      # policy_function: "ensure_shm_pool_mapped"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "reserved_services_map_only_held_memory_and_only_display_releases_passed_channels"
       - path: "kernel/src/arch/aarch64/syscall/trap_entry.rs"
         responsibility: resource_multiplexing
-        source_sha256: "ce2bd59320a6d999c1bb85ee9235ff67cb4e3cf8de364017a79170e7a92ea4b6"
-        kernel_fact: "The trap binds the current subject once. Reserved tasks leave before the fixed swap or address pin. Only an enrolled process reaches the low calling convention. The newer-code call exists only with aarch64-live-kernel and answers the fixed DisplayOS alone. A blocked DisplayOS handoff retries only after dropping temporary dispatch custody."
-        policy_owner: "libraryOS/displayos/src/runtime/tasks/wayland_runtime/wayland_dispatch.rs"
-        policy_function: "ensure_shm_pool_mapped"
-        test_file: "kernel/tests/bell.rs"
-        test_name: "reserved_services_map_only_held_memory_and_only_display_releases_passed_channels"
+        source_sha256: "760a6c27fc4139edc74e6ddef7918256a6fae0e115afced9a76e3de385d5e39c"
+        kernel_fact: "Only the trap can place the first EL0 register copy before entering a handler. The original SP is returned unchanged. Every destination still requires the current execution to be able to write it."
+        policy_owner: "libraryOS/linux_libos/src/image/work.rs"
+        policy_function: "register"
+        test_file: "kernel/tests/svc_redirect.rs"
+        test_name: "a_redirect_preserves_the_interrupted_sp_and_never_reuses_a_nested_frame"
       - path: "kernel/src/cap/call_filter_proof.rs"
         responsibility: protection
         source_sha256: "c3ae5ec5d2647f50bd9d54e0bb7130cef71ba7befb095e274597d7944cb18de8"
@@ -312,14 +358,126 @@ categories:
         policy_function: "create"
         test_file: "kernel/tests/linux_fido_sysfs.rs"
         test_name: "only_a_granted_subject_reaches_the_route_or_holds_the_root_descriptor"
-      - path: "kernel/src/ipc/resident_channel.rs"
+      - path: "kernel/src/cap/domain_objects.rs"
+        responsibility: isolation
+        source_sha256: "9d12d77d8986b9ae9a3782844c68994cc422812739394864ad56b9f4fbf057c1"
+        kernel_fact: "The admitted live subject owns this namespace mapping. Installing a new handle creates a distinct open description without extending its access."
+        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+        policy_function: "open"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      # Prior ownership evidence for kernel/src/ipc/channel.rs
+      # responsibility: protection
+      # source_sha256: "c549c1260e8bbba8485524dd6307f18aa8f9bce499585d6c37ec8f9b5aa5e20b"
+      # kernel_fact: "The channel alone retains a non-reused identity, direction, queue geometry and the current rights of both endpoints. The opaque caller word cannot substitute for these facts."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "one_byte_stream_has_a_shared_identity_and_directional_access_even_after_narrowing"
+      - path: "kernel/src/ipc/channel.rs"
         responsibility: protection
-        source_sha256: "bbefc0019515b3c3ed78e4fe1092a0d449cbcf53a418350fe45f4df0ca5f9eb9"
-        kernel_fact: "The registry binds the current recipient before inspecting its existing table. The memory owner enforces a readable held object, read-only aliases and full retained page coverage. Only the display receiver can release those objects."
-        policy_owner: "libraryOS/linux_compat/src/api.rs"
-        policy_function: "map_received"
+        source_sha256: "14b82ed11e5aaf0c34e9ade12bd5b010e5aa79ae347e22b5f2d710b62d4e14d1"
+        kernel_fact: "The channel alone retains a non-reused identity, direction, queue geometry, the current rights of both endpoints and the domain of an unrestricted maker. A holder reaches the other end only in that domain, and never a right that end has given up. The opaque caller word cannot substitute for these facts."
+        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+        policy_function: "reopen_stream"
         test_file: "kernel/tests/bell.rs"
-        test_name: "reserved_services_map_only_held_memory_and_only_display_releases_passed_channels"
+        test_name: "only_the_makers_domain_opens_the_other_direction_of_a_byte_stream"
+      # Prior ownership evidence for kernel/src/ipc/channel_io.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "f7ab777dbb31cf946af2650e17a0d744777028df0d82dc3c5fcc43f65d5ab111"
+      # kernel_fact: "Only successful delivery or a superseded publication permanently detaches the old resource. Exact rollback preserves the old claims without retaining the provisional endpoint."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "only_an_exactly_restored_offer_preserves_the_displaced_owners_claims"
+      # Prior ownership evidence for kernel/src/ipc/channel_io.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "0015d97f7c381321bc43daf87f3db7d214d842eeea9a08c96af857c06d53a073"
+      # kernel_fact: "A receive may publish only the prefix that fits the destination table. Its report names each successful publication and marks the omitted suffix before releasing the transferred holds."
+      # policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+      # policy_function: "limit"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "allocation_bounds_are_checked_and_exchanged_under_the_callers_table_lock"
+      # Prior ownership evidence for kernel/src/ipc/channel_io.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "1d2698b941b43d68ac1b51234701379abf5c16c755801f1c53ee32e31fad2684"
+      # kernel_fact: "The receiver table installs whole transport units. A peek leaves queued ownership intact and a truncated receipt cannot consume a partial unit as a successful transfer. The libOS interprets public descriptors."
+      # policy_owner: "libraryOS/linux_libos/src/image/rights.rs"
+      # policy_function: "adopt"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "native_channel_groups_validate_provenance_and_preserve_receipts"
+      - path: "kernel/src/ipc/channel_io.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "edab16b95ef26c55af753ce399a47cd7c3b31daeeae7dcde3b28d4129a07f8e2"
+        kernel_fact: "The maker of a one-way byte stream is fixed when its channel is made, by the caller that is charged for it. A receiver table installs whole transport units, and a peek or a truncated receipt leaves queued ownership intact."
+        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+        policy_function: "reopen_stream"
+        test_file: "kernel/tests/bell.rs"
+        test_name: "only_the_makers_domain_opens_the_other_direction_of_a_byte_stream"
+      # Prior ownership evidence for kernel/src/ipc/resident_channel.rs
+      # responsibility: protection
+      # source_sha256: "bbefc0019515b3c3ed78e4fe1092a0d449cbcf53a418350fe45f4df0ca5f9eb9"
+      # kernel_fact: "The registry binds the current recipient before inspecting its existing table. The memory owner enforces a readable held object, read-only aliases and full retained page coverage. Only the display receiver can release those objects."
+      # policy_owner: "libraryOS/linux_compat/src/api.rs"
+      # policy_function: "map_received"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "reserved_services_map_only_held_memory_and_only_display_releases_passed_channels"
+      # Prior ownership evidence for kernel/src/ipc/resident_channel.rs
+      # responsibility: protection
+      # source_sha256: "7475cb7ebb081236587683c8ad5d16318459a6a608599460e60575f1e6f1a80f"
+      # kernel_fact: "Every placement resolves the old descriptor in the named table and captures the actual group. An offer applies the release only upon confirmed displacement."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "only_an_exactly_restored_offer_preserves_the_displaced_owners_claims"
+      # Prior ownership evidence for kernel/src/ipc/resident_channel.rs
+      # responsibility: isolation
+      # source_sha256: "22b5be570805cfe6bef7e3da12a97262037384849c1bfadacadac09fcdf0e817"
+      # kernel_fact: "Passing a handle preserves the original open description. Conversion to a restricted workspace barrier creates independent authority. The channel end and its current status are read from the held entry."
+      # policy_owner: "libraryOS/linux_libos/src/image/pipe.rs"
+      # policy_function: "query"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      # Prior ownership evidence for kernel/src/ipc/resident_channel.rs
+      # responsibility: isolation
+      # source_sha256: "1769fa05dfea71fc3e054874ed98144ccb96bb38f9f13b4a7a96d88b56771756"
+      # kernel_fact: "Capture the group from the actual caller table after admission and preserve the ordered captured objects. Only the owner table can check a companion relationship."
+      # policy_owner: "libraryOS/linux_libos/src/image/rights.rs"
+      # policy_function: "expand"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "native_channel_groups_validate_provenance_and_preserve_receipts"
+      - path: "kernel/src/ipc/resident_channel.rs"
+        responsibility: isolation
+        source_sha256: "af04beec83be08a2da3a6336ad389067dd096cefa96c81f1a91cbe52ff749dbc"
+        kernel_fact: "Only the task registry knows, when a stream is made, whether its maker is unrestricted and which domain it is in. A confined maker and one with changed credentials leave no domain behind. A group is captured from the actual caller table after admission."
+        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+        policy_function: "reopen_stream"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "reopening_a_stream_retains_a_live_direction_and_allocates_fresh_status"
+      - path: "kernel/src/memory/arch/aarch64_image_replacement.rs"
+        responsibility: protection
+        source_sha256: "13d83cc713cf23e7dcc408fddef378e94c89c004e07188c193fad1f8130a1801"
+        kernel_fact: "The unpublished memory builder knows the exact staged pages, retained backing and range conflicts. The libOS chooses which private pages may start empty."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "map_zero"
+        test_file: "kernel/src/memory/arch/aarch64_record.rs"
+        test_name: "image_zero_reservation_never_replaces_a_stack_page_file_or_backing"
+      - path: "kernel/src/memory/arch/aarch64_record.rs"
+        responsibility: isolation
+        source_sha256: "6f60f6b61387be75a88d2bf74f69ca63eaa99f6965fc63dc989fefa0af62a739"
+        kernel_fact: "The per-root record rejects overlap with existing image, stack or file ownership. The full reserved range counts toward resource limits and its holes remain private across a clone."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "map_zero"
+        test_file: "kernel/src/memory/arch/aarch64_record.rs"
+        test_name: "sparse_image_range_counts_in_full_and_inherits_only_metadata_for_holes"
+      - path: "kernel/src/memory/arch/unpublished_file_range.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "1f788f2085513f5f95a1813b0a210c9bbe8ebf58461e618f88744595075c34f2"
+        kernel_fact: "Boot file spans and anonymous reservations share one bounded journal. They may never occupy the same page or overlap a staged leaf."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "map_zero"
+        test_file: "kernel/tests/boot_archive_loading.rs"
+        test_name: "zero_and_file_spans_share_one_disjoint_bounded_journal"
       - path: "kernel/src/memory/bounded_user_text.rs"
         responsibility: protection
         source_sha256: "211494bea2dd51dea126274924b011b05acc9982e9e4c70b4ca4e64e437ab52d"
@@ -336,27 +494,91 @@ categories:
         policy_function: "limit"
         test_file: "kernel/tests/proc_self.rs"
         test_name: "every_operation_acts_on_the_caller_alone_and_refuses_unused_registers"
+      - path: "kernel/src/memory/descriptor_mapping.rs"
+        responsibility: protection
+        source_sha256: "6fe860435e3f6f6bc461fb8fdac9e5122bc98bb0fc49002c98b2ad07cf9f6dd6"
+        kernel_fact: "Only the held descriptor binds the immutable data right to the exact backing before any page is mapped. libOS owns placement and copy fallback."
+        policy_owner: "libraryOS/linux_libos/src/image/memory.rs"
+        policy_function: "mmap"
+        test_file: "kernel/tests/compat_connection.rs"
+        test_name: "name_only_boot_handles_are_checked_before_data_or_mapping_effects"
+      - path: "kernel/src/memory/shared_object_io.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "b4fd7ff61a3d57e977731fee0deb0284271a856172b11a176aea8e58e4a9188a"
+        kernel_fact: "Only the locked memory object knows the current end of all concurrent writes. Copy-in precedes acquisition and placement. Separate descriptions cannot reserve overlapping append regions."
+        policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+        policy_function: "lseek"
+        test_file: "kernel/tests/description_io.rs"
+        test_name: "overlapping_writers_reserve_disjoint_chunks_across_descriptions"
+      # Prior ownership evidence for kernel/src/proc/arch/aarch64_image_replacement.rs
+      # responsibility: isolation
+      # source_sha256: "50b63f5ccff357268424f2a47cce96494be8d85924b3abb5e62231c4ba43206d"
+      # kernel_fact: "Only an unpublished image under a retained builder may add a private zero range. No active image or sibling can be selected by this request."
+      # policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+      # policy_function: "map_zero"
+      # test_file: "kernel/tests/boot_archive_loading.rs"
+      # test_name: "zero_and_file_spans_share_one_disjoint_bounded_journal"
+      - path: "kernel/src/proc/arch/aarch64_image_replacement.rs"
+        responsibility: isolation
+        source_sha256: "96b912991c973bb9356e5d9f462432821be5d7f81fbf11b9c472a4070b5bdb04"
+        kernel_fact: "An unpublished image names the one execution it is for. Only an unpublished image under a retained builder may add a private zero range, and no active image or sibling can be selected by a request."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      # Prior ownership evidence for kernel/src/proc/call_filter_active.rs
+      # responsibility: protection
+      # source_sha256: "c74f37f3c2d0a09ec5896747096b1c6d215c726d4595d6f5deede74f00771a39"
+      # kernel_fact: "The task owner retains the ticket, register identity, current root and filter chain. It keeps the word of what the task gave up: bits are only added, children inherit it, and the Kernel gives it no meaning. Program admission revalidates them after copy and before publication. A native operation cannot expand the allowed scope. After a fatal group mark the kernel snapshots those exact task IDs, drops the state lock and signals their waitsets."
+      # policy_owner: "libraryOS/linux_libos/src/image/sandbox.rs"
+      # policy_function: "upload_program"
+      # test_file: "kernel/tests/linux_seccomp_filter.rs"
+      # test_name: "native_calls_skip_the_linux_filter_and_follow_the_native_scope"
+      # Prior ownership evidence for kernel/src/proc/call_filter_active.rs
+      # responsibility: protection
+      # source_sha256: "bd1466b34a36df37a1efa893b8643c0e7dc2b9aa63e93d538b7b660eeb3c801b"
+      # kernel_fact: "The task owner retains the ticket, register identity, current root and filter chain. It keeps the word of what the task gave up: bits are only added, children inherit it, and the Kernel gives it no meaning. Program admission revalidates them after copy and before publication. A native operation cannot expand the allowed scope. After a fatal group mark the kernel snapshots those exact task IDs, drops the state lock, signals their waitsets and makes them runnable, so a member asleep off its core also ends."
+      # policy_owner: "libraryOS/linux_libos/src/image/sandbox.rs"
+      # policy_function: "upload_program"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "kill_is_asynchronous_and_dispositions_are_shared_by_the_group"
       - path: "kernel/src/proc/call_filter_active.rs"
         responsibility: protection
-        source_sha256: "c74f37f3c2d0a09ec5896747096b1c6d215c726d4595d6f5deede74f00771a39"
-        kernel_fact: "The task owner retains the ticket, register identity, current root and filter chain. It keeps the word of what the task gave up: bits are only added, children inherit it, and the Kernel gives it no meaning. Program admission revalidates them after copy and before publication. A native operation cannot expand the allowed scope. After a fatal group mark the kernel snapshots those exact task IDs, drops the state lock and signals their waitsets."
-        policy_owner: "libraryOS/linux_libos/src/image/sandbox.rs"
-        policy_function: "upload_program"
-        test_file: "kernel/tests/linux_seccomp_filter.rs"
-        test_name: "native_calls_skip_the_linux_filter_and_follow_the_native_scope"
+        source_sha256: "e5fc3711c4a914af3e3d6b4ad1fe6f9f5e3c6d7f5e50ad3fe408eb9895ee5ef6"
+        kernel_fact: "A judged call is reissued only in one of the two fixed forms of an image replacement, whose every other register is zero. The task owner retains the ticket, register identity, current root and filter chain, and program admission revalidates them after copy and before publication."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
       # #526: Only the clone origin observes capture, context and reservation
       # failure separately. libOS sees a final errno. No policy or retry added.
       # kernel/src/sched/execution_clone_origin.rs sha256=c053d5ee69545bb7ed5d327ec90a4f288bff82f99659a239678e8e0fadc9dc8a
       # kernel/src/proc/image_replacement_timing.rs sha256=846560e7b4f6f393a5f88d39778a45b23258f5c35d4f91f589fe05bf56a19177
       # Regression: execution_rejection_keeps_independent_first_rows_and_inflight_missing
+      # Prior ownership evidence for kernel/src/proc/clone_child.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "5a2111828fd900a61afd80268406e73e07731f2a801af5fd2747a58f9fe22d53"
+      # kernel_fact: "The clone owner binds both reservations and the shared tables to the accepted plan before publication. Abort consumes the same closed child, retained parent attachment and exact child pin without publishing execution membership. Only that owner can observe a failed shared-root attachment, closed-address check or publication. The first busy record preserves the error and grants no retry."
+      # policy_owner: "libraryOS/linux_libos/src/image/clone.rs"
+      # policy_function: "redirect"
+      # test_file: "kernel/src/sched/execution_clone_origin_core.rs"
+      # test_name: "reject_or_executor_failure_resumes_parent_with_negative_errno_only"
+      # Prior ownership evidence for kernel/src/proc/clone_child.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "b1b52e4c29115cdfc1f3fa965efbd9ac69f266fb25197f7613ae62bb2c192304"
+      # kernel_fact: "The clone owner binds both reservations and the shared tables to the accepted plan before publication. A vfork child can ask for the parent that waits for it from its first instruction, so the owner records that relation before the commit that lets the child run. Abort consumes the same closed child, retained parent attachment and exact child pin without publishing execution membership. The first busy record preserves the error and grants no retry."
+      # policy_owner: "libraryOS/linux_libos/src/image/clone.rs"
+      # policy_function: "redirect"
+      # test_file: "kernel/tests/execution_lifecycle_output.rs"
+      # test_name: "a_vfork_child_is_announced_before_it_can_run"
       - path: "kernel/src/proc/clone_child.rs"
         responsibility: resource_multiplexing
-        source_sha256: "5a2111828fd900a61afd80268406e73e07731f2a801af5fd2747a58f9fe22d53"
-        kernel_fact: "The clone owner binds both reservations and the shared tables to the accepted plan before publication. Abort consumes the same closed child, retained parent attachment and exact child pin without publishing execution membership. Only that owner can observe a failed shared-root attachment, closed-address check or publication. The first busy record preserves the error and grants no retry."
+        source_sha256: "cbc92977a8e1446cadc71a0dbb389904a0a3d38aa957fd0b49deedca1cfafa29"
+        kernel_fact: "A new execution has a CPU allocation and a separate choice within that allocation. A child needs both before it may run."
         policy_owner: "libraryOS/linux_libos/src/image/clone.rs"
         policy_function: "redirect"
-        test_file: "kernel/src/sched/execution_clone_origin_core.rs"
-        test_name: "reject_or_executor_failure_resumes_parent_with_negative_errno_only"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "cpu_selection_and_observation_are_checked_self_operations"
       - path: "kernel/src/proc/compat_service_binding.rs"
         responsibility: isolation
         source_sha256: "aa7056f8a70a320a1ae6e11ac9253afaf17c5191aa400d5982463eba13203e6a"
@@ -365,22 +587,118 @@ categories:
         policy_function: "admit"
         test_file: "kernel/tests/compat_connection.rs"
         test_name: "a_workspace_replacement_reclaims_windows_offers_and_tokens_at_its_exact_generation"
+      # Prior ownership evidence for kernel/src/proc/descriptor_io.rs
+      # responsibility: isolation
+      # source_sha256: "236284f5e40372780e48e2749bb049fd7109e691f2559a40538b4b98104785e4"
+      # kernel_fact: "Snapshot the descriptor before copying. Remove and replace under the table lock and finish the detached owner after unlocking."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "create"
+      # test_file: "kernel/src/proc/descriptor_retirement_tests.rs"
+      # test_name: "dup_same_pipe_establishes_successor_before_predecessor_retirement"
       - path: "kernel/src/proc/descriptor_io.rs"
-        responsibility: isolation
-        source_sha256: "236284f5e40372780e48e2749bb049fd7109e691f2559a40538b4b98104785e4"
-        kernel_fact: "Snapshot the descriptor before copying. Remove and replace under the table lock and finish the detached owner after unlocking."
-        policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
-        policy_function: "create"
-        test_file: "kernel/src/proc/descriptor_retirement_tests.rs"
-        test_name: "dup_same_pipe_establishes_successor_before_predecessor_retirement"
+        responsibility: resource_multiplexing
+        source_sha256: "c01a5d94c3b4ca4562dea6b1f467f7f94b501e2ffa5ca8f8acfd7d977b36a754"
+        kernel_fact: "The captured handle carries the immutable data right at transfer. Reject a name-only handle before copying. A held object and position survive slot reuse and resize."
+        policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+        policy_function: "lseek"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      # Prior ownership evidence for kernel/src/proc/descriptor_table.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "4976011354a13259d3307d05761ef33942682e30fa591dc538eb9781c843d289"
+      # kernel_fact: "The table alone owns the free-number cursor and can publish directly in the requested range without temporary descriptors or accidental range lock release."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe.rs"
+      # policy_function: "start"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "allocation_floor_is_bounded_and_does_not_replace_or_retire_any_holder"
+      # Prior ownership evidence for kernel/src/proc/descriptor_table.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "08cd4282662eb32422feb2054501210ca35681d365e5025f9a68b4b1bdda81c3"
+      # kernel_fact: "The table binds a placement to its exact publication, distinguishing restoration from a competing reuse. Only a confirmed closure ends claims. Both provisional and retired endpoint holds are finished outside the guards."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "only_an_exactly_restored_offer_preserves_the_displaced_owners_claims"
+      # Prior ownership evidence for kernel/src/proc/descriptor_table.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "2a9b01f0fc4d5005f6e26dffc2a5c78fb4be9e3aa35e2436451d7b8f0d469dd0"
+      # kernel_fact: "The table owns the free-number cursor and its locked upper limits. A lower bound on available capacity never retires existing publications or lets a later exchange raise the ceiling. A pair is published atomically."
+      # policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+      # policy_function: "limit"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "lowering_bounds_blocks_destinations_but_preserves_sources_and_the_free_cursor"
+      # Prior ownership evidence for kernel/src/proc/descriptor_table.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "64f43f2e8da12ae7f824ef9ffdad4d8fe78b161aa67ee1ca080dbeca1bec645d"
+      # kernel_fact: "The table owns the free-number cursor and its locked upper limits. A lower bound on available capacity never retires existing publications or lets a later exchange raise the ceiling. A pair or native group is published atomically. Native slots do not become user destinations when the bound changes."
+      # policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+      # policy_function: "limit"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "lowering_bounds_blocks_destinations_but_preserves_sources_and_the_free_cursor"
+      # Prior ownership evidence for kernel/src/proc/descriptor_table.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "81d232e77254922bd6a66f153c97c674ae6567d28c373940eefe7f1f2b64ab09"
+      # kernel_fact: "The table holds the matched reader in a private slot under the same lock as the pair check. Private allocations are bounded and never enlarge the public descriptor range."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "pin"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "paired_holds_survive_loss_of_the_public_number_without_extending_the_limit"
+      - path: "kernel/src/proc/descriptor_table.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "04e823f6e34755c04bbb68e8354c68529ada4ed27f0100e3516d32b1ac96044f"
+        kernel_fact: "Reserve and publish a group under one lock. Only verified companions of the original public description can occupy its bounded private slots. The table never publishes a partial group."
+        policy_owner: "libraryOS/linux_libos/src/image/rights.rs"
+        policy_function: "adopt"
+        test_file: "kernel/tests/bell.rs"
+        test_name: "native_channel_groups_validate_provenance_and_preserve_receipts"
+      # Prior ownership evidence for kernel/src/proc/event_upcall.rs
+      # responsibility: isolation
+      # source_sha256: "6736f597364bc07ad57981d1d75d108ce55d550d6efe0443e012501410890d2b"
+      # kernel_fact: "The task registry owns pending events and the interrupted registers of this exact root. Only a matching receiver may take the one-shot fault record."
+      # policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
+      # policy_function: "libos_signal_upcall"
+      # test_file: "kernel/tests/el0_abort_access.rs"
+      # test_name: "only_a_matching_page_failure_gets_the_actual_trap_registers"
+      # Prior ownership evidence for kernel/src/proc/event_upcall.rs
+      # responsibility: isolation
+      # source_sha256: "c3a414ee7cc4d1c8a91fe862a3a4c56d2b5ece6005f1af688026c1b8a32e8234"
+      # kernel_fact: "The registry alone observes an eligible one-shot tick on an exact member at the return boundary. It snapshots both live identities in the receiver view before a sender can retire and wakes peers with that exact bank after admission. No other group can register a counter on this bank."
+      # policy_owner: "libraryOS/linux_libos/src/signal_wait.rs"
+      # policy_function: "fields"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "the_receiver_view_and_both_live_rows_determine_the_origin"
+      # Prior ownership evidence for kernel/src/proc/event_upcall.rs
+      # responsibility: isolation
+      # source_sha256: "f7c0e4d9b1b204b759dc72c7ecb5383b5ee380f066e61f6a2338b6b1fce513ae"
+      # kernel_fact: "Only a registered task may request origins on its own execution or observe a counter by slot and cookie. Transfer of a pending origin requires a matching registration in both images."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe.rs"
+      # policy_function: "start"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "an_ordinary_take_discard_or_incompatible_registration_cannot_restore_a_sender"
+      # Prior ownership evidence for kernel/src/proc/event_upcall.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "f9f4497285a61e5ab7734ac5f9be008ae6ab1661915d716fa7f4ec8f03582c12"
+      # kernel_fact: "Only the scheduler knows whether a core still holds a waiting thread or has taken other work. A signal first sets the ready bit of that exact thread and then makes it runnable, outside every registry and queue guard, so a waiter without a run-queue row does not sleep until its own deadline. Both steps refuse a thread that ended. Registered origins and counters stay bound to one execution as before."
+      # policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
+      # policy_function: "timedwait"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "every_signal_wake_also_makes_its_waiter_runnable"
+      # Prior ownership evidence for kernel/src/proc/event_upcall.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "a914609a3abcc234a794e5098a72bb028ac96f4f7fee759349c699cc1f90fbaa"
+      # kernel_fact: "Only the scheduler knows whether a core still holds a waiting thread or has taken other work. A wake first sets the ready bit of that exact thread and then makes it runnable, outside every registry and queue guard. A leader asked to go on as another thread of its group is woken the same way, and refuses if it ended."
+      # policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
+      # policy_function: "timedwait"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "every_signal_wake_also_makes_its_waiter_runnable"
       - path: "kernel/src/proc/event_upcall.rs"
-        responsibility: isolation
-        source_sha256: "6736f597364bc07ad57981d1d75d108ce55d550d6efe0443e012501410890d2b"
-        kernel_fact: "The task registry owns pending events and the interrupted registers of this exact root. Only a matching receiver may take the one-shot fault record."
+        responsibility: resource_multiplexing
+        source_sha256: "d715a371e9350f92788af4a5bef8dee903c3c3b6d9227d9a0e6c1e65976227ff"
+        kernel_fact: "Only the admission lock fixes the target and its domain. The destination of a pending event must stay known even without a sender record."
         policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
-        policy_function: "libos_signal_upcall"
-        test_file: "kernel/tests/el0_abort_access.rs"
-        test_name: "only_a_matching_page_failure_gets_the_actual_trap_registers"
+        policy_function: "pending"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "the_receiver_view_and_both_live_rows_determine_the_origin"
       - path: "kernel/src/proc/filter_program_install.rs"
         responsibility: protection
         source_sha256: "fca263a63ddcb3b2a7012a64c24b35ab0e1a691eb088666f0061a34749703295"
@@ -389,14 +707,38 @@ categories:
         policy_function: "upload_program"
         test_file: "kernel/tests/linux_seccomp_filter.rs"
         test_name: "native_filter_installation_keeps_the_exact_form_ticket_and_subject"
+      - path: "kernel/src/proc/image_mutation_batch.rs"
+        responsibility: protection
+        source_sha256: "27e783c41cebeff2491d91a867d8dff5424d9acd72cee28ea9e441d79fa8c225"
+        kernel_fact: "A whole-span access check precedes every batch effect. Delivery preserves the requested address and length without deciding ELF placement."
+        policy_owner: "libraryOS/linux_libos/src/image_batch.rs"
+        policy_function: "map_zero"
+        test_file: "kernel/src/proc/image_mutation_batch.rs"
+        test_name: "a_file_span_is_checked_whole_before_any_effect_and_reaches_the_target_as_sent"
+      # Prior ownership evidence for kernel/src/proc/own_image_custody.rs
+      # responsibility: protection
+      # source_sha256: "4a8657acf3305c5202036ee6966b07c83d85d46fc35ab2b8ddce0786dbc94233"
+      # kernel_fact: "The requester supplies the file and the Linux admission verdict. Native image custody owns exact server, process, address-space and ticket bindings and consumes each pending exchange once."
+      # policy_owner: "libraryOS/ioos/src/process_image_replacement/server_built.rs"
+      # policy_function: "map_public_file_pages"
+      # test_file: "kernel/tests/boot_archive_loading.rs"
+      # test_name: "exec_claim_names_a_catalog_member_and_the_custodian_rechecks_it"
+      # Prior ownership evidence for kernel/src/proc/own_image_custody.rs
+      # responsibility: protection
+      # source_sha256: "c729c55daaa4b79fc493b890353549ff32757ca2f85774ee471c38c918e2410b"
+      # kernel_fact: "Only an admitted owner can mutate this unpublished image or add anonymous reservations. A finite FIFO records the old and new domains before either the replacement or a waiting parent can run."
+      # policy_owner: "libraryOS/linux_compat/src/process_lifecycle/descriptor_handoff.rs"
+      # policy_function: "swapped"
+      # test_file: "kernel/tests/execution_lifecycle_output.rs"
+      # test_name: "a_completed_child_swap_precedes_the_first_possible_parent_swap"
       - path: "kernel/src/proc/own_image_custody.rs"
         responsibility: protection
-        source_sha256: "4a8657acf3305c5202036ee6966b07c83d85d46fc35ab2b8ddce0786dbc94233"
-        kernel_fact: "The requester supplies the file and the Linux admission verdict. Native image custody owns exact server, process, address-space and ticket bindings and consumes each pending exchange once."
-        policy_owner: "libraryOS/ioos/src/process_image_replacement/server_built.rs"
-        policy_function: "map_public_file_pages"
-        test_file: "kernel/tests/boot_archive_loading.rs"
-        test_name: "exec_claim_names_a_catalog_member_and_the_custodian_rechecks_it"
+        source_sha256: "aaf5e70a1bcb4631ff18dade41b2db96ee645efc8cb8cc0fc6ef22ed10fe1dce"
+        kernel_fact: "A finished unpublished image belongs to one owner. It passes to the leader of that owner's group only while the leader holds none, and only the execution it was built for can swap to it. Only an admitted owner can mutate it or add anonymous reservations."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
       - path: "kernel/src/proc/pid_domain.rs"
         responsibility: isolation
         source_sha256: "bf59c34c4f82532cc603756752b9da9d439901541220ed2c609f45e6b5532f29"
@@ -413,22 +755,110 @@ categories:
         policy_function: "wait4"
         test_file: "kernel/tests/linux_pid_namespace.rs"
         test_name: "a_visible_number_cannot_choose_a_sibling_or_a_thread_in_another_group"
+      # Prior ownership evidence for kernel/src/proc/resident_call.rs
+      # responsibility: protection
+      # source_sha256: "253f2cd8e1aedd90bd462841f0b785b087c6a08ad855449570ed444879d703de"
+      # kernel_fact: "Only an admitted caller can reissue a low-number request. Pin the exact root before address access, release it before handoff and refuse an unrecognized scoped operation."
+      # policy_owner: "libraryOS/linux_libos/src/image/mod.rs"
+      # policy_function: "dispatch"
+      # test_file: "kernel/src/mapping_lease_core_lib.rs"
+      # test_name: "linux_dispatch_releases_its_address_scope_before_handoff"
+      # Prior ownership evidence for kernel/src/proc/resident_call.rs
+      # responsibility: protection
+      # source_sha256: "98e644808ed1d2a4d27e1596eea8cebcfac3d7ee34e060990135e50dc122300b"
+      # kernel_fact: "Only the admitted subject resolves a group, a held process or an exact member. The resulting destination keeps its addressing class through admission even when the selected member equals the leader."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe/timers.rs"
+      # policy_function: "publish"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_counter_bank_follows_the_exact_execution_group_and_image"
       - path: "kernel/src/proc/resident_call.rs"
         responsibility: protection
-        source_sha256: "253f2cd8e1aedd90bd462841f0b785b087c6a08ad855449570ed444879d703de"
-        kernel_fact: "Only an admitted caller can reissue a low-number request. Pin the exact root before address access, release it before handoff and refuse an unrecognized scoped operation."
-        policy_owner: "libraryOS/linux_libos/src/image/mod.rs"
-        policy_function: "dispatch"
-        test_file: "kernel/src/mapping_lease_core_lib.rs"
-        test_name: "linux_dispatch_releases_its_address_scope_before_handoff"
+        source_sha256: "1a6357dd84457853cbddf4aad0a164dd4c0f9be3eb3b0af07514d19e6eb918d2"
+        kernel_fact: "Only the admitted subject resolves a group, a held process or an exact member. The two fixed forms of an image replacement name no other execution, and are taken before any other meaning of the call."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      # Prior ownership evidence for kernel/src/proc/resident_connections.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "8e97ba571c046e04735aa5c73bfdcd21e97f176baea612c2bc4419809773a2ad"
+      # kernel_fact: "The connection binds the server, caller scope, credentials, the word of what the caller gave up, and backing. At committed task exit only the exact retiring PID can release its outstanding request before the execution slot is reused."
+      # policy_owner: "libraryOS/linux_libos/src/image/direct.rs"
+      # policy_function: "connection_ring"
+      # test_file: "kernel/tests/compat_connection.rs"
+      # test_name: "thread_exit_withdraws_only_its_own_ring_before_pid_slot_reuse"
+      # Prior ownership evidence for kernel/src/proc/resident_connections.rs
+      # responsibility: isolation
+      # source_sha256: "1d16767b5b23a0aca1d362592b4823a68151f00c047ee0777065b47753679b03"
+      # kernel_fact: "A scoped mapping retains the exact issued backing key. The registry installs each issued socket bell with independent description state and the original close mark."
+      # policy_owner: "libraryOS/linux_libos/src/image/direct.rs"
+      # policy_function: "connection_ring"
+      # test_file: "kernel/tests/compat_connection.rs"
+      # test_name: "a_socket_is_issued_by_networkos_bound_once_by_its_group_and_rung_by_the_kernel"
+      # Prior ownership evidence for kernel/src/proc/resident_connections.rs
+      # responsibility: isolation
+      # source_sha256: "201906f0763e9e77eeca21fd1c210e4e0376a4556bddb65aa75885799831c1f9"
+      # kernel_fact: "The bound description retains the server-issued absence of data rights. A name-only reference cannot borrow shared pages even when another holder mapped the same scoped backing."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "path_only"
+      # test_file: "kernel/tests/compat_connection.rs"
+      # test_name: "name_only_file_offers_keep_their_restriction_through_binding_and_mapping"
       - path: "kernel/src/proc/resident_connections.rs"
+        responsibility: isolation
+        source_sha256: "a0fc8b2430a6bb1ad43dbb9b0f8065fe045963de6db9e7f1cb71e2f93d3b87df"
+        kernel_fact: "A ring is withdrawn for the exact execution that ends or gives up what it was waiting for. A name-only reference cannot borrow shared pages even when another holder mapped the same scoped backing."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "af065d95b437fc75a240da3ee27835484fddea5c43bf16d0775fab8eb26b4fff"
+      # kernel_fact: "Image commit alone holds the descriptor table during final mark retirement, including replacement with no detached entries. Restore the reservation before the next image can allocate."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe.rs"
+      # policy_function: "start"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "implicit_number_floor_changes_only_for_a_live_private_table_and_resets_on_exec"
+      # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
+      # responsibility: protection
+      # source_sha256: "ee4cad25204fdf9a519541e1696cce0ce0b2dc5b45621f8baa528fa0a978559f"
+      # kernel_fact: "Both claims and release look up the same retained identity. Only a held single byte stream grants new ranges according to current endpoint rights. After selection, detach releases claims for exactly the closed marks."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/linux_record_lock_ranges.rs"
+      # test_name: "a_range_uses_the_retained_object_until_close_replacement_or_final_group_exit"
+      # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "eec5890c31237ccc5aa0550b734be9db767756e84d0600cfae861876b57b370a"
+      # kernel_fact: "Copies and transfers retain one open description and its writable status, but hold separate exec marks. A new open gets a fresh identity. Allocation and explicit targets honor the current table capacity."
+      # policy_owner: "libraryOS/linux_libos/src/image/random.rs"
+      # policy_function: "status_flags"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "862a166a636f17e2255b95786b124324fc4da49c80a81cb8cf937d683f675855"
+      # kernel_fact: "Only the locked table can verify the live public one-way channel end and allocate a fresh description with the same direction, distinct status and the original access. No hidden or protected entry can supply the end."
+      # policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+      # policy_function: "reopen_stream"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "reopening_a_stream_retains_the_live_direction_and_allocates_fresh_status"
+      # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "41aebf872211f631bd592cd7add9ea80113913dc235aa7aa876ab6b5292a9272"
+      # kernel_fact: "A retained reader observes its original description weakly. A surviving table entry or queued handle keeps it live. The table binds the name-only restriction to that description before permitting directory capture, cursor movement or a range claim."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "source_live"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "retained_readers_follow_the_source_description_across_fork_and_reuse"
+      - path: "kernel/src/proc/resident_descriptors.rs"
         responsibility: resource_multiplexing
-        source_sha256: "8e97ba571c046e04735aa5c73bfdcd21e97f176baea612c2bc4419809773a2ad"
-        kernel_fact: "The connection binds the server, caller scope, credentials, the word of what the caller gave up, and backing. At committed task exit only the exact retiring PID can release its outstanding request before the execution slot is reused."
-        policy_owner: "libraryOS/linux_libos/src/image/direct.rs"
-        policy_function: "connection_ring"
-        test_file: "kernel/tests/compat_connection.rs"
-        test_name: "thread_exit_withdraws_only_its_own_ring_before_pid_slot_reuse"
+        source_sha256: "ab6b0f2eeae8056345ae07d96b1ca908b6c0c41e790b6850636a46af361ffe15"
+        kernel_fact: "The table pins the held entry from lookup to insertion, and the endpoint enforces any later narrowing. A new description of a stream acquires its hold only on successful publication. A surviving table entry or queued handle keeps a description live for a weak reader."
+        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+        policy_function: "reopen_stream"
+        test_file: "kernel/tests/proc_self.rs"
+        test_name: "reopening_a_stream_retains_a_live_direction_and_allocates_fresh_status"
       - path: "kernel/src/proc/resident_task.rs"
         responsibility: isolation
         source_sha256: "bc62c2527e70e9723271a8bd83c43cc5ee5792733b790b4cf8f04f31948c7eda"
@@ -437,46 +867,252 @@ categories:
         policy_function: "after_fork"
         test_file: "kernel/tests/proc_self.rs"
         test_name: "a_task_has_its_thread_metadata_from_birth"
+      # Prior ownership evidence for kernel/src/proc/succession.rs
+      # responsibility: isolation
+      # source_sha256: "2f6147d2f7351d49c691387afc1de481c9b4f69bd574579219ab264eb64a3acb"
+      # kernel_fact: "Only the Kernel can stop every other execution of a group from entering user mode, and see that none is left in an address space. The leader takes the frame, the finished image and the signal state of the thread that asked, at its own return to user mode, or that thread gets its refusal. Until then nothing has changed. A claim ends with whoever would finish it."
+      # policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+      # policy_function: "alone"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      - path: "kernel/src/proc/succession.rs"
+        responsibility: isolation
+        source_sha256: "fba8dd77837d34eca9f403d0871a2c6b87576ba77176465815ad938bf1493239"
+        kernel_fact: "Protect CPU allocations and selections of both identities across an image transfer. A refusal preserves the original assignment."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      # Previous owner for 101cba286b777f95915e3615adcdbccb37bc01b910f2a04f43b5ffaa4ae87383
+      # kernel_fact: "Only the redirect table can bind the opt-in entry to the active task and address space and invalidate it on replacement."
+      # policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
+      # policy_function: "register"
+      # test_file: "kernel/tests/svc_redirect.rs"
+      # test_name: "data_abort_requires_a_synchronous_entry_bound_to_the_same_root"
       - path: "kernel/src/proc/svc_redirect.rs"
         responsibility: isolation
-        source_sha256: "101cba286b777f95915e3615adcdbccb37bc01b910f2a04f43b5ffaa4ae87383"
-        kernel_fact: "Only the redirect table can bind the opt-in entry to the active task and address space and invalidate it on replacement."
-        policy_owner: "libraryOS/linux_libos/src/image/signal.rs"
-        policy_function: "register"
+        source_sha256: "c01324d1816439492f148bce844fc44c86a75ed779a5104cafb4427ecc75e0d7"
+        kernel_fact: "The task and address-space root own the handler and optional work range. Replacing a registration or inheriting its handler never transfers the work range."
+        policy_owner: "libraryOS/linux_libos/src/image/work.rs"
+        policy_function: "bind"
         test_file: "kernel/tests/svc_redirect.rs"
-        test_name: "data_abort_requires_a_synchronous_entry_bound_to_the_same_root"
+        test_name: "redirect_stacks_are_private_to_an_exact_task_and_registration"
+      # Prior ownership evidence for kernel/src/proc/task_resources.rs
+      # responsibility: isolation
+      # source_sha256: "098b09cde948dcb2797b001eaa7e81df96572654fd8241ddaa2a51ae1f03cf87"
+      # kernel_fact: "Only the committed resource roster knows whether a clone shares this bank. A new group and an image exchange start with a distinct empty bank. The old bank is retired beyond the exchange guard."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe/timers.rs"
+      # policy_function: "after_fork"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_counter_bank_follows_the_exact_execution_group_and_image"
+      # Prior ownership evidence for kernel/src/proc/task_resources.rs
+      # responsibility: isolation
+      # source_sha256: "22b967b8c96b8fb6a21b7eafcf18e13ac35f3d4508436e82270f011fc1e3b2e1"
+      # kernel_fact: "The roster alone captures the exact group before selector commit, and only retirement of its last member releases all remaining group claims."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/linux_record_lock_ranges.rs"
+      # test_name: "a_range_uses_the_retained_object_until_close_replacement_or_final_group_exit"
+      # Prior ownership evidence for kernel/src/proc/task_resources.rs
+      # responsibility: isolation
+      # source_sha256: "342afb9e9b8c3b5b02242dbf4aa1f9515ee2864c9f7a41c1b53932214b0173b2"
+      # kernel_fact: "A task owns at most one outgoing and one incoming opaque record. Only the committed replacement of that task inherits its outgoing record. Fork and sibling replacement cannot inherit it."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "prepare_exec"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "one_opaque_record_follows_only_the_committed_successor_and_not_a_clone"
+      # Prior ownership evidence for kernel/src/proc/task_resources.rs
+      # responsibility: isolation
+      # source_sha256: "dbaf50e491c2d906af7acf107ade277faec4911da6a2b23d3562d9ee06d62d84"
+      # kernel_fact: "Only the registry sees every live parent link and domain at the moment a group ends. A group's leader keeps one mark, set by that group alone; a new group starts without it and an image replacement keeps it. The children of an ending group go to its nearest marked ancestor in the same domain, otherwise to the domain's first process, and never outside the domain. A task owns at most one outgoing and one incoming opaque record, which only its committed replacement inherits."
+      # policy_owner: "libraryOS/linux_libos/src/image/sandbox.rs"
+      # policy_function: "adoption"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "a_group_asks_for_orphans_only_for_itself_and_passes_the_mark_to_no_clone"
+      - path: "kernel/src/proc/task_resources.rs"
+        responsibility: isolation
+        source_sha256: "f86bf3eb0bf56876c8dd45f62316bc7caf045824be82c45456d84d74fd81a464"
+        kernel_fact: "A new group starts with empty event counters. A thread in the same group retains shared requests across image transfer."
+        policy_owner: "libraryOS/linux_libos/src/image/clone.rs"
+        policy_function: "redirect"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "a_counter_bank_follows_the_exact_execution_group_and_image"
+      # Prior ownership evidence for kernel/src/proc/task_signals.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "cb4044d5052b3b479a804aa10c93cc15e343c160ef8e259ecfb08dfba4c4b528"
+      # kernel_fact: "Only the pending bank can commit an exact counter or sender after a successful copy, once for all eligible tasks. A failed copy cannot consume an edge. The member and group have separate bounded reservations. The libOS selects which channels repeat and converts time and periods."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe/timers.rs"
+      # policy_function: "accept"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_combined_claim_is_atomic_even_when_the_first_copy_loses"
+      # Prior ownership evidence for kernel/src/proc/task_signals.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "c811425efb576b4f9523a7264a4494bb0619fc368ba3acf092d4d8737f27d255"
+      # kernel_fact: "The shared bank owns the first queue position and the last generation of coalesced edges. A private offer cannot retire a shared edge. Only an exclusive owner can keep unclaimed direct origins across a matching replacement."
+      # policy_owner: "libraryOS/linux_libos/src/image/recipe.rs"
+      # policy_function: "start"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "pending_origins_survive_a_matching_exclusive_image_exchange_once"
+      # Prior ownership evidence for kernel/src/proc/task_signals.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "754ef4670307e56198fe87a042af14df8bd7da3914c657bc2d7ee5f35b4bf2b8"
+      # kernel_fact: "A leader that goes on as another thread of its group takes that thread's mask and keeps what is pending for either; a mask held only for a wait is not restored. The shared bank owns the first queue position and the last generation of coalesced edges."
+      # policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+      # policy_function: "alone"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_thread_that_goes_on_as_another_keeps_that_ones_mask_and_both_ones_signals"
+      - path: "kernel/src/proc/task_signals.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "4fa3392695b1bd4daa00e6c562178395a966d8a1e81839f0588a8c65439ec766"
+        kernel_fact: "The registry retains each pending destination. A successor takes the chosen member and group events and drops the superseded member events even when sender capture is disabled."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
+        test_file: "kernel/tests/signal_upcall.rs"
+        test_name: "succession_carries_exact_addresses_with_or_without_sender_registration"
+      # Prior ownership evidence for kernel/src/proc/thread_exit.rs
+      # responsibility: isolation
+      # source_sha256: "bdc73d490e6ac4e02b9e41c2ac5257ca4827978827436280250130f2bd6ec96f"
+      # kernel_fact: "The exact terminal cause survives withdrawal, parent notification and consumption. Only the libOS truncates normal exit status when presenting signals and wait results."
+      # policy_owner: "libraryOS/linux_libos/src/child_wait.rs"
+      # policy_function: "signal_fields"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "all_child_observers_agree_without_losing_the_full_terminal_outcome"
+      # Prior ownership evidence for kernel/src/proc/thread_exit.rs
+      # responsibility: isolation
+      # source_sha256: "5b0a45cfb58ad985d9b4c15cdd241bcc931823fa71ccfee775684677419bee88"
+      # kernel_fact: "Only the validated fatal target can be handed to group retirement. Forward the full destination through admission before using its member identity. The libOS interprets the application-visible delivery cause."
+      # policy_owner: "libraryOS/linux_libos/src/signal_wait.rs"
+      # policy_function: "fields"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "kill_is_asynchronous_and_dispositions_are_shared_by_the_group"
       - path: "kernel/src/proc/thread_exit.rs"
         responsibility: isolation
-        source_sha256: "bdc73d490e6ac4e02b9e41c2ac5257ca4827978827436280250130f2bd6ec96f"
-        kernel_fact: "The exact terminal cause survives withdrawal, parent notification and consumption. Only the libOS truncates normal exit status when presenting signals and wait results."
-        policy_owner: "libraryOS/linux_libos/src/child_wait.rs"
-        policy_function: "signal_fields"
+        source_sha256: "d86378b43d92824090ae0d36686c71fce5445c60c69c23304ef14c8bee2cac00"
+        kernel_fact: "A terminal cause comes before a claim to go on alone, and ends that claim. Only the return frontier of the leader sees that every other member has left. The exact fatal target is handed to group retirement."
+        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+        policy_function: "alone"
         test_file: "kernel/tests/signal_upcall.rs"
-        test_name: "all_child_observers_agree_without_losing_the_full_terminal_outcome"
+        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "bedbbf3b33f126e24ed1096c57b60ebdc6fb34a1af6352c587c2ccc713cb5f16"
+      # kernel_fact: "The native table snapshots held identities, cursor references and generations. A name inquiry cannot publish or reopen file contents. Only the resource owner can verify exclusive table custody before changing its allocation floor."
+      # policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+      # policy_function: "fd_record"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "memory_reopen_keeps_the_authority_checks_inside_the_resource_owner"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: isolation
+      # source_sha256: "dbf599cbac00bf11bdbfed3275543feb6c6edbd6ed7d8e047dcf8111fedbb868"
+      # kernel_fact: "The original admitted descriptor determines a range and the observer domain determines which group number the caller can see. An outside or retired owner has no local number."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "file_range"
+      # test_file: "kernel/tests/linux_record_lock_ranges.rs"
+      # test_name: "a_range_uses_the_retained_object_until_close_replacement_or_final_group_exit"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: protection
+      # source_sha256: "3085655893920fd3b93c9c0a6c88fc49fd1b1f66f39e4ca85824d88b9313d016"
+      # kernel_fact: "Only the current task can initialize its table ceiling or exchange a validated pair under the live table lock. The return value belongs to that same transition. Position and size use retained resources."
+      # policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+      # policy_function: "limit"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "allocation_bounds_are_checked_and_exchanged_under_the_callers_table_lock"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: protection
+      # source_sha256: "c6a8233daf2a3f56974f8d75bede985b6b45ca265a32292b9b5812202b826bba"
+      # kernel_fact: "Only the current task can initialize its table ceiling or exchange a validated pair under the live table lock. The return value belongs to that same transition. Position and size use retained resources. A bounded opaque record remains pinned through successful copy and removal checks task identity."
+      # policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+      # policy_function: "limit"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "allocation_bounds_are_checked_and_exchanged_under_the_callers_table_lock"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: protection
+      # source_sha256: "013757abac294f830b1eca087a3566d7195f5b41aaab2a48472a4c739a417093"
+      # kernel_fact: "A task can reopen only its own held endpoint under its existing table ceiling. User access, channel kind and direction, restricted and vfork state and companion exclusions are validated before publication."
+      # policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+      # policy_function: "reopen_stream"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "reopening_a_stream_retains_the_live_direction_and_allocates_fresh_status"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: protection
+      # source_sha256: "5f6e9f19a137ac3a312efc6c77a44043c4f6a250900bd691b0b075b80238bb62"
+      # kernel_fact: "The adoption request names no other group: it reads or stores the mark of the calling thread's own group after the call filter admits a judged prctl, and every unused argument must be zero. A task can reopen only its own held endpoint under its existing table ceiling. User access, channel kind and direction, restricted and vfork state and companion exclusions are validated before publication."
+      # policy_owner: "libraryOS/linux_libos/src/image/sandbox.rs"
+      # policy_function: "adoption"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "a_group_asks_for_orphans_only_for_itself_and_passes_the_mark_to_no_clone"
+      # Prior ownership evidence for kernel/src/proc/view_output.rs
+      # responsibility: protection
+      # source_sha256: "a879032808c5d79c348c606876abbbefe427318c9fc8414bbfe4faad64b6e07e"
+      # kernel_fact: "A task can open again only a stream it holds, under its existing table ceiling. User access, channel kind and direction, the caller's domain, restricted and vfork state and companion exclusions are validated before publication. The adoption request names no other group."
+      # policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
+      # policy_function: "reopen_stream"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "reopening_a_stream_retains_a_live_direction_and_allocates_fresh_status"
       - path: "kernel/src/proc/view_output.rs"
-        responsibility: resource_multiplexing
-        source_sha256: "055d0fe3901445e029a968b5d427f3b6b9e240c561d2617a64d0168af0fc3a5e"
-        kernel_fact: "The native table snapshots only held descriptor identities, cursor references and generation facts for the calling task. A name inquiry cannot publish, copy or reopen the file contents. The number of a channel is the one it was made with."
-        policy_owner: "libraryOS/linux_libos/src/image/procself.rs"
-        policy_function: "fd_record"
+        responsibility: protection
+        source_sha256: "aa4d5259990aa76aad318afc2b1dd4a9e39ff71551a53c1db1a78358f1f59227"
+        kernel_fact: "Only the current execution may select from its own CPU allocation or sample its core."
+        policy_owner: "libraryOS/linux_libos/src/image/values.rs"
+        policy_function: "sched_setaffinity"
         test_file: "kernel/tests/proc_self.rs"
-        test_name: "memory_reopen_keeps_the_authority_checks_inside_the_resource_owner"
+        test_name: "cpu_selection_and_observation_are_checked_self_operations"
+      # Prior ownership evidence for kernel/src/sched/wait_request.rs
+      # responsibility: isolation
+      # source_sha256: "526d8ae13791afa5ca4bc2c01d466b9cbec3cceffb2940e84af7a602cf3c7770"
+      # kernel_fact: "Only the calling thread can arm its current descriptors. Registration precedes the recheck and cancellation restores the temporary mask."
+      # policy_owner: "libraryOS/linux_libos/src/image/arm.rs"
+      # policy_function: "arm"
+      # test_file: "kernel/tests/poll_arm.rs"
+      # test_name: "the_thread_is_enrolled_before_its_descriptors_are_judged"
+      # Prior ownership evidence for kernel/src/sched/wait_request.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "c82d0593df9c8b9d53b590c58d4ef6ed1ca0f23a7afa5215b508b109522c1b9a"
+      # kernel_fact: "Bell ends keep separate access and open state. Both numbers must fit in the current table before delivery can publish either end."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "create"
+      # test_file: "kernel/tests/proc_self.rs"
+      # test_name: "new_opens_keep_independent_state_but_aliases_use_the_captured_description"
+      # Prior ownership evidence for kernel/src/sched/wait_request.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "939396195e392c2a7dfcd578c64ff3e75018042695a5d0d13edd745f650240ba"
+      # kernel_fact: "Bell groups consume one public number and two bounded native slots under the same table lock. Copy failure publishes none of the three. Separate bell ends retain independent access."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "create"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "native_companions_are_bounded_without_lending_extra_user_numbers"
+      # Prior ownership evidence for kernel/src/sched/wait_request.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "4b7fead6ee92cc4b34a35a27a958bea20860fb198a8e03d99abbad9b154fe7ac"
+      # kernel_fact: "Only the kernel can match the identity and complementary ends of a held bell under its owner lock. An additional reader is valid only for that same pair. The libOS manages registrations and release."
+      # policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+      # policy_function: "pin"
+      # test_file: "kernel/tests/bell.rs"
+      # test_name: "paired_holds_survive_loss_of_the_public_number_without_extending_the_limit"
       - path: "kernel/src/sched/wait_request.rs"
         responsibility: isolation
-        source_sha256: "526d8ae13791afa5ca4bc2c01d466b9cbec3cceffb2940e84af7a602cf3c7770"
-        kernel_fact: "Only the calling thread can arm its current descriptors. Registration precedes the recheck and cancellation restores the temporary mask."
-        policy_owner: "libraryOS/linux_libos/src/image/arm.rs"
-        policy_function: "arm"
-        test_file: "kernel/tests/poll_arm.rs"
-        test_name: "the_thread_is_enrolled_before_its_descriptors_are_judged"
+        source_sha256: "86ef5a04826e5a222178a36c88b9351776d38a5e0cadaa18f10f7f1ec68f98fd"
+        kernel_fact: "Only the kernel can identify the original open description behind the matched, held reader and writer. Only their owner can query its continued existence."
+        policy_owner: "libraryOS/linux_libos/src/image/eventfd.rs"
+        policy_function: "source_live"
+        test_file: "kernel/tests/bell.rs"
+        test_name: "only_a_paired_companion_reports_the_original_open_description"
+      # Prior ownership evidence for kernel/src/storage/boot_open.rs
+      # responsibility: protection
+      # source_sha256: "a754ffc1465c9c2921dd5873e4b0b46cde71e2092adcf183738348d491b401f4"
+      # kernel_fact: "The libOS resolves ordinary names. Exported files require the reserved display service, a matching catalog member and digest, a live public walk and an explicit read-only grant."
+      # policy_owner: "libraryOS/linux_libos/src/image/bootfs.rs"
+      # policy_function: "open"
+      # test_file: "kernel/tests/initramfs_index.rs"
+      # test_name: "only_complete_boot_grants_delegate_the_exact_readonly_extent"
       - path: "kernel/src/storage/boot_open.rs"
-        responsibility: protection
-        source_sha256: "a754ffc1465c9c2921dd5873e4b0b46cde71e2092adcf183738348d491b401f4"
-        kernel_fact: "The libOS resolves ordinary names. Exported files require the reserved display service, a matching catalog member and digest, a live public walk and an explicit read-only grant."
-        policy_owner: "libraryOS/linux_libos/src/image/bootfs.rs"
-        policy_function: "open"
-        test_file: "kernel/tests/initramfs_index.rs"
-        test_name: "only_complete_boot_grants_delegate_the_exact_readonly_extent"
+        responsibility: resource_multiplexing
+        source_sha256: "3b9fb6673c60905df676744ac769b4a5b60e08f907847a9e36b49729fca901f9"
+        kernel_fact: "The captured handle admits metadata separately from data and cursor access to its pinned resource. The locked cursor applies a signed movement without publishing a transient position."
+        policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+        policy_function: "lseek"
+        test_file: "kernel/tests/description_io.rs"
+        test_name: "signed_relative_moves_select_the_held_cursor_once"
       - path: "kernel/src/storage/boot_view_runtime.rs"
         responsibility: protection
         source_sha256: "5cf73fba31a7964d25394e8b76b8ee5b8b93004ef624982caf7c24e8442d0d9a"
@@ -485,6 +1121,30 @@ categories:
         policy_function: "call"
         test_file: "kernel/tests/boot_view.rs"
         test_name: "boot_archive_custody_requires_the_exact_initial_service_and_live_binding"
+      - path: "kernel/src/storage/byte_range_lock.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "2215210c059d0f1511d8de6a578287ea5191aa80c5fe735f4ab86107ed5ea1ed"
+        kernel_fact: "A range belongs to a protected object class, object identity and full group. Endpoints may share a stream without sharing authority or colliding with boot-file objects."
+        policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+        policy_function: "file_range"
+        test_file: "kernel/tests/linux_record_lock_ranges.rs"
+        test_name: "stream_ranges_are_owned_by_group_and_object_not_by_descriptor_or_endpoint"
+      # Prior ownership evidence for kernel/src/storage/read_cursor.rs
+      # responsibility: resource_multiplexing
+      # source_sha256: "468df9472d3d310887b55b4a0aa4231c14e41e68ee9fe6c08dd8336b2cc250d5"
+      # kernel_fact: "The cursor serializes commits from aliased handles. A fixed-position operation or failed user copy cannot move it. No callbacks under the position lock may dereference user memory."
+      # policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+      # policy_function: "lseek"
+      # test_file: "kernel/tests/description_io.rs"
+      # test_name: "an_alias_shares_successful_advances_only_and_positioned_appends_do_not_seek"
+      - path: "kernel/src/storage/read_cursor.rs"
+        responsibility: resource_multiplexing
+        source_sha256: "3f862b9ad8c038aa0d37e10c4b291e4218176e4c5139dada4eed049157af2707"
+        kernel_fact: "The cursor serializes commits from aliased handles. A fixed-position operation or failed user copy cannot move it. No callbacks under the position lock may dereference user memory."
+        policy_owner: "libraryOS/linux_libos/src/image/descriptor.rs"
+        policy_function: "lseek"
+        test_file: "kernel/tests/description_io.rs"
+        test_name: "concurrent_relative_seeks_and_queries_never_replay_or_lose_a_step"
       - path: "kernel/src/storage/workspace_runtime.rs"
         responsibility: resource_multiplexing
         source_sha256: "3dfb4b2a142c5b4df3f556aeb777795ee77154a9856808c9097714f9f1c15c63"

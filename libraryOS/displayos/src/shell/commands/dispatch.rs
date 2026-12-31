@@ -2744,8 +2744,9 @@ impl crate::shell::pkg::live::Desk for PkgDesk {
         )
     }
 
-    fn programs(&mut self, programs: &[(alloc::string::String, alloc::string::String)]) {
-        crate::shell::program_catalog::set_installed(programs);
+    fn programs(&mut self, programs: alloc::vec::Vec<crate::ui::shell::ShellInstalledV1>) {
+        crate::shell::program_catalog::set_installed(&programs);
+        crate::ui::shell_dock::set_programs(programs);
     }
 
     fn open_again(&mut self, launch: u64) {
@@ -2813,7 +2814,7 @@ pub(crate) fn pkg_live_step(now_ms: u64) {
     live.step(now_ms, &mut desk);
     let board = open.then(|| live.board(&mut desk).worded(version_times));
     crate::ui::shell_feed::note_updates(
-        board.and_then(crate::ui::shell::set_shell_updates),
+        board.and_then(|board| crate::ui::shell::set_shell_updates(board, now_ms)),
         live.waits(),
     );
     let offered = live.offered();
@@ -2838,9 +2839,12 @@ pub(crate) fn pkg_live_press(press: crate::ui::shell::ShellUpdatesPressV1) {
         Press::Put(mark) => Ask::Put(mark),
         Press::Take(mark) => Ask::Take(mark),
         // The view's own, and what a terminal runs.
-        Press::Moment(..) | Press::Open(_) | Press::Start(_) | Press::Page(_) | Press::Leaf(_) => {
-            return;
-        }
+        Press::Moment(..)
+        | Press::Open(_)
+        | Press::Start(_)
+        | Press::Page(_)
+        | Press::Leaf(_)
+        | Press::Pick(_) => return,
     });
 }
 

@@ -64,10 +64,42 @@ pub(super) fn solid_card(surface: &mut Surface<'_>, r: ShellRect) {
     card_frame(surface, r);
 }
 
+/// The line around a part, in the looks that need one to tell it from what
+/// it lies on ([`ShellThemeV1::outlined`]).
+pub(super) fn outline(surface: &mut Surface<'_>, r: ShellRect, radius: i32) {
+    let th = surface.th;
+    if th.outlined() {
+        paint::stroke_round_rect(surface, r, radius, th.line, th.line_alpha);
+    }
+}
+
+/// A line one pixel high that parts what is above it from what is below,
+/// in the looks that part by lines.
+pub(super) fn rule(surface: &mut Surface<'_>, r: ShellRect) {
+    let th = surface.th;
+    if th.outlined() {
+        paint::blend_rect(surface, r, th.line, th.line_alpha.max(24));
+    }
+}
+
+/// The ground of a field to write in: a little brighter than what it lies
+/// on, and a ring in `live`'s color and strength while it takes the keys.
+pub(super) fn field(surface: &mut Surface<'_>, r: ShellRect, radius: i32, live: Option<(Rgb, u8)>) {
+    let th = surface.th;
+    paint::fill_round_rect(surface, r, radius, paint::mix(th.tile, th.line, 0.07), 255);
+    match live {
+        Some((color, alpha)) => paint::stroke_round_rect(surface, r, radius, color, alpha),
+        None => outline(surface, r, radius),
+    }
+}
+
 /// A card's outline and the bright line along its upper edge.
 fn card_frame(surface: &mut Surface<'_>, r: ShellRect) {
     let th = surface.th;
-    paint::stroke_round_rect(surface, r, th.radius(), th.line, th.line_alpha);
+    if !th.outlined() {
+        return;
+    }
+    outline(surface, r, th.radius());
     // The upper edge catches the light, as a pane of glass would.
     paint::blend_rect(
         surface,
@@ -152,7 +184,8 @@ pub(super) fn tag(surface: &mut Surface<'_>, card: ShellRect, label: &str, color
         w: text_w + 16,
         h: 20,
     };
-    paint::stroke_round_rect(surface, pill, 10, color, 70);
+    paint::fill_round_rect(surface, pill, 10, color, 22);
+    outline(surface, pill, 10);
     let _ = paint::text(
         surface,
         pill.x + 8,
@@ -176,7 +209,7 @@ pub(super) fn pill(surface: &mut Surface<'_>, r: ShellRect, label: &str, color: 
         h: 22,
     };
     paint::fill_round_rect(surface, pill, 11, color, 20);
-    paint::stroke_round_rect(surface, pill, 11, color, 70);
+    outline(surface, pill, 11);
     paint::fill_circle(surface, (pill.x + 12) as f32, cy as f32, 3.0, color, 255);
     let _ = paint::text(
         surface,
@@ -201,7 +234,7 @@ pub(super) fn tool_button(
     let th = surface.th;
     if let Some(color) = active {
         paint::fill_round_rect(surface, r, 8, color, 34 + touch.wash() / 2);
-        paint::stroke_round_rect(surface, r, 8, color, 96);
+        outline(surface, r, 8);
     } else if touch != Touch::Rest {
         paint::fill_round_rect(surface, r, 8, th.line, touch.wash());
     }
@@ -232,8 +265,8 @@ pub(super) fn round_button(surface: &mut Surface<'_>, r: ShellRect, touch: Touch
 /// color for what stands on it.
 pub(super) fn chip(surface: &mut Surface<'_>, r: ShellRect, touch: Touch) -> Rgb {
     let th = surface.th;
-    paint::fill_round_rect(surface, r, r.h / 2, th.line, 10 + touch.wash());
-    paint::stroke_round_rect(surface, r, r.h / 2, th.line, 44);
+    paint::fill_round_rect(surface, r, r.h / 2, th.line, 18 + touch.wash());
+    outline(surface, r, r.h / 2);
     if touch == Touch::Rest {
         th.ink_soft
     } else {
@@ -263,8 +296,8 @@ pub(super) fn key_cap(surface: &mut Surface<'_>, right: i32, cy: i32, label: &st
         w,
         h: 18,
     };
-    paint::fill_round_rect(surface, cap, 4, th.line, 14);
-    paint::stroke_round_rect(surface, cap, 4, th.line, 44);
+    paint::fill_round_rect(surface, cap, 5, th.line, 24);
+    outline(surface, cap, 5);
     let _ = paint::text(
         surface,
         cap.x + 7,
@@ -276,8 +309,8 @@ pub(super) fn key_cap(surface: &mut Surface<'_>, right: i32, cy: i32, label: &st
     w
 }
 
-/// A sheet that lies over everything else: a soft shadow, an opaque body
-/// and an outline.
+/// A sheet that lies over everything else: a soft shadow and an opaque
+/// body.
 pub(super) fn sheet(surface: &mut Surface<'_>, r: ShellRect) {
     let th = surface.th;
     for (grow, alpha) in [(10, 14), (6, 22), (3, 30)] {
@@ -295,7 +328,7 @@ pub(super) fn sheet(surface: &mut Surface<'_>, r: ShellRect) {
         );
     }
     paint::fill_round_rect(surface, r, th.radius(), th.card, 255);
-    paint::stroke_round_rect(surface, r, th.radius(), th.line, th.line_alpha.max(40));
+    outline(surface, r, th.radius());
 }
 
 /// One entry of a list. `chosen` is the color of the entry the keyboard
@@ -362,16 +395,16 @@ pub(super) fn list_row_words(
 /// A small sign. Signs that stand for a state take that state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Icon {
-    /// The light: a sun in the given color, or an empty ring without one.
+    /// The light: a sun in the given color, or a ring without rays.
     Light(Option<Rgb>),
     /// The panel column: on the left (`Some(true)`), on the right, or
     /// hidden (`None`).
     Side(Option<bool>),
     /// Four tiles: arranging the panels.
     Tiles,
-    /// A moving dot with its trail, or a dot at rest.
+    /// A ring in flight, or at rest.
     Motion(bool),
-    /// Two overlapping swatches: the look.
+    /// A disk, half of it filled: the look.
     Look,
     Minus,
     Plus,
@@ -383,9 +416,9 @@ pub(super) enum Icon {
     Windows,
     /// A trace: the system's measurements.
     Pulse,
-    /// A stack of bars: the processes.
+    /// A list: the programs that run.
     Processes,
-    /// A speech bubble: the messages.
+    /// A speech bubble: what is said to an assistant.
     Messages,
     /// A sheet with lines: a note.
     Note,
@@ -393,7 +426,7 @@ pub(super) enum Icon {
     Launch,
     /// A wheel with teeth: the settings.
     Gear,
-    /// A wire cube with the top face lifted.
+    /// A wire cube.
     City,
     /// An arrow into an open box: what arrives.
     Parcel,
@@ -405,356 +438,45 @@ pub(super) enum Icon {
     Folder,
     /// A small clock: the temporary files.
     Clock,
+    /// A ring that a stroke opens at the top: the machine.
+    Power,
+    /// A camera: a picture of the screen.
+    Camera,
+    /// An arrow that turns back: what is taken back.
+    Back,
+    /// A keyboard.
+    Keys,
+    /// A bell: what the desktop has to say.
+    Bell,
+    /// A block with a ring on it: a program that brings no sign.
+    App,
+    /// A stack of disks: what is kept.
+    Disk,
+    /// A display on its foot.
+    Display,
+    /// A globe: the network.
+    Net,
+    /// A shield with a tick: what watches over the rest.
+    Watch,
+    /// A tick: it is done.
+    Done,
+    /// A stroke with a point under it: something went wrong.
+    Alert,
+    /// To the one before, and to the one after.
+    Before,
+    After,
+    /// The sign of a program, in one color.
+    Program(super::stamps::ShellStampV1),
 }
 
 /// Draws `icon` centered on (`cx`, `cy`) in `ink`.
 pub(super) fn icon(surface: &mut Surface<'_>, icon: Icon, cx: i32, cy: i32, ink: Rgb) {
-    let (fx, fy) = (cx as f32, cy as f32);
-    let bar = |surface: &mut Surface<'_>, x: i32, y: i32, w: i32, h: i32| {
-        paint::fill_rect(surface, ShellRect { x, y, w, h }, ink);
-    };
-    match icon {
-        Icon::City => {
-            let p = |x: f32, y: f32| (fx + x, fy + y);
-            let left = p(-8., -4.);
-            let right = p(8., -4.);
-            let middle = p(0., 0.);
-            let bottom = p(0., 9.);
-            for (a, b) in [
-                (left, p(0., -8.)),
-                (p(0., -8.), right),
-                (left, middle),
-                (middle, right),
-                (left, p(-8., 5.)),
-                (right, p(8., 5.)),
-                (p(-8., 5.), bottom),
-                (p(8., 5.), bottom),
-                (middle, bottom),
-            ] {
-                paint::line(surface, a, b, 1.35, ink, 248);
-            }
-        }
-        Icon::Home => {
-            for (a, b) in [
-                ((-5.5, 0.), (0., -5.)),
-                ((0., -5.), (5.5, 0.)),
-                ((-3.8, -1.), (-3.8, 4.5)),
-                ((3.8, -1.), (3.8, 4.5)),
-                ((-3.8, 4.5), (3.8, 4.5)),
-            ] {
-                paint::line(
-                    surface,
-                    (fx + a.0, fy + a.1),
-                    (fx + b.0, fy + b.1),
-                    1.3,
-                    ink,
-                    245,
-                );
-            }
-        }
-        Icon::Folder => {
-            for (a, b) in [
-                ((-5., -4.), (-1.5, -4.)),
-                ((-1.5, -4.), (0., -2.4)),
-                ((0., -2.4), (5., -2.4)),
-                ((5., -2.4), (5., 4.)),
-                ((5., 4.), (-5., 4.)),
-                ((-5., 4.), (-5., -4.)),
-            ] {
-                paint::line(
-                    surface,
-                    (fx + a.0, fy + a.1),
-                    (fx + b.0, fy + b.1),
-                    1.3,
-                    ink,
-                    245,
-                );
-            }
-        }
-        Icon::Clock => {
-            paint::ring(surface, fx, fy, 5., 1.3, ink, 245);
-            paint::line(surface, (fx, fy), (fx, fy - 3.), 1.2, ink, 245);
-            paint::line(surface, (fx, fy), (fx + 2.4, fy + 1.), 1.2, ink, 245);
-        }
-        Icon::Parcel => {
-            for (a, b) in [
-                ((0., -8.), (0., 2.)),
-                ((-3.8, -1.8), (0., 2.)),
-                ((3.8, -1.8), (0., 2.)),
-                ((-7.5, 1.), (-7.5, 7.)),
-                ((-7.5, 7.), (7.5, 7.)),
-                ((7.5, 7.), (7.5, 1.)),
-            ] {
-                paint::line(
-                    surface,
-                    (fx + a.0, fy + a.1),
-                    (fx + b.0, fy + b.1),
-                    1.6,
-                    ink,
-                    250,
-                );
-            }
-        }
-        Icon::Core => {
-            let frame = ShellRect {
-                x: cx - 5,
-                y: cy - 5,
-                w: 11,
-                h: 11,
-            };
-            paint::stroke_round_rect(surface, frame, 2, ink, 255);
-            bar(surface, cx - 1, cy - 1, 3, 3);
-            for at in [-3, 0, 3] {
-                for (x, y, w, h) in [
-                    (cx + at, cy - 8, 1, 3),
-                    (cx + at, cy + 6, 1, 3),
-                    (cx - 8, cy + at, 3, 1),
-                    (cx + 6, cy + at, 3, 1),
-                ] {
-                    bar(surface, x, y, w, h);
-                }
-            }
-        }
-        Icon::Light(None) => paint::ring(surface, fx, fy, 4.0, 1.4, ink, 255),
-        Icon::Light(Some(color)) => {
-            paint::fill_circle(surface, fx, fy, 3.4, color, 255);
-            for (dx, dy) in [
-                (7.6, 0.0),
-                (5.4, 5.4),
-                (0.0, 7.6),
-                (-5.4, 5.4),
-                (-7.6, 0.0),
-                (-5.4, -5.4),
-                (0.0, -7.6),
-                (5.4, -5.4),
-            ] {
-                paint::fill_circle(surface, fx + dx, fy + dy, 0.9, ink, 255);
-            }
-        }
-        Icon::Side(side) => {
-            let frame = ShellRect {
-                x: cx - 8,
-                y: cy - 6,
-                w: 16,
-                h: 12,
-            };
-            paint::stroke_round_rect(surface, frame, 3, ink, 255);
-            if let Some(left) = side {
-                paint::fill_round_rect(
-                    surface,
-                    ShellRect {
-                        x: if left { cx - 6 } else { cx + 2 },
-                        y: cy - 4,
-                        w: 4,
-                        h: 8,
-                    },
-                    1,
-                    ink,
-                    255,
-                );
-            }
-        }
-        Icon::Tiles => {
-            for (dx, dy) in [(-6, -6), (1, -6), (-6, 1), (1, 1)] {
-                paint::fill_round_rect(
-                    surface,
-                    ShellRect {
-                        x: cx + dx,
-                        y: cy + dy,
-                        w: 5,
-                        h: 5,
-                    },
-                    1,
-                    ink,
-                    255,
-                );
-            }
-        }
-        Icon::Motion(true) => {
-            paint::fill_circle(surface, fx + 4.5, fy, 3.0, ink, 255);
-            for (dx, radius, alpha) in [(-1.5, 1.5, 200), (-5.0, 1.2, 140), (-8.0, 0.9, 90)] {
-                paint::fill_circle(surface, fx + dx, fy, radius, ink, alpha);
-            }
-        }
-        Icon::Motion(false) => paint::fill_circle(surface, fx, fy, 3.0, ink, 255),
-        Icon::Look => {
-            let back = ShellRect {
-                x: cx - 7,
-                y: cy - 7,
-                w: 10,
-                h: 10,
-            };
-            paint::stroke_round_rect(surface, back, 3, ink, 255);
-            paint::fill_round_rect(
-                surface,
-                ShellRect {
-                    x: cx - 2,
-                    y: cy - 2,
-                    w: 9,
-                    h: 9,
-                },
-                3,
-                ink,
-                255,
-            );
-        }
-        Icon::Search => {
-            paint::ring(surface, fx - 1.5, fy - 1.5, 4.5, 1.5, ink, 255);
-            for step in [2.6, 3.8, 5.0] {
-                paint::fill_circle(surface, fx + step, fy + step, 0.95, ink, 255);
-            }
-        }
-        Icon::Terminal => {
-            let frame = ShellRect {
-                x: cx - 9,
-                y: cy - 7,
-                w: 18,
-                h: 14,
-            };
-            paint::stroke_round_rect(surface, frame, 3, ink, 255);
-            paint::line(surface, (fx - 5.0, fy - 2.5), (fx - 2.0, fy), 1.4, ink, 255);
-            paint::line(surface, (fx - 2.0, fy), (fx - 5.0, fy + 2.5), 1.4, ink, 255);
-            paint::line(
-                surface,
-                (fx + 0.5, fy + 3.0),
-                (fx + 4.5, fy + 3.0),
-                1.4,
-                ink,
-                255,
-            );
-        }
-        Icon::Windows => {
-            for (dx, dy) in [(-9, -7), (-3, -2)] {
-                let frame = ShellRect {
-                    x: cx + dx,
-                    y: cy + dy,
-                    w: 12,
-                    h: 9,
-                };
-                paint::stroke_round_rect(surface, frame, 2, ink, 255);
-            }
-        }
-        Icon::Pulse => {
-            let points = [
-                (-9.0, 3.0),
-                (-4.5, -3.0),
-                (-0.5, 2.0),
-                (3.5, -6.0),
-                (8.5, 1.0),
-            ];
-            for pair in points.windows(2) {
-                paint::line(
-                    surface,
-                    (fx + pair[0].0, fy + pair[0].1),
-                    (fx + pair[1].0, fy + pair[1].1),
-                    1.5,
-                    ink,
-                    255,
-                );
-            }
-        }
-        Icon::Processes => {
-            for (dy, w) in [(-6, 16), (-1, 11), (4, 14)] {
-                paint::fill_round_rect(
-                    surface,
-                    ShellRect {
-                        x: cx - 8,
-                        y: cy + dy,
-                        w,
-                        h: 3,
-                    },
-                    1,
-                    ink,
-                    255,
-                );
-            }
-        }
-        Icon::Messages => {
-            let bubble = ShellRect {
-                x: cx - 8,
-                y: cy - 7,
-                w: 16,
-                h: 11,
-            };
-            paint::stroke_round_rect(surface, bubble, 3, ink, 255);
-            paint::line(
-                surface,
-                (fx - 4.5, fy + 3.5),
-                (fx - 4.5, fy + 7.0),
-                1.4,
-                ink,
-                255,
-            );
-            paint::line(
-                surface,
-                (fx - 4.5, fy + 7.0),
-                (fx - 0.5, fy + 3.5),
-                1.4,
-                ink,
-                255,
-            );
-            for dx in [-3.5f32, 0.0, 3.5] {
-                paint::fill_circle(surface, fx + dx, fy - 1.5, 1.0, ink, 255);
-            }
-        }
-        Icon::Note => {
-            let sheet = ShellRect {
-                x: cx - 6,
-                y: cy - 7,
-                w: 12,
-                h: 14,
-            };
-            paint::stroke_round_rect(surface, sheet, 2, ink, 255);
-            for (dy, w) in [(-3, 6), (0, 6), (3, 4)] {
-                bar(surface, cx - 3, cy + dy, w, 1);
-            }
-        }
-        Icon::Launch => {
-            let frame = ShellRect {
-                x: cx - 7,
-                y: cy - 5,
-                w: 12,
-                h: 12,
-            };
-            paint::stroke_round_rect(surface, frame, 3, ink, 255);
-            for (from, to) in [
-                ((-1.0, 1.0), (6.5, -6.5)),
-                ((2.0, -6.5), (6.5, -6.5)),
-                ((6.5, -6.5), (6.5, -2.0)),
-            ] {
-                paint::line(
-                    surface,
-                    (fx + from.0, fy + from.1),
-                    (fx + to.0, fy + to.1),
-                    1.4,
-                    ink,
-                    255,
-                );
-            }
-        }
-        Icon::Gear => {
-            // Eight teeth around a ring, and the hole in the middle.
-            for tooth in 0..8 {
-                let angle = tooth as f32 * core::f32::consts::FRAC_PI_4;
-                let (sin, cos) = (libm::sinf(angle), libm::cosf(angle));
-                paint::line(
-                    surface,
-                    (fx + cos * 5.0, fy + sin * 5.0),
-                    (fx + cos * 8.0, fy + sin * 8.0),
-                    2.2,
-                    ink,
-                    255,
-                );
-            }
-            paint::ring(surface, fx, fy, 5.0, 2.2, ink, 255);
-            paint::ring(surface, fx, fy, 1.8, 1.4, ink, 255);
-        }
-        Icon::Minus => bar(surface, cx - 4, cy - 1, 8, 2),
-        Icon::Plus => {
-            bar(surface, cx - 4, cy - 1, 8, 2);
-            bar(surface, cx - 1, cy - 4, 2, 8);
-        }
-    }
+    super::stamps::draw(surface, icon, (cx, cy), super::stamps::WHOLE, ink);
+}
+
+/// The same, small enough for a row of chips.
+pub(super) fn icon_small(surface: &mut Surface<'_>, icon: Icon, cx: i32, cy: i32, ink: Rgb) {
+    super::stamps::draw(surface, icon, (cx, cy), 14, ink);
 }
 
 // ---- buttons, tabs and the chosen row ---------------------------------------------
@@ -824,23 +546,24 @@ pub(super) fn button(
             th.card
         }
         ButtonLevel::Normal | ButtonLevel::Quiet => {
+            // Its ground gets brighter as the pointer comes; a quiet one has
+            // none until then.
             let rest = if level == ButtonLevel::Normal {
-                f32::from(th.line_alpha.max(40))
+                20.0
             } else {
                 0.0
             };
-            if pressed {
-                paint::fill_round_rect(surface, r, BUTTON_RADIUS, th.line, Touch::Pressed.wash());
+            let held = if pressed {
+                f32::from(Touch::Pressed.wash())
+            } else {
+                0.0
+            };
+            let ground = (rest + 16.0 * lit + held) as u8;
+            if ground > 0 {
+                paint::fill_round_rect(surface, r, BUTTON_RADIUS, th.line, ground);
             }
-            // The outline goes from the line's color to the faint ink as
-            // the pointer comes.
-            let line = (rest * (1.0 - lit)) as u8;
-            if line > 0 {
-                paint::stroke_round_rect(surface, r, BUTTON_RADIUS, th.line, line);
-            }
-            let faint = (255.0 * lit) as u8;
-            if faint > 0 {
-                paint::stroke_round_rect(surface, r, BUTTON_RADIUS, th.ink_faint, faint);
+            if level == ButtonLevel::Normal {
+                outline(surface, r, BUTTON_RADIUS);
             }
             paint::mix(th.ink_soft, th.ink, lit)
         }

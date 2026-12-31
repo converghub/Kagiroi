@@ -299,6 +299,16 @@ impl Membership {
         self.domain.is_some() && self.caps.effective & CAP_SYS_CHROOT != 0
     }
 
+    /// The same domain, with the same authority in it.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.caps == other.caps
+            && match (&self.domain, &other.domain) {
+                (None, None) => true,
+                (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
+                _ => false,
+            }
+    }
+
     pub(crate) fn after_exec(&mut self) {
         // No set-ID or file capabilities are granted by exec here.
         self.caps = Caps::default();

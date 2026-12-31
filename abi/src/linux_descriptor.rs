@@ -16,13 +16,13 @@
 //!   replaced): fcntl `F_GETFD` returns 1 or 0, `F_SETFD` sets it to bit 0 of
 //!   x2; close_range with x2 = `RANGE_MARK` sets it over the range.
 //! - the description's word: fcntl `F_GETFL` returns it; `F_SETFL` replaces
-//!   its `WRITABLE` bits with x2's. The Kernel reads no meaning into the
-//!   word; the access it enforces (`ACCESS`) is kept with the entry and no
-//!   write changes it.
+//!   its shared `WRITABLE` bits with x2's. The memory object can place
+//!   a write at its locked end. No write changes access or the exec mark.
 //! - the position: lseek (62) with whence `SEEK_SET` sets the description's
-//!   position to x1 (at most `i64::MAX`) and returns the one before. The
-//!   other whence values, the object's length and every error are the
-//!   libOS's, from the descriptor's record (`abi::proc_self::FdRecordV1`).
+//!   position to x1 (at most `i64::MAX`) and returns the previous value.
+//!   `SEEK_CUR` adds signed x1 to the locked position and returns the new
+//!   value. A zero delta observes without writing. The libOS checks the
+//!   class and resolves other origins from `abi::proc_self::FdRecordV1`.
 //!
 //! The libOS translates record locks into `proc_self::OP_FILE_RANGE_V1`.
 //! A memfd's seals (`F_ADD_SEALS`, `F_GET_SEALS`) are the object's own. Every
@@ -58,7 +58,9 @@ pub const RANGE_MARK: u64 = 4;
 /// The word's bits the Kernel enforces: the access mode.
 pub const ACCESS: u32 = 0o3;
 /// The word's bits `F_SETFL` replaces (Linux `O_APPEND`, `O_NONBLOCK`).
-pub const WRITABLE: u32 = 0o2000 | 0o4000;
+pub const WRITABLE: u32 = APPEND | 0o4000;
+/// Place the next memory-object write at the current end, under the object lock.
+pub const APPEND: u32 = 0o2000;
 
 /// One fixed form of fcntl.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +117,7 @@ pub const fn close_range_marks(flags: u64) -> Option<bool> {
     }
 }
 
-/// lseek's form: the absolute position, or `None` for another whence or a
+/// The absolute form of lseek: the position, or `None` for another whence or a
 /// position past `i64::MAX` (EINVAL).
 pub const fn seek_position(offset: u64, whence: u64) -> Option<usize> {
     if whence == 0 && offset <= i64::MAX as u64 {
@@ -123,6 +125,29 @@ pub const fn seek_position(offset: u64, whence: u64) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// A single operation on the position held by an open description.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seek {
+    Set(usize),
+    Current(i64),
+}
+
+impl Seek {
+    pub fn decode(offset: u64, whence: u64) -> Option<Self> {
+        match whence {
+            1 => Some(Self::Current(offset as i64)),
+            _ => seek_position(offset, whence).map(Self::Set),
+        }
+    }
+}
+
+/// Signed movement must stay in the nonnegative, signed return range.
+pub fn relative_position(position: usize, delta: i64) -> Option<usize> {
+    let base = isize::try_from(position).ok()?;
+    let change = isize::try_from(delta).ok()?;
+    usize::try_from(base.checked_add(change)?).ok()
 }
 
 /// The word after `F_SETFL`: the `WRITABLE` bits of `bits` replace the
@@ -177,6 +202,29 @@ mod tests {
         assert_eq!(seek_position(9, 0), Some(9));
         assert_eq!(seek_position(9, 1), None);
         assert_eq!(seek_position(u64::MAX, 0), None);
+    }
+
+    #[test]
+    fn relative_motion_decodes_signed_values_without_extending_the_absolute_form() {
+        assert_eq!(Seek::decode(9, 0), Some(Seek::Set(9)));
+        assert_eq!(Seek::decode(u64::MAX, 0), None);
+        assert_eq!(Seek::decode(u64::MAX, 1), Some(Seek::Current(-1)));
+        assert_eq!(Seek::decode(0, 1), Some(Seek::Current(0)));
+        assert_eq!(
+            Seek::decode(i64::MIN as u64, 1),
+            Some(Seek::Current(i64::MIN))
+        );
+        for whence in [2, 3, 4, 5, u64::MAX] {
+            assert_eq!(Seek::decode(0, whence), None);
+        }
+        let max = isize::MAX as usize;
+        assert_eq!(relative_position(0, 0), Some(0));
+        assert_eq!(relative_position(0, -1), None);
+        assert_eq!(relative_position(1, -1), Some(0));
+        assert_eq!(relative_position(max, 0), Some(max));
+        assert_eq!(relative_position(max, 1), None);
+        assert_eq!(relative_position(max, i64::MIN), None);
+        assert_eq!(relative_position(max + 1, -1), None);
     }
 
     #[test]

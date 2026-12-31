@@ -1,46 +1,57 @@
 //! The settings view: what the composition says, in sections, changed in
-//! place. A change is in effect at once, on the whole desktop, and nothing
-//! is written until the user says so: the footer counts what changed since
-//! the view opened and offers to save it or to put it back, and leaving the
-//! view with changes asks which.
+//! place. A change is in effect at once, on the whole desktop, and stays: the
+//! caller keeps it for the next boot without being asked (`shell_store::keep`).
+//! What changed since the view opened is counted, and one press puts all of it
+//! back.
 //!
-//! Everything here is a pure function, like the palette: a key or a press
-//! goes in with the composition and the pointer state, and the composition
-//! and the state after it come out (`ShellOutcomeV1`). The values the view
-//! edits are kept twice in its state, as they are now and as they were when
-//! the view opened or was last saved, so that it can count the changes,
-//! draw them and put them back without the composition at hand. Writing the
-//! saved composition is the caller's (`ShellIoV1::Save`).
+//! This file is the model, and all of it pure functions, like the palette's: a
+//! key or a press goes in with the composition and the pointer state, and the
+//! composition and the state after it come out (`ShellOutcomeV1`). The values
+//! the view edits are kept twice in its state, as they are now and as they
+//! were when the view opened, so that it can count the changes, draw them and
+//! put them back without the composition at hand.
+//!
+//! - `face.rs`: where everything stands (one plan, for the pointer and for the
+//!   drawing) and how it is drawn.
+//! - `stage.rs`: the live pictures: a desktop in each look, the sky in each
+//!   light, the desk with its dock, the keyboard, the prompt.
+//! - `world.rs`: the world in grains, for the clock.
 
 extern crate alloc;
 
 use core::fmt::{self, Write as _};
 
 use super::aliases::{SHELL_ALIAS_SLOTS, ShellAliasV1, parse_shell_alias, write_shell_alias};
+use super::app_dock::SHELL_DOCK_SIZES;
 use super::apps::{SHELL_APP_SLOTS, ShellAppV1, parse_shell_app, write_shell_app};
 use super::config::{
     SHELL_PANEL_KIND_COUNT, SHELL_PROMPT_NAME_BYTES, SHELL_TOOL_SLOTS, ShellAiV1, ShellConfigV1,
-    ShellCursorV1, ShellKeyboardV1, ShellLightV1, ShellPanelKindV1, ShellPanelSlotV1,
+    ShellCursorV1, ShellFrameV1, ShellKeyboardV1, ShellLightV1, ShellPanelKindV1, ShellPanelSlotV1,
     ShellPromptTextV1, ShellPromptV1, ShellSideV1,
 };
 use super::custom::{
     SHELL_CUSTOM_PANELS, ShellCustomPanelV1, parse_shell_custom_panel, write_shell_custom_panel,
 };
+use super::dock_set::{SHELL_DOCK_GROW, ShellDockListV1, ShellDockSetV1, ShellDockShowV1};
 use super::dots::ShellMarkV1;
 use super::format::ShellText;
+use super::home::ShellDockPlaceV1;
 use super::input_line::ShellInputTextV1;
-use super::layout::{ShellLayoutV1, ShellRect};
-use super::paint::{self, Rgb, Surface};
+use super::motion;
 use super::palette::{ShellFocusV1, ShellIoV1, ShellOutcomeV1};
 use super::pointer::{ShellHitV1, ShellToolV1, ShellUiV1, ShellViewV1};
 use super::snapshot::ShellSnapshotV1;
 use super::theme::{
-    SHELL_TEXT_NOTE, ShellFontV1, ShellThemePresetV1, ShellThemeTokenV1, ShellThemeV1,
-    ShellThemeValueV1,
+    ShellFontV1, ShellThemePresetV1, ShellThemeTokenV1, ShellThemeV1, ShellThemeValueV1,
 };
 use super::trial::ShellTrialV1;
-use super::widgets::{self, ButtonLevel, Icon, Touch};
-use crate::ui::text::vector::VectorFace;
+
+mod face;
+pub(super) mod stage;
+pub(super) mod world;
+
+pub(super) use face::{SHEET, chosen_rect, draw, hit};
+pub use face::{shell_settings_dragged, shell_settings_in_view, shell_settings_wheel};
 
 /// Bytes of what is typed to find a setting.
 const QUERY_BYTES: usize = 48;
@@ -71,6 +82,8 @@ pub struct ShellSettingsValuesV1 {
     toasts: bool,
     cursor: ShellCursorV1,
     cursor_blink: bool,
+    frame: ShellFrameV1,
+    dock: ShellDockSetV1,
 }
 
 impl ShellSettingsValuesV1 {
@@ -96,6 +109,8 @@ impl ShellSettingsValuesV1 {
             toasts: cfg.toasts,
             cursor: cfg.cursor,
             cursor_blink: cfg.cursor_blink,
+            frame: cfg.frame,
+            dock: cfg.dock,
         }
     }
 
@@ -112,6 +127,8 @@ impl ShellSettingsValuesV1 {
         cfg.toasts = self.toasts;
         cfg.cursor = self.cursor;
         cfg.cursor_blink = self.cursor_blink;
+        cfg.frame = self.frame;
+        cfg.dock = self.dock;
         cfg.tools = self.tools;
         cfg.panels = self.panels;
         cfg.keyboard = self.keyboard;
@@ -131,73 +148,88 @@ impl ShellSettingsValuesV1 {
     }
 }
 
-/// A part of the view, as its list at the left names it.
+/// A part of the view, as its list at the left names it. Those that a person
+/// comes for every day stand first; what follows is `is_deep`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShellSettingsSectionV1 {
     #[default]
     Look,
     Light,
+    Home,
+    Clock,
+    Keyboard,
     Terminal,
     Place,
     Panels,
     Custom,
     Apps,
     Aliases,
-    Input,
     Ai,
     Save,
 }
 
 impl ShellSettingsSectionV1 {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Look,
         Self::Light,
+        Self::Home,
+        Self::Clock,
+        Self::Keyboard,
         Self::Terminal,
         Self::Place,
         Self::Panels,
         Self::Custom,
         Self::Apps,
         Self::Aliases,
-        Self::Input,
         Self::Ai,
         Self::Save,
     ];
+
+    /// Set once or never by most people: it stands under a line of its own.
+    pub const fn is_deep(self) -> bool {
+        !matches!(
+            self,
+            Self::Look | Self::Light | Self::Home | Self::Clock | Self::Keyboard
+        )
+    }
 
     pub const fn title(self) -> &'static str {
         match self {
             Self::Look => "見た目",
             Self::Light => "光と動き",
+            Self::Home => "ホームとドック",
+            Self::Clock => "日付と時刻",
+            Self::Keyboard => "キーボード",
             Self::Terminal => "端末",
             Self::Place => "配置",
             Self::Panels => "パネル",
             Self::Custom => "自作パネル",
             Self::Apps => "起動項目",
             Self::Aliases => "コマンドの別名",
-            Self::Input => "入力と時計",
             Self::Ai => "外部AI",
-            Self::Save => "保存",
+            Self::Save => "元に戻す・初期化",
         }
     }
 
     const fn note(self) -> &'static str {
         match self {
-            Self::Look => "テーマ、書体、文字の大きさ。細かい値は shell theme で変えられます",
-            Self::Light => "画面の下から差す光、上のバーの印、値の動き、知らせの札",
-            Self::Terminal => {
-                "プロンプトの名前と矢印、直前のコマンドの結果と時間、入力の履歴、カーソル"
-            }
-            Self::Place => "側列とレール、上のバーのボタン",
-            Self::Panels => "側列に出すパネル。並べ替えはパネルの編集で",
+            Self::Look => "窓やメニューの色と、文字の形と大きさ",
+            Self::Light => "空と海を照らす光、上のバーの印、画面の動き",
+            Self::Home => "ドックの出し方と場所。印はつかんで並べ替え、引き出して外せます",
+            Self::Clock => "地図で、いる場所の近くを押してください",
+            Self::Keyboard => "お使いのキーボードに近い絵のほうを選んでください",
+            Self::Terminal => "入力の行の見え方と、カーソル、履歴",
+            Self::Place => "画面の形が「端末とパネル」のときの、側列と上のバー",
+            Self::Panels => "画面の形が「端末とパネル」のときに、側列へ出すパネル",
             Self::Custom => {
-                "id のあとに「題名 | 名前: 値 | chart: 値」。Enter で決め、空にすると外す"
+                "id のあとに「題名 | 名前: 値 | chart: 値」。Enter で決め、空にすると外れます"
             }
-            Self::Apps => "id のあとに「題名 | コマンド」。パレットの先頭に並ぶ。空にすると外す",
-            Self::Aliases => {
-                "名前のあとに、代わりに実行するコマンド（端末の alias と同じ）。空にすると外す"
+            Self::Apps => "id のあとに「題名 | コマンド」。検索から開けます。空にすると外れます",
+            Self::Aliases => "名前のあとに、代わりに実行するコマンド。空にすると外れます",
+            Self::Ai => {
+                "Macにいる外部AIの様子の見せ方だけです。許すのも取り消すのも、Macの作業画面でします"
             }
-            Self::Input => "キー配列と、デスクトップの時計",
-            Self::Ai => "Mac側の写しの見せ方だけ。迎える・許す・取り消すのは、Macの作業画面です",
-            Self::Save => "保存すると、次の起動でもこのままになります（shell.json）",
+            Self::Save => "困ったときに、ここから戻せます",
         }
     }
 
@@ -206,14 +238,25 @@ impl ShellSettingsSectionV1 {
         match self {
             Self::Look => &[S::Theme, S::Font, S::TextSize],
             Self::Light => &[S::Light, S::Mark, S::Motion, S::Toasts],
+            Self::Home => &[
+                S::DockShow,
+                S::DockPlace,
+                S::DockSize,
+                S::DockGrow,
+                S::DockBlocks,
+                S::DockWhole,
+                S::Frame,
+            ],
+            Self::Clock => &[S::Clock],
+            Self::Keyboard => &[S::Keyboard],
             Self::Terminal => &[
                 S::PromptName,
                 S::PromptArrow,
                 S::PromptStatus,
                 S::PromptTime,
-                S::History,
                 S::Cursor,
                 S::CursorBlink,
+                S::History,
             ],
             Self::Place => &[
                 S::Side,
@@ -257,9 +300,8 @@ impl ShellSettingsSectionV1 {
                 S::Alias(6),
                 S::Alias(7),
             ],
-            Self::Input => &[S::Keyboard, S::Clock],
             Self::Ai => &[S::AiBadges, S::AiTerminal],
-            Self::Save => &[S::Save, S::Revert, S::Defaults],
+            Self::Save => &[S::Revert, S::Defaults, S::Save],
         }
     }
 
@@ -293,6 +335,19 @@ pub enum ShellSettingV1 {
     History,
     /// Notices stand on cards above the bottom bar too.
     Toasts,
+    /// Which edge of the screen the dock stands at.
+    DockPlace,
+    DockSize,
+    /// Signs grow under the pointer.
+    DockGrow,
+    /// Always there, there when the pointer comes to its edge, or never.
+    DockShow,
+    /// Each sign stands on a block of its own.
+    DockBlocks,
+    /// Put back what was taken off the dock, in the usual order.
+    DockWhole,
+    /// A home with a dock, or the bench with the terminal in the middle.
+    Frame,
     Side,
     SideWidth,
     Rail,
@@ -341,30 +396,16 @@ pub enum ShellSettingKindV1 {
 
 /// The arrows the prompt can end with, in the order they are stepped
 /// through; the empty one leaves the arrow out.
-const ARROWS: [&str; 7] = ["›", ">", "$", "❯", "λ", "→", ""];
-/// The clocks offered, in minutes from UTC.
-const CLOCKS: [i16; 9] = [0, 540, 60, 120, 330, 480, 600, -300, -480];
-/// The step of the text size and of the column's width.
-const SCALE_STEP: i32 = 5;
-const WIDTH_STEP: i32 = 2;
+const ARROWS: [&str; 7] = ["›", ">", "$", "»", "λ", "→", ""];
 
-fn capitalized(name: &str) -> ShellText {
-    let mut out = ShellText::EMPTY;
-    let mut chars = name.chars();
-    if let Some(first) = chars.next() {
-        let _ = write!(out, "{}{}", first.to_ascii_uppercase(), chars.as_str());
-    }
-    out
-}
+const SIDES: [ShellSideV1; 3] = [ShellSideV1::Right, ShellSideV1::Left, ShellSideV1::Hidden];
 
-fn cycled<T: Copy + PartialEq>(list: &[T], now: T, dir: i8) -> T {
-    let at = list.iter().position(|item| *item == now);
-    let n = list.len() as i32;
-    let next = match at {
-        Some(at) => (at as i32 + i32::from(dir)).rem_euclid(n),
-        None => 0,
-    };
-    list[next as usize]
+/// A setting that is a number: the least, the step and how many steps.
+#[derive(Clone, Copy)]
+struct Steps {
+    least: i32,
+    step: i32,
+    count: usize,
 }
 
 impl ShellSettingV1 {
@@ -380,8 +421,14 @@ impl ShellSettingV1 {
             | Self::SideWidth
             | Self::Keyboard
             | Self::Cursor
+            | Self::DockShow
+            | Self::DockPlace
+            | Self::DockSize
+            | Self::Frame
             | Self::Clock => ShellSettingKindV1::Choice,
             Self::Motion
+            | Self::DockGrow
+            | Self::DockBlocks
             | Self::PromptStatus
             | Self::PromptTime
             | Self::History
@@ -394,34 +441,43 @@ impl ShellSettingV1 {
             | Self::Panel(_) => ShellSettingKindV1::Toggle,
             Self::PromptName => ShellSettingKindV1::Text,
             Self::App(_) | Self::CustomPanel(_) | Self::Alias(_) => ShellSettingKindV1::Entry,
-            Self::Save | Self::Revert | Self::Defaults => ShellSettingKindV1::Action,
+            Self::DockWhole | Self::Save | Self::Revert | Self::Defaults => {
+                ShellSettingKindV1::Action
+            }
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Theme => "テーマ",
+            Self::Theme => "見た目",
             Self::Font => "書体",
             Self::TextSize => "文字の大きさ",
             Self::Light => "光",
             Self::Mark => "上のバーの印",
-            Self::Motion => "値の動き",
-            Self::PromptName => "プロンプトの名前",
-            Self::PromptArrow => "プロンプトの矢印",
-            Self::PromptStatus => "直前のコマンドの結果",
-            Self::PromptTime => "直前のコマンドの時間",
-            Self::History => "入力の履歴を次の起動にも残す",
-            Self::Toasts => "知らせを札で出す",
-            Self::Side => "側列",
+            Self::Motion => "なめらかに動かす",
+            Self::PromptName => "行の先頭の名前",
+            Self::PromptArrow => "名前のあとの矢印",
+            Self::PromptStatus => "うまくいったかを出す",
+            Self::PromptTime => "かかった時間を出す",
+            Self::History => "打ったコマンドを次の起動にも残す",
+            Self::Toasts => "知らせを画面の隅に出す",
+            Self::DockPlace => "ドックの場所",
+            Self::DockSize => "印の大きさ",
+            Self::DockGrow => "近づくと大きくなる",
+            Self::DockShow => "ドックの出し方",
+            Self::DockBlocks => "印に台を付ける",
+            Self::DockWhole => "外した印を戻す",
+            Self::Frame => "画面の形",
+            Self::Side => "側列の場所",
             Self::SideWidth => "側列の幅",
             Self::Rail => "左のレール",
             Self::Tool(tool) => match tool {
-                ShellToolV1::Light => "上のバーのボタン：光",
-                ShellToolV1::Side => "上のバーのボタン：側列",
-                ShellToolV1::Edit => "上のバーのボタン：パネルの編集",
-                ShellToolV1::Motion => "上のバーのボタン：動き",
-                ShellToolV1::Theme => "上のバーのボタン：テーマ",
-                ShellToolV1::Palette => "上のバーのボタン：パレット",
+                ShellToolV1::Light => "光のボタン",
+                ShellToolV1::Side => "側列のボタン",
+                ShellToolV1::Edit => "パネルの編集のボタン",
+                ShellToolV1::Motion => "動きのボタン",
+                ShellToolV1::Theme => "見た目のボタン",
+                ShellToolV1::Palette => "検索のボタン",
             },
             Self::Panel(kind) => match kind {
                 ShellPanelKindV1::Start => "起動項目",
@@ -434,11 +490,11 @@ impl ShellSettingV1 {
                 ShellPanelKindV1::Startup => "起動時間",
                 ShellPanelKindV1::Custom(_) => "自作のパネル",
             },
-            Self::Keyboard => "キー配列",
+            Self::Keyboard => "キーの並び",
             Self::Cursor => "カーソルの形",
             Self::CursorBlink => "カーソルを点滅させる",
-            Self::Clock => "時計",
-            Self::AiBadges => "上のバーの札",
+            Self::Clock => "いる場所",
+            Self::AiBadges => "上のバーに札を出す",
             Self::AiTerminal => "確認待ちを端末にも知らせる",
             Self::App(slot) => [
                 "起動項目 1",
@@ -456,9 +512,95 @@ impl ShellSettingV1 {
             Self::Alias(slot) => [
                 "別名 1", "別名 2", "別名 3", "別名 4", "別名 5", "別名 6", "別名 7", "別名 8",
             ][usize::from(slot).min(7)],
-            Self::Save => "保存する",
-            Self::Revert => "開いたときに戻す",
-            Self::Defaults => "既定の値にする",
+            Self::Save => "いまの状態をまとめて保存",
+            Self::Revert => "この画面を開いたときに戻す",
+            Self::Defaults => "はじめの設定に戻す",
+        }
+    }
+
+    /// What there is to know before it is changed, in a line under its name.
+    const fn note(self) -> &'static str {
+        match self {
+            Self::Motion => "切ると、値も窓もすぐに切り替わります",
+            Self::Toasts => "切っても、知らせの一覧には残ります",
+            Self::DockShow => "出さないときも、検索（Ctrl+P）からアプリを開けます",
+            Self::DockWhole => "並び順も、はじめの形に戻ります",
+            Self::Frame => "「端末とパネル」は、端末を真ん中に置く開発向けの形です",
+            Self::Clock => "夏時間のある所では、季節が変わるときにここで選び直します",
+            Self::Keyboard => "Enter が縦に長ければ JIS です",
+            Self::PromptName => "空にもできます",
+            Self::PromptStatus => "直前のコマンドの結果を、行の先頭に印で出します",
+            Self::History => "↑ で呼び出せます",
+            Self::Panel(kind) => match kind {
+                ShellPanelKindV1::Start => "登録したコマンドと、最近のメモ",
+                ShellPanelKindV1::Windows => "いま開いている窓",
+                ShellPanelKindV1::Keys => "よく使うキー",
+                ShellPanelKindV1::Services => "裏で動いている係の様子",
+                ShellPanelKindV1::Frame => "画面を描く速さ",
+                ShellPanelKindV1::Counters => "メモリと割り込みの数",
+                ShellPanelKindV1::Leases => "機器を、どの係に渡しているか",
+                ShellPanelKindV1::Startup => "起動のどこに時間がかかったか",
+                ShellPanelKindV1::Custom(_) => "",
+            },
+            Self::AiTerminal => "あなたの返事を待っているときに、端末に一行出ます",
+            Self::Save => "端末やプログラムで試した変更も、次の起動に残します",
+            Self::Revert => "開いてから変えたことを、まとめて取り消します",
+            Self::Defaults => "見た目もドックも、最初の形になります。Ctrl+Z で取り消せます",
+            _ => "",
+        }
+    }
+
+    /// What its button says: for a setting that is done, not set.
+    const fn verb(self) -> &'static str {
+        match self {
+            Self::Save => "保存",
+            Self::Defaults => "初期化",
+            _ => "戻す",
+        }
+    }
+
+    /// More words a person may look for it by, in small letters.
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Theme => {
+                "テーマ 色 配色 ダーク ライト 黒 白 明るい 暗い 夜 墨 紙 くっきり 見やすい コントラスト dark light midnight graphite paper contrast"
+            }
+            Self::Font => "フォント 字体 文字の形 cantarell inter mono",
+            Self::TextSize => "字の大きさ 拡大 縮小 大きく 小さく zoom size",
+            Self::Light => {
+                "背景 壁紙 空 海 夜明け オーロラ 残り火 色 差し色 アクセント wallpaper dawn aurora ember"
+            }
+            Self::Mark => "ロゴ しるし 地平線 陽炎 日の出 logo",
+            Self::Motion => "動き アニメーション 酔う 止める animation",
+            Self::Toasts => "通知 お知らせ 札 トースト notification",
+            Self::DockShow => "自動 隠す 非表示 いつも 表示 dock hide",
+            Self::DockPlace => "位置 左 右 下 縦 dock left right bottom",
+            Self::DockSize => "ドック アイコン 大きさ サイズ dock size icon",
+            Self::DockGrow => "ドック 拡大 マウス 虫眼鏡 dock magnification",
+            Self::DockBlocks => "ドック アイコン 枠 背景 dock tile",
+            Self::DockWhole => "ドック アイコン 消えた 復活 並び順 dock",
+            Self::Frame => "デスクトップ ホーム ドック 端末 パネル レイアウト desktop layout",
+            Self::Clock => {
+                "時計 時刻 時間 時差 タイムゾーン 日付 日本時間 標準時 夏時間 time zone clock date"
+            }
+            Self::Keyboard => "配列 日本語キーボード 英語キーボード 記号 us jis layout",
+            Self::PromptName | Self::PromptArrow => "プロンプト 端末 ターミナル prompt",
+            Self::PromptStatus | Self::PromptTime => {
+                "プロンプト 直前のコマンドの結果 時間 端末 ターミナル prompt"
+            }
+            Self::Cursor | Self::CursorBlink => "キャレット 端末 ターミナル caret",
+            Self::History => "履歴 端末 ターミナル",
+            Self::Side | Self::SideWidth => "パネル サイドバー 列 sidebar",
+            Self::Rail => "列 サイドバー rail",
+            Self::Tool(_) => "上のバーのボタン ツールバー toolbar",
+            Self::Panel(_) => "パネル 側列 panel",
+            Self::AiBadges | Self::AiTerminal => "claude codex 札",
+            Self::App(_) => "アプリ コマンド 登録 ランチャー",
+            Self::CustomPanel(_) => "パネル 作る",
+            Self::Alias(_) => "エイリアス alias 短縮",
+            Self::Save => "保存 セーブ save",
+            Self::Revert => "取り消す 元に戻す undo",
+            Self::Defaults => "リセット 初期化 工場出荷 既定 デフォルト reset default",
         }
     }
 
@@ -477,6 +619,13 @@ impl ShellSettingV1 {
             Self::PromptTime => "prompt.time",
             Self::History => "history",
             Self::Toasts => "toasts",
+            Self::DockPlace => "dock.place",
+            Self::DockSize => "dock.size",
+            Self::DockGrow => "dock.grow",
+            Self::DockShow => "dock.show",
+            Self::DockBlocks => "dock.blocks",
+            Self::DockWhole => "dock.off",
+            Self::Frame => "frame",
             Self::Side => "side",
             Self::SideWidth => "theme.side_percent",
             Self::Rail => "rail",
@@ -504,6 +653,8 @@ impl ShellSettingV1 {
             Self::PromptStatus => Some(v.prompt.status),
             Self::PromptTime => Some(v.prompt.time),
             Self::Rail => Some(v.rail),
+            Self::DockGrow => Some(v.dock.grow > 100),
+            Self::DockBlocks => Some(v.dock.blocks),
             Self::History => Some(v.history),
             Self::Toasts => Some(v.toasts),
             Self::CursorBlink => Some(v.cursor_blink),
@@ -519,7 +670,9 @@ impl ShellSettingV1 {
     pub(super) fn value(self, v: &ShellSettingsValuesV1) -> ShellText {
         let mut out = ShellText::EMPTY;
         match self {
-            Self::Theme => return capitalized(v.theme.preset.name()),
+            Self::Theme => {
+                let _ = out.write_str(v.theme.preset.said());
+            }
             Self::Font => {
                 let _ = out.write_str(match v.theme.font {
                     ShellFontV1::Cantarell => "Cantarell",
@@ -530,8 +683,12 @@ impl ShellSettingV1 {
             Self::TextSize => {
                 let _ = write!(out, "{}%", v.theme.font_scale);
             }
-            Self::Light => return capitalized(v.light.name()),
-            Self::Mark => return capitalized(v.mark.name()),
+            Self::Light => {
+                let _ = out.write_str(v.light.said());
+            }
+            Self::Mark => {
+                let _ = out.write_str(v.mark.said());
+            }
             Self::PromptName | Self::PromptArrow => {
                 let text = if self == Self::PromptName {
                     v.prompt.name.as_str()
@@ -554,32 +711,42 @@ impl ShellSettingV1 {
             Self::SideWidth => {
                 let _ = write!(out, "{}%", v.theme.side_percent);
             }
+            Self::DockShow => {
+                let _ = out.write_str(v.dock.show.said());
+            }
+            Self::DockPlace => {
+                let _ = out.write_str(v.dock.place.said());
+            }
+            Self::DockSize => {
+                let _ = write!(out, "{}", v.dock.size);
+            }
+            Self::Frame => {
+                let _ = out.write_str(v.frame.said());
+            }
             Self::Cursor => {
                 let _ = out.write_str(v.cursor.label());
             }
             Self::Keyboard => {
-                let _ = out.write_str(match v.keyboard {
-                    ShellKeyboardV1::Us => "US",
-                    ShellKeyboardV1::Jis => "JIS",
-                });
+                let _ = out.write_str(v.keyboard.said());
             }
             Self::Clock => {
-                let m = v.utc_offset_min;
-                if m == 0 {
-                    let _ = out.write_str("UTC");
-                } else {
-                    let sign = if m < 0 { '-' } else { '+' };
-                    let a = m.unsigned_abs();
-                    let _ = write!(out, "UTC{sign}{:02}:{:02}", a / 60, a % 60);
-                    if m == 540 {
-                        let _ = out.write_str("（日本）");
-                    }
+                if let Some(at) = world::of(v.utc_offset_min) {
+                    return world::PLACES[at].label();
                 }
+                let _ = write!(
+                    out,
+                    "UTC{}",
+                    super::format::offset(v.utc_offset_min).as_str()
+                );
             }
             Self::App(_) | Self::CustomPanel(_) | Self::Alias(_) => match self.entry(v) {
                 Some(text) => return text,
                 None => {
-                    let _ = out.write_str("（空き）");
+                    let _ = out.write_str(match self {
+                        Self::App(_) => "例: memo メモ | note list",
+                        Self::Alias(_) => "例: ll fs ls",
+                        _ => "例: mem メモリ | 不足: page_faults",
+                    });
                 }
             },
             _ => {}
@@ -621,99 +788,254 @@ impl ShellSettingV1 {
         Some(())
     }
 
+    /// The steps of a setting that is a number.
+    const fn steps(self) -> Option<Steps> {
+        let (least, step, count) = match self {
+            Self::TextSize => (85, 5, 8),
+            Self::SideWidth => (18, 2, 12),
+            Self::DockSize => (38, 2, 20),
+            _ => return None,
+        };
+        Some(Steps { least, step, count })
+    }
+
+    /// How many values a choice offers, in the order they are stepped
+    /// through; 0 for a setting that is no choice.
+    pub fn options(self) -> usize {
+        match self {
+            Self::Theme => ShellThemePresetV1::ALL.len(),
+            Self::Font => ShellFontV1::ALL.len(),
+            Self::Light => ShellLightV1::ALL.len(),
+            Self::Mark => ShellMarkV1::ALL.len(),
+            Self::PromptArrow => ARROWS.len(),
+            Self::Side => SIDES.len(),
+            Self::DockPlace => ShellDockPlaceV1::ALL.len(),
+            Self::DockShow => ShellDockShowV1::ALL.len(),
+            Self::Frame => ShellFrameV1::ALL.len(),
+            Self::Keyboard => ShellKeyboardV1::ALL.len(),
+            Self::Cursor => ShellCursorV1::ALL.len(),
+            Self::Clock => world::PLACES.len(),
+            _ => self.steps().map_or(0, |steps| steps.count),
+        }
+    }
+
+    /// Which of its options `v` has. `None` for a value that is none of them
+    /// (a light with colors of one's own, a number between two steps).
+    pub fn option(self, v: &ShellSettingsValuesV1) -> Option<usize> {
+        fn of<T: PartialEq>(all: &[T], now: T) -> Option<usize> {
+            all.iter().position(|item| *item == now)
+        }
+        match self {
+            Self::Theme => of(&ShellThemePresetV1::ALL, v.theme.preset),
+            Self::Font => of(&ShellFontV1::ALL, v.theme.font),
+            Self::Light => of(&ShellLightV1::ALL, v.light),
+            Self::Mark => of(&ShellMarkV1::ALL, v.mark),
+            Self::PromptArrow => of(&ARROWS, v.prompt.arrow.as_str()),
+            Self::Side => of(&SIDES, v.side),
+            Self::DockPlace => of(&ShellDockPlaceV1::ALL, v.dock.place),
+            Self::DockShow => of(&ShellDockShowV1::ALL, v.dock.show),
+            Self::Frame => of(&ShellFrameV1::ALL, v.frame),
+            Self::Keyboard => of(&ShellKeyboardV1::ALL, v.keyboard),
+            Self::Cursor => of(&ShellCursorV1::ALL, v.cursor),
+            Self::Clock => world::of(v.utc_offset_min),
+            _ => {
+                let steps = self.steps()?;
+                let over = self.number(v)? - steps.least;
+                (over >= 0 && over % steps.step == 0)
+                    .then_some((over / steps.step) as usize)
+                    .filter(|at| *at < steps.count)
+            }
+        }
+    }
+
+    /// The value of a setting that is a number.
+    fn number(self, v: &ShellSettingsValuesV1) -> Option<i32> {
+        Some(i32::from(match self {
+            Self::TextSize => v.theme.font_scale,
+            Self::SideWidth => v.theme.side_percent,
+            Self::DockSize => v.dock.size,
+            _ => return None,
+        }))
+    }
+
+    /// The value a number has at stop `at`.
+    fn stop(self, at: usize) -> Option<ShellText> {
+        let steps = self.steps().filter(|steps| at < steps.count)?;
+        let number = steps.least + steps.step * at as i32;
+        let unit = if self == Self::DockSize { "" } else { "%" };
+        let mut out = ShellText::EMPTY;
+        let _ = write!(out, "{number}{unit}");
+        Some(out)
+    }
+
+    /// The words on an option of a choice that shows all of them side by
+    /// side.
+    fn option_label(self, at: usize) -> &'static str {
+        match self {
+            Self::Theme => ShellThemePresetV1::ALL[at].said(),
+            Self::Font => ["Cantarell", "Inter", "Mono"][at],
+            Self::Light => ShellLightV1::ALL[at].said(),
+            Self::Mark => ShellMarkV1::ALL[at].said(),
+            Self::PromptArrow => ["›", ">", "$", "»", "λ", "→", "なし"][at],
+            Self::Side => ["右", "左", "隠す"][at],
+            Self::DockPlace => ShellDockPlaceV1::ALL[at].said(),
+            Self::DockShow => ["いつも", "端に寄せたら", "出さない"][at],
+            Self::Frame => ShellFrameV1::ALL[at].said(),
+            Self::Keyboard => ["US", "JIS"][at],
+            Self::Cursor => ShellCursorV1::ALL[at].label(),
+            _ => "",
+        }
+    }
+
+    /// `cfg` with option `at` of this choice. `None` when it has none there,
+    /// or the composition refuses it.
+    pub fn picked(self, cfg: ShellConfigV1, at: usize) -> Option<ShellConfigV1> {
+        if at >= self.options() {
+            return None;
+        }
+        let dock = |dock: ShellDockSetV1| Some(cfg.with_dock(dock));
+        match self {
+            Self::Theme => Some(cfg.with_theme_kept(ShellThemePresetV1::ALL[at])),
+            Self::Font => cfg.with_theme_token(
+                ShellThemeTokenV1::font,
+                ShellThemeValueV1::Font(ShellFontV1::ALL[at]),
+            ),
+            Self::Light => Some(cfg.with_light(ShellLightV1::ALL[at])),
+            Self::Mark => Some(cfg.with_mark(ShellMarkV1::ALL[at])),
+            Self::PromptArrow => cfg.with_prompt(ShellPromptV1 {
+                arrow: ShellPromptTextV1::new(ARROWS[at])?,
+                ..cfg.prompt
+            }),
+            Self::Side => Some(cfg.with_side(SIDES[at])),
+            Self::DockPlace => dock(ShellDockSetV1 {
+                place: ShellDockPlaceV1::ALL[at],
+                ..cfg.dock
+            }),
+            Self::DockShow => dock(ShellDockSetV1 {
+                show: ShellDockShowV1::ALL[at],
+                ..cfg.dock
+            }),
+            Self::Frame => {
+                let mut next = cfg;
+                next.frame = ShellFrameV1::ALL[at];
+                Some(next)
+            }
+            Self::Keyboard => Some(cfg.with_keyboard(ShellKeyboardV1::ALL[at])),
+            Self::Cursor => Some(cfg.with_cursor(ShellCursorV1::ALL[at])),
+            Self::Clock => cfg.with_utc_offset(world::PLACES[at].minutes),
+            _ => {
+                let steps = self.steps()?;
+                let value = (steps.least + steps.step * at as i32) as u8;
+                match self {
+                    Self::TextSize => cfg.with_theme_token(
+                        ShellThemeTokenV1::font_scale,
+                        ShellThemeValueV1::Number(value),
+                    ),
+                    Self::SideWidth => cfg.with_theme_token(
+                        ShellThemeTokenV1::side_percent,
+                        ShellThemeValueV1::Number(value),
+                    ),
+                    _ => dock(ShellDockSetV1 {
+                        size: value.clamp(*SHELL_DOCK_SIZES.start(), *SHELL_DOCK_SIZES.end()),
+                        ..cfg.dock
+                    }),
+                }
+            }
+        }
+    }
+
     /// `cfg` with this setting stepped once forward (`dir` 1) or back
     /// (`dir` -1): the next value of a choice, the other state of a toggle.
     /// `None` for a setting that does not step, or a value the composition
     /// refuses.
     pub fn stepped(self, cfg: ShellConfigV1, dir: i8) -> Option<ShellConfigV1> {
-        let number = |token: ShellThemeTokenV1, now: u8, step: i32, lo: i32, hi: i32| {
-            let next = (i32::from(now) + step * i32::from(dir)).clamp(lo, hi);
-            cfg.with_theme_token(token, ShellThemeValueV1::Number(next as u8))
-        };
-        let prompt = |prompt: ShellPromptV1| cfg.with_prompt(prompt);
-        match self {
-            Self::Theme => {
-                Some(cfg.with_theme_kept(cycled(&ShellThemePresetV1::ALL, cfg.theme.preset, dir)))
-            }
-            Self::Font => cfg.with_theme_token(
-                ShellThemeTokenV1::font,
-                ShellThemeValueV1::Font(cycled(&ShellFontV1::ALL, cfg.theme.font, dir)),
-            ),
-            Self::TextSize => number(
-                ShellThemeTokenV1::font_scale,
-                cfg.theme.font_scale,
-                SCALE_STEP,
-                85,
-                120,
-            ),
-            Self::Light => Some(cfg.with_light(cycled(&ShellLightV1::ALL, cfg.light, dir))),
-            Self::Mark => Some(cfg.with_mark(cycled(&ShellMarkV1::ALL, cfg.mark, dir))),
-            Self::Motion => Some(cfg.with_motion(!cfg.motion)),
-            Self::PromptArrow => {
-                // An arrow the prompt cannot do without (no name) is passed.
-                let mut arrow = cfg.prompt.arrow.as_str();
-                for _ in 0..ARROWS.len() {
-                    arrow = cycled(&ARROWS, arrow, dir);
-                    let next = ShellPromptV1 {
-                        arrow: ShellPromptTextV1::new(arrow)?,
-                        ..cfg.prompt
+        let v = ShellSettingsValuesV1::of(&cfg);
+        match self.kind() {
+            ShellSettingKindV1::Toggle => self.turned(cfg),
+            ShellSettingKindV1::Choice => {
+                let count = self.options() as i32;
+                // A number stops at its ends; the others go round.
+                if let (Some(steps), Some(now)) = (self.steps(), self.number(&v)) {
+                    let over = now - steps.least;
+                    let at = if dir > 0 {
+                        over.div_euclid(steps.step) + 1
+                    } else {
+                        (over - 1).div_euclid(steps.step)
                     };
-                    if next.is_valid() {
-                        return prompt(next);
+                    return self.picked(cfg, at.clamp(0, count - 1) as usize);
+                }
+                let mut at = match self.option(&v) {
+                    Some(at) => at as i32,
+                    // Between two: on from the closest one on that side.
+                    None if self == Self::Clock => {
+                        let near = world::nearest(cfg.utc_offset_min);
+                        let before = world::PLACES[near].minutes < cfg.utc_offset_min;
+                        near as i32 - i32::from(before != (dir > 0)) * i32::from(dir)
+                    }
+                    None if dir > 0 => -1,
+                    None => 0,
+                };
+                // One the composition cannot do with the rest is passed: the
+                // prompt without its name needs its arrow.
+                for _ in 0..count {
+                    at = (at + i32::from(dir)).rem_euclid(count);
+                    if let Some(next) = self
+                        .picked(cfg, at as usize)
+                        .filter(ShellConfigV1::is_valid)
+                    {
+                        return Some(next);
                     }
                 }
                 None
             }
+            _ => None,
+        }
+    }
+
+    /// `cfg` with this toggle in its other state.
+    fn turned(self, cfg: ShellConfigV1) -> Option<ShellConfigV1> {
+        let prompt = |prompt: ShellPromptV1| cfg.with_prompt(prompt);
+        Some(match self {
+            Self::Motion => cfg.with_motion(!cfg.motion),
             Self::PromptStatus => prompt(ShellPromptV1 {
                 status: !cfg.prompt.status,
                 ..cfg.prompt
-            }),
+            })?,
             Self::PromptTime => prompt(ShellPromptV1 {
                 time: !cfg.prompt.time,
                 ..cfg.prompt
+            })?,
+            Self::Rail => cfg.with_rail(!cfg.rail),
+            Self::DockGrow => cfg.with_dock(ShellDockSetV1 {
+                grow: if cfg.dock.grow > 100 {
+                    100
+                } else {
+                    SHELL_DOCK_GROW
+                },
+                ..cfg.dock
             }),
-            Self::Side => Some(cfg.with_side(cycled(
-                &[ShellSideV1::Right, ShellSideV1::Left, ShellSideV1::Hidden],
-                cfg.side,
-                dir,
-            ))),
-            Self::SideWidth => number(
-                ShellThemeTokenV1::side_percent,
-                cfg.theme.side_percent,
-                WIDTH_STEP,
-                18,
-                40,
-            ),
-            Self::Rail => Some(cfg.with_rail(!cfg.rail)),
-            Self::History => Some(cfg.with_history(!cfg.history)),
-            Self::Toasts => Some(cfg.with_toasts(!cfg.toasts)),
-            Self::AiBadges => Some(cfg.with_ai(ShellAiV1 {
+            Self::DockBlocks => cfg.with_dock(ShellDockSetV1 {
+                blocks: !cfg.dock.blocks,
+                ..cfg.dock
+            }),
+            Self::History => cfg.with_history(!cfg.history),
+            Self::Toasts => cfg.with_toasts(!cfg.toasts),
+            Self::AiBadges => cfg.with_ai(ShellAiV1 {
                 badges: !cfg.ai.badges,
                 ..cfg.ai
-            })),
-            Self::AiTerminal => Some(cfg.with_ai(ShellAiV1 {
+            }),
+            Self::AiTerminal => cfg.with_ai(ShellAiV1 {
                 terminal: !cfg.ai.terminal,
                 ..cfg.ai
-            })),
-            Self::Tool(tool) => cfg.with_tool(tool, !cfg.tools.contains(&Some(tool))),
+            }),
+            Self::Tool(tool) => cfg.with_tool(tool, !cfg.tools.contains(&Some(tool)))?,
             Self::Panel(kind) => {
                 let shown = ShellSettingsValuesV1::of(&cfg).panel_shown(kind);
-                Some(cfg.with_panel_enabled(kind, !shown))
+                cfg.with_panel_enabled(kind, !shown)
             }
-            Self::Keyboard => {
-                Some(cfg.with_keyboard(cycled(&ShellKeyboardV1::ALL, cfg.keyboard, dir)))
-            }
-            Self::Cursor => Some(cfg.with_cursor(cycled(&ShellCursorV1::ALL, cfg.cursor, dir))),
-            Self::CursorBlink => Some(cfg.with_cursor_blink(!cfg.cursor_blink)),
-            Self::Clock => cfg.with_utc_offset(cycled(&CLOCKS, cfg.utc_offset_min, dir)),
-            Self::PromptName
-            | Self::App(_)
-            | Self::CustomPanel(_)
-            | Self::Alias(_)
-            | Self::Save
-            | Self::Revert
-            | Self::Defaults => None,
-        }
+            Self::CursorBlink => cfg.with_cursor_blink(!cfg.cursor_blink),
+            _ => return None,
+        })
     }
 
     /// `cfg` with this entry's slot taking `text` (`id definition`), or
@@ -736,7 +1058,7 @@ impl ShellSettingV1 {
                     return Ok(base);
                 }
                 let app = parse_shell_app(id, definition.trim())?;
-                base.with_app(app).ok_or("all 8 launch entries are taken")
+                base.with_app(app).ok_or("起動項目は 8 つまでです")
             }
             Self::CustomPanel(slot) => {
                 if cfg
@@ -785,7 +1107,7 @@ impl ShellSettingV1 {
                 let alias = parse_shell_alias(id.trim(), definition.trim())?;
                 base.with_alias(alias)
             }
-            _ => Err("this setting is not typed whole"),
+            _ => Err("この項目は、ここでは入力できません"),
         }
     }
 
@@ -794,18 +1116,29 @@ impl ShellSettingV1 {
         self.on(a) != self.on(b) || self.value(a) != self.value(b)
     }
 
-    /// Whether `query` names this setting: in its words or in the text
-    /// form's.
-    fn named(self, query: &str) -> bool {
-        let query = query.trim();
+    /// An entry's place nothing is entered in.
+    fn is_free(self, v: &ShellSettingsValuesV1) -> bool {
+        self.kind() == ShellSettingKindV1::Entry && self.entry(v).is_none()
+    }
+
+    /// How well `query` (in small letters, without blanks around it) names
+    /// this setting: 0 by its own name, 1 by another word for it, `None` not
+    /// at all.
+    fn named(self, query: &str) -> Option<u8> {
         if query.is_empty() {
-            return false;
+            return None;
         }
-        let ascii = |text: &str| {
-            text.to_ascii_lowercase()
-                .contains(query.to_ascii_lowercase().as_str())
-        };
-        self.label().contains(query) || ascii(self.key()) || ascii(self.label())
+        let small = |text: &str| text.to_ascii_lowercase();
+        if small(self.label()).contains(query) {
+            Some(0)
+        } else if self.words().contains(query)
+            || small(self.key()).contains(query)
+            || (self == Self::Clock && world::named(query).is_some())
+        {
+            Some(1)
+        } else {
+            None
+        }
     }
 }
 
@@ -827,15 +1160,22 @@ fn changes(a: &ShellSettingsValuesV1, b: &ShellSettingsValuesV1) -> usize {
         .count()
 }
 
+/// The most rows a section has.
+const ROWS_MAX: usize = 9;
+/// How many settings the list shows that what is typed names.
+const FOUND_MAX: usize = 9;
+
 /// The open view: where the keyboard stands, what was typed, and the values
 /// now and when it opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShellSettingsV1 {
     pub section: ShellSettingsSectionV1,
     pub row: u8,
+    /// It is open on a desk, where the keys do other things.
+    desk: bool,
     now: ShellSettingsValuesV1,
-    /// The values when the view opened or was last saved: what "back"
-    /// puts back and what changes are counted from.
+    /// The values when the view opened: what "back" puts back and what
+    /// changes are counted from.
     kept: ShellSettingsValuesV1,
     query: ShellInputTextV1<QUERY_BYTES>,
     /// The prompt's name is being typed; the name it had before.
@@ -849,10 +1189,18 @@ pub struct ShellSettingsV1 {
     /// Where the caret stands in the text being typed (the prompt's name or
     /// an entry), in characters from its start.
     caret: u8,
-    /// Asked to leave with changes not saved: where to after the answer.
-    leaving: Option<ShellViewV1>,
-    /// Saved, and nothing changed since.
-    saved: bool,
+    /// The keyboard is what moves about: the row it stands on is marked. A
+    /// press of the pointer needs no mark.
+    keyed: bool,
+    /// How far the page of the section is scrolled, in the shell's units.
+    scroll: i16,
+    /// Where the piece of each row stood when a value last changed, in 64ths
+    /// of an option, and when that was (0: it stands where it belongs).
+    from: [i16; ROWS_MAX],
+    moved_ms: u64,
+    /// The section shown before this one, and when this one came.
+    before: ShellSettingsSectionV1,
+    came_ms: u64,
 }
 
 impl ShellSettingsV1 {
@@ -862,6 +1210,7 @@ impl ShellSettingsV1 {
         Self {
             section: ShellSettingsSectionV1::Look,
             row: 0,
+            desk: false,
             now: values,
             kept: values,
             query: ShellInputTextV1::EMPTY,
@@ -870,8 +1219,12 @@ impl ShellSettingsV1 {
             refused: None,
             preedit: ShellInputTextV1::EMPTY,
             caret: 0,
-            leaving: None,
-            saved: false,
+            keyed: false,
+            scroll: 0,
+            from: [0; ROWS_MAX],
+            moved_ms: 0,
+            before: ShellSettingsSectionV1::Look,
+            came_ms: 0,
         }
     }
 
@@ -880,7 +1233,7 @@ impl ShellSettingsV1 {
         usize::from(self.caret)
     }
 
-    /// Settings that changed since the view opened or was saved.
+    /// Settings that changed since the view opened.
     pub fn changed(&self) -> usize {
         changes(&self.now, &self.kept)
     }
@@ -904,10 +1257,6 @@ impl ShellSettingsV1 {
         self.refused
     }
 
-    pub fn leaving(&self) -> Option<ShellViewV1> {
-        self.leaving
-    }
-
     pub fn query(&self) -> &str {
         self.query.as_str()
     }
@@ -918,7 +1267,28 @@ impl ShellSettingsV1 {
         self
     }
 
+    /// The same view turned to `section`, with nothing typed to find another.
+    pub fn turned_to(self, section: ShellSettingsSectionV1) -> Self {
+        Self {
+            query: ShellInputTextV1::EMPTY,
+            ..self.at(section, 0)
+        }
+    }
+
+    /// Whether a row is on its page: of the entries (launch entries, custom
+    /// panels, other names of commands) those there are, and the first free
+    /// place, to add one.
+    pub fn shows(&self, section: ShellSettingsSectionV1, row: usize) -> bool {
+        let rows = section.rows();
+        let free = |setting: &ShellSettingV1| setting.is_free(&self.now);
+        rows.get(row)
+            .is_some_and(|setting| !free(setting) || rows.iter().position(free) == Some(row))
+    }
+
     fn at(mut self, section: ShellSettingsSectionV1, row: usize) -> Self {
+        if self.section != section {
+            self.scroll = 0;
+        }
         self.section = section;
         self.row = row.min(section.rows().len() - 1) as u8;
         self
@@ -927,6 +1297,14 @@ impl ShellSettingsV1 {
     /// The next row (`dir` 1) or the one before, into the next or the
     /// previous section at either end.
     fn moved(self, dir: i8) -> Self {
+        let mut next = self.stepped(dir);
+        while !next.shows(next.section, usize::from(next.row)) {
+            next = next.stepped(dir);
+        }
+        next
+    }
+
+    fn stepped(self, dir: i8) -> Self {
         let rows = self.section.rows().len() as i32;
         let row = i32::from(self.row) + i32::from(dir);
         let at = self.section.index() as i32;
@@ -944,18 +1322,139 @@ impl ShellSettingsV1 {
         }
     }
 
-    /// Stands on the first setting `query` names, when there is one.
-    fn found(self) -> Self {
-        match every().find(|(_, _, setting)| setting.named(self.query.as_str())) {
-            Some((section, row, _)) => self.at(section, row),
+    /// The settings that what was typed names, those it names best first.
+    pub fn found(&self) -> alloc::vec::Vec<(ShellSettingsSectionV1, usize, ShellSettingV1)> {
+        let query = self.query.as_str().trim().to_ascii_lowercase();
+        let named = |rank: u8| {
+            let query = &query;
+            every().filter(move |(section, row, setting)| {
+                setting.named(query) == Some(rank) && self.shows(*section, *row)
+            })
+        };
+        named(0).chain(named(1)).take(FOUND_MAX).collect()
+    }
+
+    /// Stands on the first setting that what was typed names, when there is
+    /// one.
+    fn stands_on_found(self) -> Self {
+        match self.found().first() {
+            Some((section, row, _)) => self.at(*section, *row),
             None => self,
         }
     }
 
+    /// The same view with `edit` done to what is typed to find a setting.
+    fn finding(mut self, edit: impl FnOnce(&mut alloc::string::String)) -> Self {
+        let mut query = alloc::string::String::from(self.query.as_str());
+        edit(&mut query);
+        self.query = ShellInputTextV1::new(query.chars());
+        self.keyed = false;
+        self.stands_on_found()
+    }
+
     /// Whether what was typed names no setting.
     pub fn not_found(&self) -> bool {
-        !self.query.is_empty() && !every().any(|(_, _, s)| s.named(self.query.as_str()))
+        !self.query.as_str().trim().is_empty() && self.found().is_empty()
     }
+
+    /// Where the piece of a row belongs: 0 or 1 for a switch, the place of
+    /// the option for a choice (between two for a number between two), the
+    /// hours from UTC for the clock.
+    fn goal(&self, row: usize) -> f32 {
+        let Some(setting) = self.section.rows().get(row).copied() else {
+            return 0.0;
+        };
+        let v = &self.now;
+        if setting == ShellSettingV1::Clock {
+            return f32::from(v.utc_offset_min) / 60.0;
+        }
+        if let Some(on) = setting.on(v) {
+            return if on { 1.0 } else { 0.0 };
+        }
+        if let (Some(steps), Some(now)) = (setting.steps(), setting.number(v)) {
+            let most = steps.count as f32 - 1.0;
+            return ((now - steps.least) as f32 / steps.step as f32).clamp(0.0, most);
+        }
+        // A light of one's own stands behind those the shell ships with.
+        let own = if setting == ShellSettingV1::Light {
+            setting.options()
+        } else {
+            0
+        };
+        setting.option(v).unwrap_or(own) as f32
+    }
+
+    /// How far the pieces have gone over since a value last changed.
+    fn gone(&self, now_ms: u64) -> f32 {
+        if now_ms == 0 || self.moved_ms == 0 {
+            return 1.0;
+        }
+        let since = now_ms.saturating_sub(self.moved_ms);
+        motion::ease_out(motion::progress(since, motion::MOVE_MS))
+    }
+
+    /// Where the piece of a row is drawn at `now_ms` (0 with motion off): on
+    /// its way there for a moment after a change.
+    fn stands(&self, row: usize, now_ms: u64) -> f32 {
+        let goal = self.goal(row);
+        let t = self.gone(now_ms);
+        if t >= 1.0 || row >= ROWS_MAX {
+            return goal;
+        }
+        let from = f32::from(self.from[row]) / 64.0;
+        from + (goal - from) * t
+    }
+}
+
+/// Notes in `ui` where the pieces of the settings view stood in `before`, and
+/// that they go over from there at `now_ms`, when a value changed or another
+/// section came. What the pointer draws along itself is where it is drawn to.
+pub fn shell_settings_chosen(before: &ShellUiV1, ui: &mut ShellUiV1, now_ms: u64) {
+    let (Some(was), Some(is)) = (before.settings, ui.settings.as_mut()) else {
+        return;
+    };
+    let now_ms = now_ms.max(1);
+    if was.section != is.section {
+        (is.before, is.came_ms, is.moved_ms) = (was.section, now_ms, 0);
+        return;
+    }
+    let rows = is.section.rows().len().min(ROWS_MAX);
+    if (0..rows).all(|row| was.goal(row) == is.goal(row)) {
+        return;
+    }
+    let drawn_along = match ui.pressed {
+        ShellHitV1::SettingsPick(row, _) => is
+            .section
+            .rows()
+            .get(usize::from(row))
+            .is_some_and(|setting| face::follows(*setting)),
+        _ => false,
+    };
+    if drawn_along {
+        is.moved_ms = 0;
+        return;
+    }
+    for row in 0..rows {
+        let stood = was.stands(row, now_ms) * 64.0;
+        is.from[row] = libm::roundf(stood.clamp(-32_000.0, 32_000.0)) as i16;
+    }
+    is.moved_ms = now_ms;
+}
+
+/// True while a piece of the settings view is on its way: it is drawn every
+/// frame then.
+pub fn shell_settings_moving(snap: &ShellSnapshotV1) -> bool {
+    /// Past the end of a motion one frame more shows it at rest.
+    const SETTLE_MS: u64 = 34;
+    if snap.anim_ms == 0 || snap.ui.view != ShellViewV1::Settings {
+        return false;
+    }
+    let runs = |since: u64, length: u64| {
+        since != 0 && snap.anim_ms.saturating_sub(since) < length + SETTLE_MS
+    };
+    snap.ui.settings.is_some_and(|open| {
+        runs(open.moved_ms, motion::MOVE_MS) || runs(open.came_ms, motion::SHOW_MS)
+    })
 }
 
 /// A key as the settings view understands it.
@@ -979,21 +1478,18 @@ pub enum ShellSettingsKeyV1 {
     BackTab,
     /// Ctrl+S.
     Save,
+    /// Ctrl+Z, and Ctrl+Shift+Z.
+    Undo,
+    Redo,
 }
 
-/// A button of the footer.
+/// A button of the view itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellSettingsButtonV1 {
-    /// Save what is in effect.
-    Save,
     /// Put back what was in effect when the view opened.
     Revert,
-    /// Leaving with changes: save them and leave.
-    ConfirmSave,
-    /// Leaving with changes: put them back and leave.
-    ConfirmDiscard,
-    /// Leaving with changes: stay.
-    ConfirmStay,
+    /// Let go of what was typed to find a setting.
+    Clear,
 }
 
 /// The pointer state with the settings view's state following what the
@@ -1002,13 +1498,13 @@ pub enum ShellSettingsButtonV1 {
 /// view is shown.
 pub fn shell_settings_opened(cfg: &ShellConfigV1, mut ui: ShellUiV1) -> ShellUiV1 {
     ui.settings = match (ui.view, ui.settings) {
-        (ShellViewV1::Settings, None) => Some(ShellSettingsV1::open(cfg)),
+        (ShellViewV1::Settings, None) => Some(ShellSettingsV1 {
+            desk: ui.desk,
+            ..ShellSettingsV1::open(cfg)
+        }),
         (ShellViewV1::Settings, Some(mut open)) => {
-            let now = ShellSettingsValuesV1::of(cfg);
-            if now != open.now {
-                open.saved = false;
-            }
-            open.now = now;
+            open.now = ShellSettingsValuesV1::of(cfg);
+            open.desk = ui.desk;
             Some(open)
         }
         _ => None,
@@ -1018,20 +1514,26 @@ pub fn shell_settings_opened(cfg: &ShellConfigV1, mut ui: ShellUiV1) -> ShellUiV
 
 /// The outcome of a change of the composition from the view: in effect at
 /// once, and the view's values with it.
-fn changed(cfg: ShellConfigV1, mut ui: ShellUiV1, next: Option<ShellConfigV1>) -> ShellOutcomeV1 {
+fn changed(cfg: ShellConfigV1, ui: ShellUiV1, next: Option<ShellConfigV1>) -> ShellOutcomeV1 {
     let next = next.filter(ShellConfigV1::is_valid).unwrap_or(cfg);
-    if let Some(open) = ui.settings.as_mut() {
-        open.leaving = None;
-    }
     ShellOutcomeV1::of(next, shell_settings_opened(&next, ui))
 }
 
-/// Saves what is in effect: from now on the changes are counted from it.
+/// The dock itself changed how it is set: that is none of the changes the
+/// view would put back.
+pub fn shell_settings_dock_kept(mut ui: ShellUiV1, dock: ShellDockSetV1) -> ShellUiV1 {
+    if let Some(open) = ui.settings.as_mut() {
+        open.now.dock = dock;
+        open.kept.dock = dock;
+    }
+    ui
+}
+
+/// Saves all of what is in effect, with what was only tried: from now on the
+/// changes are counted from it.
 fn saved(cfg: ShellConfigV1, mut ui: ShellUiV1) -> ShellOutcomeV1 {
     if let Some(open) = ui.settings.as_mut() {
         open.kept = ShellSettingsValuesV1::of(&cfg);
-        open.saved = true;
-        open.leaving = None;
     }
     ShellOutcomeV1 {
         io: Some(ShellIoV1::Save),
@@ -1039,63 +1541,26 @@ fn saved(cfg: ShellConfigV1, mut ui: ShellUiV1) -> ShellOutcomeV1 {
     }
 }
 
-/// Puts back what was in effect when the view opened or was saved.
+/// Puts back what was in effect when the view opened.
 fn reverted(cfg: ShellConfigV1, ui: ShellUiV1) -> ShellOutcomeV1 {
     let back = ui.settings.map(|open| open.kept.onto(cfg));
     changed(cfg, ui, back)
 }
 
-/// Shows `to` in the work area instead of the settings.
-fn gone(cfg: ShellConfigV1, mut ui: ShellUiV1, to: ShellViewV1) -> ShellOutcomeV1 {
-    ui.view = to;
-    ui.settings = None;
-    ShellOutcomeV1 {
-        focus: (to == ShellViewV1::Terminal).then_some(ShellFocusV1::Terminal),
-        ..ShellOutcomeV1::of(cfg, ui)
-    }
-}
-
-/// Leaves the view for `to`: at once when nothing changed, else after
-/// asking whether to save the changes.
+/// Leaves the view for `to`. What was changed is kept already.
 pub fn shell_settings_leave(
     cfg: ShellConfigV1,
     mut ui: ShellUiV1,
     to: ShellViewV1,
 ) -> ShellOutcomeV1 {
-    match ui.settings.as_mut() {
-        Some(open) if open.changed() > 0 && to != ShellViewV1::Settings => {
-            open.leaving = Some(to);
-            open.editing = None;
-            ShellOutcomeV1::of(cfg, ui)
-        }
-        _ => gone(cfg, ui, to),
+    ui.view = to;
+    if to != ShellViewV1::Settings {
+        ui.settings = None;
     }
-}
-
-/// The answer to "save the changes?" when leaving.
-fn answered(cfg: ShellConfigV1, ui: ShellUiV1, button: ShellSettingsButtonV1) -> ShellOutcomeV1 {
-    let Some(to) = ui.settings.and_then(|open| open.leaving) else {
-        return ShellOutcomeV1::of(cfg, ui);
-    };
-    match button {
-        ShellSettingsButtonV1::ConfirmSave | ShellSettingsButtonV1::Save => {
-            let out = saved(cfg, ui);
-            ShellOutcomeV1 {
-                io: out.io,
-                ..gone(out.cfg, out.ui, to)
-            }
-        }
-        ShellSettingsButtonV1::ConfirmDiscard | ShellSettingsButtonV1::Revert => {
-            let out = reverted(cfg, ui);
-            gone(out.cfg, out.ui, to)
-        }
-        ShellSettingsButtonV1::ConfirmStay => {
-            let mut ui = ui;
-            if let Some(open) = ui.settings.as_mut() {
-                open.leaving = None;
-            }
-            ShellOutcomeV1::of(cfg, ui)
-        }
+    ShellOutcomeV1 {
+        focus: matches!(to, ShellViewV1::Terminal | ShellViewV1::Home)
+            .then_some(ShellFocusV1::Terminal),
+        ..ShellOutcomeV1::of(cfg, ui)
     }
 }
 
@@ -1141,6 +1606,14 @@ fn chosen(cfg: ShellConfigV1, mut ui: ShellUiV1) -> ShellOutcomeV1 {
         ShellSettingKindV1::Action => match setting {
             ShellSettingV1::Save => saved(cfg, ui),
             ShellSettingV1::Revert => reverted(cfg, ui),
+            ShellSettingV1::DockWhole => {
+                let whole = ShellDockSetV1 {
+                    order: ShellDockListV1::EMPTY,
+                    off: ShellDockListV1::EMPTY,
+                    ..cfg.dock
+                };
+                changed(cfg, ui, Some(cfg.with_dock(whole)))
+            }
             _ => {
                 let defaults = ShellSettingsValuesV1::of(&ShellConfigV1::DEFAULT).onto(cfg);
                 changed(cfg, ui, Some(defaults))
@@ -1149,8 +1622,6 @@ fn chosen(cfg: ShellConfigV1, mut ui: ShellUiV1) -> ShellOutcomeV1 {
     }
 }
 
-/// The prompt's name with `edit` done to it, in effect at once when the
-/// composition takes it.
 /// `text` with the caret at `caret` (in characters) after `key`, by the
 /// rules of the terminal's line (`shell/line_edit.rs`): a character goes
 /// in at the caret, which ends up behind it; Backspace takes the one before
@@ -1228,18 +1699,6 @@ pub fn shell_settings_key(
         ui.settings = Some(open);
         ShellOutcomeV1::of(cfg, ui)
     };
-    // Asked whether to save: Enter or `y` saves, `n` puts back, Esc stays.
-    if open.leaving.is_some() {
-        let button = match key {
-            K::Enter | K::Save | K::Char('y' | 'Y' | 's' | 'S') => {
-                ShellSettingsButtonV1::ConfirmSave
-            }
-            K::Char('n' | 'N' | 'd' | 'D') => ShellSettingsButtonV1::ConfirmDiscard,
-            K::Esc => ShellSettingsButtonV1::ConfirmStay,
-            _ => return ShellOutcomeV1::of(cfg, ui),
-        };
-        return answered(cfg, ui, button);
-    }
     // Typing an entry whole: nothing is in effect until Enter takes it; Esc
     // or moving away lets it go.
     if let Some(draft) = open.draft {
@@ -1303,6 +1762,7 @@ pub fn shell_settings_key(
                 changed(cfg, ui, back)
             }
             K::Save => saved(cfg, with(ui, done).ui),
+            K::Undo | K::Redo => ShellOutcomeV1::of(cfg, ui),
             K::Up | K::Down | K::Tab | K::BackTab => {
                 let moved = match key {
                     K::Up => done.moved(-1),
@@ -1317,24 +1777,80 @@ pub fn shell_settings_key(
             }
         };
     }
+    // While something is typed to find a setting, the list shows what it
+    // names: the arrows go through it and Enter takes the one they stand on.
+    if !open.query.is_empty() {
+        let found = open.found();
+        let at = found
+            .iter()
+            .position(|(section, row, _)| *section == open.section && *row == usize::from(open.row))
+            .unwrap_or(0);
+        let to = match key {
+            K::Up => Some(at.saturating_sub(1)),
+            K::Down => Some((at + 1).min(found.len().saturating_sub(1))),
+            _ => None,
+        };
+        if let Some(to) = to {
+            return match found.get(to) {
+                Some((section, row, _)) => with(ui, open.at(*section, *row)),
+                None => with(ui, open),
+            };
+        }
+        if key == K::Enter && !found.is_empty() {
+            let mut open = open;
+            open.query = ShellInputTextV1::EMPTY;
+            open.keyed = true;
+            return with(ui, open);
+        }
+    }
+    // From here on the keyboard is at work in the page.
+    let mut ui = ui;
+    let marked = !matches!(
+        key,
+        K::Char(_)
+            | K::Backspace
+            | K::Delete
+            | K::Home
+            | K::End
+            | K::Save
+            | K::Undo
+            | K::Redo
+            | K::Esc
+    ) || (key == K::Char(' ') && open.query.is_empty());
+    let mut open = open;
+    let first = marked && !open.keyed && open.query.is_empty();
+    open.keyed |= marked;
+    ui.settings = Some(open);
+    // The first arrow only shows where the keyboard stands.
+    if first && matches!(key, K::Up | K::Down) {
+        return ShellOutcomeV1::of(cfg, ui);
+    }
     match key {
         K::Up => with(ui, open.moved(-1)),
         K::Down => with(ui, open.moved(1)),
         K::Tab => {
             let next = (open.section.index() + 1) % ShellSettingsSectionV1::ALL.len();
-            with(ui, open.at(ShellSettingsSectionV1::at(next), 0))
+            with(ui, open.turned_to(ShellSettingsSectionV1::at(next)))
         }
         K::BackTab => {
             let n = ShellSettingsSectionV1::ALL.len();
             let next = (open.section.index() + n - 1) % n;
-            with(ui, open.at(ShellSettingsSectionV1::at(next), 0))
+            with(ui, open.turned_to(ShellSettingsSectionV1::at(next)))
         }
         K::Left | K::Right => {
             let setting = open.setting();
             match setting.kind() {
-                ShellSettingKindV1::Choice | ShellSettingKindV1::Toggle => {
+                ShellSettingKindV1::Choice => {
                     let dir = if key == K::Left { -1 } else { 1 };
                     changed(cfg, ui, setting.stepped(cfg, dir))
+                }
+                // Left is off and right is on, as the knob stands.
+                ShellSettingKindV1::Toggle => {
+                    if setting.on(&open.now) == Some(key == K::Right) {
+                        ShellOutcomeV1::of(cfg, ui)
+                    } else {
+                        changed(cfg, ui, setting.stepped(cfg, 1))
+                    }
                 }
                 ShellSettingKindV1::Text | ShellSettingKindV1::Entry if key == K::Right => {
                     chosen(cfg, ui)
@@ -1343,30 +1859,31 @@ pub fn shell_settings_key(
             }
         }
         K::Enter => chosen(cfg, ui),
+        K::Char(' ') if open.query.is_empty() => chosen(cfg, ui),
         K::Save => saved(cfg, ui),
+        K::Undo | K::Redo => ShellOutcomeV1 {
+            io: Some(if key == K::Undo {
+                ShellIoV1::Undo
+            } else {
+                ShellIoV1::Redo
+            }),
+            ..ShellOutcomeV1::of(cfg, ui)
+        },
         // Esc first lets go of what was typed to find a setting, then
         // leaves the view.
         K::Esc if !open.query.is_empty() => {
-            let mut open = open;
             open.query = ShellInputTextV1::EMPTY;
             with(ui, open)
         }
-        K::Esc => shell_settings_leave(cfg, ui, ShellViewV1::Terminal),
+        K::Esc => shell_settings_leave(cfg, ui, ui.stage()),
         // Anything typed finds a setting by its name.
-        K::Char(ch) if !ch.is_control() => {
-            let mut open = open;
-            let mut query = alloc::string::String::from(open.query.as_str());
-            query.push(ch);
-            open.query = ShellInputTextV1::new(query.chars());
-            with(ui, open.found())
-        }
-        K::Backspace => {
-            let mut open = open;
-            let mut query = alloc::string::String::from(open.query.as_str());
-            query.pop();
-            open.query = ShellInputTextV1::new(query.chars());
-            with(ui, open.found())
-        }
+        K::Char(ch) if !ch.is_control() => with(ui, open.finding(|query| query.push(ch))),
+        K::Backspace => with(
+            ui,
+            open.finding(|query| {
+                query.pop();
+            }),
+        ),
         K::Char(_) | K::Delete | K::Home | K::End => ShellOutcomeV1::of(cfg, ui),
     }
 }
@@ -1377,231 +1894,87 @@ pub(super) fn released(cfg: ShellConfigV1, ui: ShellUiV1, hit: ShellHitV1) -> Sh
     let Some(mut open) = ui.settings else {
         return ShellOutcomeV1::of(cfg, ui);
     };
-    if let ShellHitV1::SettingsButton(button) = hit {
-        return match button {
-            ShellSettingsButtonV1::Save => saved(cfg, ui),
-            ShellSettingsButtonV1::Revert => reverted(cfg, ui),
-            _ => answered(cfg, ui, button),
-        };
-    }
-    // A press anywhere else answers "stay" to the question of leaving, and
-    // lets go of what was being typed.
-    open.leaving = None;
+    // A press lets go of what was being typed into a row.
     open.editing = None;
     open.draft = None;
     open.refused = None;
+    open.keyed = false;
     let mut ui = ui;
+    let mut standing = |open: ShellSettingsV1| {
+        ui.settings = Some(open);
+        ui
+    };
     match hit {
+        ShellHitV1::SettingsButton(ShellSettingsButtonV1::Revert) => {
+            let ui = standing(open);
+            reverted(cfg, ui)
+        }
+        ShellHitV1::SettingsButton(ShellSettingsButtonV1::Clear) => {
+            open.query = ShellInputTextV1::EMPTY;
+            ShellOutcomeV1::of(cfg, standing(open))
+        }
         ShellHitV1::SettingsSection(at) => {
-            ui.settings = Some(open.at(ShellSettingsSectionV1::at(usize::from(at)), 0));
-            ShellOutcomeV1::of(cfg, ui)
+            let to = ShellSettingsSectionV1::at(usize::from(at));
+            ShellOutcomeV1::of(cfg, standing(open.turned_to(to)))
+        }
+        ShellHitV1::SettingsFound(at) => {
+            if let Some((section, row, _)) = open.found().get(usize::from(at)) {
+                open = open.at(*section, *row);
+                open.query = ShellInputTextV1::EMPTY;
+                // Marked, so that it is seen among the others.
+                open.keyed = true;
+            }
+            ShellOutcomeV1::of(cfg, standing(open))
         }
         ShellHitV1::SettingsRow(row) => {
             let open = open.at(open.section, usize::from(row));
-            ui.settings = Some(open);
+            let ui = standing(open);
             match open.setting().kind() {
-                // A press on a choice only stands on it: its arrows change it.
-                ShellSettingKindV1::Choice => ShellOutcomeV1::of(cfg, ui),
+                // A press beside a choice, or beside the button of an
+                // action, only stands on it.
+                ShellSettingKindV1::Choice | ShellSettingKindV1::Action => {
+                    ShellOutcomeV1::of(cfg, ui)
+                }
+                _ => chosen(cfg, ui),
+            }
+        }
+        ShellHitV1::SettingsPick(row, option) => {
+            let open = open.at(open.section, usize::from(row));
+            let ui = standing(open);
+            let setting = open.setting();
+            match setting.kind() {
+                ShellSettingKindV1::Choice => {
+                    changed(cfg, ui, setting.picked(cfg, usize::from(option)))
+                }
                 _ => chosen(cfg, ui),
             }
         }
         ShellHitV1::SettingsStep(row, forward) => {
             let open = open.at(open.section, usize::from(row));
-            ui.settings = Some(open);
+            let ui = standing(open);
             changed(
                 cfg,
                 ui,
                 open.setting().stepped(cfg, if forward { 1 } else { -1 }),
             )
         }
-        _ => {
-            ui.settings = Some(open);
-            ShellOutcomeV1::of(cfg, ui)
+        _ => ShellOutcomeV1::of(cfg, standing(open)),
+    }
+}
+
+/// Whether letting go over `hit` takes what was pressed: the same part, or
+/// another stop of the same number.
+pub(super) fn takes(ui: &ShellUiV1, pressed: ShellHitV1, hit: ShellHitV1) -> bool {
+    match (pressed, hit) {
+        (ShellHitV1::SettingsPick(from, _), ShellHitV1::SettingsPick(to, _)) if pressed != hit => {
+            from == to
+                && ui.settings.is_some_and(|open| {
+                    let row = open.section.rows().get(usize::from(to));
+                    row.is_some_and(|setting| setting.steps().is_some())
+                })
         }
+        _ => pressed == hit && is_own(hit),
     }
-}
-
-// ---- geometry -------------------------------------------------------------------
-
-const PAD: i32 = 22;
-const TITLE_H: i32 = 64;
-const NAV_W: i32 = 190;
-const NAV_ROW_H: i32 = 32;
-const SEARCH_H: i32 = 30;
-const ROW_H: i32 = 44;
-const HEAD_H: i32 = 52;
-const PREVIEW_H: i32 = 46;
-const FOOT_H: i32 = 52;
-const STEP_W: i32 = 24;
-const VALUE_W: i32 = 150;
-const FIELD_W: i32 = 230;
-const BUTTON_H: i32 = 30;
-
-fn nav(layout: &ShellLayoutV1) -> ShellRect {
-    let main = layout.main;
-    ShellRect {
-        x: main.x + PAD,
-        y: main.y + TITLE_H,
-        w: NAV_W.min(main.w / 3),
-        h: (main.h - TITLE_H - PAD).max(0),
-    }
-}
-
-fn search_rect(layout: &ShellLayoutV1) -> ShellRect {
-    let nav = nav(layout);
-    ShellRect { h: SEARCH_H, ..nav }
-}
-
-fn section_rect(layout: &ShellLayoutV1, at: usize) -> ShellRect {
-    let nav = nav(layout);
-    ShellRect {
-        x: nav.x,
-        y: nav.y + SEARCH_H + 12 + at as i32 * NAV_ROW_H,
-        w: nav.w,
-        h: NAV_ROW_H - 2,
-    }
-}
-
-fn pane(layout: &ShellLayoutV1) -> ShellRect {
-    let main = layout.main;
-    let nav = nav(layout);
-    let x = nav.right() + 28;
-    ShellRect {
-        x,
-        y: main.y + TITLE_H - 6,
-        w: (main.right() - PAD - x).max(0),
-        h: (main.bottom() - FOOT_H - (main.y + TITLE_H - 6)).max(0),
-    }
-}
-
-fn head_h(section: ShellSettingsSectionV1) -> i32 {
-    HEAD_H
-        + if section == ShellSettingsSectionV1::Terminal {
-            PREVIEW_H
-        } else {
-            0
-        }
-}
-
-/// Where the row the keyboard is on stands in the view.
-pub(super) fn chosen_rect(layout: &ShellLayoutV1, open: &ShellSettingsV1) -> Option<ShellRect> {
-    let r = row_rect(layout, open.section, usize::from(open.row));
-    (usize::from(open.row) < open.section.rows().len() && r.bottom() <= pane(layout).bottom())
-        .then_some(r)
-}
-
-fn row_rect(layout: &ShellLayoutV1, section: ShellSettingsSectionV1, row: usize) -> ShellRect {
-    let pane = pane(layout);
-    ShellRect {
-        x: pane.x,
-        y: pane.y + head_h(section) + row as i32 * ROW_H,
-        w: pane.w,
-        h: ROW_H,
-    }
-}
-
-/// The arrows around a choice's value: the one back and the one on.
-fn step_rects(row: ShellRect) -> (ShellRect, ShellRect) {
-    let cy = row.y + row.h / 2;
-    let right = ShellRect {
-        x: row.right() - 8 - STEP_W,
-        y: cy - STEP_W / 2,
-        w: STEP_W,
-        h: STEP_W,
-    };
-    let left = ShellRect {
-        x: right.x - VALUE_W - STEP_W,
-        ..right
-    };
-    (left, right)
-}
-
-fn foot(layout: &ShellLayoutV1) -> ShellRect {
-    let main = layout.main;
-    let pane = pane(layout);
-    ShellRect {
-        x: pane.x,
-        y: main.bottom() - FOOT_H,
-        w: pane.w,
-        h: FOOT_H,
-    }
-}
-
-/// The footer's buttons, right to left, with what each does.
-fn buttons(
-    layout: &ShellLayoutV1,
-    open: &ShellSettingsV1,
-) -> [(ShellRect, ShellSettingsButtonV1, &'static str); 3] {
-    use ShellSettingsButtonV1 as B;
-    let foot = foot(layout);
-    let cy = foot.y + foot.h / 2;
-    let at = |right: i32, w: i32| ShellRect {
-        x: right - w,
-        y: cy - BUTTON_H / 2,
-        w,
-        h: BUTTON_H,
-    };
-    let right = foot.right() - 4;
-    if open.leaving.is_some() {
-        let save = at(right, 120);
-        let discard = at(save.x - 8, 120);
-        let stay = at(discard.x - 8, 90);
-        [
-            (save, B::ConfirmSave, "保存する"),
-            (discard, B::ConfirmDiscard, "保存しない"),
-            (stay, B::ConfirmStay, "続ける"),
-        ]
-    } else {
-        let save = at(right, 120);
-        let revert = at(save.x - 8, 120);
-        [
-            (save, B::Save, "保存する"),
-            (revert, B::Revert, "元に戻す"),
-            (ShellRect::EMPTY, B::ConfirmStay, ""),
-        ]
-    }
-}
-
-/// The part of the view at a point.
-pub(super) fn hit(
-    layout: &ShellLayoutV1,
-    snap: &ShellSnapshotV1,
-    x: i32,
-    y: i32,
-) -> Option<ShellHitV1> {
-    let open = snap.ui.settings?;
-    if !layout.main.contains(x, y) {
-        return None;
-    }
-    for (r, button, label) in buttons(layout, &open) {
-        let shown = open.changed() > 0 || open.leaving.is_some();
-        if !label.is_empty() && shown && r.contains(x, y) {
-            return Some(ShellHitV1::SettingsButton(button));
-        }
-    }
-    for at in 0..ShellSettingsSectionV1::ALL.len() {
-        if section_rect(layout, at).contains(x, y) {
-            return Some(ShellHitV1::SettingsSection(at as u8));
-        }
-    }
-    let pane = pane(layout);
-    for (row, setting) in open.section.rows().iter().enumerate() {
-        let r = row_rect(layout, open.section, row);
-        if r.bottom() > pane.bottom() || !r.contains(x, y) {
-            continue;
-        }
-        if setting.kind() == ShellSettingKindV1::Choice {
-            let (back, on) = step_rects(r);
-            if back.contains(x, y) {
-                return Some(ShellHitV1::SettingsStep(row as u8, false));
-            }
-            if on.contains(x, y) {
-                return Some(ShellHitV1::SettingsStep(row as u8, true));
-            }
-        }
-        return Some(ShellHitV1::SettingsRow(row as u8));
-    }
-    None
 }
 
 /// The view's own parts the pointer can rest on or press.
@@ -1609,631 +1982,30 @@ pub(super) const fn is_own(hit: ShellHitV1) -> bool {
     matches!(
         hit,
         ShellHitV1::SettingsSection(_)
+            | ShellHitV1::SettingsFound(_)
             | ShellHitV1::SettingsRow(_)
+            | ShellHitV1::SettingsPick(..)
             | ShellHitV1::SettingsStep(..)
             | ShellHitV1::SettingsButton(_)
     )
 }
 
-// ---- drawing --------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn mono(th: &ShellThemeV1, px: u16, color: Rgb) -> crate::ui::text::vector::VectorTextStyle {
-    th.text(px, color).face(VectorFace::FiraMono)
-}
-
-/// A button of the view at `level`: the one primary action of the face is
-/// saving (`widgets::ButtonLevel`).
-fn button(surface: &mut Surface<'_>, r: ShellRect, label: &str, level: ButtonLevel, touch: Touch) {
-    let lit = widgets::touch_amount(touch, None, false);
-    widgets::button(surface, r, label, level, lit, touch == Touch::Pressed);
-}
-
-fn toggle(surface: &mut Surface<'_>, right: i32, cy: i32, on: bool, live: Rgb) {
-    let th = surface.th;
-    let r = ShellRect {
-        x: right - 34,
-        y: cy - 9,
-        w: 34,
-        h: 18,
-    };
-    let (fill, alpha) = if on { (live, 235) } else { (th.line, 46) };
-    paint::fill_round_rect(surface, r, 9, fill, alpha);
-    let knob_x = if on { r.right() - 9 } else { r.x + 9 };
-    paint::fill_circle(
-        surface,
-        knob_x as f32,
-        cy as f32,
-        6.5,
-        if on { th.card } else { th.ink_soft },
-        255,
-    );
-}
-
-/// The prompt as the terminal would draw it after a command that ended
-/// well in 2.3 seconds, in the look's colors.
-fn draw_preview(surface: &mut Surface<'_>, r: ShellRect, v: &ShellSettingsValuesV1, live: Rgb) {
-    let th = surface.th;
-    paint::fill_round_rect(surface, r, 7, th.tile, 255);
-    paint::stroke_round_rect(surface, r, 7, th.line, th.line_alpha.max(30));
-    let cy = r.y + r.h / 2;
-    let mut x = r.x + 14;
-    let mut part = |surface: &mut Surface<'_>, text: &str, color: Rgb| {
-        if text.is_empty() {
-            return;
-        }
-        let style = mono(&th, 13, color);
-        let w = paint::text(surface, x, th.text_top(cy, 13), style, text, r.right() - x);
-        x += w + paint::measure(" ", style);
-    };
-    if v.prompt.status {
-        part(surface, "✓", th.ok);
-    }
-    if v.prompt.time {
-        part(surface, "2.3秒", th.ink_faint);
-    }
-    part(surface, v.prompt.name.as_str(), th.term_prompt);
-    part(surface, v.prompt.arrow.as_str(), live);
-    paint::fill_rect(
-        surface,
-        ShellRect {
-            x,
-            y: cy - 7,
-            w: 2,
-            h: 14,
-        },
-        live,
-    );
-    let _ = paint::text_right(
-        surface,
-        r.right() - 14,
-        th.text_top(cy, 11),
-        th.text(11, th.ink_faint),
-        "見本：0 で終わって 2.3 秒かかった後",
-        r.w / 2,
-    );
-}
-
-/// The words of a field being typed in `field`, `px` high: `text` with what
-/// is composed at the caret (`caret` characters in), underlined in `live`,
-/// and the caret as the terminal draws it, a line 1px wide. A text longer
-/// than the field moves left so that the caret stays in view.
-#[allow(clippy::too_many_arguments)]
-fn field_text(
-    surface: &mut Surface<'_>,
-    field: ShellRect,
-    cy: i32,
-    px: u16,
-    text: &str,
-    caret: usize,
-    preedit: &str,
-    live: Rgb,
-) {
-    let th = surface.th;
-    let style = mono(&th, px, th.ink);
-    let composing = mono(&th, px, live);
-    let split = text
-        .char_indices()
-        .nth(caret)
-        .map_or(text.len(), |(at, _)| at);
-    let (before, after) = text.split_at(split);
-    let pre_w = paint::measure(preedit, composing);
-    let to_caret = paint::measure(before, style) + pre_w;
-    let left = field.x + 10;
-    let right = field.right() - 10;
-    let x = left - (to_caret + CARET_W + 2 - (right - left)).max(0);
-    let top = th.text_top(cy, px);
-    let mut at = x + paint::text(surface, x, top, style, before, (right - x).max(0));
-    if !preedit.is_empty() {
-        let w = paint::text(surface, at, top, composing, preedit, (right - at).max(0));
-        paint::fill_rect(
-            surface,
-            ShellRect {
-                x: at,
-                y: cy + 9,
-                w,
-                h: 1,
-            },
-            live,
-        );
-        at += w;
-    }
-    let caret_x = at;
-    let _ = paint::text(surface, at, top, style, after, (right - at).max(0));
-    paint::fill_rect(
-        surface,
-        ShellRect {
-            x: caret_x.min(right),
-            y: cy - 8,
-            w: CARET_W,
-            h: 16,
-        },
-        live,
-    );
-}
-
-/// Width of the caret in a field: the terminal's.
-const CARET_W: i32 = 1;
-
-fn draw_row(
-    surface: &mut Surface<'_>,
-    r: ShellRect,
-    setting: ShellSettingV1,
-    open: &ShellSettingsV1,
-    focused: bool,
-    snap: &ShellSnapshotV1,
-    row: u8,
-    live: Rgb,
-) {
-    let th = surface.th;
-    let v = &open.now;
-    let cy = r.y + r.h / 2;
-    paint::fill_rect(
-        surface,
-        ShellRect {
-            x: r.x,
-            y: r.y,
-            w: r.w,
-            h: 1,
-        },
-        paint::mix(th.card, th.line, 0.08),
-    );
-    let touch = snap.ui.touch(ShellHitV1::SettingsRow(row));
-    // The chosen row's wash is drawn under all rows (`draw`).
-    if !focused && touch != Touch::Rest {
-        paint::fill_round_rect(surface, r, 7, th.line, touch.wash());
-    }
-    // Changed since the view opened: a dot before the name.
-    if setting.differs(&open.now, &open.kept) {
-        paint::fill_circle(
-            surface,
-            (r.x + 9) as f32,
-            (cy - 6) as f32,
-            3.0,
-            th.attention,
-            255,
-        );
-    }
-    let _ = paint::text(
-        surface,
-        r.x + 18,
-        th.text_top(cy - 7, 13),
-        th.text(13, th.ink),
-        setting.label(),
-        r.w / 2,
-    );
-    // Under the name, the key of the text form; while an entry Enter gave
-    // was not taken, why not.
-    let (below, below_style) = match open.refused.filter(|_| focused) {
-        Some(why) => (why, th.text(SHELL_TEXT_NOTE, th.attention)),
-        None => (setting.key(), mono(&th, SHELL_TEXT_NOTE, th.ink_faint)),
-    };
-    let _ = paint::text(
-        surface,
-        r.x + 18,
-        th.text_top(cy + 10, SHELL_TEXT_NOTE),
-        below_style,
-        below,
-        if open.refused.is_some() && focused {
-            r.w - 36
-        } else {
-            r.w / 2
-        },
-    );
-    let right = r.right() - 8;
-    match setting.kind() {
-        ShellSettingKindV1::Toggle => {
-            toggle(surface, right, cy, setting.on(v).unwrap_or(false), live);
-        }
-        ShellSettingKindV1::Choice => {
-            let (back, on) = step_rects(r);
-            for (arrow, rect, forward) in [("‹", back, false), ("›", on, true)] {
-                let t = snap.ui.touch(ShellHitV1::SettingsStep(row, forward));
-                paint::fill_round_rect(surface, rect, 6, th.line, 14 + t.wash());
-                let style = th.text(15, th.ink);
-                let w = paint::measure(arrow, style);
-                let _ = paint::text(
-                    surface,
-                    rect.x + (rect.w - w) / 2,
-                    th.text_top(rect.y + rect.h / 2, 15),
-                    style,
-                    arrow,
-                    rect.w,
-                );
-            }
-            let value = setting.value(v);
-            let mut value_x = back.right() + 4;
-            if setting == ShellSettingV1::Theme {
-                // The look's ground with its card and its accent.
-                let look = v.theme.preset.theme();
-                let sw = ShellRect {
-                    x: value_x + 4,
-                    y: cy - 8,
-                    w: 26,
-                    h: 16,
-                };
-                paint::fill_round_rect(surface, sw, 4, look.ground, 255);
-                paint::fill_round_rect(
-                    surface,
-                    ShellRect {
-                        x: sw.x + 10,
-                        y: sw.y + 4,
-                        w: 13,
-                        h: 9,
-                    },
-                    2,
-                    look.card,
-                    255,
-                );
-                paint::stroke_round_rect(surface, sw, 4, th.line, 60);
-                value_x += 34;
-            }
-            let style = if setting == ShellSettingV1::PromptArrow {
-                mono(&th, 14, th.ink)
-            } else {
-                th.text(13, th.ink)
-            };
-            let room = on.x - 4 - value_x;
-            let w = paint::measure(value.as_str(), style).min(room);
-            let _ = paint::text(
-                surface,
-                value_x + (room - w) / 2,
-                th.text_top(cy, 13),
-                style,
-                value.as_str(),
-                room,
-            );
-        }
-        ShellSettingKindV1::Text => {
-            let field = ShellRect {
-                x: right - FIELD_W,
-                y: cy - 14,
-                w: FIELD_W,
-                h: 28,
-            };
-            let editing = focused && open.editing.is_some();
-            paint::fill_round_rect(surface, field, 6, th.tile, 255);
-            paint::stroke_round_rect(
-                surface,
-                field,
-                6,
-                if editing { live } else { th.line },
-                if editing { 220 } else { th.line_alpha.max(46) },
-            );
-            let name = v.prompt.name.as_str();
-            if editing {
-                field_text(
-                    surface,
-                    field,
-                    cy,
-                    13,
-                    name,
-                    open.caret(),
-                    open.preedit.as_str(),
-                    live,
-                );
-            } else {
-                let shown = if name.is_empty() {
-                    "（なし）"
-                } else {
-                    name
-                };
-                let _ = paint::text(
-                    surface,
-                    field.x + 10,
-                    th.text_top(cy, 13),
-                    mono(&th, 13, th.ink),
-                    shown,
-                    field.w - 20,
-                );
-                if focused {
-                    let _ = widgets::key_cap(surface, field.x - 10, cy, "Enter");
-                }
-            }
-        }
-        ShellSettingKindV1::Entry => {
-            // The entry as it is typed: wide, from the middle of the row.
-            let field = ShellRect {
-                x: r.x + r.w * 2 / 5,
-                y: cy - 14,
-                w: right - (r.x + r.w * 2 / 5),
-                h: 28,
-            };
-            let draft = open.draft.filter(|_| focused);
-            let editing = draft.is_some();
-            paint::fill_round_rect(surface, field, 6, th.tile, 255);
-            paint::stroke_round_rect(
-                surface,
-                field,
-                6,
-                if editing { live } else { th.line },
-                if editing { 220 } else { th.line_alpha.max(46) },
-            );
-            let value = setting.value(v);
-            if let Some(draft) = &draft {
-                field_text(
-                    surface,
-                    field,
-                    cy,
-                    12,
-                    draft.as_str(),
-                    open.caret(),
-                    open.preedit.as_str(),
-                    live,
-                );
-            } else {
-                let ink = if setting.entry(v).is_some() {
-                    th.ink
-                } else {
-                    th.ink_faint
-                };
-                let _ = paint::text(
-                    surface,
-                    field.x + 10,
-                    th.text_top(cy, 12),
-                    mono(&th, 12, ink),
-                    value.as_str(),
-                    field.w - 20,
-                );
-                if focused {
-                    let _ = widgets::key_cap(surface, field.x - 10, cy, "Enter");
-                }
-            }
-        }
-        ShellSettingKindV1::Action => {
-            let b = ShellRect {
-                x: right - 150,
-                y: cy - BUTTON_H / 2,
-                w: 150,
-                h: BUTTON_H,
-            };
-            // The footer holds the face's primary action while something
-            // changed; these rows are ordinary, and the defaults beside the
-            // point.
-            let level = if setting == ShellSettingV1::Defaults {
-                ButtonLevel::Quiet
-            } else {
-                ButtonLevel::Normal
-            };
-            button(surface, b, setting.label(), level, touch);
-        }
-    }
-}
-
-/// Draws the settings view in the work area.
-pub(super) fn draw(
-    surface: &mut Surface<'_>,
-    layout: &ShellLayoutV1,
-    snap: &ShellSnapshotV1,
-    live: Rgb,
-) {
-    let Some(open) = snap.ui.settings else {
-        return;
-    };
-    let th = surface.th;
-    let main = layout.main;
-    // The title, and what the view does.
-    let cy = main.y + 34;
-    let w = paint::text(
-        surface,
-        main.x + PAD,
-        th.text_top(cy, 18),
-        th.text(18, th.ink).semibold(),
-        "設定",
-        main.w / 2,
-    );
-    let _ = paint::text(
-        surface,
-        main.x + PAD + w + 14,
-        th.text_top(cy + 1, 12),
-        th.text(12, th.ink_faint),
-        "変えた値はすぐ画面に出ます。保存するかどうかは最後に決めます",
-        main.w - PAD * 2 - w - 14,
-    );
-    // The field that finds a setting by what is typed.
-    let search = search_rect(layout);
-    let finding = !open.query.is_empty();
-    paint::fill_round_rect(surface, search, 7, th.tile, 255);
-    paint::stroke_round_rect(
-        surface,
-        search,
-        7,
-        if finding { live } else { th.line },
-        if finding { 200 } else { th.line_alpha.max(40) },
-    );
-    widgets::icon(
-        surface,
-        Icon::Search,
-        search.x + 15,
-        search.y + search.h / 2,
-        th.ink_faint,
-    );
-    let (text, color) = if finding {
-        (
-            open.query.as_str(),
-            if open.not_found() {
-                th.attention
-            } else {
-                th.ink
-            },
-        )
-    } else {
-        ("打って探す（例：矢印、時計）", th.ink_faint)
-    };
-    let _ = paint::text(
-        surface,
-        search.x + 30,
-        th.text_top(search.y + search.h / 2, 12),
-        th.text(12, color),
-        text,
-        search.w - 38,
-    );
-    // The sections, each with a dot when something in it changed.
-    for (at, section) in ShellSettingsSectionV1::ALL.into_iter().enumerate() {
-        let r = section_rect(layout, at);
-        if r.bottom() > nav(layout).bottom() {
-            break;
-        }
-        let shown = open.section == section;
-        let touch = snap.ui.touch(ShellHitV1::SettingsSection(at as u8));
-        if shown {
-            paint::fill_round_rect(surface, r, 7, th.line, 24 + touch.wash() / 2);
-        } else if touch != Touch::Rest {
-            paint::fill_round_rect(surface, r, 7, th.line, touch.wash());
-        }
-        let _ = paint::text(
-            surface,
-            r.x + 12,
-            th.text_top(r.y + r.h / 2, 13),
-            th.text(13, if shown { th.ink } else { th.ink_soft }),
-            section.title(),
-            r.w - 36,
-        );
-        if section
-            .rows()
-            .iter()
-            .any(|setting| setting.differs(&open.now, &open.kept))
-        {
-            paint::fill_circle(
-                surface,
-                (r.right() - 14) as f32,
-                (r.y + r.h / 2) as f32,
-                3.0,
-                th.attention,
-                255,
-            );
-        }
-    }
-    // The keys, under the sections.
-    let keys_y = section_rect(layout, ShellSettingsSectionV1::ALL.len()).y + 14;
-    for (at, (cap, what)) in [
-        ("↑↓", "選ぶ"),
-        ("←→", "変える"),
-        ("Enter", "入れる"),
-        ("Esc", "閉じる"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = keys_y + at as i32 * 24;
-        if y + 20 > nav(layout).bottom() {
-            break;
-        }
-        let nav = nav(layout);
-        let left = nav.x + 4 + widgets::key_cap_width(surface, "Enter");
-        let _ = widgets::key_cap(surface, left, y + 10, cap);
-        let _ = paint::text(
-            surface,
-            left + 10,
-            th.text_top(y + 10, 11),
-            th.text(11, th.ink_faint),
-            what,
-            nav.w - (left - nav.x) - 10,
-        );
-    }
-    // The section: its name, what it holds, a sample of the prompt for the
-    // terminal's, and its rows.
-    let pane = pane(layout);
-    let _ = paint::text(
-        surface,
-        pane.x,
-        th.text_top(pane.y + 16, 15),
-        th.text(15, th.ink).semibold(),
-        open.section.title(),
-        pane.w,
-    );
-    let _ = paint::text(
-        surface,
-        pane.x,
-        th.text_top(pane.y + 38, 11),
-        th.text(11, th.ink_faint),
-        open.section.note(),
-        pane.w,
-    );
-    if open.section == ShellSettingsSectionV1::Terminal {
-        draw_preview(
-            surface,
-            ShellRect {
-                x: pane.x,
-                y: pane.y + HEAD_H,
-                w: pane.w,
-                h: PREVIEW_H - 10,
-            },
-            &open.now,
-            live,
-        );
-    }
-    // The wash of the row the keyboard is on, under the rows: it slides
-    // over those between.
-    if let Some(r) = chosen_rect(layout, &open) {
-        let touch = snap.ui.touch(ShellHitV1::SettingsRow(open.row));
-        widgets::chosen_row(
-            surface,
-            super::pointer::chosen_drawn(&snap.ui, r),
-            live,
-            touch,
-        );
-    }
-    for (row, setting) in open.section.rows().iter().enumerate() {
-        let r = row_rect(layout, open.section, row);
-        if r.bottom() > pane.bottom() {
-            break;
-        }
-        let focused = usize::from(open.row) == row;
-        draw_row(surface, r, *setting, &open, focused, snap, row as u8, live);
-    }
-    // The footer: what changed and what can be done with it.
-    let foot = foot(layout);
-    paint::fill_rect(
-        surface,
-        ShellRect {
-            x: foot.x,
-            y: foot.y,
-            w: foot.w,
-            h: 1,
-        },
-        paint::mix(th.card, th.line, 0.1),
-    );
-    let fcy = foot.y + foot.h / 2;
-    let count = open.changed();
-    let mut status = ShellText::EMPTY;
-    let (dot, words) = if open.leaving.is_some() {
-        let _ = write!(status, "変更が {count} 件あります。保存しますか？");
-        (Some(th.attention), status.as_str())
-    } else if count > 0 {
-        let _ = write!(status, "保存していない変更が {count} 件あります");
-        (Some(th.attention), status.as_str())
-    } else if open.saved {
-        (Some(th.ok), "保存しました。次の起動でもこのままです")
-    } else {
-        (None, "開いたときから変えていません")
-    };
-    let mut x = foot.x + 4;
-    if let Some(color) = dot {
-        paint::fill_circle(surface, (x + 4) as f32, fcy as f32, 4.0, color, 255);
-        x += 16;
-    }
-    let _ = paint::text(
-        surface,
-        x,
-        th.text_top(fcy, 13),
-        th.text(13, if dot.is_some() { th.ink } else { th.ink_faint }),
-        words,
-        foot.w / 2,
-    );
-    if count > 0 || open.leaving.is_some() {
-        for (r, which, label) in buttons(layout, &open) {
-            if label.is_empty() {
-                continue;
-            }
-            let level = match which {
-                ShellSettingsButtonV1::Save | ShellSettingsButtonV1::ConfirmSave => {
-                    ButtonLevel::Primary
-                }
-                ShellSettingsButtonV1::ConfirmStay => ButtonLevel::Quiet,
-                _ => ButtonLevel::Normal,
-            };
-            let touch = snap.ui.touch(ShellHitV1::SettingsButton(which));
-            button(surface, r, label, level, touch);
+    /// What a free place shows as an example can be typed as it stands.
+    #[test]
+    fn an_example_can_be_entered_as_it_is_shown() {
+        use ShellSettingV1 as S;
+        let cfg = ShellConfigV1::DEFAULT;
+        for setting in [S::App(0), S::CustomPanel(0), S::Alias(0)] {
+            let shown = setting.value(&ShellSettingsValuesV1::of(&cfg));
+            let example = shown.as_str().strip_prefix("例: ").expect("a free place");
+            let after = setting.entered(cfg, example);
+            let after = after.unwrap_or_else(|why| panic!("{setting:?}: {why}"));
+            let now = setting.value(&ShellSettingsValuesV1::of(&after));
+            assert_eq!(now.as_str(), example, "{setting:?}");
         }
     }
 }

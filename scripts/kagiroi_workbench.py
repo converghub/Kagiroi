@@ -62,6 +62,8 @@ def arguments(argv):
     parser.add_argument("--port", type=int, default=12081, help="作業画面の番号")
     parser.add_argument("--resident-port", type=int, default=12082, help="外部AIの入口の番号")
     parser.add_argument("--minutes", type=int, default=60, help="動かす時間（60分まで）")
+    parser.add_argument("--max-parallel-runs", type=int, default=None,
+                        help="同時に走らせる検証や実行の数（省略時: このMacのメモリに応じた上限）")
     parser.add_argument("--public-url", default=None,
                         help="承認ずみの公開の入口の名前（https://…）。この画面は何も公開しません")
     parser.add_argument("--relay-secret-file", type=Path, default=None,
@@ -74,6 +76,8 @@ def arguments(argv):
         parser.error("番号は1〜65535で、作業画面と入口で別のものにします")
     if not 1 <= options.minutes <= 60:
         parser.error("時間は1〜60分です")
+    if options.max_parallel_runs is not None and options.max_parallel_runs < 1:
+        parser.error("同時に走らせる数は1以上です")
     for path in (options.repository, options.state_dir, options.task_lanes_root,
                  options.placement, options.relay_secret_file, options.claude_api_key_file):
         if path is not None and not path.is_absolute():
@@ -124,6 +128,9 @@ def server_command(options, path):
     lanes = options.task_lanes_root or (LANES if LANES.is_dir() else None)
     if lanes is not None:
         command += ["--task-lanes-root", str(lanes)]
+    # The server holds the upper bound: what this Mac's memory admits.
+    if options.max_parallel_runs is not None:
+        command += ["--max-parallel-runs", str(options.max_parallel_runs)]
     if options.public_url is not None:
         command += ["--resident-public-url", options.public_url]
     if options.relay_secret_file is not None:

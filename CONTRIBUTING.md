@@ -144,6 +144,27 @@ python3 -I -S scripts/kagiroi_kernel_ledger.py
 
 ソースから決まる行だけを書き直します。何が変わったかを差分で読み、理由をコミットに書いてください。Linux の動作に関わる呼び出しをカーネルに足した場合など、人が決める行は書き直さず、名前を表示して終わります。`--check` を付けると、台帳を変えずに古い行だけを表示します。
 
+外部から届いた変更を所有者が手元で確認するときは、台帳を編集せず、検査に出す差分だけを作れます。まず、所有者が管理する独立した作業場所で、基準版に変更を当てます。対象は `kernel/src/` 以下に既にある通常の Rust ファイルだけです。過去の記録やコメントも含め、`release_budgets.yaml` にパスがあるファイルは手動で確認します。ステージには何も載せず、未追跡のファイルを含む他の変更がない状態にします。次の差分を読み、手元で検査してよいと判断したら、表示したコミット ID と SHA-256 を指定します。
+
+```sh
+unset GIT_DIFF_OPTS
+mkdir -p out/review
+base=$(git rev-parse HEAD)
+input=$(mktemp out/review/kernel-input.XXXXXXXX)
+git diff --unified=3 --full-index --no-ext-diff --no-textconv --no-color --no-renames HEAD -- > "$input"
+cat "$input"
+digest=$(shasum -a 256 "$input" | cut -d ' ' -f 1)
+echo "$base $digest"
+```
+
+確認後、同じシェルで実行します。
+
+```sh
+python3 -I -S scripts/kagiroi_kernel_ledger.py --owner-proposal out/review/kernel-proposal --base "$base" --diff-sha256 "$digest"
+```
+
+出力先には `out/review/` 直下の新しい名前を指定します。ソース全体のダイジェスト1行だけが変わる場合に、元の変更とその1行を合わせた `proposal.diff` と、基準版と変更前後の差分の SHA-256 を示す `record.json` を出力します。権限や責務の審査が必要な場合、または同じソースを既に観測していて broker から新しい記録が得られない場合は停止します。承認や合格の記録は作りません。所有者が差分全体を新たに確認し、同じ基準版のきれいな作業場所に適用して、通常の統合検査を行ってください。
+
 ## 権利と署名
 
 - 受け取った変更は、本体と同じ [Apache License 2.0](LICENSE) で公開します。CLA への同意は求めません。

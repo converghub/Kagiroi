@@ -1661,6 +1661,14 @@ impl MappingLeaseRegistry {
         members.contains(&pid).then_some(members.len() > 1)
     }
 
+    /// Whether every member of `root` is one of `group`.
+    pub fn root_held_only_by(&self, root: u64, group: &[u32]) -> bool {
+        self.space_index_for_root(root).is_some_and(|index| {
+            let members = self.spaces[index].members.as_slice();
+            members.iter().all(|member| group.contains(member))
+        })
+    }
+
     /// Participant exclusion only. Execution, address mutation and root
     /// replacement need their own exact owners; this does not grant them.
     pub fn prepare_single_root_member_exclusion(

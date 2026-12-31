@@ -69,7 +69,7 @@ dawn_fido_launch_sources = (
     "tools/dawn_fido_host/report_policy.c",
     "tools/dawn_fido_host/report_policy.h",
 )
-dawn_fido_launch_sha256 = "ab6754c79a070cbc94f58cfefb7deb6bd5e9025871b2771eda6de305f4ade4b6"
+dawn_fido_launch_sha256 = "a367aaa8751823c12ddb4a772f7389749f08b71b8dba150bd73e0f11ec19b6fa"
 
 official_action_policy = {
     "actions/cache": {
@@ -229,12 +229,47 @@ class SnapshotFile:
         }
 
 
+def isolated_document_git(workspace):
+    """Use the toolchain and disposable index of the sealed xtask document test."""
+    git_dir = os.path.join(os.path.dirname(workspace), "tmp", "document.git")
+    index = os.path.join(git_dir, "index")
+    if (
+        os.environ.get("KAGIROI_REQUIRED_TEST_SOURCE_VIEW") != "1"
+        or os.path.basename(workspace) != "workspace"
+        or os.path.lexists(os.path.join(workspace, ".git"))
+        or os.environ.get("GIT_WORK_TREE") != workspace
+        or os.environ.get("GIT_DIR") != git_dir
+        or os.path.realpath(index) != index
+        or os.path.lexists(os.path.join(git_dir, "objects", "info", "alternates"))
+    ):
+        raise RuntimeError("snapshot_document_index_invalid")
+    entry = os.stat(index, follow_symlinks=False)
+    if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or entry.st_uid != os.geteuid():
+        raise RuntimeError("snapshot_document_index_invalid")
+
+    # CargoSandbox selects the Apple developer tools before confinement.
+    # The system Git shim would rediscover them via a forbidden system setting.
+    developer = os.environ.get("DEVELOPER_DIR", "")
+    tools = os.path.join(developer, "usr", "bin")
+    git = os.path.join(tools, "git")
+    if (
+        not os.path.isabs(developer)
+        or sys.executable != os.path.join(tools, "python3")
+        or os.path.realpath(git) != git
+    ):
+        raise RuntimeError("snapshot_document_tools_invalid")
+    binary = os.stat(git, follow_symlinks=False)
+    if not stat.S_ISREG(binary.st_mode) or binary.st_uid != 0 or binary.st_mode & 0o022:
+        raise RuntimeError("snapshot_document_tools_invalid")
+    return git, git_dir, metadata_identity(entry)
+
+
 class RunbookCommandGovernanceSnapshotV2:
     """One descriptor-anchored, in-memory generation of governed documents."""
 
     schema = "kagiroi.runbook_command_governance_snapshot.v2"
 
-    def __init__(self):
+    def __init__(self, *, isolated_document=False):
         nofollow = getattr(os, "O_NOFOLLOW", 0)
         directory = getattr(os, "O_DIRECTORY", 0)
         cloexec = getattr(os, "O_CLOEXEC", 0)
@@ -252,6 +287,8 @@ class RunbookCommandGovernanceSnapshotV2:
         self._directory = directory
         self._cloexec = cloexec
         self.repo_path = os.path.realpath(".")
+        self.document_git = isolated_document_git(self.repo_path) if isolated_document else None
+        self.git_binary = self.document_git[0] if self.document_git else git_binary
         self.root_descriptor = os.open(
             ".",
             os.O_RDONLY | directory | nofollow | cloexec,
@@ -429,7 +466,7 @@ class RunbookCommandGovernanceSnapshotV2:
 
     def _system_git_identity(self):
         descriptor = os.open(
-            git_binary,
+            self.git_binary,
             os.O_RDONLY | self._nofollow | self._cloexec,
         )
         chunks = []
@@ -445,7 +482,7 @@ class RunbookCommandGovernanceSnapshotV2:
             after = os.fstat(descriptor)
         finally:
             os.close(descriptor)
-        path_after = os.stat(git_binary, follow_symlinks=False)
+        path_after = os.stat(self.git_binary, follow_symlinks=False)
         if (
             metadata_identity(before) != metadata_identity(after)
             or metadata_identity(before) != metadata_identity(path_after)
@@ -466,9 +503,14 @@ class RunbookCommandGovernanceSnapshotV2:
             "PATH": "/usr/bin:/bin",
             "XDG_CONFIG_HOME": "/dev/null",
         }
+        if self.document_git:
+            if isolated_document_git(self.repo_path) != self.document_git:
+                raise RuntimeError("snapshot_document_index_changed")
+            environment["GIT_DIR"] = self.document_git[1]
+            environment["GIT_WORK_TREE"] = self.repo_path
         result = subprocess.run(
             [
-                git_binary,
+                self.git_binary,
                 "-c",
                 "core.fsmonitor=false",
                 "-c",
@@ -595,7 +637,7 @@ class RunbookCommandGovernanceSnapshotV2:
             or metadata_identity(root_path) != self.root_identity
         ):
             raise RuntimeError("snapshot_repository_root_changed")
-        git_path = os.stat(git_binary, follow_symlinks=False)
+        git_path = os.stat(self.git_binary, follow_symlinks=False)
         if metadata_identity(git_path) != self.git_identity:
             raise RuntimeError("snapshot_git_binary_changed")
         if self._tracked_agent_paths() != self.tracked_agents:
@@ -695,7 +737,7 @@ class RunbookCommandGovernanceSnapshotV2:
                 self.root_identity,
             )),
             "git": {
-                "path": git_binary,
+                "path": self.git_binary,
                 **dict(zip(
                     (
                         "dev",
@@ -3622,12 +3664,13 @@ def main(arguments=None):
     if arguments is None:
         arguments = sys.argv[1:]
     manifest_path = None
-    if arguments:
+    isolated_document = arguments == ["--isolated-document"]
+    if arguments and not isolated_document:
         if len(arguments) != 2 or arguments[0] != "--manifest-out":
             raise RuntimeError("runbook_scanner_invalid_arguments")
         manifest_path = arguments[1]
 
-    with RunbookCommandGovernanceSnapshotV2() as snapshot:
+    with RunbookCommandGovernanceSnapshotV2(isolated_document=isolated_document) as snapshot:
         snapshot.build()
         trusted_helpers = set()
         for path in sorted(snapshot.document_paths):

@@ -65,6 +65,8 @@ fn parent(command: &str) -> Option<(&'static str, Selection<'_>)> {
 
 // Fold only after the stage has selected its work. Keep the earliest slot
 // (notably before fault injection), paths and reasons of every covered test.
+// A slow gate that covers a quick one is no quick feedback itself: it goes
+// after the quick gates that remain, so that they still answer first.
 pub(super) fn combine_tests(
     gates: &mut Vec<GateSpec>,
     args: &GatePlanInput,
@@ -119,6 +121,12 @@ pub(super) fn combine_tests(
             full.invalidation_reasons.sort();
             full.invalidation_reasons.dedup();
             covered.insert(full.gate_id.clone(), commands);
+        }
+        if !full.impacted_semantic_feedback_eligible {
+            let quick = gates
+                .iter()
+                .rposition(|g| g.impacted_semantic_feedback_eligible);
+            slot = slot.max(quick.map_or(0, |at| at + 1));
         }
         gates.insert(slot, full);
     }
@@ -429,8 +437,8 @@ fn workbench_source(path: &str) -> bool {
             "aliases apps arrangement boot carry command config custom describe dots draw_list
             format fx grain_paint grain_scene history input_line keys layout menu mod motion
             notices paint palette panels panes pointer processes programs rates requests scale settings
-            settings_file snapshot stage start task theme toasts trial undo update_shelf updates
-            views widgets"
+            settings_file snapshot stage start task theme toasts trial undo update_art
+            update_points update_shelf updates views widgets"
         }
         "draw_list/" => "projection",
         "mac/" => "draw lane mod words",
@@ -530,7 +538,7 @@ fn workbench_filter(path: &str) -> Option<String> {
     }
     let source = stem.strip_prefix("src/ui/shell/")?;
     let filter = match source {
-        "update_shelf" | "updates" => "shell_updates_tests::",
+        "update_art" | "update_points" | "update_shelf" | "updates" => "shell_updates_tests::",
         "task/retained" | "task/retained/tests" => "task::retained::",
         "parts/motion/spring" => "parts_motion_tests::",
         // softsky is included by draw_list, outside the spatial module.
@@ -703,7 +711,7 @@ pub(super) fn development(
             };
             modified.contains(path.as_str())
                 && orchestration_suites::consumers(path)
-                    .is_some_and(|(first, second)| runs(first) && second.is_none_or(runs))
+                    .is_some_and(|ids| ids.into_iter().all(runs))
         })
     {
         selected.remove(HARNESS);
@@ -860,6 +868,37 @@ mod tests {
             assert_eq!(covered[&gates[0].gate_id].len(), 1);
             assert_eq!(has(&gates, &command), id == "build-orchestration");
         }
+    }
+
+    #[test]
+    fn a_slow_bundle_does_not_take_the_place_of_the_quick_gates_left() {
+        let [harness, inventory, bundle] = [
+            "build-source-regular-development",
+            "kernel-source-inventory",
+            "build-orchestration",
+        ]
+        .map(|id| typed_host_gate_command(id, &input()));
+        let mut gates: Vec<_> = [&harness, &inventory, CROSS, &bundle]
+            .map(|c| routed(c, c))
+            .to_vec();
+        for gate in &mut gates {
+            gate.impacted_semantic_feedback_eligible =
+                gate.command == harness || gate.command == inventory;
+        }
+        let covered = combine_tests(&mut gates, &input());
+        // Every test is still there; only the first answer comes sooner.
+        let order: Vec<_> = gates.iter().map(|g| g.command.as_str()).collect();
+        assert_eq!(order, [inventory.as_str(), bundle.as_str(), CROSS]);
+        assert_eq!(covered[&gates[1].gate_id], [harness.clone()]);
+        assert!(gates[1].changed_paths.contains(&harness));
+        // With no quick gate left the bundle keeps the earliest slot.
+        let mut gates = [&harness, CROSS, &bundle].map(|c| routed(c, c)).to_vec();
+        for gate in &mut gates {
+            gate.impacted_semantic_feedback_eligible = gate.command == harness;
+        }
+        combine_tests(&mut gates, &input());
+        assert_eq!(gates[0].command, bundle);
+        assert_eq!(gates.len(), 2);
     }
 
     #[test]
@@ -1150,6 +1189,32 @@ mod tests {
             &harness
         ));
         assert!(has(&merge(gates.to_vec(), &input()), &harness));
+    }
+
+    #[test]
+    fn shared_codec_needs_every_consumer_before_deferring_the_harness() {
+        let source = "tools/kagiroi_resident_client/lab_codec.py";
+        let edits = BTreeSet::from([source]);
+        let args = input();
+        let harness = typed_host_gate_command("build-source-regular-development", &args);
+        let mut all = vec![routed(&harness, source)];
+        for id in [
+            "lab_codec_test",
+            "lab_pack_test",
+            "lab_session_test",
+            "guest_lab_test",
+        ] {
+            all.push(routed(&typed_host_gate_command(id, &args), source));
+        }
+        let plan = super::development(&all, &args, &edits);
+        assert_eq!(plan.len(), all.len() - 1);
+        assert!(!has(&plan, &harness));
+        for i in 1..all.len() {
+            let mut partial = all.clone();
+            partial.remove(i);
+            assert!(has(&super::development(&partial, &args, &edits), &harness));
+        }
+        assert!(has(&merge(all, &args), &harness));
     }
 
     #[test]

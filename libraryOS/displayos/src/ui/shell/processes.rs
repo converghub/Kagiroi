@@ -11,6 +11,7 @@
 //! second at most while the view is shown.
 
 use super::custom::ShellNameV1;
+use super::stamps::ShellStampV1;
 
 /// Rows the list keeps. Processes beyond them are counted.
 pub const SHELL_PROCESS_ROWS: usize = 64;
@@ -47,6 +48,8 @@ pub struct ShellProcessSeenV1 {
     pub kind: ShellProcessKindV1,
     /// Empty when nobody knows what it is called.
     pub name: ShellNameV1,
+    /// The sign its package brought.
+    pub stamp: Option<ShellStampV1>,
     /// Share of one core over the last second, where that is measured.
     pub cpu_permille: Option<u16>,
 }
@@ -57,6 +60,7 @@ pub struct ShellProcessV1 {
     pub pid: u32,
     pub kind: ShellProcessKindV1,
     pub name: ShellNameV1,
+    pub stamp: Option<ShellStampV1>,
     pub threads: u16,
     /// Every thread of it waits.
     pub waiting: bool,
@@ -119,6 +123,7 @@ impl ShellProcessListV1 {
             };
             if leads || row.name.is_empty() {
                 row.name = entry.name;
+                row.stamp = entry.stamp;
             }
             return;
         }
@@ -130,6 +135,7 @@ impl ShellProcessListV1 {
             pid,
             kind,
             name: entry.name,
+            stamp: entry.stamp,
             threads: 1,
             waiting: entry.waiting,
             cpu_permille: entry.cpu_permille,
@@ -160,29 +166,47 @@ struct Kept {
     generation: u32,
 }
 
-static PROCESSES: spin::Mutex<Kept> = spin::Mutex::new(Kept {
-    list: ShellProcessListV1::EMPTY,
-    generation: 0,
-});
+#[cfg(not(test))]
+static PROCESSES: spin::Mutex<Kept> = spin::Mutex::new(Kept::NONE);
+// Tests run side by side, and draw what the list says: each has its own, so
+// that no other can put one in place between two of its pictures.
+#[cfg(test)]
+std::thread_local! {
+    static PROCESSES: spin::Mutex<Kept> = const { spin::Mutex::new(Kept::NONE) };
+}
+
+impl Kept {
+    const NONE: Self = Self {
+        list: ShellProcessListV1::EMPTY,
+        generation: 0,
+    };
+
+    fn with<R>(of: impl FnOnce(&mut Self) -> R) -> R {
+        #[cfg(not(test))]
+        return of(&mut PROCESSES.lock());
+        #[cfg(test)]
+        return PROCESSES.with(|kept| of(&mut kept.lock()));
+    }
+}
 
 /// Puts a new list in place and returns its number, which goes into
 /// `ShellSnapshotV1::process_list`.
 pub fn set_shell_processes(list: ShellProcessListV1) -> u32 {
-    let mut kept = PROCESSES.lock();
-    kept.list = list;
-    kept.generation = kept.generation.wrapping_add(1).max(1);
-    kept.generation
+    Kept::with(|kept| {
+        kept.list = list;
+        kept.generation = kept.generation.wrapping_add(1).max(1);
+        kept.generation
+    })
 }
 
 /// Reads the list. `read` must not set one.
 pub(super) fn with_processes<R>(read: impl FnOnce(&ShellProcessListV1) -> R) -> R {
-    read(&PROCESSES.lock().list)
+    Kept::with(|kept| read(&kept.list))
 }
 
 /// The spatial renderer copies a small page of values before drawing. It
 /// never holds this lock across a paint, a keyboard action or a syscall.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn observed<R>(read: impl FnOnce(u32, &ShellProcessListV1) -> R) -> R {
-    let kept = PROCESSES.lock();
-    read(kept.generation, &kept.list)
+    Kept::with(|kept| read(kept.generation, &kept.list))
 }

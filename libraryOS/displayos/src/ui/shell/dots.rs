@@ -107,6 +107,37 @@ pub(super) fn breath(ms: u64, col: i32, row: i32) -> f32 {
     0.5 + 0.5 * libm::sinf(phase - col as f32 * 0.33 + row as f32 * 0.6)
 }
 
+/// One grain of a picture: a dot that stands where the picture has it, not
+/// on the nearest unit. A display with a scale has room between two units,
+/// and rows of grains keep even distances there; without a scale a grain
+/// lies on whole pixels like every other dot.
+pub(super) fn grain(
+    surface: &mut Surface<'_>,
+    x: f32,
+    y: f32,
+    radius: f32,
+    color: Rgb,
+    alpha: f32,
+) {
+    if alpha <= 0.01 || radius <= 0.05 {
+        return;
+    }
+    let Some((mut dense, map)) = surface.dense() else {
+        return dot(surface, x, y, radius, color, alpha);
+    };
+    let (mut cx, mut cy, r) = (map.real(x), map.real(y), map.real(radius));
+    if r < GRAIN_BETWEEN {
+        // Between two pixels so small a one is only fainter: a field of them
+        // would shimmer.
+        cx = libm::floorf(cx) + 0.5;
+        cy = libm::floorf(cy) + 0.5;
+    }
+    paint::fill_circle(&mut dense, cx, cy, r, color, (alpha.min(1.0) * 255.0) as u8);
+}
+
+/// From this radius on, in device pixels, a grain may stand between two.
+const GRAIN_BETWEEN: f32 = 1.5;
+
 /// One round dot centered in the pixel that holds (`x`, `y`). Small dots
 /// take a fixed footprint of at most 5 x 5 pixels and no square root, which
 /// keeps thousands of them cheap in an unoptimized build.
@@ -528,6 +559,15 @@ impl ShellMarkV1 {
         }
     }
 
+    /// What a person is told it is.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Horizon => "地平線",
+            Self::Shimmer => "陽炎",
+            Self::Rise => "日の出",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|mark| mark.name() == name)
     }
@@ -555,58 +595,11 @@ pub(super) fn mark(
     kind: ShellMarkV1,
     alpha: f32,
 ) {
-    let th = surface.th;
-    let (warm, low) = (th.warm(), th.brand_low);
     let _ = size;
     let (mx, my) = (libm::roundf(cx) as i32, libm::roundf(cy) as i32);
-    // At rest the light stands where it is strongest.
-    let ph = if ms == 0 {
-        1.428
-    } else {
-        (ms % 3_600_000) as f32 / 1000.0
-    };
     for i in 0..5i32 {
         for j in 0..5i32 {
-            let dx = (i - 2) as f32;
-            let (v, color) = match kind {
-                ShellMarkV1::Horizon => {
-                    if j == 3 {
-                        (0.62 + 0.24 * (2.0 - libm::fabsf(dx)) / 2.0, low)
-                    } else if j < 3 {
-                        let dy = (j - 3) as f32;
-                        let d = libm::sqrtf(dx * dx + dy * dy);
-                        let v = clamp01(1.12 + 0.1 * libm::sinf(ph * 1.1) - d / 2.35);
-                        (if v > 0.0 { 0.32 + 0.68 * v } else { 0.0 }, warm)
-                    } else {
-                        (0.0, warm)
-                    }
-                }
-                ShellMarkV1::Shimmer => {
-                    let dy = (j - 2) as f32;
-                    if libm::sqrtf(dx * dx + dy * dy) > 2.6 {
-                        (0.0, warm)
-                    } else {
-                        let wave = libm::sinf(ph * 1.5 - j as f32 * 1.15 + i as f32 * 0.45);
-                        (
-                            0.2 + 0.8 * clamp01(0.5 + 0.5 * wave),
-                            if j < 2 { warm } else { low },
-                        )
-                    }
-                }
-                ShellMarkV1::Rise => {
-                    if j == 4 {
-                        (0.4, low)
-                    } else {
-                        let a = (ph * 0.32) - libm::floorf(ph * 0.32);
-                        let angle = core::f32::consts::PI * (1.0 - a);
-                        let (sx, sy) = (
-                            i as f32 - (2.0 + 2.0 * libm::cosf(angle)),
-                            j as f32 - (3.4 - 3.0 * libm::sinf(angle)),
-                        );
-                        (clamp01(1.0 - libm::sqrtf(sx * sx + sy * sy) / 1.5), warm)
-                    }
-                }
-            };
+            let (v, color) = mark_cell(&surface.th, kind, i, j, ms);
             if v < 0.03 {
                 continue;
             }
@@ -616,6 +609,88 @@ pub(super) fn mark(
                 color,
                 (clamp01(v * alpha) * 255.0) as u8,
             );
+        }
+    }
+}
+
+/// The mark at rest as a picture: its points round, `pitch` apart.
+pub(super) fn mark_large(
+    surface: &mut Surface<'_>,
+    (cx, cy): (f32, f32),
+    pitch: f32,
+    kind: ShellMarkV1,
+) {
+    for i in 0..5i32 {
+        for j in 0..5i32 {
+            let (v, color) = mark_cell(&surface.th, kind, i, j, 0);
+            if v < 0.03 {
+                continue;
+            }
+            super::paint::fill_circle(
+                surface,
+                cx + (i - 2) as f32 * pitch,
+                cy + (j - 2) as f32 * pitch,
+                pitch * (0.2 + 0.18 * v),
+                color,
+                (clamp01(0.15 + 0.85 * v) * 255.0) as u8,
+            );
+        }
+    }
+}
+
+/// How bright point (`i`, `j`) of the mark is at `ms`, and its color.
+fn mark_cell(
+    th: &super::theme::ShellThemeV1,
+    kind: ShellMarkV1,
+    i: i32,
+    j: i32,
+    ms: u64,
+) -> (f32, Rgb) {
+    let (warm, low) = (th.warm(), th.brand_low);
+    // At rest the light stands where it is strongest.
+    let ph = if ms == 0 {
+        1.428
+    } else {
+        (ms % 3_600_000) as f32 / 1000.0
+    };
+    let dx = (i - 2) as f32;
+    match kind {
+        ShellMarkV1::Horizon => {
+            if j == 3 {
+                (0.62 + 0.24 * (2.0 - libm::fabsf(dx)) / 2.0, low)
+            } else if j < 3 {
+                let dy = (j - 3) as f32;
+                let d = libm::sqrtf(dx * dx + dy * dy);
+                let v = clamp01(1.12 + 0.1 * libm::sinf(ph * 1.1) - d / 2.35);
+                (if v > 0.0 { 0.32 + 0.68 * v } else { 0.0 }, warm)
+            } else {
+                (0.0, warm)
+            }
+        }
+        ShellMarkV1::Shimmer => {
+            let dy = (j - 2) as f32;
+            if libm::sqrtf(dx * dx + dy * dy) > 2.6 {
+                (0.0, warm)
+            } else {
+                let wave = libm::sinf(ph * 1.5 - j as f32 * 1.15 + i as f32 * 0.45);
+                (
+                    0.2 + 0.8 * clamp01(0.5 + 0.5 * wave),
+                    if j < 2 { warm } else { low },
+                )
+            }
+        }
+        ShellMarkV1::Rise => {
+            if j == 4 {
+                (0.4, low)
+            } else {
+                let a = (ph * 0.32) - libm::floorf(ph * 0.32);
+                let angle = core::f32::consts::PI * (1.0 - a);
+                let (sx, sy) = (
+                    i as f32 - (2.0 + 2.0 * libm::cosf(angle)),
+                    j as f32 - (3.4 - 3.0 * libm::sinf(angle)),
+                );
+                (clamp01(1.0 - libm::sqrtf(sx * sx + sy * sy) / 1.5), warm)
+            }
         }
     }
 }

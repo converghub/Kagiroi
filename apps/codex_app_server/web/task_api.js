@@ -12,9 +12,9 @@
   // .status = HTTP status, .detail = server detail when present, .kind =
   // 'http' for a server answer, 'timeout' when the server did not answer in
   // time, 'network' when it could not be reached at all).
-  async function call(path, opts = {}) {
+  async function call(path, opts = {}, wait = TIMEOUT_MS) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => ctl.abort(), wait);
     let r;
     try {
       r = await fetch(path, { cache: 'no-store', signal: ctl.signal, ...opts });
@@ -118,6 +118,14 @@
     const owner_presence = await presenceAssert('assign_writer', binding, onChallenge);
     return call('/owner/tasks/' + enc(id) + '/writer', post({ subject_id: binding.subject_id, owner_presence }));
   }
+  // One run of a fixed candidate outside the isolation: the owner's passkey
+  // for exactly the diff on the page and that run (task_view.js
+  // bootCheckBinding); the server recomputes it. Stopping grants nothing.
+  async function runBootCheck(id, binding, onChallenge) {
+    const owner_presence = await presenceAssert('run_boot_check', binding, onChallenge);
+    return call('/owner/tasks/' + enc(id) + '/boot-check', post({ fix_id: binding.fix_id, owner_presence }));
+  }
+  const stopBootCheck = (id, fixId) => call('/owner/tasks/' + enc(id) + '/boot-check/stop', post({ fix_id: fixId }));
   // The resident entrance's owner calls (#448, #449): admitting an
   // application needs the owner's passkey for exactly the request the server
   // listed with it (purpose admit_resident and its binding), sent back as it
@@ -198,10 +206,14 @@
     health: () => call('/health'),
     // The configured repository's HEAD commit and whether its tree is clean.
     source: () => call('/source'),
+    verificationPreview: paths => call('/verification-preview', post(paths)),
     // With the generation of the previous answer, an unchanged store answers
     // {unchanged: true} instead of the whole list.
     list: since => call(since ? '/tasks?since=' + enc(since) : '/tasks'),
     get: id => call('/tasks/' + enc(id)),
+    // How the accepted branches fit, and which open scopes meet. The server
+    // may check for 15 s before it answers.
+    integration: () => call('/integration', {}, 20000),
     // Unrecorded output of the running step (display only).
     live: id => call('/live/' + enc(id)),
     events: (id, after) => call('/events/' + enc(id) + (after ? '?after=' + after : '')),
@@ -217,6 +229,8 @@
     revokeResident: (id, subject) => call('/owner/tasks/' + enc(id) + '/residents/' + enc(subject) + '/revoke', post('{}')),
     clearWriter: id => call('/owner/tasks/' + enc(id) + '/writer', post({ subject_id: null })),
     assignWriter,
+    runBootCheck,
+    stopBootCheck,
     // The resident entrance (#448): who is here and what arrived in this run
     // (no code, token or six characters), the applications with the request
     // their approval needs, and the owner's actions. Only admitting needs the

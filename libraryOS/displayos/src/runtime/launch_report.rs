@@ -45,8 +45,29 @@ const LINES_MAX: usize = 64;
 /// PID namespace to DisplayOS, and every program has a namespace of its own.
 const KILL_HELPER: &str = "/bin/kill";
 
+/// While set, what is started answers in no terminal (`quietly`).
+static QUIET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Runs `start` with nothing it starts tied to a terminal: a program opened
+/// from the home or the dock is told of by its window, and by a card when it
+/// could not be opened. The shell's loop is the only one that starts.
+pub(crate) fn quietly<T>(start: impl FnOnce() -> T) -> T {
+    use core::sync::atomic::Ordering;
+    QUIET.store(true, Ordering::Release);
+    let out = start();
+    QUIET.store(false, Ordering::Release);
+    out
+}
+
 /// The terminal a command typed now answers in.
 pub(crate) fn origin() -> Origin {
+    if QUIET.load(core::sync::atomic::Ordering::Acquire) {
+        // No terminal has this number: `say` writes to the serial log.
+        return Origin {
+            session: crate::ui::terminal::MAX_SESSIONS as u8,
+            generation: 0,
+        };
+    }
     let (session, generation) = crate::pty::origin();
     Origin {
         session,
@@ -76,6 +97,11 @@ pub(crate) fn room_for(name: &str, need: u64) -> Result<(), String> {
 
 /// The pages the Kernel can still give to programs.
 fn free_pages() -> Option<u64> {
+    resource_facts().map(|facts| facts.user_pages_free)
+}
+
+/// What the Kernel says of the processors and the memory there is.
+pub(crate) fn resource_facts() -> Option<abi::self_resource_facts::SelfResourceFactsV1> {
     use abi::self_resource_facts::{SELF_RESOURCE_FACTS_BYTES_V1, SelfResourceFactsV1};
     let mut raw = [0; SELF_RESOURCE_FACTS_BYTES_V1];
     // SAFETY: the Kernel writes the facts into `raw`, which is that long.
@@ -90,7 +116,7 @@ fn free_pages() -> Option<u64> {
             0,
         ))
     };
-    (answer == 0).then(|| SelfResourceFactsV1::from_bytes(&raw).user_pages_free)
+    (answer == 0).then(|| SelfResourceFactsV1::from_bytes(&raw))
 }
 
 /// Requests a program and follows it from then on. `None` when the request
@@ -158,7 +184,7 @@ pub(crate) fn open_again(trace_id: u64) {
         Some(line) => crate::ui::shell_palette::run(line),
         None => crate::ui::shell_feed::notify(
             crate::ui::shell::ShellNoticeKindV1::Attention,
-            "何を開くのか、もう分かりません。Start から開いてください",
+            "もう一度開けませんでした。ドックか棚から開いてください",
         ),
     }
 }
@@ -224,7 +250,7 @@ fn follow_old_data(now_ms: u64) {
     if runs {
         crate::ui::shell_feed::notify(
             crate::ui::shell::ShellNoticeKindV1::Attention,
-            "プログラムが閉じないので、データは戻していません",
+            "データを戻せませんでした。開いているプログラムが閉じません",
         );
     } else if let Some(line) = line.and_then(|line| crate::ui::shell::ShellCommandV1::typed(&line))
     {
@@ -424,6 +450,12 @@ pub(crate) fn name_of(pid: u32) -> Option<String> {
         .map(|launch| launch.label.clone())
 }
 
+/// The line that opens a program again, when it was started from here and
+/// has a window of its own.
+pub(crate) fn line_of_pid(pid: u32) -> Option<String> {
+    LAUNCHES.lock().of_pid(pid)?.again.clone()
+}
+
 /// `Launches::is_window`.
 pub(crate) fn is_window(pid: u32) -> bool {
     LAUNCHES.lock().is_window(pid)
@@ -437,6 +469,11 @@ pub(crate) fn windows_run() -> bool {
 /// `Launches::said_last`.
 pub(crate) fn said_last(pid: u32, line: &str) {
     LAUNCHES.lock().said_last(pid, line);
+}
+
+/// `Launches::opened`: the programs with a window that wait or run.
+pub(crate) fn opened() -> Vec<(u64, String, String, bool)> {
+    LAUNCHES.lock().opened()
 }
 
 pub(crate) fn phase(trace_id: u64) -> Option<Phase> {
@@ -533,11 +570,8 @@ pub(crate) fn tick(now_ms: u64, out: &mut LateOutput<'_>) {
         if let Some(end) = line.end {
             let label = LAUNCHES.lock().of(end.launch).map(|l| l.label.clone());
             window_ended(&label.unwrap_or_default(), end);
-        } else if line.notice {
-            crate::ui::shell_feed::notify(
-                crate::ui::shell::ShellNoticeKindV1::Attention,
-                &line.text,
-            );
+        } else if let Some(card) = line.card {
+            crate::ui::shell_feed::notify(crate::ui::shell::ShellNoticeKindV1::Attention, &card);
         }
     }
     follow_open(now_ms);

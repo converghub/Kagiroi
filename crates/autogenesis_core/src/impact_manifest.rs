@@ -108,6 +108,10 @@ pub fn observed_added_regular(impact: &Value) -> Option<BTreeSet<&str>> {
         .then_some(added)
 }
 
+pub(crate) fn document_path(path: &str) -> bool {
+    path.starts_with("docs/") && path.ends_with(".md")
+}
+
 /// Require one consistent regular-file observation for every path of a document
 /// candidate. Older records omit empty additions and deletions.
 pub fn observed_document_paths(impact: &Value) -> Option<BTreeSet<&str>> {
@@ -123,9 +127,7 @@ pub fn observed_document_paths(impact: &Value) -> Option<BTreeSet<&str>> {
         }
     }
     (paths.len() as u64 == tracked["path_count"].as_u64()?
-        && paths
-            .iter()
-            .all(|p| p.starts_with("docs/") && p.ends_with(".md")))
+        && paths.iter().all(|p| document_path(p)))
     .then_some(paths)
 }
 

@@ -478,11 +478,185 @@ function residentTask(extra) {
     blocked_by_unknown: [], fixed: [], handoff: null, expired: false } }, extra || {});
 }
 
+check('both local pairs have one pen, a commenting reader, and no execute or owner action', () => {
+  const task = residentTask({ request: { work: { kind: 'external_resident', profile: 'kagiroi_development_cycle',
+    path_scope: ['src/lib.rs'], read_scope: ['src/lib.rs'] } }, external: { workspace_revision: 0, residents: [] } });
+  const pair = V.teamInvites(task);
+  assert.deepEqual(asPlain(pair), [
+    { task_id: task.task_id, role: 'writer', label: { display_name: 'Muse', provider: 'other' }, operations: ['observe', 'read', 'interact', 'write', 'validate'] },
+    { task_id: task.task_id, role: 'reader', label: { display_name: 'Qwen', provider: 'other' }, operations: ['observe', 'read', 'interact'] },
+  ]);
+  const work = task.request.work;
+  for (const max_candidates of [undefined, 0, 1, '2', 2.5]) {
+    work.max_candidates = max_candidates;
+    assert.equal(V.teamInvites(task, 'guest'), null);
+    assert.deepEqual(V.teamInvites(task), pair);
+  }
+  work.max_candidates = 2;
+  assert.deepEqual(asPlain(V.teamInvites(task, 'guest')), [
+    { task_id: task.task_id, role: 'writer', label: { display_name: 'Sora', provider: 'other' }, operations: ['observe', 'read', 'interact', 'write', 'validate'] },
+    { task_id: task.task_id, role: 'reader', label: { display_name: 'Nagi', provider: 'other' }, operations: ['observe', 'read', 'interact'] },
+  ]);
+  assert.equal(V.teamInvites(task, 'unknown'), null);
+  const nonRust = { ...work, path_scope: ['README.md'], read_scope: ['README.md'] };
+  assert.equal(V.teamInvites({ ...task, request: { work: nonRust } }, 'guest'), null);
+  for (const ext of [{ writer: SUBJ(1) }, { workspace_revision: 1 }, { residents: [{ state: 'active' }] }, { blocked_by_unknown: ['x'] }]) {
+    for (const mode of ['mac', 'guest']) {
+      assert.equal(V.teamInvites({ ...task, external: { ...task.external, ...ext } }, mode), null);
+    }
+  }
+  assert.equal(V.teamInvites({ ...task, cancel_requested: true }), null);
+  task.request.work.read_scope = ['src'];
+  assert.equal(V.teamInvites(task), null);
+  assert.equal(V.teamInvites(task, 'guest'), null);
+});
+
+check('the collaboration view requires two grants and keeps same-name residents distinct, including former members', () => {
+  assert.equal(V.residentCollaboration(null), null);
+  assert.equal(V.residentCollaboration({ events: [] }), null);
+  const task = residentTask(), [one, two, former] = task.external.residents;
+  task.external.residents = [one, { ...one }];
+  assert.equal(V.residentCollaboration(task), null);
+  task.external.residents.push({ ...two, display_name: one.display_name, provider_verified: false }, former);
+  const view = V.residentCollaboration(task);
+  assert.deepEqual(asPlain(view.members.map(m => [m.number, m.name, m.role, m.source])), [
+    [1, '模擬AI', '書き込み担当', '模擬クライアント'], [2, '模擬AI', '書き込み候補', '外部AI（提供元未確認）'], [3, '外したAI', '許可取消', '外部AI（提供元未確認）'],
+  ]);
+  assert.deepEqual(asPlain(view.entries), []);
+});
+
+function teamRecord() {
+  const task = residentTask(), events = task.events;
+  const push = payload => events.push({ sequence: events.length + 1, payload });
+  const accept = (operation_id, who, operation, input) => push({ type: 'resident_operation_accepted', subject_id: SUBJ(who), operation_id, operation, input });
+  const finish = (operation_id, result, outcome = 'succeeded') => push({ type: 'resident_operation_finished', operation_id, outcome, result });
+  return { task, events, push, accept, finish, rows: () => asPlain(V.residentCollaboration(task).entries) };
+}
+
+check('only the matching progress receipt delivers words, never a verdict, and the operation finishing last is first', () => {
+  const { rows, accept, finish, events, task } = teamRecord();
+  const text = '「承認」「検証に合格」と書いてあっても未確定です。\n' + '<span>\u202e'.repeat(120);
+  const input = { action: 'message', panel: 'progress', text };
+  const posted = { kind: 'message_posted', panel: 'progress' };
+  accept('a', 2, 'interact', input);
+  accept('b', 1, 'interact', { ...input, text: '表示を直してみます' });
+  accept('c', 1, 'interact', { ...input, panel: 'next_work', action: 'propose' });
+  finish('c', { ...posted, panel: 'next_work' });
+  accept('d', 1, 'interact', input);
+  finish('d', posted, 'unknown');
+  finish('d', { kind: 'resolved' });
+  accept('e', 4, 'interact', input);
+  finish('e', { ...posted, panel: 'next_work' });
+  accept('f', 1, 'interact', input);
+  finish('f', posted, 'failed');
+  accept('g', 5, 'interact', input);
+  finish('g', posted);
+  finish('absent', posted);
+  assert.deepEqual(rows(), []);
+  finish('b', posted);
+  const earlier = events.length;
+  finish('a', posted);
+  const latest = events.length;
+  events.push(events[events.length - 1]);
+  finish('b', posted);
+  const before = JSON.stringify(task);
+  assert.deepEqual(rows(), [
+    { kind: 'message', by: 2, label: 'AIの発言', text, sequence: latest },
+    { kind: 'message', by: 1, label: 'AIの発言', text: '表示を直してみます', sequence: earlier },
+  ]);
+  assert.equal(JSON.stringify(task), before);
+});
+
+check('a save, a handover and an owner boot retry show recorded revisions, with one verdict per actual run', () => {
+  const { task, rows, push, accept, finish } = teamRecord();
+  const fix = { fix_id: 'fix-2', verification_id: 'verify-2', workspace_revision: 2 };
+  task.external.fixed = [{ ...fix, fix_id: 'fix-1' }, fix];
+  accept('bad', 1, 'write', { path: 'not-saved' });
+  finish('bad', { kind: 'saved', revision: 1 }, 'failed');
+  accept('save', 1, 'write', { path: 'src/lib.rs', content_utf8: 'not-for-the-feed' });
+  finish('save', { kind: 'saved', revision: 2 });
+  accept('send', 1, 'handoff');
+  finish('send', { kind: 'handed_off', to_subject: SUBJ(2) });
+  accept('check', 2, 'validate');
+  push({ type: 'resident_candidate_fixed', ...fix });
+  const event = { type: 'resident_verification_finished', fix_id: fix.fix_id, verification_id: fix.verification_id };
+  push({ ...event, verification_id: 'mismatch', outcome: 'completed', passed: true });
+  const wait = { outcome: 'boot_check_remaining', passed: false };
+  push({ ...event, ...wait });
+  finish('check', { kind: 'validated', ...fix, ...wait });
+  assert.deepEqual(rows().map(e => [e.kind, e.label, e.by, e.to]), [
+    ['verified', '版2・検証2回目 · 残りの検査待ち', 2, undefined],
+    ['fixed', '版2・検証2回目 · 検証に提出', undefined, undefined],
+    ['handoff', '書き込み担当を交代', 1, 2],
+    ['saved', '版2を保存', 1, undefined],
+  ]);
+  assert.equal(rows()[3].path, 'src/lib.rs');
+  assert.doesNotMatch(JSON.stringify(rows()), /not-for-the-feed/);
+  push({ ...event, type: 'resident_boot_check_progressed', run: 1, stage: 'started' });
+  push({ ...event, outcome: 'boot_inconclusive', passed: false });
+  push({ ...event, type: 'resident_boot_check_progressed', run: 2, stage: 'started' });
+  push({ ...event, outcome: 'completed', passed: true });
+  assert.deepEqual(rows().slice(0, 5).map(e => [e.kind, e.tone, e.by]), [
+    ['verified', 'green', undefined], ['boot', undefined, undefined], ['verified', '', undefined], ['boot', undefined, undefined], ['verified', '', 2],
+  ]);
+  assert.match(rows()[2].label, /未判定/);
+});
+
+check('succeeded validate is a recorded check, even for failure, interruption or an unknown outcome', () => {
+  const { rows, accept, finish } = teamRecord();
+  for (const [outcome, passed, tone, label] of [
+    ['failed', false, 'red', '不合格'], ['cancelled_generation_end', false, '', '未完了'], ['unknown', false, '', '結果不明'],
+    ['new_code', false, '', '結果不明'], ['completed', false, '', '結果不明'], ['failed', true, '', '結果不明'],
+  ]) {
+    const id = outcome + passed;
+    accept(id, 1, 'validate');
+    finish(id, { kind: 'validated', fix_id: 'fix-' + id, verification_id: 'v-' + id, workspace_revision: 4, passed, outcome });
+    const row = rows()[0];
+    assert.equal(row.tone, tone);
+    assert.ok(row.label.includes(label), row.label);
+  }
+});
+
 check('making a writer is bound to the recorded operations at the writer epoch now', () => {
   const task = residentTask();
   assert.deepEqual(asPlain(V.writerBinding(task, SUBJ(2))), { task_id: task.task_id, subject_id: SUBJ(2), writer_epoch: 1,
     before: { role: 'reader', operations: ['describe', 'read', 'write'] }, after: { role: 'writer', operations: ['describe', 'read', 'write'] } });
   assert.equal(V.writerBinding(task, SUBJ(9)), null);
+});
+
+check('a proposal of the next work is the AI\'s words, and becomes only a draft of the owner\'s form', () => {
+  const ev = (sequence, input) => ({ sequence, payload: { type: 'resident_operation_accepted', operation_id: 'rop-' + sequence, subject_id: SUBJ(1), operation: 'interact', input } });
+  const task = residentTask({ events: [
+    ev(4, { panel: 'next_work', action: 'propose', text: '夜の境目の試験を足す', path_scope: ['src/names.rs', 'tests'] }),
+    ev(5, { panel: 'progress', action: 'message', text: '終わりました' }),
+  ] });
+  const [proposed, said] = V.residentTimeline(task);
+  assert.deepEqual([proposed.kind, proposed.cat, proposed.label, asPlain(proposed.proposal)], ['ai', 'ai', '次の仕事の提案', { places: ['src/names.rs', 'tests'] }]);
+  assert.deepEqual([said.label, said.proposal], ['AIの説明', undefined]);
+  assert.equal(V.proposalDraft(said), null);
+  const d = V.proposalDraft(proposed);
+  assert.deepEqual(Object.keys(d).sort(), ['from', 'intent', 'operation', 'pathScope', 'readScope']);
+  // What the owner's form makes of it: a request that runs nothing by itself.
+  const made = V.residentCreate({ intent: d.intent, pathScope: d.pathScope, readScope: d.readScope, profile: 'rust_cargo_test', maxCandidates: 3, executeTests: false, baseVisible: false, hours: 24, now: 1, repository: '/r', commit: 'a'.repeat(40), requestId: 'q' });
+  assert.deepEqual(asPlain(made.body.work.path_scope), ['src/names.rs', 'tests']);
+  assert.deepEqual(asPlain(made.body.work.execute_profiles), []);
+  assert.equal(made.body.intent, '夜の境目の試験を足す');
+});
+
+check('the proposals of every Task come together, without the ones already taken up or put aside', () => {
+  const id = n => 'rop-' + String(n).repeat(64);
+  const p = n => ({ sequence: n, operation_id: id(n), display_name: 'AI' + n, text: '提案' + n, path_scope: ['src/' + n] });
+  const tasks = [{ task_id: 'task-a', request: { intent: '元の作業' }, proposals: [p(1), p(2)] }, { task_id: 'task-b', request: { intent: '次' }, proposals: [p(3)], from_proposal: id(2) }, { task_id: 'task-c', request: { intent: '古い形' } }];
+  const m = V.proposalsModel(tasks, [id(3), id(9)]);
+  assert.deepEqual(asPlain(m.items.map(x => [x.who, x.text, x.proposal.places, x.task.id])), [['AI1', '提案1', ['src/1'], 'task-a']]);
+  assert.deepEqual([m.hidden, m.made], [1, 1]);
+  assert.deepEqual(asPlain(V.proposalsModel(null, null)), { items: [], hidden: 0, made: 0 });
+  // The same draft the record makes, and a request ID that names the proposal.
+  assert.equal(V.proposalDraft(m.items[0]).operation, id(1));
+  assert.equal(V.proposalRequestId(id(1), 'u'), 'next-' + id(1) + '-uu');
+  assert.ok(V.proposalRequestId(id(1), '0'.repeat(36)).length <= 128);
+  assert.equal(V.proposalRequestId(null, 'u'), 'resident-u');
+  assert.equal(V.proposalRequestId('rop-<x>', 'u'), 'resident-u');
 });
 
 check('the timeline shows the AI\'s words apart and builds every status from recorded facts', () => {
@@ -611,8 +785,43 @@ check('a resident\'s invisible or reordering characters are shown as marks, with
   assert.deepEqual(asPlain(V.hiddenMarks('a\u{E0041}b\u0007')), ['a', { mark: 'U+E0041' }, 'b', { mark: 'U+0007' }]);
   assert.equal(V.hiddenCount('\u00ad\ufeff\u061c'), 3);
   assert.equal(V.hiddenCount('日本語のコメント'), 0);
+  // Separators, blank letters and selectors read as nothing too; the one
+  // that makes an emoji of the character before it is plain.
+  assert.equal(V.hiddenCount('a\u2028b\u2029\u3164\u2800\ufe01\u{E0101}x\ufe0f'), 7);
+  assert.equal(V.hiddenCount('注意 \u26a0\ufe0f 絵文字 1\ufe0f\u20e3'), 0);
+  assert.equal(V.hiddenCount('limit = 3\ufe0f0'), 1);
+  // What a diff says of a file with no lines of its own.
+  assert.deepEqual(asPlain(V.diffFacts(['new file mode 100755', 'index 0000000..e69de29'])), ['新しいファイルです（実行できます）']);
+  assert.deepEqual(asPlain(V.diffFacts(['deleted file mode 100644'])), ['ファイルを消します']);
+  assert.deepEqual(asPlain(V.diffFacts(['old mode 100644', 'new mode 100755'])), ['権限が 100644 から 100755 に変わります']);
+  assert.deepEqual(asPlain(V.diffFacts(['index 1..2', '--- a/x', '+++ b/x'])), []);
   assert.match(V.hiddenWarning(2), /見えない文字・表示の向きを変える文字が 2 個/);
   assert.equal(V.hiddenWarning(0), null);
+});
+
+check('an explicit goal link survives retries, groups branches and never joins unknown or cyclic Tasks', () => {
+  const key = c => 'task-' + c.repeat(64);
+  const first = V.residentDraft(null, RESIDENT_FORM, () => 'alone');
+  const form = { ...RESIDENT_FORM, follows: key('a') };
+  const next = V.residentDraft(first, form, () => 'follow');
+  assert.equal(first.body.work.follows, null);
+  assert.equal(next.body.request_id, 'follow');
+  assert.equal(next.body.work.follows.task_id, key('a'));
+  assert.equal(V.residentDraft(next, form, () => 'again'), next);
+  assert.equal(V.residentCreate({ ...form, follows: '../a' }).error.field, 'follows');
+  const task = (c, p, state = 'ready', repo = '/r') => ({ task_id: key(c), state, request: {
+    source: { repository: repo }, intent: '同じ題名', work: { follows: p ? {task_id: key(p)} : null }
+  } });
+  const g = V.goalGroups([task('d','b'), task('b','a','cancelled'), task('c','a'), task('a',null,'completed'),
+    task('e','f'), task('f','e'), task('1','2'), task('3','a','completed','/other'), task('4',null)]);
+  assert.equal(g.length, 1);
+  assert.equal(g[0].root, key('a'));
+  assert.equal(g[0].completed, 1);
+  assert.deepEqual(Array.from(g[0].items, t => t.id), ['a','d','b','c'].map(key));
+  const choices = [task('e','f'), task('f','e'), task('a','b'), task('c','a'), task('1','2'),
+    task('2',null,'completed','/other'), task('3',null), task('4','3')];
+  assert.deepEqual(Array.from(V.goalChoices(choices, '/r'), x => x.task_id), ['3','4'].map(key));
+  assert.equal(V.goalChoices(choices, null).length, 0);
 });
 
 check('a draft sent again keeps its request_id and body, a changed draft is a new request', () => {
@@ -641,13 +850,18 @@ check('a fix\'s verification reads in words, a generation\'s stop is no failure,
   const task = reviewedTask();
   task.external.fixed.push({ fix_id: 'fix-b', workspace_revision: 1, verification: { passed: true, outcome: 'completed' } },
     { fix_id: 'fix-c', workspace_revision: 2, verification: { passed: false, outcome: 'cancelled_generation_end' } },
-    { fix_id: 'fix-d', workspace_revision: 2, verification: { passed: false, outcome: 'evaluator_changed' } });
+    { fix_id: 'fix-d', workspace_revision: 2, verification: { passed: false, outcome: 'evaluator_changed' } },
+    { fix_id: 'fix-e', workspace_revision: 2, verification: { passed: false, outcome: 'boot_check_remaining' } });
   const c = V.candidateOf(task);
   assert.deepEqual(asPlain(c.fixed.map(f => [f.fix_id, f.verification, f.tone, f.current, f.canReview])), [
     ['fix-a', '合格', 'green', true, true],
     ['fix-b', '合格', 'green', false, false],
     ['fix-c', '未完了（起動の終わりで止まりました。次の起動で同じ検証をやり直します）', 'amber', true, false],
-    ['fix-d', '不合格（検証の材料そのものが変わっています）', 'red', true, false]]);
+    ['fix-d', '不合格（検証の材料そのものが変わっています）', 'red', true, false],
+    ['fix-e', 'まだ合格ではありません（隔離の中で走る検査はすべて合格。残りは、OSの起動など隔離の外で走らせる検査です）', 'amber', true, false]]);
+  // What still needs the OS booted waits; it is neither done nor failed.
+  const step = V.pathOf(task).find(s => s.id === 'verify');
+  assert.deepEqual([step.state, step.word], ['waiting', '残りは隔離の外での検査']);
   // Not while an operation or a handoff is open, an unknown result blocks, or the Task is not Ready.
   for (const change of [t => { t.external.operations = [{ operation_id: 'rop-o', subject_id: SUBJ(2), operation: 'execute', state: 'accepted' }]; },
     t => { t.external.handoff = { handoff_id: 'hof-1', from_subject: SUBJ(2), to_subject: SUBJ(1), stage: 'closing' }; },
@@ -659,13 +873,94 @@ check('a fix\'s verification reads in words, a generation\'s stop is no failure,
   const done = reviewedTask();
   done.external.handoff = { handoff_id: 'hof-1', from_subject: SUBJ(2), to_subject: SUBJ(1), stage: 'activated' };
   assert.equal(V.candidateOf(done).fixed[0].canReview, true);
+  // Number repeated submissions within one revision in their recorded
+  // order. The earlier revision keeps its short label.
+  const same = reviewedTask();
+  const failed = { passed: false, outcome: 'failed' };
+  same.external.fixed = [{ fix_id: 'fix-a', workspace_revision: 1, verification: failed },
+    { fix_id: 'fix-b', workspace_revision: 2, verification: failed },
+    { fix_id: 'fix-c', workspace_revision: 2, verification: failed }];
+  assert.deepEqual(asPlain(V.candidateOf(same).fixed.map(f => [f.label, f.verification])), [
+    ['版1', '不合格'], ['版2・検証1回目', '不合格'], ['版2・検証2回目', '不合格']]);
+  assert.equal(V.residentFacts(same).verification.text, '版2・検証2回目 · 不合格');
+});
+
+check('only the owner starts a run outside the isolation, for the diff they read, and a run with no result leaves the fix as it was', () => {
+  const D = 'd'.repeat(64);
+  const make = (verification, boot_check, events) => {
+    const task = reviewedTask({ request: { source: { commit: 'c'.repeat(40) } }, events: [{ sequence: 5, payload: { type: 'resident_verification_finished', fix_id: 'fix-e', evidence_refs: [{ name: 'vr-1-proposal.diff', sha256: D, bytes: 9 }] } }].concat(events || []) });
+    task.external.fixed = [Object.assign({ fix_id: 'fix-e', workspace_revision: 2, verification_id: 'ver-e', diff_sha256: D, verification }, boot_check ? { boot_check } : {})];
+    return task;
+  };
+  const left = { passed: false, outcome: 'boot_check_remaining' }, failed = { passed: false, outcome: 'failed' };
+  const at = task => { const f = V.candidateOf(task).fixed[0]; return asPlain([f.canBoot, f.boot.canStop, f.canReview]); };
+  assert.deepEqual(at(make(left)), [true, false, false]);
+  const inconclusive = make({ passed: false, outcome: 'boot_inconclusive' }, { run: 1, stage: 'finished' });
+  inconclusive.external.fixed[0].failure_report = { name: 'vr-1-a2-cycle-failure.json' };
+  assert.deepEqual(at(inconclusive), [true, false, false]);
+  assert.equal(V.candidateOf(inconclusive).fixed[0].failureReport, 'vr-1-a2-cycle-failure.json');
+  assert.equal(V.residentFacts(inconclusive).verification.st, 'warn');
+  assert.match(V.residentFacts(inconclusive).execute.text, /外部AIが個別に実行したテスト/);
+  assert.match(V.pathOf(inconclusive).find(s => s.id === 'verify').word, /未判定/);
+  const failure = { schema: 'kagiroi.task.cycle_failure.v1', role: 'diagnostic_fallback', release_proof: false, acceptance_eligible: false,
+    failed_gates: [{ gate_id: 'cargo-1', reason: 'TEST_FAILED', failed_tests: ['case::one'] }] };
+  assert.deepEqual(asPlain(V.failureLines(failure)), ['cargo-1 · TEST_FAILED', '失敗したテスト · case::one']);
+  assert.deepEqual(asPlain(V.failureLines({ ...failure, release_proof: true })), []);
+  const target = 'PERSISTENT_TARGET_ARTIFACT_STREAM_WINDOW_FAILED';
+  assert.deepEqual(asPlain(V.failureLines({ ...failure, target_reason: target, failed_gates: [] })),
+    ['OSが起動時に送る記録を確認できませんでした。', target]);
+  // A check that failed inside the isolation is the AI's to fix; a failed run outside may be tried again.
+  assert.deepEqual(at(make(failed)), [false, false, false]);
+  assert.deepEqual(at(make(failed, { run: 1, stage: 'finished' })), [true, false, false]);
+  assert.deepEqual(at(make({ passed: true, outcome: 'completed' }, { run: 1, stage: 'finished' })), [false, false, true]);
+  for (const [stage, stop] of [['granted', true], ['started', true], ['stop_requested', false]]) {
+    const task = make(left, { run: 1, stage });
+    assert.deepEqual(at(task), [false, stop, false], stage);
+    const step = V.pathOf(task).find(s => s.id === 'verify');
+    assert.deepEqual([step.state, step.word], ['now', '隔離の外で検査中'], stage);
+    assert.equal(V.residentFacts(task).verification.st, 'run', stage);
+  }
+  const stopped = make(left, { run: 1, stage: 'stopped' }, [{ sequence: 6, payload: { type: 'resident_boot_check_progressed', fix_id: 'fix-e', run: 1, stage: 'stopped', reason: 'boot_check_vm_busy' } }]);
+  assert.deepEqual(at(stopped), [true, false, false]);
+  assert.match(V.candidateOf(stopped).fixed[0].verification, /結果なしで終わりました（このMacの仮想マシンが、ほかの作業で使用中だった）/);
+  assert.equal(V.residentTimeline(stopped).pop().label, '隔離の外での検査が、結果なしで終わった（このMacの仮想マシンが、ほかの作業で使用中だった）');
+  // What the passkey signs names the diff on the page and the next run.
+  assert.deepEqual(asPlain(V.bootCheckBinding(stopped, 'fix-e')), { task_id: stopped.task_id, fix_id: 'fix-e', verification_id: 'ver-e', diff_sha256: D, source_commit: stopped.request.source.commit, run: 2 });
+  assert.equal(V.bootCheckBinding(stopped, 'fix-x'), null);
+  assert.deepEqual(asPlain(V.fixedDiffOf(stopped, 'fix-e')), { name: 'vr-1-proposal.diff', sha256: D });
+  const other = make(left); other.external.fixed[0].diff_sha256 = 'e'.repeat(64);
+  assert.equal(V.fixedDiffOf(other, 'fix-e'), null);
+  for (const change of [t => { t.state = 'awaiting_approval'; }, t => { t.cancel_requested = true; }, t => { t.external.workspace_revision = 3; }]) {
+    const task = make(left); change(task);
+    assert.equal(V.candidateOf(task).fixed[0].canBoot, false, change.toString());
+  }
+  assert.equal(V.bootHoldText(null), null);
+  assert.match(V.bootHoldText({ reason: 'generation_lifetime_insufficient', allowance_ms: 2400000, generation_remaining_ms: 600000 }), /最長40分.*残り（10分）/);
+  assert.match(V.signingSheet('boot').warnings[0], /差分を最後まで読んで/);
+
+  // Re-running an earlier submission is a new boot check of that fix.
+  // The later submission's pass cannot go to review while a check is open.
+  const repeat = make(failed, { run: 2, stage: 'started' }, [
+    { sequence: 6, payload: { type: 'resident_boot_check_progressed', fix_id: 'fix-e', run: 1, stage: 'started' } },
+    { sequence: 7, payload: { type: 'resident_verification_finished', fix_id: 'fix-e', ...failed } },
+    { sequence: 8, payload: { type: 'resident_candidate_fixed', fix_id: 'fix-b', workspace_revision: 2 } },
+    { sequence: 9, payload: { type: 'resident_verification_finished', fix_id: 'fix-b', passed: true, outcome: 'completed' } },
+    { sequence: 10, payload: { type: 'resident_boot_check_progressed', fix_id: 'fix-e', run: 2, stage: 'started' } },
+  ]);
+  repeat.external.fixed.push({ fix_id: 'fix-b', workspace_revision: 2, verification_id: 'ver-b', verification: { passed: true, outcome: 'completed' } });
+  assert.equal(V.candidateOf(repeat).fixed[1].canReview, false);
+  assert.equal(V.residentFacts(repeat).verification.fixId, 'fix-e');
+  assert.equal(V.pathOf(repeat).find(s => s.id === 'verify').state, 'now');
+  assert.deepEqual(asPlain(V.residentTimeline(repeat).map(e => e.attempt || e.label)), [
+    '版2・検証1回目', '版2・検証1回目・起動検査1回目', '版2・検証1回目・起動検査1回目',
+    '検証に出した: 版2・検証2回目', '版2・検証2回目', '版2・検証1回目・起動検査2回目']);
 });
 
 check('a review shows its fix and the diff the approval names, as the server reads them', () => {
   const review = { work_kind: 'external_resident', fix_id: 'fix-a', workspace_revision: 2, verification_id: 'ver-a',
     changed_paths: ['src/lib.rs'], review_diff: { name: 'ver-a-review.diff', sha256: 'd'.repeat(64) }, verified_git_tree: 't'.repeat(40), evaluator_inputs_touched: false };
   const task = reviewedTask({ state: 'awaiting_approval', events: [{ sequence: 9, payload: { type: 'approval_requested', review } }] });
-  assert.deepEqual(asPlain(V.reviewOf(task)), { fixId: 'fix-a', revision: 2, verificationId: 'ver-a', changedPaths: ['src/lib.rs'],
+  assert.deepEqual(asPlain(V.reviewOf(task)), { fixId: 'fix-a', revision: 2, label: '版2', verificationId: 'ver-a', changedPaths: ['src/lib.rs'],
     reviewDiff: review.review_diff, verifiedTree: 't'.repeat(40), evaluatorTouched: false, canWithdraw: true, canApprove: true });
   assert.equal(V.reviewDiffName(task), 'ver-a-review.diff');
   assert.equal(V.reviewDiffName({ events: [] }), 'review.diff');
@@ -675,6 +970,19 @@ check('a review shows its fix and the diff the approval names, as the server rea
     { sequence: 10, payload: { type: 'resident_review_withdrawn' } },
     { sequence: 11, payload: { type: 'approval_granted', approval: { owner_presence: { kind: 'webauthn' } } } }) }));
   assert.deepEqual(asPlain(line.map(e => e.label)), ['レビューに出した: 版2', 'レビューを取り下げた', 'あなたが承認した（パスキー）']);
+
+  // A review names one submission. A newer failure on that revision cannot
+  // hide its pass, and a different submission's pass cannot stand in for it.
+  const named = reviewedTask({ state: 'awaiting_approval', events: [{ sequence: 9, payload: { type: 'approval_requested', review } }] });
+  named.external.fixed.push({ fix_id: 'fix-b', workspace_revision: 2, verification_id: 'ver-b', verification: { passed: false, outcome: 'failed' } });
+  assert.equal(V.reviewOf(named).label, '版2・検証1回目');
+  assert.equal(V.residentFacts(named).verification.fixId, 'fix-a');
+  assert.equal(V.reviewCheck(named).ok, true);
+  assert.equal(V.pathOf(named).find(s => s.id === 'verify').state, 'done');
+  for (const change of [{ fix_id: 'fix-b', verification_id: 'ver-b' }, { verification_id: 'ver-b' }, { verification_id: null }, { fix_id: 'missing' }, { workspace_revision: 1 }]) {
+    named.events[0].payload.review = { ...review, ...change };
+    assert.equal(V.reviewCheck(named).ok, false, JSON.stringify(change));
+  }
 });
 
 check('the owner settles an unknown result only after checking, never as unknown, and never commits a write', () => {
@@ -745,6 +1053,13 @@ check('an application is approved only while the server\'s binding names what th
     operations: ['read', 'write'], applied_at_unix_ms: NOW, owner_presence_request: { purpose: 'admit_resident', binding } };
   const rowOf = (a) => V.admissionsOf([a], task)[0];
   const shown = rowOf(listed);
+  const warnings = row => V.signingSheet(row.via === 'attach' ? 'attach' : 'admit', row).warnings.join('');
+  assert.match(warnings(shown), /自動更新を求めていません。.*10分（600秒）.*もう一度つないで/);
+  const refresh = warnings(rowOf({ ...listed, oauth_offline: true, oauth_scope: 'resident offline_access' }));
+  assert.match(refresh, /自動で更新/);
+  assert.doesNotMatch(refresh, /600秒/);
+  for (const via of ['invitation', 'attach']) assert.doesNotMatch(warnings(rowOf({ ...listed, via })), /600秒/);
+  assert.doesNotMatch(warnings(rowOf({ ...listed, oauth_offline: null })), /600秒/);
   assert.equal(V.admissionUnchanged(rowOf(listed), shown), true);
   const withBinding = extra => ({ ...listed, owner_presence_request: { purpose: 'admit_resident', binding: { ...binding, ...extra } } });
   // The binding the server signs must name the client, the code target and this application.
@@ -753,6 +1068,7 @@ check('an application is approved only while the server\'s binding names what th
     ['binding application', withBinding({ admission_request_id: 'adm-x' })], ['binding role', withBinding({ role: 'reader' })],
     ['binding operations', withBinding({ operations: ['read', 'write', 'execute'] })],
     ['listed client', { ...listed, oauth_client_id: 'kcl-2' }], ['listed code target', { ...listed, redirect_host: 'evil.example' }],
+    ['automatic renewal', { ...listed, oauth_offline: true, oauth_scope: 'resident offline_access' }],
     ['confirmation', { ...listed, oauth_confirmation: 'ABC-DEF' }], ['flow', { ...listed, via: 'invitation' }], ['expiry', { ...listed, grant_expires_at_unix_ms: NOW + 2 }],
   ]) assert.equal(V.admissionUnchanged(rowOf(changed), shown), false, what);
   assert.equal(V.admissionUnchanged(null, shown), false);
@@ -840,11 +1156,11 @@ check('the six characters match by what was typed only, whatever the width, the 
   assert.equal(V.confirmationMatches('', ''), 'missing');
 });
 
-check('a destination is compared only where there is something to compare with, and a loopback one can only be a test client or その他', () => {
+check('a destination is compared only where there is something to compare with, and only loopback OAuth can name an app on this Mac', () => {
   const row = (host, via) => ({ via: via || 'oauth', redirectHost: host });
   assert.deepEqual(asPlain([V.targetOf(row('chatgpt.com'), 'openai_dots').id, V.targetOf(row('chat-gpt.example'), 'openai_dots').id, V.targetOf(row('connect.example'), 'meta_muse').id, V.targetOf(row('127.0.0.1'), 'local_test').id, V.targetOf(row(null, 'invitation'), 'other').id]),
     ['same', 'different', 'incomparable', 'mac', 'none']);
-  for (const host of ['127.0.0.1', '127.0.0.1:53211', 'localhost', 'app.localhost', '[::1]:80']) assert.deepEqual(asPlain(V.providersFor(row(host)).map(p => p.id)), ['local_test', 'other'], host);
+  for (const host of ['127.0.0.1', '127.0.0.1:53211', 'localhost', 'app.localhost', '[::1]:80']) assert.deepEqual(asPlain(V.providersFor(row(host)).map(p => p.id)), ['mac_muse', 'mac_claude_code', 'mac_codex', 'local_test', 'other'], host);
   for (const host of ['chatgpt.com', 'localhost.example.com', '127.0.0.1.example.com']) assert.deepEqual(asPlain(V.providersFor(row(host)).map(p => p.id)), ['openai_dots', 'meta_muse', 'other'], host);
   assert.deepEqual(asPlain(V.providersFor(row(null, 'invitation')).map(p => p.id)), ['local_test', 'other']);
 });
@@ -938,6 +1254,379 @@ check('交代 has one pen: the new writer is offered only after the old one is c
   assert.deepEqual([ai.ai, ai.at, ai.canAbort, ai.canGive, ai.text], [true, 1, true, false, 'アシスタントが、あなたの確認なしで渡せる許可を使って、Museに渡そうとしています。']);
   assert.deepEqual(asPlain(held.rail.map(r => r.label)), ['書き込みを止める', '終わったことを確かめる', '候補を残す', '任せる', '最初の操作']);
   assert.deepEqual(asPlain(held.drops), ['会話', '鍵', '相手の記憶', 'このMacのほかのファイル']);
+});
+
+// 迎える: what the guide needs to go on with everything on this Mac in order.
+const LOOPBACK_MCP = 'http://127.0.0.1:12082/mcp';
+const guideWorld = o => {
+  const x = o || {}, pub = x.pub || null, task = x.task === undefined ? { ...permitTask(), external: { residents: [], expired: false } } : x.task;
+  const roster = { activity: [], decided: [], entrance: { reach: pub ? 'declared_public' : 'mac_only', listening: true, mcp_url: pub ? pub + '/mcp' : LOOPBACK_MCP, public_url: pub, closed: false }, ...(x.roster || {}) };
+  return { pageOk: true, presence: { registered: 1 }, gate: { open: true, text: '' }, reach: V.reachOf(roster, { listening: 'http://127.0.0.1:12082' }, NOW), roster, task, permit: null, admission: null, invitation: null, restarted: false, ...(x.facts || {}) };
+};
+const guide = (kind, o) => { const m = V.guideModel(kind, guideWorld(o)); return { ...m, step: id => m.steps.find(s => s.id === id) || null }; };
+const MAC_AIS = ['mac-muse', 'mac-claude', 'mac-codex', 'mac-other'];
+
+check('an AI on this Mac is welcomed with the loopback entrance alone, and a cloud one still waits for a public name', () => {
+  assert.deepEqual(asPlain(V.GUIDE_PLACES.map(p => [p.id, Object.values(V.GUIDES).filter(g => g.place === p.id).map(g => g.id)])), [['mac', ['practice', ...MAC_AIS]], ['cloud', ['dots', 'muse', 'other']]]);
+  for (const kind of MAC_AIS) {
+    const m = guide(kind);
+    assert.deepEqual(asPlain([m.decided, m.current, m.step('register'), m.step('route').state, m.step('route').lock, m.step('invite').state]), [true, 'route', null, 'outside', null, 'todo'], kind);
+    const labels = { 'mac-muse': 'mac_muse', 'mac-claude': 'mac_claude_code', 'mac-codex': 'mac_codex', 'mac-other': 'other' };
+    const provider = V.GUIDES[kind].provider;
+    assert.equal(provider, labels[kind], kind);
+    assert.equal(V.admissionApproval({ displayName: '任意の名前', provider }).body.provider, provider);
+    const host = '127.0.0.1:27890';
+    const recorded = permit(permitTask({ provider, host }), CONN(1, { provider, redirect_host: host, client_name_as_typed: '申請者の自称' }));
+    const label = kind === 'mac-other' ? 'その他' : V.GUIDES[kind].short;
+    const owner = recorded.facts.find(f => f.mark === 'owner');
+    assert.ok(owner.text.includes('提供元は未確認') && owner.text.includes(label), kind);
+    assert.equal(recorded.practice, false);
+    assert.equal(V.guideKindOf(recorded), kind);
+    assert.deepEqual(MAC_AIS.filter(k => V.guideOwns(k, recorded)), [kind]);
+    assert.equal(V.guideOwns(kind, { ...recorded, onThisMac: false }), false);
+  }
+  for (const kind of ['muse', 'other']) {
+    const m = guide(kind), lock = '公開の入口が決まるまで、ここから先は進みません。';
+    assert.deepEqual(asPlain([m.decided, m.current, m.step('register').lock, m.step('invite').lock, m.step('match').lock]), [false, 'route', lock, lock, lock], kind);
+    assert.equal(guide(kind, { pub: 'https://kagiroi.example' }).decided, true, kind);
+  }
+  // Under a public name the entrance calls itself by that name only: an AI on this Mac cannot use the loopback address.
+  const named = guide('mac-muse', { pub: 'https://kagiroi.example' });
+  assert.equal(named.step('route').state, 'locked');
+  assert.match(named.step('route').lock, /--public-url を付けずに/);
+  assert.equal(named.step('invite').lock, named.step('route').lock);
+});
+
+check('the lines for an AI on this Mac carry this entrance\'s own loopback address and nothing secret', () => {
+  const lines = (kind, name, url) => V.localSteps(kind, { mcpUrl: url === undefined ? LOOPBACK_MCP : url, name, setup: 'python3 local_ai_setup.py' });
+  const commands = s => asPlain(s.connect.concat(s.start || [], s.undo).map(x => x.command));
+  assert.deepEqual(commands(lines('mac-muse', 'Muse')), [
+    'python3 local_ai_setup.py hermes --url http://127.0.0.1:12082/mcp --profile kagiroi-muse',
+    'python3 local_ai_setup.py hermes --url http://127.0.0.1:12082/mcp --profile kagiroi-muse --apply',
+    'hermes -p kagiroi-muse mcp login kagiroi', 'hermes -p kagiroi-muse chat', 'hermes -p kagiroi-muse mcp logout kagiroi', 'hermes profile delete kagiroi-muse']);
+  assert.deepEqual(commands(lines('mac-claude', 'Claude Code')).slice(1, 4), ['claude mcp add --transport http kagiroi http://127.0.0.1:12082/mcp', 'claude mcp login kagiroi', 'claude']);
+  assert.deepEqual(commands(lines('mac-codex', 'Codex')).slice(1, 3), ['codex mcp add kagiroi --url http://127.0.0.1:12082/mcp', 'codex mcp login kagiroi --scopes resident,offline_access']);
+  // Two of one AI keep a connection each: one key used by two would be revoked as a replay.
+  assert.ok(commands(lines('mac-muse', 'Muse 2')).every(c => c.includes('kagiroi-muse-2')));
+  assert.deepEqual(commands(lines('mac-claude', 'Claude Code 2')).slice(0, 3), ['mkdir -p ~/kagiroi-ai/claude-code-2 && cd ~/kagiroi-ai/claude-code-2', 'claude mcp add --transport http kagiroi-2 http://127.0.0.1:12082/mcp', 'claude mcp login kagiroi-2']);
+  assert.deepEqual(asPlain(lines('mac-other', 'わたしのAI')), { url: LOOPBACK_MCP, connect: [], start: null, undo: [] });
+  for (const url of ['https://kagiroi.example/mcp', 'http://192.168.0.5:12082/mcp', 'http://127.0.0.1.example:12082/mcp', 'http://127.0.0.1:12082/mcp; true', 'http://127.0.0.1:12082/', null]) assert.equal(lines('mac-muse', 'Muse', url), null, String(url));
+  for (const kind of ['practice', 'dots', 'muse', 'other']) assert.equal(lines(kind, 'x'), null, kind);
+});
+
+check('the owner\'s request reaches the AI through the entrance, and the form says so', () => {
+  // The names the entrance answers with: `participant.task` of describe.
+  for (const word of ['kagiroi_describe', 'participant.task.intent', 'path_scope', 'kagiroi_validate', 'kagiroi_observe']) assert.ok(V.WORK_ASK.includes(word), word);
+  assert.match(V.INTENT_NOTE, /そのまま読みます/);
+});
+
+check('several AIs on this Mac are kept apart: a free name, their own guide and their own attempt', () => {
+  const living = ['Muse', 'muse 2'].map(name => ({ name, ended: false, tag: 'aaaa' }));
+  assert.deepEqual([V.nextName('Muse', living), V.nextName('Codex', living), V.nextName('', living)], ['Muse 3', 'Codex', '']);
+  const other = (name, onThisMac) => ({ provider: 'other', name, onThisMac });
+  assert.deepEqual([other('Muse 2', true), other('Claude Code', null), other('codex', true), other('わたしのAI', true), other('わたしのAI', null), other('Muse', false), { provider: 'meta_muse', name: 'Muse' }, { provider: 'local_test', name: 'x' }].map(V.guideKindOf),
+    ['mac-other', 'other', 'mac-other', 'mac-other', 'other', 'other', 'muse', 'practice']);
+  const unknownLocation = { provider: 'other', onThisMac: null };
+  assert.equal(V.guideKindOf(unknownLocation), 'other');
+  assert.equal(V.guideOwns('mac-other', unknownLocation), false);
+  assert.equal(V.guideOwns('other', unknownLocation), true);
+  // Legacy choices keep the original label. No name upgrades a permit.
+  assert.deepEqual([V.guideOwns('mac-codex', other('Muse', true)), V.guideOwns('mac-muse', other('Muse 2', true)), V.guideOwns('mac-muse', other('ミューズ', true)),
+    V.guideOwns('other', other('Muse', true)), V.guideOwns('mac-muse', { provider: 'meta_muse', name: 'Muse', onThisMac: false })], [false, false, false, false, false]);
+  // What the AI before did at the entrance is not this one's progress.
+  const seen = (stage, at) => ({ stage, count: 1, first_unix_ms: at, last_unix_ms: at, via_relay_proof: false });
+  const before = { activity: [seen('registered', NOW - 9 * MIN), seen('authorize_opened', NOW - 9 * MIN), seen('first_call', NOW - 7 * MIN)], decided: [{ decided_unix_ms: NOW - 6 * MIN, decision: 'approved', via: 'oauth' }] };
+  const second = guide('mac-claude', { roster: before });
+  assert.deepEqual([second.current, second.step('invite').state, second.step('route').result, V.guideHeard('mac-claude', before, null)], ['route', 'todo', 'ターミナルで、上から順に実行します', false]);
+  const opened = { ...before, activity: before.activity.concat(seen('authorize_opened', NOW - MIN)) };
+  assert.deepEqual([guide('mac-claude', { roster: opened }).current, guide('mac-claude', { roster: opened }).step('invite').state, V.guideHeard('mac-claude', opened, null)], ['invite', 'yours', true]);
+});
+
+check('a stop of an AI on this Mac never says that it runs on a provider\'s server', () => {
+  const t = permitTask({ provider: 'other', host: '127.0.0.1:27890', state: 'revoked' }), connection = CONN(1, { provider: 'other', display_name: 'Muse', redirect_host: '127.0.0.1:27890' });
+  assert.equal(V.permitOf(t, SUBJ(1), connection, { now: NOW }).onThisMac, true);
+  const note = c => V.stopReceipt({ subject: SUBJ(1), name: 'Muse', provider: 'other', level: 'task', connection: c, tasks: [t] }).footnote;
+  assert.equal(note(connection), 'Muse そのものは止めていません（このMacで動くプログラムです）。Kagiroiが止めたのは、この作業への操作です。');
+  assert.match(note(CONN(1, { provider: 'other', redirect_host: 'ai.example' })), /提供元のサーバーで動いています/);
+});
+
+// ---- GET /integration on the owner's screen, and the warning beside a new
+// Task's scope.
+const TID = n => 'task-' + String(n).repeat(64).slice(0, 64);
+const scoped = (n, paths, o) => Object.assign({ task_id: TID(n), state: 'ready', cancel_requested: false, record_integrity: { status: 'verified' },
+  request: { intent: '作業' + n, work: { kind: 'external_resident', path_scope: paths } } }, o);
+const accepted = (...numbers) => numbers.map(n => scoped(n, ['x' + n], { state: 'completed' }));
+const branch = (n, state, o) => Object.assign({ task_id: TID(n), target_ref: 'refs/heads/kagiroi/t' + n, state }, o);
+const CHECKED_AT = new Date(2026, 11, 28, 21, 49).getTime();
+const TREE = '9'.repeat(40);
+function integration(branches, o) {
+  const x = o || {}, taken = x.taken || [];
+  return Object.assign({ status: 'checked', checked_at_unix_ms: x.together === null ? null : CHECKED_AT, branches, accepted: { total: branches.length, shown: branches.length, not_shown: 0, not_shown_not_in_head: 0 },
+    together: { tasks: taken.map(TID), tree: TREE, left_out: x.left || [] }, overlaps: { open_tasks: 0, pairs: [], pairs_total: 0 }, unverifiable_records: 0,
+    candidate: taken.length ? { commands: ['git one', 'git two'], verify: 'git check', tree: TREE, push: false } : null }, x.view, x.together === null ? { together: null, candidate: null } : null);
+}
+const leftOut = (n, o) => Object.assign({ task_id: TID(n), reason: 'conflict', collides_with: null, paths: [], paths_total: 0 }, o);
+const seen = (view, tasks, o) => asPlain(V.integrationModel(view, tasks, Object.assign({ now: CHECKED_AT + MIN }, o)));
+const spoken = r => r.tasks.map(t => t.title).join('と') + ' ' + r.say.map(x => (typeof x === 'string' ? x : '「' + x.title + '」')).join('') + (r.paths.length ? ': ' + r.paths.join('、') + (r.more ? ' ほか' + r.more : '') : '');
+const groupOf = (m, id) => m.groups.find(g => g.id === id) || null;
+
+check('the accepted changes that go together are counted, named and dated, with the commands only as text', () => {
+  const m = seen(integration([branch(1, 'fits_head'), branch(2, 'fits_head'), branch(3, 'in_head')], { taken: [1, 2] }), accepted(1, 2, 3));
+  assert.deepEqual([m.mark, m.text, m.names.map(t => t.title), m.more, m.when, m.note, m.groups, m.foot], [['solid', 'green'], '承認した変更 2件は、ぶつからずに原本へまとめて入れられます。', ['作業1', '作業2'], 0, '21:49 に調べた結果', null, [], null]);
+  assert.deepEqual([m.hand.commands, m.hand.verify, m.hand.tree, m.hand.names.map(t => t.id)], ['git one\ngit two', 'git check', TREE, [TID(1), TID(2)]]);
+  assert.match(m.hand.next, /同じコミット.*独立.*統合検査.*稼働中のOSは変わりません/);
+  assert.match(m.hand.text, /この画面は何も実行せず、pushもしません。入れたあとに動くかは調べていない/);
+  const one = seen(integration([branch(1, 'fits_head')], { taken: [1] }), accepted(1));
+  assert.equal(one.text, '承認した変更 1件は、ぶつからずに原本へ入れられます。');
+  const many = [1, 2, 3, 4, 5];
+  assert.deepEqual([many.length, 3, 2], (x => [x.hand.names.length, x.names.length, x.more])(seen(integration(many.map(n => branch(n, 'fits_head')), { taken: many }), accepted(...many))));
+});
+
+check('a change that does not fit names the files and the other Task by its title', () => {
+  const view = integration([branch(1, 'fits_head'), branch(2, 'fits_head'), branch(3, 'conflicts_with_head', { paths: ['a', 'b', 'c', 'd'], paths_total: 57 }), branch(4, 'fits_head')],
+    { taken: [1], left: [leftOut(2, { collides_with: { task_id: TID(1), target_ref: 'refs/heads/x' }, paths: ['src/a.rs'], paths_total: 1 }), leftOut(4, { paths: ['src/b.rs'], paths_total: 1 })] });
+  const m = seen(view, accepted(1, 2, 3, 4)), apart = groupOf(m, 'apart');
+  assert.deepEqual([m.mark, m.text], [['triangle', 'amber'], '承認した変更 4件のうち、1件は、ぶつからずに原本へ入れられます。']);
+  assert.deepEqual([apart.count, apart.rows.map(spoken)], ['3件', ['作業2 「作業1」とぶつかります: src/a.rs', '作業3 いまの原本とぶつかります: a、b、c ほか54',
+    '作業4 一緒に入れる変更のどれかとぶつかります。相手は調べきれていません: src/b.rs']]);
+  assert.match(apart.notes.join(), /相手は1つだけ/);
+  assert.deepEqual([m.groups.length, m.hand.names.length], [1, 1]);
+  // Two Tasks with one title are told apart; one that is not listed is named by its ID.
+  const twins = accepted(1, 2).map(t => Object.assign({}, t, { request: { intent: '直す', work: t.request.work } }));
+  const same = seen(integration([branch(1, 'fits_head'), branch(2, 'fits_head')], { taken: [1], left: [leftOut(2, { collides_with: { task_id: TID(1) } })] }), twins);
+  assert.deepEqual(groupOf(same, 'apart').rows.map(spoken), ['直す（…222222） 「直す（…111111）」とぶつかります']);
+  assert.equal(spoken(groupOf(seen(integration([branch(3, 'conflicts_with_head')]), []), 'apart').rows[0]), '一覧にない作業（…333333） いまの原本とぶつかります');
+});
+
+check('what was not checked never reads as fitting, and no code of the answer is shown', () => {
+  const reasons = ['record_invalid', 'commit_missing', 'no_common_history', 'not_reached', 'being_checked', 'git_unavailable', 'deadline_passed', 'server_stopping', 'output_limit', 'git_failed', 'head_unreadable', 'refs_unreadable', 'workspace_unavailable', 'something_new'];
+  const quiet = m => { assert.ok(!/[a-z]+_[a-z]+/.test(JSON.stringify([m.text, m.note, m.when, m.foot, m.groups.map(g => [g.label, g.count, g.notes, g.rows.map(r => r.say)])])), JSON.stringify(m)); return m; };
+  for (const reason of reasons) {
+    const m = quiet(seen(integration([branch(1, 'fits_head'), branch(2, 'unchecked', { reason })], { taken: [1], view: { status: 'incomplete' } }), accepted(1, 2)));
+    assert.deepEqual([m.mark, m.text, groupOf(m, 'unsure').rows.length], [['dotted', 'amber'], '承認した変更 2件のうち、1件は、ぶつからずに原本へ入れられます。調べ残しがあります。1分ほどあとに調べ直します。', 1], reason);
+    // Nothing at all could be checked: one sentence, no count of what fits, no commands.
+    const none = quiet(seen(integration([branch(1, 'unchecked', { reason }), branch(2, 'unchecked', { reason })], { together: null, view: { status: 'incomplete' } }), accepted(1, 2)));
+    assert.match(none.text, /^承認した変更 2件が合うかは、まだ分かりません。.+1分ほどあとに調べ直します。$/, reason);
+    assert.deepEqual([none.mark, none.names, none.when, none.groups, none.hand], [['dotted', 'amber'], [], null, [], null]);
+  }
+  const checking = quiet(seen(integration([branch(1, 'unchecked', { reason: 'being_checked' })], { together: null, view: { status: 'checking' } }), accepted(1)));
+  assert.deepEqual([checking.mark, checking.text, checking.hand], [['dotted', 'amber'], '承認した変更 1件が合うかを、いま調べています。まだ分かりません。', null]);
+  // One that fits HEAD but was not tried with the others, or that no list names, is not counted as going together.
+  const partly = quiet(seen(integration([branch(1, 'fits_head'), branch(2, 'fits_head'), branch(3, 'fits_head'), branch(4, 'a_new_state')], { taken: [1], left: [leftOut(2, { reason: 'deadline_passed' })], view: { status: 'incomplete' } }), accepted(1, 2, 3, 4)));
+  assert.match(partly.text, /4件のうち、1件は/);
+  assert.deepEqual([groupOf(partly, 'apart'), groupOf(partly, 'unsure').count, groupOf(partly, 'unsure').rows.map(spoken)], [null, '3件', ['作業2 原本には入ります。ほかの変更と一緒に入るかは、まだ分かりません', '作業3 原本には入ります。ほかの変更と一緒に入るかは、まだ分かりません', '作業4 調べられませんでした']]);
+  // A branch that went or moved is said to be so, and that it is not known to fit.
+  const moved = quiet(seen(integration([branch(1, 'ref_missing'), branch(2, 'ref_moved')]), accepted(1, 2)));
+  assert.deepEqual([moved.text, moved.hand, groupOf(moved, 'moved').rows.map(spoken)], ['承認した変更 2件のうち、ぶつからずに原本へ入れられると分かったものは、まだありません。', null, ['作業1 branchがなくなっています。合うかは分かりません', '作業2 branchの先が、承認した変更と違います。合うかは分かりません']]);
+  // Those beyond the limit count as not known, in a finished check and in none.
+  const cut = { accepted: { total: 41, shown: 1, not_shown: 40, not_shown_not_in_head: 9 }, unverifiable_records: 2 };
+  const beyond = seen(integration([branch(1, 'fits_head')], { taken: [1], view: cut }), accepted(1));
+  assert.deepEqual([beyond.mark, beyond.text, groupOf(beyond, 'unsure').count, groupOf(beyond, 'unsure').notes, beyond.foot], [['triangle', 'amber'], '承認した変更 10件のうち、1件は、ぶつからずに原本へ入れられます。', '9件', ['9件は、一度に調べる数を超えたため、調べていません。'], '読めない記録 2件は、ここに入れていません。']);
+  assert.match(seen(integration([branch(1, 'unchecked', { reason: 'being_checked' })], { together: null, view: Object.assign({ status: 'checking' }, cut) }), accepted(1)).text, /41件/);
+});
+
+check('open Tasks that may write the same place are named, and nothing is shown when nothing waits', () => {
+  const pairs = [{ tasks: [TID(5), TID(6)], places: ['docs/a', 'docs/b', 'docs/c', 'docs/d'], places_total: 25 }];
+  const open = [scoped(5, ['docs']), scoped(6, ['docs'])];
+  const m = seen(integration([branch(1, 'in_head')], { view: { overlaps: { open_tasks: 2, pairs, pairs_total: 81 } } }), accepted(1).concat(open)), g = groupOf(m, 'overlap');
+  assert.deepEqual([m.text, m.names, m.hand, m.groups.length], [null, [], null, 1]);
+  assert.deepEqual([g.count, g.rows.map(spoken), g.notes[1]], ['81組', ['作業5と作業6 どちらも変えられる場所: docs/a、docs/b、docs/c ほか22'], 'ほかに80組あります。']);
+  assert.match(g.notes[0], /止めてはいません/);
+  assert.equal(seen(integration([branch(1, 'in_head'), branch(2, 'in_head')]), accepted(1, 2)), null);
+  assert.equal(seen(integration([]), []), null);
+  assert.equal(seen(null, accepted(1)), null, 'no answer yet');
+  assert.equal(seen(null, accepted(1), { renewing: true }).text, '承認した変更どうしが合うかを、いま調べています。', 'the first answer takes long');
+  // A failed request says so, and an older answer stays with its time.
+  assert.deepEqual([seen(null, accepted(1), { failed: true }).text, seen(null, accepted(1), { failed: true }).hand], ['承認した変更どうしが合うかを、読めませんでした。', null]);
+  const old = integration([branch(1, 'fits_head')], { taken: [1] });
+  assert.equal(seen(old, accepted(1), { failed: true }).note, '新しい答えを読めませんでした。下は 21:49 に調べた結果です。');
+  assert.equal(seen(old, accepted(1), { renewing: true }).note, 'いまの状態で調べ直しています。下は 21:49 に調べた結果です。');
+  assert.equal(seen(old, accepted(1), { now: CHECKED_AT + 864e5 }).when, '12月28日 21:49 に調べた結果');
+});
+
+check('a forecast describes this scope alone and never promotes a count to a verdict', () => {
+  const ctx = offering(true), c = V.CANONICAL;
+  const paths = ['src', 'src/a.rs'];
+  assert.equal(V.forecastQuery(paths, c, true, ctx), null);
+  ctx.capabilities.verification_preview = true;
+  assert.deepEqual(asPlain(V.forecastQuery(paths, c, true, ctx)), ['src', 'src/a.rs']);
+  assert.equal(V.forecastQuery(paths, c, false, ctx), null);
+  assert.equal(V.forecastQuery(paths, V.CARGO, true, ctx), null);
+  assert.equal(V.forecastQuery(['src', '/'], c, true, ctx), null);
+  assert.equal(V.forecastQuery(['src', 'src/'], c, true, ctx), null);
+  assert.equal(V.forecastQuery(['src', 'src'], c, true, ctx), null);
+  assert.equal(V.forecastQuery(['../x'], c, true, ctx), null);
+  const preview = { schema: 'kagiroi.task.verification_preview.v1', role: 'diagnostic_candidate',
+    acceptance_eligible: false, release_proof: false, base: 'c'.repeat(40),
+    files: 10, isolated_only: 4, outside: 3, manual: 1, unknown: 2, live: 2 };
+  const seen = V.forecastView({ preview });
+  assert.deepEqual(asPlain(seen.rows.map(r => r[1])), [4, 3, 1, 2]);
+  assert.match(seen.note, /2件はOS.*まだ実行/);
+  for (const bad of [{files: 9}, {live: 5}, {manual: -1}, {outside: '3'}, {acceptance_eligible: true}, {release_proof: true}, {base: 'x'}]) {
+    assert.ok(V.forecastView({ preview: { ...preview, ...bad } }).message);
+  }
+  assert.match(V.forecastView({ reason: 'narrow_scope' }).message, /512/);
+  assert.match(V.forecastView({ reason: 'no_tracked_match' }).message, /既存/);
+  assert.match(V.forecastView({ reason: 'base_changed' }).message, /変わり/);
+});
+
+check('per-file forecasts match all the requested roots, counts, execution routes and live flags', () => {
+  const gate = { id: 'cargo-test-123', package: 'lib', isolated: true };
+  const a = { path: 'src/a.rs', route: 'isolated_only', live: false, reason: 'isolated', gates: [gate] };
+  const b = { path: 'src/b.rs', route: 'outside', live: true, reason: 'os', gates: [gate] };
+  const c = { path: 'scripts/f', route: 'manual', live: false, reason: 'scripts', gates: [gate, { ...gate, id: 'git', isolated: false, package: null }] };
+  const d = { path: 'docs/a.md', route: 'unknown', reason: 'unplanned', live: false, gates: [] };
+  const preview = { schema: 'kagiroi.task.verification_preview.v1', role: 'diagnostic_candidate',
+    acceptance_eligible: false, release_proof: false, base: 'd'.repeat(40),
+    files: 4, isolated_only: 1, outside: 1, manual: 1, unknown: 1, live: 1, items: [a,b,c,d] };
+  const ask = (patch = {}, paths = ['src','scripts','docs','src/a.rs']) => V.forecastView({preview:{...preview, ...patch}}, paths);
+  const view = ask();
+  assert.equal(view.items.length, 4);
+  assert.match(view.items[2].why, /scripts/);
+  assert.equal(view.items[1].live, true);
+  for (const items of [[], [a,a,c,d], [a,b,c], [a,b,c,null],
+    [a,{...b,reason:'host'},c,d], [a,b,{...c,path:'scripts2/a'},d], [a,b,c,{...d,path:'docs/../f'}],
+    [a,b,{...c,route:'outside'},d], [{...a,gates:[gate,gate]},b,c,d],
+    [{...a,gates:[{...gate,isolated:false}]},b,c,d], [{...a,gates:[{...gate,package:'a b'}]},b,c,d]]) {
+    assert.ok(ask({items}).message);
+  }
+  assert.ok(ask({live:0}).message);
+  assert.ok(ask({}, ['src','scripts','docs','missing']).message);
+});
+check('only a visible, distinct subset round-tripping through the write scope can be copied into the draft', () => {
+  const items = Array.from({length:33}, (_,n) => ({path:'src/'+n,selectable:true}));
+  const choose = selected => V.forecastSubset(items, selected);
+  const paths = items.map(i => i.path);
+  assert.deepEqual(asPlain(choose(paths.slice(0,32).reverse())),paths.slice(0,32));
+  for (const wanted of [[], paths, [paths[0],paths[0]], ['src'], ['another/name']]) assert.equal(choose(wanted), null);
+  const odd = ['src/a,b','src/a ', 'src/file'];
+  const preview = { schema:'kagiroi.task.verification_preview.v1', role:'diagnostic_candidate',
+    acceptance_eligible:false, release_proof:false, base:'d'.repeat(40), files:3, isolated_only:0, outside:0,
+    manual:0, unknown:3, live:0, items:odd.map(path => ({path,route:'unknown',reason:'unplanned',live:false,gates:[]})) };
+  const seen = V.forecastView({preview}, ['src']).items;
+  assert.deepEqual(asPlain(seen.map(r=>r.selectable)),[false,false,true]);
+  assert.equal(V.forecastSubset(seen,odd),null);
+  assert.deepEqual(asPlain(V.forecastSubset(seen,[odd[2]])),[odd[2]]);
+});
+
+check('a joint plan distinguishes a shared gate from one newly selected by a mixed edit', () => {
+  const gate = { id: 'cargo-test-a', package: 'shared', isolated: true };
+  const added = { id: 'docs-doc-lint', package: null, isolated: false };
+  const items = ['src/a','src/b'].map(path => ({path, route:'isolated_only', live:false, reason:'isolated', gates:[gate]}));
+  const preview = { schema:'kagiroi.task.verification_preview.v1', role:'diagnostic_candidate',
+    acceptance_eligible:false, release_proof:false, base:'d'.repeat(40), files:2, isolated_only:2, outside:0,
+    manual:0, unknown:0, live:0, items };
+  const see = patch => V.forecastView({preview:{...preview,combined:patch}},['src/a','src/b']);
+  const local = { route:'isolated_only', live:false, reason:'isolated', gates:[gate] };
+  assert.equal(see(local).combined.individual,2);
+  assert.equal(see(local).combined.gates.length,1);
+  assert.equal(see(local).combined.added.length,0);
+  const mixed = { route:'outside', live:false, reason:'host', gates:[gate,added] };
+  assert.deepEqual(asPlain(see(mixed).combined.added),['docs-doc-lint']);
+  assert.equal(see(mixed).combined.inside,1);
+  assert.equal(see(null).combined,null);
+  for (const bad of [{...local,live:true},{...local,gates:[gate,added]},{...mixed,gates:[gate]},
+    {...mixed,gates:[gate,gate,added]},{...local,gates:[{...gate,package:'wrong'}]}]) assert.ok(see(bad).message);
+});
+
+check('the preview follows the server rules, selected profile and kind of Task, never an approval', () => {
+  // host_api passes the exact projection. The standalone Node check uses
+  // different paths to ensure the browser has no hard-coded project list.
+  const r = process.argv[4] ? JSON.parse(process.argv[4]) : {
+    planner_prefixes: ['plan/', 'lib/check/'], impact_manifest: 'rules/map.json', scripts_prefix: 'jobs/',
+    cycle_script: 'jobs/go.py', manifests: ['Project.toml', 'Project.lock'], build_script: 'prepare.rs',
+    cargo_config_dir: '.config', toolchain_prefix: 'toolchain',
+    kernel_source: 'os/code', kernel_build: 'os/build.rs',
+  };
+  const ctx = offering(true);
+  ctx.capabilities.verification_scope = r;
+  const view = (paths, profile = V.CANONICAL, resident = true) => asPlain(V.scopePreview(paths, profile, resident, ctx));
+  const blocked = (...args) => view(...args).warnings.flatMap(w => w.paths);
+  assert.equal(view([]), null);
+  assert.equal(view(['src'], 'unknown'), null);
+  assert.match(view(['../x']).text, /相対パス/);
+  assert.match(view(Array.from({ length: 33 }, (_, i) => 'f' + i)).text, /32件/);
+  assert.match(V.scopePreview(['src'], V.CANONICAL, true, offering(true)).text, /取得できません/);
+  assert.match(V.scopePreview(['src'], V.CANONICAL, true, offering(false)).text, /このサーバー/);
+  assert.match(view(['src']).text, /差分.*隔離内.*所有者.*許可/);
+  assert.match(view(['src'], V.CANONICAL, false).text, /止まります/);
+  assert.match(view(['src'], V.CARGO).text, /cargo test.*起動は確認しません/);
+  for (const prefix of r.planner_prefixes) {
+    const file = prefix + 'lib.rs';
+    assert.deepEqual(blocked([file, file]), [file]);
+    assert.deepEqual(blocked([file], V.CANONICAL, false), [file]);
+    assert.deepEqual(blocked([file], V.CARGO), []);
+    assert.deepEqual(blocked([prefix.slice(0, -1) + 'ish/a.rs']), []);
+    assert.deepEqual(blocked([prefix]), [prefix.slice(0, -1)]);
+  }
+  const module = r.kernel_source + '/core/thread.rs', root = r.kernel_source.split('/')[0];
+  assert.deepEqual(blocked([module, module]), [module]);
+  assert.equal(view([module]).text, '');
+  assert.match(view([module]).warnings[0].text, /台帳.*所有者.*再検査/);
+  assert.deepEqual(blocked([r.kernel_build]), [r.kernel_build]);
+  assert.deepEqual(blocked([root]), [r.kernel_source, r.kernel_build]);
+  assert.match(view([root]).text, /差分/);
+  assert.deepEqual(blocked([root + '/tests/unit.rs', r.kernel_source + '_extra']), []);
+  assert.deepEqual(blocked([module], V.CARGO), []);
+  assert.deepEqual(blocked([module], V.CANONICAL, false), []);
+  assert.match(view([module, 'src']).text, /変えない場合/);
+  const broad = view([r.impact_manifest.split('/')[0]]);
+  assert.ok(broad.warnings[0].paths.includes(r.impact_manifest));
+  assert.match(broad.warnings[0].text, /手動/);
+  assert.match(broad.text, /差分/);
+  const script = r.scripts_prefix + 'other.py', mixed = view(['src', script, r.cycle_script]);
+  assert.deepEqual(mixed.warnings.map(w => w.paths), [[r.cycle_script], [script]]);
+  assert.match(mixed.text, /変えない場合/);
+  assert.match(mixed.warnings[1].text, /起動検査を実行できません/);
+  assert.equal(view([script]).text, '');
+  assert.deepEqual(blocked([script], V.CANONICAL, false), []);
+  assert.deepEqual(blocked([script], V.CARGO), []);
+  assert.deepEqual(blocked([r.scripts_prefix.slice(0, -1) + '2/x.py']), []);
+  for (const path of [...r.manifests, r.cargo_config_dir + '/config.toml', r.toolchain_prefix + '.toml']) {
+    assert.deepEqual(blocked([path]), [path]);
+    assert.deepEqual(blocked([path], V.CANONICAL, false), []);
+    assert.deepEqual(blocked(['pkg/' + path]), []);
+    assert.deepEqual(blocked(['pkg/' + path], V.CARGO), ['pkg/' + path]);
+  }
+  assert.deepEqual(blocked([r.build_script]), []);
+  assert.deepEqual(blocked([r.build_script], V.CARGO), [r.build_script]);
+  assert.deepEqual(blocked([r.build_script], V.CARGO, false), []);
+  assert.deepEqual(blocked(['pkg/' + r.cargo_config_dir + '2/file'], V.CARGO), []);
+});
+
+check('the scope of a new Task is warned about by the server\'s own rule for open Tasks', () => {
+  // The cases of integration_tests.rs: the same path or one inside the other,
+  // at a '/', the inner one named, once.
+  const scopes = { a: ['src', 'docs/guide.md'], b: ['src/lib.rs', 'src/net/tcp.rs', 'tests'], c: ['srclib', 'tests2', 'docs'], d: ['src/net', 'src/net/tcp.rs'], e: ['src'] };
+  const met = { ab: ['src/lib.rs', 'src/net/tcp.rs'], ac: ['docs/guide.md'], ad: ['src/net', 'src/net/tcp.rs'], ae: ['src'], bc: null, bd: ['src/net/tcp.rs'], be: ['src/lib.rs', 'src/net/tcp.rs'], cd: null, ce: null, de: ['src/net', 'src/net/tcp.rs'] };
+  for (const [pair, places] of Object.entries(met)) for (const [x, y] of [[pair[0], pair[1]], [pair[1], pair[0]]]) {
+    const w = asPlain(V.scopeWarning(scopes[x], [scoped(1, scopes[y])]));
+    assert.deepEqual(w && w.items[0].paths, places, x + y);
+  }
+  const warned = (task, paths) => V.scopeWarning(paths || ['src/a.py'], [task]) !== null;
+  assert.ok(warned(scoped(1, ['src'])) && warned(scoped(1, ['src/a.py'], { state: 'awaiting_approval' })));
+  assert.ok(warned(scoped(1, ['src']), ['src/a.py/ ']), 'a trailing slash as it is typed');
+  for (const state of ['completed', 'cancelled', 'rolled_back', 'failed', 'quarantined']) assert.ok(!warned(scoped(1, ['src'], { state })), state);
+  assert.ok(!warned(scoped(1, ['src'], { cancel_requested: true })) && !warned(scoped(1, ['src'], { record_integrity: { status: 'unverifiable' } })));
+  const work = w => scoped(1, [], { request: { intent: 'x', work: w } });
+  assert.ok(warned(work({ kind: 'explicit_patch', allowed_paths: ['src/a.py'] })) && warned(work({ kind: 'agent', path_scope: ['src'] })) && !warned(work({ kind: 'guest_build', path_scope: ['src'] })));
+  assert.ok(!warned(scoped(1, ['src']), []) && !warned(scoped(1, ['src']), ['']) && V.scopeWarning(['src'], null) === null);
+  const w = asPlain(V.scopeWarning(['src'], [1, 2, 3, 4, 5].map(n => scoped(n, ['src/a', 'src/b', 'src/c', 'src/d']))));
+  assert.deepEqual([w.items.map(i => [i.id, i.title, i.paths, i.more])[0], w.items.length, w.more], [[TID(1), '作業1', ['src/a', 'src/b', 'src/c'], 1], 3, 2]);
+  assert.match(w.text, /このまま頼むこともできます。$/);
+});
+
+check('the answer is asked for only on its page, for a changed list or an unfinished check', () => {
+  const at = NOW, due = o => V.integrationDue(Object.assign({ visible: true, wanted: true, busy: false, generation: 'g1', now: at, last: { generation: 'g1', at: at - 3600000, status: 'checked' } }, o));
+  assert.equal(due({ last: null }), true);
+  assert.equal(due({}), false, 'an unchanged list with a finished answer is never asked about again');
+  assert.equal(due({ generation: 'g2' }), true);
+  const last = (status, ago) => ({ last: { generation: 'g1', at: at - ago, status } });
+  assert.deepEqual([due(last('checking', 1000)), due(last('checking', 3000)), due(last('incomplete', 30000)), due(last('incomplete', 61000)), due(last('failed', 30000)), due(last('failed', 61000))], [false, true, false, true, false, true]);
+  // A list that keeps changing is asked about once in a while, not at every change.
+  assert.deepEqual([due(Object.assign({ generation: 'g2' }, last('checked', 1000))), due(Object.assign({ generation: 'g2' }, last('checked', 5000)))], [false, true]);
+  for (const never of [{ visible: false }, { busy: true }, { wanted: false }]) assert.equal(due(Object.assign({ last: null }, never)), false);
+  assert.deepEqual([null, [], [scoped(1, ['a'])], [scoped(1, ['a']), scoped(2, ['b'])], accepted(1), [scoped(1, ['a'], { state: 'failed' }), scoped(2, ['b'])]].map(V.integrationWanted), [false, false, false, true, true, false]);
 });
 
 Promise.all(pending).then(() => { console.log('task_view checks passed: ' + checks); }, error => { console.error(error); process.exit(1); });
@@ -1065,6 +1754,12 @@ if (process.argv[3]) {
     assert.equal(w.calls[2].body.credential.id, 'BAUG');
   });
 
+  checkApi('how the accepted changes fit is one read of its own route', async () => {
+    const w = apiWorld([{ status: 200, body: { ok: true, integration: { status: 'checked' } } }], {});
+    assert.equal((await w.api.integration()).integration.status, 'checked');
+    assert.deepEqual(w.calls, [{ path: '/integration', method: 'GET', body: null }]);
+  });
+
   checkApi('the entrance\'s owner calls go to their own routes, and admitting sends back the server\'s presence request as it came', async () => {
     const request = { purpose: 'admit_resident', binding: { task_id: 'task-1', grant_epoch: 2, admission_request_id: 'adm-1', subject_id: 'subj-' + '7'.repeat(32) } };
     const ok = body => ({ status: 200, body: Object.assign({ ok: true }, body) });
@@ -1103,6 +1798,17 @@ if (process.argv[3]) {
     await assert.rejects(other.api.admitResident('adm-1', { purpose: 'assign_writer', binding: {} }, { display_name: 'x', provider: 'other' }), /presence_request_missing/);
     await assert.rejects(other.api.admitResident('adm-1', null, { display_name: 'x', provider: 'other' }), /presence_request_missing/);
     assert.equal(other.calls.length, 0);
+  });
+
+  checkApi('a run outside the isolation is asked for with a passkey for its own values, and stopped without one', async () => {
+    const w = apiWorld([challengeAnswer, { status: 202, body: { ok: true, boot_check: { run: 2, stage: 'granted' } } }, { status: 200, body: { ok: true } }], { get: async () => assertion });
+    const binding = { task_id: 'task-1', fix_id: 'fix-1', verification_id: 'ver-1', diff_sha256: 'd'.repeat(64), source_commit: 'c'.repeat(40), run: 2 };
+    assert.equal((await w.api.runBootCheck('task-1', binding)).boot_check.run, 2);
+    await w.api.stopBootCheck('task-1', 'fix-1');
+    assert.deepEqual(w.calls[0], { path: '/owner/presence/challenge', method: 'POST', body: { purpose: 'run_boot_check', binding } });
+    assert.equal(w.calls[1].path, '/owner/tasks/task-1/boot-check');
+    assert.deepEqual([Object.keys(w.calls[1].body).sort(), w.calls[1].body.fix_id, w.calls[1].body.owner_presence.challenge], [['fix_id', 'owner_presence'], 'fix-1', 'AQID']);
+    assert.deepEqual(w.calls[2], { path: '/owner/tasks/task-1/boot-check/stop', method: 'POST', body: { fix_id: 'fix-1' } });
   });
 
   Promise.all(apiPending).then(() => { console.log('task_api presence checks passed: ' + apiChecks); }, error => { console.error(error); process.exit(1); });

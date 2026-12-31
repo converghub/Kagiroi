@@ -37,7 +37,7 @@ fn x86_storage_path(path: &str) -> bool {
     )
 }
 
-pub(super) const X86_STORAGE_KERNEL_CHECK: &str = "cargo check --package kagiroi_kernel --bin kagiroi_kernel --features kernel-build --target x86_64-unknown-none";
+pub(super) use autogenesis_core::gate_executor::X86_KERNEL_CHECK as X86_STORAGE_KERNEL_CHECK;
 
 const GIO_CPU_BOOTINFO: &str = "libraryOS/common/src/gio_cpu_bootinfo.rs";
 const LIBOS_TESTS: &str = "cargo test --package libos_common";

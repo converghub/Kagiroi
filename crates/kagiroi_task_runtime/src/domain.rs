@@ -610,6 +610,20 @@ fn execute_transport_started(
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+    // A finite RLIMIT_CPU inherited through exec prevents HVF from
+    // leaving the first guest instruction on Apple silicon. The embedded
+    // owner supervisor measures per-process CPU on its tree samples instead.
+    let watch_cpu = supervisor_spec
+        .as_ref()
+        .is_some_and(|s| s["owner_boot_cpu_watch"] == true);
+    if watch_cpu
+        && (domain != crate::cargo_domain::TREE_DOMAIN
+            || !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            || cmd.get_args().nth(4)
+                != Some(std::ffi::OsStr::new(include_str!("supervisor_tree.py"))))
+    {
+        return Err(rejected("owner_boot_supervisor_invalid"));
+    }
     let cpu_seconds = deadline
         .saturating_duration_since(Instant::now())
         .as_secs()
@@ -622,6 +636,16 @@ fn execute_transport_started(
             };
             if libc::getrlimit(libc::RLIMIT_CPU, &mut inherited) != 0 {
                 return Err(std::io::Error::last_os_error());
+            }
+            if watch_cpu {
+                // Never lift an existing restriction or launch a guest
+                // known to be unable to progress under it.
+                if inherited.rlim_cur != libc::RLIM_INFINITY
+                    || inherited.rlim_max != libc::RLIM_INFINITY
+                {
+                    return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
+                }
+                return Ok(());
             }
             // Never raise either inherited limit. Nested bootstrap workers
             // can request a later deadline than their enclosing supervisor.
@@ -766,6 +790,12 @@ fn execute_transport_started(
         match result {
             Ok(receipt) => {
                 child_reaped = status.success()
+                    && (receipt.get("cpu_watch").is_some() == watch_cpu)
+                    && (!watch_cpu
+                        || receipt["limits"]["cpu_seconds"].as_u64()
+                            == spec["timeout_ms"]
+                                .as_u64()
+                                .map(|ms| ms.div_ceil(1000).max(1)))
                     && supervisor_termination_confirmed(&receipt, supervisor_schema, &spec["argv"]);
                 if !child_reaped {
                     outcome = "outcome_unknown";

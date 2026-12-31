@@ -85,6 +85,15 @@ fn unlock() {
     LOCK.store(0, Ordering::Release);
 }
 
+/// An exec that ends the other threads holds the console's values meanwhile.
+pub(super) fn hold() {
+    lock();
+}
+
+pub(super) fn free() {
+    unlock();
+}
+
 /// The device word of a console number (`random.rs`).
 fn word(n: u64) -> u32 {
     random::word(MINOR_CONSOLE, if n == 0 { O_RDONLY } else { O_WRONLY })

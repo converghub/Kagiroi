@@ -887,11 +887,44 @@ impl VirtioQueue {
         }
     }
 
+    // The scratch base follows the used ring on a cache-line boundary. Align
+    // the address, since the base need not itself be sector-aligned.
+    fn scratch_range(
+        &self,
+        cursor: usize,
+        size: usize,
+        align: usize,
+    ) -> Option<core::ops::Range<usize>> {
+        if size == 0 || !align.is_power_of_two() {
+            return None;
+        }
+        let uva = self
+            .scratch_uva
+            .checked_add(cursor)?
+            .checked_next_multiple_of(align)?;
+        let start = uva.checked_sub(self.scratch_uva)?;
+        let end = start.checked_add(size)?;
+        let phys = self.scratch_phys.checked_add(start as u64)?;
+        if end > self.scratch_len || !phys.is_multiple_of(align as u64) {
+            return None;
+        }
+        uva.checked_add(size)?;
+        phys.checked_add(size as u64)?;
+        Some(start..end)
+    }
+
     pub(super) fn max_read_blocks(&self) -> u32 {
-        // The request starts with the header, rounds up to the next sector
-        // for data, then reserves one device-written status byte.
-        (self.scratch_len.saturating_sub(VIRTIO_BLK_SECTOR_SIZE + 1) / VIRTIO_BLK_SECTOR_SIZE)
-            as u32
+        let Some(header) = self.scratch_range(0, core::mem::size_of::<VirtioBlkReqHeader>(), 16)
+        else {
+            return 0;
+        };
+        let Some(data) =
+            self.scratch_range(header.end, VIRTIO_BLK_SECTOR_SIZE, VIRTIO_BLK_SECTOR_SIZE)
+        else {
+            return 0;
+        };
+        // The first sector fits. Reserve the device-written status byte.
+        ((self.scratch_len - data.start - 1) / VIRTIO_BLK_SECTOR_SIZE) as u32
     }
 
     pub(super) fn new(len: u16, base_pfn: u64, layout: StorageQueueLayoutV1) -> Result<Self> {
@@ -913,7 +946,7 @@ impl VirtioQueue {
             return Err(Error::InvalidArgument);
         }
 
-        let scratch_start = align_up_u64(total_span, SCRATCH_ALIGN as u64);
+        let scratch_start = align_up_u64(total_span, VRING_ALIGNMENT as u64);
         let scratch_phys = base_phys + scratch_start;
         let scratch_uva = vring_base() + scratch_start as usize;
         let scratch_len = reserved_span.saturating_sub(scratch_start) as usize;
@@ -1078,23 +1111,11 @@ impl VirtioQueue {
     }
 
     pub(super) fn alloc_scratch(&mut self, size: usize, align: usize) -> Option<ScratchSlice> {
-        if size == 0 || size > self.scratch_len {
-            return None;
-        }
-        let align_mask = if align == 0 { 0 } else { align - 1 };
-        let aligned = if align == 0 {
-            self.scratch_offset
-        } else {
-            (self.scratch_offset + align_mask) & !align_mask
-        };
-        let end = aligned.checked_add(size)?;
-        if end > self.scratch_len {
-            return None;
-        }
-        self.scratch_offset = end;
+        let range = self.scratch_range(self.scratch_offset, size, align)?;
+        self.scratch_offset = range.end;
         Some(ScratchSlice {
-            uva: self.scratch_uva + aligned,
-            phys: self.scratch_phys + aligned as u64,
+            uva: self.scratch_uva + range.start,
+            phys: self.scratch_phys + range.start as u64,
             len: size,
         })
     }
@@ -1579,6 +1600,8 @@ fn validate_exact_vring_caps(
     Ok(identities)
 }
 
+const _: () = assert!(StorageQueueLayoutV1::PackageStore.pages() == BULK_QUEUE_PAGES);
+
 fn commit_vring_maptx(
     layout: StorageQueueLayoutV1,
     make_op: impl FnMut(usize) -> abi::maptx::MapTxOpV1,
@@ -1590,7 +1613,7 @@ fn commit_vring_maptx(
         StorageQueueLayoutV1::BuildVolume => {
             commit_vring_ops::<STORAGE_BUILD_QUEUE_PAGES_V1>(core::array::from_fn(make_op))
         }
-        StorageQueueLayoutV1::BulkBuildVolume => {
+        StorageQueueLayoutV1::BulkBuildVolume | StorageQueueLayoutV1::PackageStore => {
             commit_vring_ops::<BULK_QUEUE_PAGES>(core::array::from_fn(make_op))
         }
     }
@@ -1893,6 +1916,32 @@ mod mapping_receipt_tests {
     }
 
     #[test]
+    fn package_queue_reads_a_store_window_in_four_transfers_within_the_declared_grant() {
+        let layout = StorageQueueLayoutV1::PackageStore;
+        let caps: [Capability; BULK_QUEUE_PAGES] =
+            core::array::from_fn(|i| page_cap(0x900 + i as u32));
+        assert!(validate_exact_vring_caps(layout, &caps).is_ok());
+        assert!(validate_exact_vring_caps(layout, &caps[..caps.len() - 1]).is_err());
+        assert!(validate_exact_vring_caps(StorageQueueLayoutV1::Standard, &caps).is_err());
+        for depth in MAX_TEMP_DESC as u16..=MAX_QUEUE_DEPTH as u16 {
+            let mut q = VirtioQueue::new(depth, 0x900, layout).unwrap();
+            let sector = VIRTIO_BLK_SECTOR_SIZE;
+            let bytes = q.max_read_blocks() as usize * sector;
+            assert_eq!(abi::storage::store_pages::WINDOW_BYTES.div_ceil(bytes), 4);
+            let end = q.desc_phys + (layout.pages() * 4096) as u64;
+            assert_eq!(q.scratch_phys + q.scratch_len as u64, end);
+            let header = q
+                .alloc_scratch(core::mem::size_of::<VirtioBlkReqHeader>(), 16)
+                .unwrap();
+            let data = q.alloc_scratch(bytes, sector).unwrap();
+            let status = q.alloc_scratch(1, 1).unwrap();
+            assert!(data.phys >= header.phys + header.len as u64);
+            assert_eq!(status.phys, data.phys + bytes as u64);
+            assert!(status.phys < end && end - status.phys <= sector as u64);
+        }
+    }
+
+    #[test]
     fn build_queue_fits_one_window_and_binds_its_last_page() {
         let layout = StorageQueueLayoutV1::BuildVolume;
         let caps: [Capability; STORAGE_BUILD_QUEUE_PAGES_V1] =
@@ -1927,6 +1976,102 @@ mod mapping_receipt_tests {
         .unwrap();
         // The standard four pages hold a short ring and 29 sectors of scratch.
         assert_eq!(legacy.max_read_blocks(), 29);
+    }
+
+    #[test]
+    fn standard_queue_fits_the_reported_transfer_and_one_status_byte_at_every_depth() {
+        let layout = StorageQueueLayoutV1::Standard;
+        assert_eq!(MAX_QUEUE_DEPTH, 32);
+        assert!(VirtioQueue::new(33, 0x800, layout).is_err());
+        for depth in MAX_TEMP_DESC as u16..=MAX_QUEUE_DEPTH as u16 {
+            let mut q = VirtioQueue::new(depth, 0x800, layout).unwrap();
+            let used_end = q.used_phys
+                + VRING_USED_HEADER
+                + VRING_USED_ENTRY_SIZE * u64::from(depth)
+                + VRING_USED_EVENT;
+            assert_eq!(q.scratch_phys, used_end.next_multiple_of(64));
+            assert_eq!(q.scratch_phys + q.scratch_len as u64, q.desc_phys + 16384);
+            let blocks = q.max_read_blocks() as usize;
+            assert!(blocks >= 29);
+            let sector = VIRTIO_BLK_SECTOR_SIZE;
+            let header = q
+                .alloc_scratch(core::mem::size_of::<VirtioBlkReqHeader>(), 16)
+                .unwrap();
+            let data = q.alloc_scratch(blocks * sector, sector).unwrap();
+            let status = q.alloc_scratch(1, 1).unwrap();
+            assert_eq!(header.phys, q.scratch_phys);
+            assert_eq!(header.len, 16);
+            assert!(data.phys >= header.phys + 16);
+            assert_eq!(data.phys % sector as u64, 0);
+            assert_eq!(data.uva % sector, 0);
+            assert_eq!(data.uva - q.desc_uva, (data.phys - q.desc_phys) as usize);
+            assert_eq!(status.phys, data.phys + data.len as u64);
+            assert!(status.phys < q.desc_phys + 16384);
+            if depth == 16 || depth == 32 {
+                assert_eq!(blocks, 29);
+                assert_eq!(
+                    header.phys - q.desc_phys,
+                    if depth == 16 { 512 } else { 960 }
+                );
+                assert_eq!(data.phys - q.desc_phys, 1024);
+                assert_eq!(status.phys - q.desc_phys, 15872);
+            }
+            q.reset_scratch();
+            assert_eq!(q.alloc_scratch(16, 16).unwrap().phys, header.phys);
+            // One more sector either exceeds the grant or leaves no status byte.
+            if q.alloc_scratch((blocks + 1) * sector, sector).is_some() {
+                assert!(q.alloc_scratch(1, 1).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn capacity_includes_the_last_status_byte() {
+        let mut q = VirtioQueue::new(32, 0x800, StorageQueueLayoutV1::Standard).unwrap();
+        q.scratch_len = 64 + 512;
+        assert_eq!(q.max_read_blocks(), 0);
+        q.scratch_len += 1;
+        assert_eq!(q.max_read_blocks(), 1);
+        q.alloc_scratch(16, 16).unwrap();
+        q.alloc_scratch(512, 512).unwrap();
+        q.alloc_scratch(1, 1).unwrap();
+        assert_eq!(q.scratch_offset, q.scratch_len);
+        assert!(q.alloc_scratch(1, 1).is_none());
+    }
+
+    #[test]
+    fn scratch_rejects_unaligned_dma_and_overflow_without_consuming_the_cursor() {
+        let mut q = VirtioQueue::new(32, 0x800, StorageQueueLayoutV1::Standard).unwrap();
+        q.alloc_scratch(16, 16).unwrap();
+        assert!(q.alloc_scratch(0, 1).is_none());
+        assert!(q.alloc_scratch(1, 3).is_none());
+        assert!(q.alloc_scratch(usize::MAX, 512).is_none());
+        q.scratch_phys += 16;
+        assert_eq!(q.max_read_blocks(), 0);
+        assert!(q.alloc_scratch(512, 512).is_none());
+        q.scratch_phys -= 16;
+        q.scratch_uva = usize::MAX - 16;
+        assert!(q.alloc_scratch(512, 512).is_none());
+        assert_eq!(q.scratch_offset, 16);
+    }
+
+    #[test]
+    fn deeper_queue_doubles_complete_chains_without_descriptor_reuse() {
+        for (depth, chains) in [(16u16, 5u16), (32, 10)] {
+            let mut state = QueueState::new(depth);
+            for chain in 0..chains {
+                assert_eq!(state.requires_reincarnation(3), Ok(false));
+                state.begin_request();
+                let plan = state.plan_descriptor_chain(3).unwrap();
+                let head = chain * 3;
+                let receipts = [head, head + 1, head + 2].map(descriptor_receipt);
+                plan.commit(&mut state, &receipts).unwrap();
+                state.complete_request();
+            }
+            assert_eq!(state.requires_reincarnation(3), Ok(true));
+            state.begin_request();
+            assert!(state.plan_descriptor_chain(3).is_err());
+        }
     }
 
     #[test]

@@ -562,7 +562,9 @@ fn a_client_connects_with_an_invitation_and_the_owner_presence_then_uses_mcp() {
     let initialized = rpc("initialize", json!({"protocolVersion": "2025-06-18"}));
     let result = &initialized["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
-    assert!(result["instructions"].as_str().unwrap().contains(&task));
+    let instructions = result["instructions"].as_str().unwrap();
+    assert!(instructions.contains(&task));
+    assert!(instructions.contains("participant.task.intent"));
     let listed = rpc("tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 13);
@@ -1147,12 +1149,15 @@ fn a_local_client_is_never_recorded_as_a_real_provider() {
         // The one application that waits.
         entrance.owner("GET", "/owner/admissions", None).1["admissions"][0].clone()
     };
-    for (redirect, local) in [
-        (None, true),
-        (Some("http://127.0.0.1:43123/callback"), true),
-        (Some("http://[::1]:43125/callback"), true),
-        (Some("https://muse.localhost/callback"), true),
-        (Some("https://muse.example.net/cb"), false),
+    for (redirect, local, label) in [
+        (None, true, "local_test"),
+        (Some("http://127.0.0.1:43123/callback"), true, "local_test"),
+        (Some("http://[::1]:43125/callback"), true, "local_test"),
+        (Some("https://muse.localhost/callback"), true, "local_test"),
+        (Some("https://muse.example.net/cb"), false, "meta_muse"),
+        (Some("http://127.0.0.1:43124/callback"), true, "mac_muse"),
+        (Some("http://[::1]:43126/callback"), true, "mac_claude_code"),
+        (Some("https://app.localhost/callback"), true, "mac_codex"),
     ] {
         let pending = apply(redirect);
         let assertion = entrance.presence(&pending["owner_presence_request"]);
@@ -1167,15 +1172,22 @@ fn a_local_client_is_never_recorded_as_a_real_provider() {
                 pending["admission_id"].as_str().unwrap()
             );
             let (status, answer) = entrance.owner("POST", &target, Some(body));
+            if status == 200 {
+                assert_eq!(answer["provider"], provider);
+                assert_eq!(answer["provider_verified"], false);
+            }
             (status, answer["error"].as_str().unwrap_or("").to_string())
         };
+        if !local || redirect.is_none() {
+            for label in ["mac_muse", "mac_claude_code", "mac_codex"] {
+                assert_eq!(approve(label), (409, "provider_requires_loopback".into()));
+            }
+        }
         if local {
             let refused = (409, "provider_not_allowed_for_loopback".to_string());
             assert_eq!(approve("meta_muse"), refused, "{redirect:?}");
-            assert_eq!(approve("local_test"), (200, String::new()));
-        } else {
-            assert_eq!(approve("meta_muse"), (200, String::new()));
         }
+        assert_eq!(approve(label), (200, String::new()));
     }
 }
 

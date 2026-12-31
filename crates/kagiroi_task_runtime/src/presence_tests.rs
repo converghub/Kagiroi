@@ -183,6 +183,12 @@ fn bindings_are_typed_per_purpose() {
                                 "before": grant("reader", &["read"]), "after": grant("reader", &["read", "execute"])}),
         ),
         (
+            "run_boot_check",
+            json!({"task_id": task, "fix_id": format!("fix-{}", "4".repeat(32)),
+                   "verification_id": format!("ver-{}", "5".repeat(32)),
+                   "diff_sha256": "d".repeat(64), "source_commit": "c".repeat(40), "run": 1}),
+        ),
+        (
             "remember_connection",
             json!({"connection_id": connection, "client_id": "client.1", "display_name": "アシスタント"}),
         ),
@@ -248,6 +254,22 @@ fn bindings_are_typed_per_purpose() {
     assert_eq!(
         admitting(None).unwrap_err().reason,
         "binding_fields_invalid"
+    );
+    // A boot check is bound to the diff that was read and to its run.
+    let booting = |diff: &str, run: u32| {
+        PresenceBinding::parse(
+            "run_boot_check",
+            json!({"task_id": task, "fix_id": format!("fix-{}", "4".repeat(32)),
+                   "verification_id": format!("ver-{}", "5".repeat(32)),
+                   "diff_sha256": diff.repeat(64), "source_commit": "c".repeat(40), "run": run}),
+        )
+    };
+    let digest = |diff, run| booting(diff, run).unwrap().digest();
+    assert_ne!(digest("d", 1), digest("e", 1));
+    assert_ne!(digest("d", 1), digest("d", 2));
+    assert_eq!(
+        booting("d", 0).unwrap_err().reason,
+        "binding_values_invalid"
     );
     let unknown_operation = json!({"task_id": task, "subject_id": subject, "writer_epoch": 0,
         "before": grant("reader", &["read"]), "after": grant("writer", &["read", "merge"])});

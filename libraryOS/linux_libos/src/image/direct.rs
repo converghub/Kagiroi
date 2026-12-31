@@ -12,10 +12,10 @@
 //! ring). The Kernel admits an adoption only for a workspace description of
 //! this process's own table, and the server binds a reference of its own
 //! with the description's own access mode. A number that is no such
-//! description (a pipe, a socket, a boot file) answers "not bound" once and
-//! keeps the ordinary call until it is closed. The word is copied to a
-//! duplicate (dup, dup3, F_DUPFD) and dropped when the number is closed or
-//! replaced.
+//! description (a pipe, a socket, a boot file) keeps the ordinary call.
+//! Only low numbers cache this answer. The word is copied to a low
+//! duplicate (dup, dup3, F_DUPFD) and dropped on close or replacement.
+//! Higher numbers use a private word for one call and ask again next time.
 //!
 //! A call on a bound number (read, readv, pread64, write, writev, pwrite64,
 //! lseek, fstat and newfstatat/statx of an empty name, getdents64,
@@ -52,6 +52,7 @@ use abi::compat_connection as ring;
 use linux_libos::direct_read::{
     self as rules, Adoption, Cached, Call, Query, Response, Ring, Windows,
 };
+use linux_libos::files_name::{self, IssuedFile, NameFailure};
 
 use super::eventfd::{self, MAX_NUMBER};
 use super::refusal::{self, Site, peer};
@@ -88,9 +89,11 @@ static LIST_WINDOW: AtomicU64 = AtomicU64::new(0);
 static SEQ: [AtomicU64; ring::RING_SLOTS_V1] = [const { AtomicU64::new(0) }; ring::RING_SLOTS_V1];
 /// One bit per slot in use by a thread (or a signal handler) of this process.
 static SLOTS: AtomicU32 = AtomicU32::new(0);
-/// Slots whose request may still be the server's (no usable answer came):
-/// claimed until their response arrives.
-static LEAKED: AtomicU32 = AtomicU32::new(0);
+/// A deferred slot stays busy until its own connection answers. Installing
+/// an unrelated window, including the first fd binding after a child used
+/// the names connection, must not discard this claim.
+static DEFERRED: [AtomicU64; ring::RING_SLOTS_V1] =
+    [const { AtomicU64::new(0) }; ring::RING_SLOTS_V1];
 /// The Kernel refused this image an unfiltered connection (a filter it
 /// inherited across exec, which this image did not install): from then on it
 /// asks with the operation's proof, as a filtered image does (stage 5b-5).
@@ -117,29 +120,42 @@ pub(super) fn bound(fd: i64, reference: u64, base: u64) {
     if fd < 0 || fd as usize >= MAX_NUMBER {
         return;
     }
-    if WINDOW.swap(base, Ordering::AcqRel) != base {
-        LEAKED.store(0, Ordering::Release);
-    }
+    let _ = WINDOW.swap(base, Ordering::AcqRel);
     for limit in [&READ_WINDOW, &WRITE_WINDOW, &LIST_WINDOW] {
         limit.store(ring::SLOT_DATA_BYTES_V1 as u64, Ordering::Release);
     }
     CACHE[fd as usize].store(Cached::bound(reference), Ordering::Release);
 }
 
+/// Copy-up owns a short-lived descriptor. Its connection can differ from
+/// one cached earlier and a vfork child's number may shadow its parent's.
+pub(super) fn copy_up_write(file: IssuedFile, fd: u64, buf: u64, len: u64, offset: u64) -> i64 {
+    let Some(call) = rules::call(rules::NR_PWRITE64, buf, len, offset, 0) else {
+        return -EIO;
+    };
+    match span(fd, file.base, file.reference, call, buf, len) {
+        Step::Value(value) => value,
+        Step::Rebind | Step::Ordinary => -EIO,
+    }
+}
+
 /// Whether number `fd` is bound or still a candidate (no call is made).
 pub(super) fn maybe_bound(fd: u64) -> bool {
     CACHE
         .get(fd as usize)
-        .is_some_and(|entry| entry.load(Ordering::Acquire) != Cached::NOT_BOUND)
+        .map_or(fd <= i32::MAX as u64, |entry| {
+            entry.load(Ordering::Acquire) != Cached::NOT_BOUND
+        })
 }
 
 /// The reference number `fd` is bound to on this process's connection,
 /// adopting a candidate first; `None` for a number that is none.
 pub(super) fn reference(fd: u64) -> Option<u64> {
-    let entry = CACHE.get(fd as usize)?;
+    let mut local = AtomicU32::new(Cached::CANDIDATE);
+    let entry = Cached::entry(&CACHE, fd, &mut local)?;
     let mut word = entry.load(Ordering::Acquire);
     if word == Cached::CANDIDATE {
-        word = match adopt(fd, word, 0) {
+        word = match adopt(fd, word, 0, entry) {
             Adopted::Word(word) => word,
             _ => return None,
         };
@@ -151,54 +167,71 @@ pub(super) fn reference(fd: u64) -> Option<u64> {
 /// `connection` whose pages start at `base`. `fill` writes the request into
 /// the slot's window and returns its length; `answer` reads the result and
 /// the window while the slot is still this call's (both by reference: one
-/// copy of this code serves every request). `Err` is an errno when no answer
-/// came (`ESTALE`: the connection ended).
+/// copy of this code serves every request). Keep a refusal before admission
+/// distinct from a request the server may still answer.
 pub(super) fn ring_name(
     connection: u64,
     base: u64,
     fill: &dyn Fn(&mut [u8]) -> usize,
     answer: &mut dyn FnMut(i64, &[u8]),
-) -> Result<(), i64> {
+) -> Result<(), NameFailure> {
     let deadline = deadline();
     let refuse = |site, errno, peer| {
         refusal::note(site, ring::FILES_OP_NAME_V1, errno, peer);
         errno
     };
-    let slot =
-        acquire_wait(base, deadline).ok_or_else(|| refuse(Site::WorkspaceTimeout, -EIO, 0))?;
+    let slot = acquire_wait(base, deadline)
+        .ok_or_else(|| NameFailure::Rejected(refuse(Site::WorkspaceTimeout, -EIO, 0)))?;
     let slot_word = |w| word(base, ring::slot_word_v1(slot, w));
     let seq = SEQ[slot].load(Ordering::Relaxed).wrapping_add(1).max(1);
     SEQ[slot].store(seq, Ordering::Relaxed);
     let data = write_request(base, slot, seq, ring::FILES_OP_NAME_V1, fill);
-    let rc = loop {
-        let rc = connection_ring(
+    let submit = || {
+        svc6(
+            NR_SELF,
             ring::SELF_OP_RING_FILES_V1,
             connection,
             slot as u64,
             ring::FILES_OP_NAME_V1,
             0,
             0,
-        );
-        if rc == -EAGAIN && !past(deadline) {
-            pause();
-            continue;
-        }
-        break rc;
+        )
     };
-    if rc != 0 {
-        // The server may still take the request: keep the slot until then.
-        let site = if rc == -ETIMEDOUT {
-            leak(slot);
-            Site::WorkspaceTimeout
-        } else {
-            release(slot);
-            Site::WorkspaceAdmission
+    let wait = || {
+        if past(deadline) {
+            return false;
+        }
+        pause();
+        true
+    };
+    let collect = || collect_reply(ring::SELF_OP_RING_FILES_V1, 0);
+    if let Err(failure) = files_name::submit_name(submit, wait, collect) {
+        let (site, rc) = match failure {
+            NameFailure::Rejected(rc) => {
+                release(slot);
+                (Site::WorkspaceAdmission, rc)
+            }
+            NameFailure::Unanswered(rc) => {
+                defer(slot, base);
+                let site = if rc == -ETIMEDOUT {
+                    Site::WorkspaceTimeout
+                } else {
+                    Site::WorkspaceMismatch
+                };
+                (site, rc)
+            }
         };
-        return Err(refuse(site, rc, peer(slot, seq)));
+        refuse(site, rc, peer(slot, seq));
+        return Err(failure);
     }
     if slot_word(ring::SLOT_RESPONSE_SEQ_V1).load(Ordering::Acquire) != seq {
-        release(slot);
-        return Err(refuse(Site::WorkspaceMismatch, -EIO, peer(slot, seq)));
+        // A late wake for a previous sequence is not our answer.
+        defer(slot, base);
+        return Err(NameFailure::Unanswered(refuse(
+            Site::WorkspaceMismatch,
+            -EIO,
+            peer(slot, seq),
+        )));
     }
     let result = slot_word(ring::SLOT_RESPONSE_RESULT_V1).load(Ordering::Acquire) as i64;
     if (-4095..0).contains(&result) {
@@ -316,16 +349,9 @@ fn copy_out(dst: u64, bytes: &[u8]) -> i64 {
 /// filtered caller rings with the ticket of its judged close. Nothing for a
 /// number that is no bound description.
 pub(super) fn closing(fd: u64) {
-    if fd as usize >= MAX_NUMBER {
-        return;
-    }
-    let Some(reference) = Cached::reference(CACHE[fd as usize].load(Ordering::Acquire)) else {
+    let Some((base, reference)) = existing_binding(fd) else {
         return;
     };
-    let base = WINDOW.load(Ordering::Acquire);
-    if base == 0 {
-        return;
-    }
     let _ = ring_once(
         fd,
         base,
@@ -344,9 +370,52 @@ pub(super) fn closing(fd: u64) {
 
 /// Whether number `fd` is bound now (no adoption is tried).
 pub(super) fn is_bound(fd: u64) -> bool {
-    CACHE
-        .get(fd as usize)
-        .is_some_and(|entry| Cached::reference(entry.load(Ordering::Acquire)).is_some())
+    existing_binding(fd).is_some()
+}
+
+/// Never adopt on close or create a connection to perform a probe. A
+/// duplicate of a high number has no cached reference even if it fits in
+/// the table. For any candidate take both values from one mapped query.
+fn existing_binding(fd: u64) -> Option<(u64, u64)> {
+    let mut local = AtomicU32::new(Cached::CANDIDATE);
+    let word = Cached::entry(&CACHE, fd, &mut local)?.load(Ordering::Acquire);
+    if word == Cached::CANDIDATE {
+        let info = query(fd, 0, ring::OP_CLOSE_V1).ok()?;
+        return (info.reference != 0).then_some((info.client_window, info.reference));
+    }
+    let reference = Cached::reference(word)?;
+    let base = WINDOW.load(Ordering::Acquire);
+    (base != 0).then_some((base, reference))
+}
+
+/// Unknown low slots include holes. Visit only actual workspace numbers
+/// instead of querying every hole. The soft limit can be below a live fd.
+pub(super) fn closing_range(first: u64, last: u64) {
+    if first == last {
+        return closing(first);
+    }
+    if first > last || first > i32::MAX as u64 {
+        return;
+    }
+    let mut next = first;
+    let walked = super::procself::each_fd_from(first, |record| {
+        let fd = record.number as u64;
+        next = fd + 1;
+        if fd > last {
+            return None;
+        }
+        if record.class == abi::proc_self::CLASS_WORKSPACE {
+            closing(fd);
+        }
+        Some(())
+    });
+    if walked.is_none() && next <= last {
+        // A failed enumeration must not lose notifications previously
+        // covered by the bounded table. Never scan to a sparse upper limit.
+        for fd in next..=last.min(MAX_NUMBER as u64 - 1) {
+            closing(fd);
+        }
+    }
 }
 
 /// Map the workspace's shared pages. A descriptor can be reused by the
@@ -423,17 +492,35 @@ pub(super) fn forget_range(first: u64, last: u64) {
     }
 }
 
-/// Calls that close or replace a number, before they are issued.
+/// A known bound can rule out a replacement, but the Kernel is the
+/// authority for the actual call. No descriptor is allocated for a probe.
+pub(super) fn outside_table(number: u64) -> bool {
+    use abi::proc_self as wire;
+    let result = svc6(
+        abi::syscall::SYS_EXO_PROC_SELF_V1 as u64,
+        wire::OP_DESCRIPTOR_BOUNDS_V1,
+        wire::BOUNDS_READ_V1,
+        0,
+        0,
+        0,
+        0,
+    );
+    wire::descriptor_bounds_pair_v1(result as u64).is_some_and(|[limit, _]| number >= limit)
+}
+
+/// OP_CLOSE_V1 requires the old binding still to be held. Avoid notifying
+/// the server for a rejected target or a missing source. The local cache is
+/// changed only by a successful replacement, even on a later refusal.
+pub(super) fn before_replacement(old: u64, new: u64) {
+    if !outside_table(new) && svc6(eventfd::NR_FCNTL, old, eventfd::F_GETFD, 0, 0, 0, 0) >= 0 {
+        closing(new);
+    }
+}
+
+/// An explicit close, before the number can be reused.
 pub(super) fn observe(nr: u64, a: u64, b: u64, c: u64) {
     match nr {
         eventfd::NR_CLOSE => forget(a),
-        // On failure the original descriptor still exists. Invalidate the
-        // hint, but let the Kernel identify its binding on the next access.
-        eventfd::NR_DUP3
-            if a != b && (b as usize) < MAX_NUMBER && super::clone::child().is_none() =>
-        {
-            CACHE[b as usize].store(Cached::CANDIDATE, Ordering::Release);
-        }
         eventfd::NR_CLOSE_RANGE if c & eventfd::CLOSE_RANGE_CLOEXEC == 0 => forget_range(a, b),
         _ => {}
     }
@@ -447,10 +534,12 @@ pub(super) fn duplicated(nr: u64, a: u64, b: u64, ret: i64) {
         eventfd::NR_FCNTL => b == F_DUPFD || b == eventfd::F_DUPFD_CLOEXEC,
         _ => false,
     };
-    if !duplicate || ret < 0 || ret as usize >= MAX_NUMBER || a as usize >= MAX_NUMBER {
+    if !duplicate || ret < 0 || ret as usize >= MAX_NUMBER {
         return;
     }
-    let cached = CACHE[a as usize].load(Ordering::Acquire);
+    let cached = CACHE
+        .get(a as usize)
+        .map_or(Cached::CANDIDATE, |entry| entry.load(Ordering::Acquire));
     CACHE[ret as usize].store(Cached::duplicated(cached), Ordering::Release);
 }
 
@@ -469,7 +558,9 @@ pub(super) fn after_fork() {
         seq.store(0, Ordering::Relaxed);
     }
     NO_CONNECTION.store(0, Ordering::Relaxed);
-    LEAKED.store(0, Ordering::Relaxed);
+    for slot in &DEFERRED {
+        slot.store(0, Ordering::Relaxed);
+    }
     SLOTS.store(0, Ordering::Release);
 }
 
@@ -529,6 +620,70 @@ fn query(fd: u64, flags: u64, operation: u64) -> Result<ring::QueryInfoV1, i64> 
     Ok(info)
 }
 
+/// Ask about the caller's own number on its already mapped group
+/// connection. No adoption, creation, mapping or change to a parent's hint.
+fn mapped_binding(fd: u64) -> Option<ring::QueryInfoV1> {
+    let until = deadline();
+    loop {
+        match query(fd, 0, ring::OP_STAT_V1) {
+            Ok(info) => return (info.reference != 0).then_some(info),
+            Err(rc) if rules::query_refusal(rc) == Query::Again && !past(until) => pause(),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// A directory reference is meaningful only on the same Files connection.
+pub(super) fn child_reference(fd: u64, files: (u64, u64)) -> Option<u64> {
+    let info = mapped_binding(fd)?;
+    ((info.connection, info.client_window) == files).then_some(info.reference)
+}
+
+/// The service owns the extent and shared cursor. The kernel and server
+/// independently admit each ring on this descriptor and reference. A
+/// refused, lost or replaced binding must never fall back to cached facts.
+pub(super) fn file_effect(
+    record: &abi::proc_self::FdRecordV1,
+    request: u64,
+) -> Option<linux_libos::projection::Effect> {
+    let fd = u64::try_from(record.number).ok()?;
+    linux_libos::projection::bound_file(
+        record,
+        request,
+        || {
+            // An inherited file may have no connection in this process yet.
+            // Adopt it exactly as for fstat, then require the kernel to name
+            // that same reference before obtaining either fact.
+            let expected = reference(fd)?;
+            let info = mapped_binding(fd)?;
+            if info.reference != expected {
+                return None;
+            }
+            let mut stat = [0u8; ring::STAT_BYTES_V1];
+            let buf = stat.as_mut_ptr() as u64;
+            let call = rules::call(rules::NR_FSTAT, buf, 0, 0, 0)?;
+            match span(
+                fd,
+                info.client_window,
+                info.reference,
+                call,
+                buf,
+                call.length,
+            ) {
+                Step::Value(0) => Some((stat, info)),
+                _ => None,
+            }
+        },
+        |info| {
+            let call = rules::call(rules::NR_LSEEK, 0, linux_libos::descriptor::SEEK_CUR, 0, 0)?;
+            match span(fd, info.client_window, info.reference, call, 0, 0) {
+                Step::Value(offset) => u64::try_from(offset).ok(),
+                _ => None,
+            }
+        },
+    )
+}
+
 /// A vfork child's descriptor can have the same number as a different
 /// file of its parent. Keep the binding only for this exec's open file.
 #[derive(Clone, Copy)]
@@ -541,17 +696,8 @@ pub(super) struct ExecRead {
 
 impl ExecRead {
     pub(super) fn existing(fd: u64) -> Option<Self> {
-        // No adoption, creation or mapping. The kernel checks this child's
-        // own descriptor against the already mapped group connection.
-        let until = deadline();
-        let info = loop {
-            match query(fd, 0, ring::OP_STAT_V1) {
-                Ok(info) => break info,
-                Err(rc) if rules::query_refusal(rc) == Query::Again && !past(until) => pause(),
-                Err(_) => return None,
-            }
-        };
-        (info.reference != 0 && info.read_window != 0).then_some(Self {
+        let info = mapped_binding(fd)?;
+        (info.read_window != 0).then_some(Self {
             fd,
             base: info.client_window,
             reference: info.reference,
@@ -574,10 +720,7 @@ fn ask(fd: u64, flags: u64, operation: u64) -> Result<ring::QueryInfoV1, i64> {
     READ_WINDOW.store(info.read_window, Ordering::Release);
     WRITE_WINDOW.store(info.write_window, Ordering::Release);
     LIST_WINDOW.store(info.list_window, Ordering::Release);
-    if WINDOW.swap(info.client_window, Ordering::AcqRel) != info.client_window {
-        // Another connection: no slot of an earlier one is the server's.
-        LEAKED.store(0, Ordering::Release);
-    }
+    let _ = WINDOW.swap(info.client_window, Ordering::AcqRel);
     Ok(info)
 }
 
@@ -594,8 +737,7 @@ enum Adopted {
 
 /// The first fd operation on a candidate `fd` (word `seen`): find its
 /// binding on this process's connection or adopt it there.
-fn adopt(fd: u64, seen: u32, operation: u64) -> Adopted {
-    let entry = &CACHE[fd as usize];
+fn adopt(fd: u64, seen: u32, operation: u64, entry: &AtomicU32) -> Adopted {
     let settle = |word: u32| {
         // A number closed or replaced meanwhile keeps its new word.
         Adopted::Word(
@@ -670,7 +812,7 @@ fn adopt(fd: u64, seen: u32, operation: u64) -> Adopted {
             });
         let outcome = rules::adoption(rc, answer);
         if outcome == Adoption::Lost && rc != 0 {
-            leak(slot);
+            defer(slot, base);
         } else {
             // Answered (even without a usable answer): the server is done.
             release(slot);
@@ -718,23 +860,20 @@ fn release(slot: usize) {
     SLOTS.fetch_and(!(1 << slot), Ordering::Release);
 }
 
-/// The server may still use `slot`: keep it claimed until its answer.
-fn leak(slot: usize) {
-    LEAKED.fetch_or(1 << slot, Ordering::AcqRel);
+/// The server may still use this slot. Publish the window only while
+/// holding the slot's SLOTS bit, after setting its request sequence.
+fn defer(slot: usize, base: u64) {
+    DEFERRED[slot].store(base, Ordering::Release);
 }
 
-/// Free the claimed slots whose late answer arrived.
+/// Only the exclusive reclaimer checks the sequence and gives back the
+/// slot. It never reads through a saved address from another connection.
 fn reclaim(base: u64) {
-    let leaked = LEAKED.load(Ordering::Acquire);
-    for slot in 0..ring::RING_SLOTS_V1 {
-        if leaked & 1 << slot == 0 {
-            continue;
-        }
-        let answered = word(base, ring::slot_word_v1(slot, ring::SLOT_RESPONSE_SEQ_V1))
-            .load(Ordering::Acquire);
-        if answered == SEQ[slot].load(Ordering::Relaxed)
-            && LEAKED.fetch_and(!(1 << slot), Ordering::AcqRel) & 1 << slot != 0
-        {
+    for (slot, window) in DEFERRED.iter().enumerate() {
+        if files_name::take_late_reply(window, base, || {
+            let answered = word(base, ring::slot_word_v1(slot, ring::SLOT_RESPONSE_SEQ_V1));
+            answered.load(Ordering::Acquire) == SEQ[slot].load(Ordering::Relaxed)
+        }) {
             release(slot);
         }
     }
@@ -752,7 +891,11 @@ fn acquire_wait(base: u64, deadline: u64) -> Option<usize> {
         if let Some(slot) = acquire() {
             return Some(slot);
         }
-        if LEAKED.load(Ordering::Acquire) == ALL_SLOTS || past(deadline) {
+        if DEFERRED
+            .iter()
+            .all(|slot| slot.load(Ordering::Acquire) != 0)
+            || past(deadline)
+        {
             return None;
         }
         if !counted {
@@ -770,7 +913,13 @@ pub(super) fn connection_ring(operation: u64, a: u64, b: u64, c: u64, d: u64, e:
     if rc != 0 {
         return rc;
     }
-    let until = arm::deadline_after(rules::ring_reply_ms(operation, d) * 1_000_000);
+    collect_reply(operation, d)
+}
+
+/// Called exactly once after a successful submission. Only wait and
+/// collect here, including when the caller withdraws at its deadline.
+fn collect_reply(operation: u64, word: u64) -> i64 {
+    let until = arm::deadline_after(rules::ring_reply_ms(operation, word) * 1_000_000);
     loop {
         let expired = past(until);
         let result = svc6(
@@ -827,12 +976,10 @@ pub(super) fn pause() {
 /// ordinary call. `judged`: the call came through the redirect, after any
 /// Linux syscall filter admitted it.
 pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, judged: bool) -> Option<i64> {
-    if a as usize >= MAX_NUMBER {
-        return None;
-    }
     let call = rules::call(nr, b, c, d, e)?;
     let filtered = eventfd::filtered() || NO_CONNECTION.load(Ordering::Acquire) != 0;
-    let entry = &CACHE[a as usize];
+    let mut local = AtomicU32::new(Cached::CANDIDATE);
+    let entry = Cached::entry(&CACHE, a, &mut local)?;
     if call.vector && filtered && !judged && entry.load(Ordering::Acquire) != Cached::NOT_BOUND {
         // readv and writev ring as read and write, whose proof is not
         // theirs: from a rewritten site the filter judges them first.
@@ -856,7 +1003,7 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, judged: bool
             } else {
                 0
             };
-            cached = match adopt(a, cached, operation) {
+            cached = match adopt(a, cached, operation, entry) {
                 Adopted::Word(Cached::CANDIDATE) => {
                     // Made a candidate again meanwhile (received, opened).
                     rebinds += 1;
@@ -1161,7 +1308,7 @@ fn ring_once(fd: u64, base: u64, reference: u64, piece: Piece) -> Step {
                     word(base, ring::WORD_ABANDONED_V1).fetch_add(1, Ordering::Relaxed);
                 }
                 // The server may still use the slot.
-                leak(slot);
+                defer(slot, base);
                 return refused(Site::WorkspaceTimeout, piece.op, -EIO, peer(slot, seq));
             }
             Ring::Again => None,

@@ -63,6 +63,7 @@ fn supports_item(item: &LiveItem) -> bool {
         || (item.rule == "libos-common" && item.path.starts_with("libraryOS/common/"))
         || (item.rule == "libraryos-broad" && item.path.starts_with(LINUX_COMPAT_SOURCE))
         || archive_exec::consumer(item).is_some()
+        || linux_abi::consumer(item).is_some()
         || (item.rule == "cargo-authority-kernel-manifest" && item.path == "kernel/Cargo.toml")
         || TARGET_LIFECYCLE_RULES.contains(&item.rule.as_str())
 }
@@ -172,7 +173,7 @@ pub(super) fn select(
             if item.rule == "libraryos-broad" && item.path.starts_with(LINUX_COMPAT_SOURCE) {
                 Some("linux_compat")
             } else {
-                archive_exec::consumer(item)
+                archive_exec::consumer(item).or_else(|| linux_abi::consumer(item))
             }
         })
         .collect::<std::collections::BTreeSet<_>>();
@@ -217,6 +218,23 @@ pub(super) fn verify(
                     super::super::target_artifact_stream_receipt::ReceiptFailure::detail(
                         "ARCHIVE_EXEC_WITNESS_INVALID",
                         format!("{other:?}"),
+                    ),
+                    Value::Null,
+                );
+            }
+        },
+        None => None,
+    };
+    // Checked before any target boots: a missing or stale witness, or one
+    // condition that differs from Linux, ends the requirement here.
+    let conditions = match selection["guest_linkage"].get("linux_abi_base") {
+        Some(base) => match linux_abi::verify(source, base) {
+            Ok(proof) => Some(proof),
+            Err(error) => {
+                return failed(
+                    super::super::target_artifact_stream_receipt::ReceiptFailure::detail(
+                        "LINUX_ABI_WITNESS_INVALID",
+                        format!("{error:#}"),
                     ),
                     Value::Null,
                 );
@@ -283,6 +301,9 @@ pub(super) fn verify(
     });
     if let Some(archive) = archive {
         outcome.evidence["archive_exec"] = archive;
+    }
+    if let Some(conditions) = conditions {
+        outcome.evidence["linux_abi"] = conditions;
     }
     outcome
 }
@@ -404,6 +425,8 @@ mod tests {
             item("kernel-source", "kernel/src/arch/x86_64/syscall/table.rs"),
             item("kernel-source", "kernel/src/storage/arch/x86_64/ipc.rs"),
             item("kernel-source", "kernel/src/arch/wasm32.rs"),
+            item("libraryos-broad", "libraryOS/vfs/src/lib.rs"),
+            item("libraryos-broad", "libraryOS/ioos/src/lib.rs"),
             item("libraryos-broad", "libraryOS/browseros/src/lib.rs"),
             item(
                 "orchestratoros",

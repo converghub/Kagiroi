@@ -42,7 +42,7 @@ const TOOLS: [Tool; 5] = [
     },
     Tool {
         icon: Icon::Windows,
-        name: "次の窓",
+        name: "窓を切り替える",
         key: Some("Alt+Tab"),
         off: Some("ほかの窓がありません"),
     },

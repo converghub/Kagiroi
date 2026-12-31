@@ -1,13 +1,13 @@
 format = "kagiroi-package-v1"
 name = "paint"
-version = "1.1"
+version = "1.2"
 kind = "elf"
 arch = "aarch64"
 runtime = "linux"
 apply = "next-launch"
 layout = "prefix"
 about = "マウスで描く、1 枚の紙。絵は「ファイル」に残せます"
-news = "「絵を残す」で、描いた絵を「ファイル」に置けます"
+news = "棚の絵と同じ、光の粒の見た目になりました"
 
 [source]
 type = "local-dev"
@@ -16,6 +16,7 @@ type = "local-dev"
 path = "bin/paint"
 command = "paint"
 app = "おえかき"
+icon = "share/icon.png"
 
 [caps]
 display = true

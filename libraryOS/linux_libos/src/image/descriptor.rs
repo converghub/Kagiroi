@@ -7,12 +7,11 @@
 //! caller cannot write). A caller whose credentials were changed asks the
 //! Kernel's fstat, whose permission table decides what it may see, as does
 //! any caller for a device or another object the Kernel answers itself (a
-//! claimed authenticator). lseek decodes whence against the record and
-//! moves the position with the Kernel's one form (SEEK_SET, the previous
-//! position returned); a position another holder of the description moved
-//! in between is taken as the new base. statx of an empty name is fstat's
+//! claimed authenticator). lseek resolves the class and size here. Its
+//! relative form uses the live position held by the description, including
+//! for a zero-delta query. statx of an empty name is fstat's
 //! answer in statx's layout until statx is the libOS's newfstatat (stage M).
-//! ioctl of a Kernel descriptor is ENOTTY (EBADF for a number not open)
+//! Unclaimed ioctl of a Kernel descriptor is ENOTTY (EBADF for a number not open)
 //! from the same record (stage DISPATCH); a caller whose credentials were
 //! changed keeps the ordinary refusal for a non-device. For a claimed
 //! device, this image renders only the field its request is allowed to read.
@@ -26,8 +25,6 @@ use super::svc6;
 
 const NR_SELF: u64 = abi::syscall::SYS_EXO_PROC_SELF_V1 as u64;
 const ENOSYS: i64 = 38;
-/// How often a SEEK_CUR follows a position another holder moved.
-const SEEK_TRIES: usize = 8;
 
 /// Final socket result, after the networking, channel and monitor owners.
 /// A vfork child cannot consult its parent's cached filter state.
@@ -122,6 +119,33 @@ fn record(fd: u64) -> Result<wire::FdRecordV1, i64> {
         .ok_or(-rules::EBADF)
 }
 
+/// The flags of channels and device records have their own meanings.
+fn path_record(record: &wire::FdRecordV1) -> bool {
+    matches!(
+        record.class,
+        wire::CLASS_WORKSPACE
+            | wire::CLASS_FILE
+            | wire::CLASS_DIR
+            | wire::CLASS_CONTENT_DIR
+            | wire::CLASS_CONTENT_FILE
+    ) && record.flags & abi::boot_view::O_PATH != 0
+}
+
+pub(super) fn path_only(fd: u64) -> bool {
+    record(u64::from(fd as u32)).is_ok_and(|r| path_record(&r))
+}
+
+/// A files-mount copy needs read access even for a private mapping.
+/// Check it before reserving (and possibly replacing) the destination.
+pub(super) fn mapping_refusal(fd: u64) -> Option<i64> {
+    let r = record(u64::from(fd as u32)).ok()?;
+    if path_record(&r) {
+        return Some(-rules::EBADF);
+    }
+    (r.class == wire::CLASS_WORKSPACE && !abi::linux_descriptor::readable(r.flags))
+        .then_some(-(abi::errno::EACCES as i64))
+}
+
 // Only a successful claim enables an extra held-device probe on restricted
 // fstat. A miss takes the original checked syscall, including inherited FDs.
 static HAS_CLAIM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -203,6 +227,12 @@ fn held_hidraw_stat(fd: u64, out: u64) -> Option<i64> {
 
 /// fstat(fd, out) of a Kernel descriptor.
 pub(super) fn fstat(fd: u64, out: u64) -> i64 {
+    if let Some(end) = super::pty::visible(fd)
+        && let Ok(record) = record(fd)
+    {
+        let st = rules::terminal_stat(&record, end.is_master(), end.slot());
+        return super::values::write_checked(out, &st);
+    }
     if super::ids::restricted() {
         return super::procself::namespace_fd_stat(fd, out, 0)
             .or_else(|| {
@@ -218,6 +248,13 @@ pub(super) fn fstat(fd: u64, out: u64) -> i64 {
         Ok(record) => record,
         Err(errno) => return errno,
     };
+    if record.class == wire::CLASS_BELL
+        && (super::eventfd::object_at(fd).is_some()
+            || (super::clone::child().is_none()
+                && super::epoll::tracks(super::eventfd::NR_DUP, fd, 0)))
+    {
+        return super::values::write_checked(out, &rules::anonymous_stat());
+    }
     if record.class == wire::CLASS_CHAR
         && let Some(ret) = held_hidraw_stat(fd, out)
     {
@@ -235,11 +272,55 @@ pub(super) fn fstat(fd: u64, out: u64) -> i64 {
     }
 }
 
+/// Keep the existing filter, namespace and number owners in charge. A
+/// workspace binding needs independent service facts, never the kernel's
+/// placeholder length and position.
+fn file_effect(record: &wire::FdRecordV1, request: u64) -> Option<linux_libos::projection::Effect> {
+    let number = u64::try_from(record.number).ok()?;
+    if !matches!(
+        record.class,
+        wire::CLASS_FILE | wire::CLASS_MEMFD | wire::CLASS_WORKSPACE
+    ) || super::arm::rejudges()
+        || super::ids::restricted()
+        || super::clone::child().is_some()
+        || super::eventfd::is_hidden(number)
+        || super::random::device_of(number).is_some()
+        || super::pty::end_at(number).is_some()
+    {
+        return None;
+    }
+    if record.class == wire::CLASS_WORKSPACE {
+        return super::direct::file_effect(record, request);
+    }
+    let effect = linux_libos::projection::decide(record, request)?;
+    (!super::direct::is_bound(number)).then_some(effect)
+}
+
 /// ioctl(fd, request, arg) of a Kernel descriptor (`rules::ioctl`). The
 /// number is Linux's unsigned int.
 fn ioctl(fd: u64, request: u64, arg: u64) -> i64 {
-    let class = match record(u64::from(fd as u32)) {
-        Ok(record) => Some(record.class),
+    let number = u64::from(fd as u32);
+    let class = match record(number) {
+        Ok(record) if path_record(&record) => return -rules::EBADF,
+        Ok(record) => {
+            if let Some(effect) = file_effect(&record, request) {
+                use linux_libos::projection::Effect;
+                return match effect {
+                    Effect::Bytes(word) => super::procself::copy_out(arg, &word.to_le_bytes()),
+                    Effect::Mark(bit) => super::dispatch(
+                        super::eventfd::NR_FCNTL,
+                        number,
+                        super::eventfd::F_SETFD,
+                        u64::from(bit),
+                        0,
+                        0,
+                        0,
+                        false,
+                    ),
+                };
+            }
+            Some(record.class)
+        }
         Err(errno) if errno == -rules::EBADF => None,
         Err(errno) => return errno,
     };
@@ -299,35 +380,33 @@ fn lseek(fd: u64, offset: i64, whence: u64) -> i64 {
         Ok(record) => record,
         Err(errno) => return errno,
     };
+    if path_record(&record) {
+        return -rules::EBADF;
+    }
     if rules::unseekable(record.class) {
         return -rules::ESPIPE;
     }
     if record.class == wire::CLASS_FILE && record.state & wire::FD_STATE_STALE_V1 != 0 {
         return -rules::ESTALE;
     }
-    // The position the next move should find, and the base of the target.
-    let (mut expected, mut base) = (record.position, record.position);
-    let mut target = 0;
-    for _ in 0..SEEK_TRIES {
-        target = match rules::seek_target(whence, offset, base, record.size) {
-            Ok(target) => target,
-            Err(errno) => return errno,
-        };
-        let previous = svc6(rules::NR_LSEEK, fd, target, rules::SEEK_SET, 0, 0, 0);
-        if previous < 0 {
-            return previous;
-        }
-        if whence != rules::SEEK_CUR || previous as u64 == expected {
-            break;
-        }
-        // Another holder of the description moved it first: from there.
-        (expected, base) = (target, previous as u64);
+    if whence == rules::SEEK_CUR {
+        // The record may predate another holder's read, write or seek.
+        // Submit only the signed displacement to the position owner.
+        return svc6(rules::NR_LSEEK, fd, offset as u64, rules::SEEK_CUR, 0, 0, 0);
+    }
+    let target = match rules::seek_target(whence, offset, record.position, record.size) {
+        Ok(target) => target,
+        Err(errno) => return errno,
+    };
+    let previous = svc6(rules::NR_LSEEK, fd, target, rules::SEEK_SET, 0, 0, 0);
+    if previous < 0 {
+        return previous;
     }
     target as i64
 }
 
-/// A service file is handled before this fallback. Only boot descriptors
-/// can reach the native byte-range table.
+/// Service files are handled first. A boot file or a pipe reaches the
+/// native byte-range table through its held descriptor.
 pub(super) fn file_range(fd: u64, cmd: u64, ptr: u64) -> i64 {
     let mut flock = [0u8; 32];
     if super::procself::copy_in(ptr, &mut flock) != 0 {

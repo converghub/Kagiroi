@@ -754,7 +754,7 @@
     }
     const repoName = S.ctx && S.ctx.repository ? S.ctx.repository.split('/').filter(Boolean).pop() : 'repository';
     // Files or directories the agent may change; the server rejects anything else.
-    const scope = h('input', { class: 'ccc-scope mono', type: 'text', value: typeof S.ui.nlScope === 'string' ? S.ui.nlScope : 'src tests', 'aria-label': '変更してよい範囲（空白区切りのpath）', title: '変更してよいファイル・ディレクトリ（空白区切り）。範囲外の変更はserverが拒否します', spellcheck: 'false', autocomplete: 'off', on: { input: e => { setNlScope(e.target.value); } } });
+    const scope = h('input', { class: 'ccc-scope mono', type: 'text', value: typeof S.ui.nlScope === 'string' ? S.ui.nlScope : 'src tests', 'aria-label': '変更してよい範囲（空白区切りのpath）', title: '変更してよいファイル・ディレクトリ（空白区切り）。範囲外の変更はserverが拒否します', spellcheck: 'false', autocomplete: 'off', on: { input: e => { setNlScope(e.target.value); meets._paint(); } } });
     // Verification profile: the canonical cycle when the server offers it.
     // The choice shown is pinned, so a later /context answer never switches
     // what this composer submits.
@@ -764,6 +764,7 @@
     const profileChoice = KagiroiView.profileOptions(S.ctx, S.ui.nlProfile);
     const profileSel = h('select', { class: 'ccc-scope', 'aria-label': '検証の方法', title: '正規cycle: 基点commitからビルドしたxtaskで正規のDevelopmentCycleV1を回し、候補を実行するgateはSeatbeltの分離laneで実行します（分離できないgateは型付きで停止）。cargo test: 固定の cargo test --offline --locked', on: { change: e => { S.ui.nlProfile = e.target.value; } } },
       profileChoice.options.map(o => h('option', { value: o.value, text: o.label, selected: o.selected, disabled: o.disabled, title: o.reason ? '利用不可: ' + o.reason : null })));
+    const meets = scopeNote(() => (agentAvailable() ? KagiroiView.scopePaths(scope.value) : []), { profile: profileSel, cls: 'ccc-meets' });
     // Which agent makes the change (#180): shown when the server lists more
     // than one adapter. The choice is pinned like the model and the profile;
     // an adapter that cannot take a request is listed with its reason.
@@ -812,7 +813,7 @@
     paintKept();
     const form = h('form', { class: 'ccc' }, pendingBar, keptNote, modelNote,
       h('div', { class: 'ccc-write' }, h('div', { class: 'wa-field' }, ta),
-        h('div', { class: 'ccc-tools' }, h('span', { class: 'ccc-group' }, addBtn, approval), h('span', { class: 'grow' }), h('span', { class: 'ccc-group' }, libBtn, modelBtn, send))),
+        h('div', { class: 'ccc-tools' }, h('span', { class: 'ccc-group' }, addBtn, approval), h('span', { class: 'grow' }), h('span', { class: 'ccc-group' }, libBtn, modelBtn, send))), meets,
       h('div', { class: 'ccc-foot' }, h('span', { class: 'ccc-row', title: S.ctx ? S.ctx.repository : '' }, icon('repo', 14, 'ccc-folder'), '作業フォルダ ', h('b', { class: 'ccc-repo', text: repoName })), adapterSel ? h('label', { class: 'ccc-row' }, 'agent ', adapterSel) : null, agentAvailable() ? h('label', { class: 'ccc-row' }, '変更範囲 ', scope) : null, agentAvailable() && profileChoice.show ? h('label', { class: 'ccc-row' }, '検証 ', profileSel) : null, h('span', { class: 'grow' }), h('a', { class: 'ccc-row', href: '#/tools?t=reach' }, '接続先', h('span', { class: 'ccc-logos' }, icon('tasks', 12), icon('flask', 12), icon('git', 12)))));
     const card = h('section', { class: 'wa', 'aria-label': '自然文で依頼', data: { chat: 'false' } },
       h('header', { class: 'wa-head' }, h('div', { class: 'wa-id' }, h('h3', null, icon('spark', 14, 'wa-spark'), h('span', { text: 'Kagiroi agent' })), h('p', { text: '自然文の依頼から計画・実装・検証' })),
@@ -1235,6 +1236,8 @@
     airV: 0,
     air: { entrance: null, roster: null, rosterErr: null, rosterAt: 0, tryAt: 0, admissions: null, admissionsErr: null, admissionsRev: null, presence: null, presenceErr: null, presenceAt: 0,
       generation: null, generationAt: 0, details: new Map(), busy: new Set(), failed: new Map(), own: new Map(), match: new Map(), stops: new Map(), stopsV: 0, stopAll: null, restarted: null },
+    // GET /integration: the last answer, when it was asked and for which list.
+    fit: { view: null, last: null, busy: false, renewing: false, failed: false },
     // Form nodes kept across redraws of the panel that holds them.
     kept: new Map(),
   };
@@ -1344,6 +1347,7 @@
       if (S.route.name === 'task' && await syncDetail(false)) changed = true;
       if (S.route.name === 'task' && await syncLive()) changed = true;
       if (await syncAir(data.entrance || null, false)) changed = true;
+      askFit(false);
     } catch (e) {
       // A slow answer is not a lost connection: the server may still be
       // working. Only an unreachable server is shown as disconnected.
@@ -1354,6 +1358,25 @@
       S.syncing = false;
       if (changed) update(); else for (const el of document.querySelectorAll('.js-fresh')) renderFresh(el);
     }
+  }
+  // How the accepted changes fit together, for the Task list only. Never
+  // awaited by the poll: the server may check for seconds. An answer that says
+  // another request is checking does not replace a finished one.
+  const FIT_SLOW_MS = 800;
+  async function askFit(byHand) {
+    const F = S.fit, generation = S.listGen, now = Date.now();
+    if (byHand ? F.busy : !KagiroiView.integrationDue({ visible: S.route.name === 'tasks', wanted: KagiroiView.integrationWanted(S.tasks), busy: F.busy, generation, last: F.last, now })) return;
+    F.busy = true;
+    const renewing = () => { F.renewing = true; update(); };
+    const slow = setTimeout(renewing, byHand ? 0 : FIT_SLOW_MS);
+    let view = null;
+    try { view = (await TaskApi.integration()).integration; } catch (_) { /* said on the part itself */ }
+    clearTimeout(slow);
+    const before = F.view, waits = !!view && view.status === 'checking' && !!before && before.status !== 'checking';
+    if (view && !waits) F.view = view;
+    Object.assign(F, { busy: false, renewing: waits, failed: !view, last: { generation, at: Date.now(), status: view ? view.status : 'failed' } });
+    update();
+    if (byHand && view && !waits) toast(JSON.stringify(before) === JSON.stringify(view) ? '前と同じ結果です' : '調べ直しました', 'plain');
   }
   // ---- External AI: what the server says, and when it is asked. The roster
   // (GET /owner/roster) is fetched only when the revision that travels with
@@ -1450,6 +1473,7 @@
     S.air.tryAt = 0; S.air.generationAt = 0;
     // The same run again after a lost connection: what it said still holds, and is read again.
     if (before && before === ((S.ctx && S.ctx.server_generation) || {}).generation_id) { if (S.air.roster) S.air.rosterErr = S.air.rosterErr || { message: '読み直し中' }; airChanged(); return; }
+    S.fit.view = S.fit.last = null;
     S.air.generation = null; S.air.roster = null; S.air.admissions = null; S.air.presence = null; S.air.details.clear(); S.air.rosterAt = 0; S.air.rosterErr = null;
     if (before && generationId() && before !== generationId()) S.air.restarted = lost;
     airChanged();
@@ -1535,6 +1559,7 @@
       S.detailWarning = d.presence_warning || null;
       // Accepted runs waiting for a generation with enough time (#446).
       S.detailStartHolds = Array.isArray(d.resident_start_holds) ? d.resident_start_holds : [];
+      S.detailBootHold = d.boot_check_hold || null;
       // When this run accepted an operation (memory of the run only).
       S.detailObserved = d.observed_at || {};
       airChanged();
@@ -1736,7 +1761,7 @@
   function diffRows(tbody, rows, from, to) {
     for (const r of rows.slice(from, to)) {
       if (r.t === 'hunk' || r.t === 'meta') {
-        tbody.append(h('tr', { class: r.t }, h('td', { class: 'ln' }), h('td', { class: 'ln' }), h('td', { class: 'sign' }), h('td', { class: 'src' }, h('span', { text: r.s }), r.t === 'hunk' ? h('span', { class: 'idc-pop', role: 'group', 'aria-label': 'この変更の採否' }, h('button', { type: 'button', class: 'idc-pbtn', disabled: true, title: '採否は承認と同じく未実装です' }, icon('check', 12), '採用', h('kbd', { text: 'Y' })), h('button', { type: 'button', class: 'idc-pbtn', disabled: true, title: '採否は承認と同じく未実装です' }, icon('x', 12), '却下', h('kbd', { text: 'N' }))) : null)));
+        tbody.append(h('tr', { class: r.t }, h('td', { class: 'ln' }), h('td', { class: 'ln' }), h('td', { class: 'sign' }), h('td', { class: 'src' }, h('span', null, marked(r.s)), r.t === 'hunk' ? h('span', { class: 'idc-pop', role: 'group', 'aria-label': 'この変更の採否' }, h('button', { type: 'button', class: 'idc-pbtn', disabled: true, title: '採否は承認と同じく未実装です' }, icon('check', 12), '採用', h('kbd', { text: 'Y' })), h('button', { type: 'button', class: 'idc-pbtn', disabled: true, title: '採否は承認と同じく未実装です' }, icon('x', 12), '却下', h('kbd', { text: 'N' }))) : null)));
       } else {
         tbody.append(h('tr', { class: r.t },
           h('td', { class: 'ln', text: r.o ?? '' }), h('td', { class: 'ln', text: r.n ?? '' }),
@@ -1777,7 +1802,8 @@
     }
   }
   const DIFF_CACHE = new Map();
-  function diffView(text, keyPrefix, paths) {
+  // `whole` draws every row at once: a diff the owner says they read.
+  function diffView(text, keyPrefix, paths, whole) {
     const cacheKey = paths ? text + '\u0000' + paths.join('\u0000') : text;
     let files = DIFF_CACHE.get(cacheKey);
     if (!files) {
@@ -1795,9 +1821,11 @@
         f.binary ? h('span', { class: 'pill', text: 'binary' }) : null, f.hidden ? h('span', { class: 'pill orange', text: '見えない文字 ' + f.hidden }) : null,
         h('span', { class: 'stat-add', text: '+' + f.add }), h('span', { class: 'stat-del', text: '−' + f.del })));
       if (f.hidden) det.append(h('div', { class: 'banner warn', role: 'note' }, icon('alert', 15), h('span', { text: KagiroiView.hiddenWarning(f.hidden) })));
+      const what = KagiroiView.diffFacts(f.meta);
+      if (what.length) det.append(h('div', { class: 'block-note' }, marked(what.join('。') + '。')));
       if (f.binary) det.append(h('div', { class: 'block-note', text: 'binaryの差分は本文を表示しません。証跡タブのdigestで照合してください。' }));
       const tbody = h('tbody');
-      const LIMIT = 1200;
+      const LIMIT = whole ? f.rows.length : 1200;
       diffRows(tbody, f.rows, 0, LIMIT);
       det.append(h('div', { class: 'diff-scroll' }, h('table', { class: 'diff-table' }, tbody)));
       if (f.rows.length > LIMIT) {
@@ -1806,6 +1834,7 @@
       }
       out.push(det);
     });
+    if (whole) return out;
     const hunks = files.reduce((a, f) => a + f.rows.filter(r => r.t === 'hunk').length, 0);
     const bar = h('div', { class: 'idc-foot' }, h('span', { class: 'idc-count' }, h('span', { class: 'idc-num num', text: String(hunks) }), h('span', { text: ' 件の変更' })), h('span', { class: 'grow' }),
       h('span', { class: 'idc-nav' }, h('button', { type: 'button', class: 'idc-icon', 'aria-label': '前の変更', on: { click: e => jumpHunk(e.currentTarget, -1) } }, icon('up', 14)), h('button', { type: 'button', class: 'idc-icon', 'aria-label': '次の変更', on: { click: e => jumpHunk(e.currentTarget, 1) } }, (() => { const sv = icon('up', 14); sv.style.setProperty('transform', 'rotate(180deg)'); return sv; })())),
@@ -3582,6 +3611,20 @@
       h('div', null, h('b', null, r.title, h('span', { class: 'pill ' + (r.st === 'ok' ? 'green' : r.st === 'limit' ? 'amber' : ''), text: r.state })), h('p', { text: r.text })))));
   }
 
+  function goalsPanel(groups) {
+    if (!groups.length) return [];
+    const row = g => {
+      const d = trackDetails(h('details', { class: 'details-plain' }), 'goal:' + g.root, true);
+      d.append(h('summary', null, icon('chevD', 14, 'chev'), h('b', null, marked(g.items[0].title)),
+        h('span', { class: 'muted', text: g.completed + ' / ' + g.items.length + '件完了' })),
+        h('ul', null, g.items.map(x => h('li', null,
+          h('a', { href: '#/tasks/' + enc(x.id), title: x.id }, marked(x.title)),
+          h('span', { text: x.state })))));
+      return d;
+    };
+    return h('section', { class: 'fit goal-groups', 'aria-label': '目標ごとの作業' },
+      h('h2', { text: '目標ごとの作業' }), h('p', { class: 'muted', text: '関連付けたTaskを、絞り込みにかかわらず表示します。' }), groups.map(row));
+  }
   // ---- tasks (S03)
   VIEWS.tasks = () => {
     setTitle('Task');
@@ -3612,7 +3655,8 @@
     const body = h('div', { class: 'tasks-body' });
     const unreadable = h('div');
     f.scroll.classList.add('tasks-host');
-    f.scroll.append(toolbar, hint, unreadable, body);
+    const next = h('div'), fit = h('div'), goals = h('div', { class: 'goal-slot' }), area = h('div', { class: 'tasks-area' }, next, goals, fit, hint, body);
+    f.scroll.append(toolbar, unreadable, area);
     let svcKey = '';
     return () => {
       fillBanners(f.banners);
@@ -3632,6 +3676,13 @@
         h('div', { class: 'block-head' }, icon('shield', 15), '読めない記録 ' + S.unreadable.length + ' 件'),
         h('ul', { class: 'block-body' }, S.unreadable.map(r => h('li', { data: { kind: r.kind } },
           h('b', { text: r.title }), ' ', h('code', { text: r.taskId }), h('div', { class: 'muted', text: r.text }))))) : []);
+      const m = KagiroiView.integrationWanted(S.tasks) ? KagiroiView.integrationModel(S.fit.view, S.tasks, { now: Date.now(), renewing: S.fit.renewing, failed: S.fit.failed }) : null;
+      const nx = KagiroiView.proposalsModel(S.tasks, S.prefs.nextAside), showNext = nx.items.length > 0 || nx.hidden > 0;
+      fill(next, JSON.stringify(nx), () => (showNext ? proposalsCard(nx) : []));
+      const groups = KagiroiView.goalGroups(all, t => stateOf(t).label);
+      fill(goals, JSON.stringify(groups), () => goalsPanel(groups));
+      area.classList.toggle('has-fit', !!m || showNext || groups.length > 0);
+      fill(fit, JSON.stringify([m, S.fit.busy && S.fit.renewing]), () => (m ? fitCard(m) : []));
       fill(body, JSON.stringify([S.tasks === null, S.prefs.taskView, filter, visible.map(t => [t.task_id, t.state, t.cancel_requested, t.sequence, 0]), S.conn.ok, all.length, S.ui.evFilter, JSON.stringify(S.ui.bdc || null), [...FM.state].join() + '|' + [...FM.flag].join(), S.prefs.taskView === 'list' ? JSON.stringify(S.ui.dt ? [S.ui.dt.sort, S.ui.dt.dir, [...S.ui.dt.sel], S.ui.dt.cell, S.ui.dt.anchor] : null) : 0]), () => {
         if (S.tasks === null) return h('div', { class: 'board' }, GROUPS.map(g => h('div', { class: 'lane' }, h('div', { class: 'lane-head' }, icon(g.icon, 14), g.label), skeleton(2, 'sk-card'))));
         if (!all.length) return emptyState({ ico: 'tasks', title: 'Taskはまだありません', text: '明示patchを持ち込むと、隔離コピーで修正前の失敗と修正後の検証を記録します。', acts: [btn('新規依頼', { icon: 'plus', variant: 'primary', href: '#/new' })] });
@@ -3941,10 +3992,11 @@
     const heroEl = h('div');
     const hero = { note: h('div'), head: h('div'), band: h('div'), more: h('div') };
     const railEl = h('div');
+    const team = collaborationBand(id);
     const panel = h('div', { role: 'tabpanel', tabindex: '0', id: 'tabpanel' });
     const tabSeg = segmented({ label: 'Taskの詳細', variant: 'underline', size: 'md', tabs: true, idPrefix: 'tab-', controls: 'tabpanel', value: tab, options: TABS, onChange: id => selectTab(id) });
     const tabsEl = h('div', { class: 'tabs' }, tabSeg);
-    col.append(heroEl, railEl, tabsEl, panel);
+    col.append(heroEl, railEl, team.el, tabsEl, panel);
     f.scroll.classList.add('task-host');
     f.scroll.append(col);
     function selectTab(next, artName) {
@@ -3994,6 +4046,7 @@
           : h('div', { class: 'hero' }, skeleton(1, 'sk-line'), h('div', { class: 'sk', style: { height: '26px', width: '70%', margin: '12px 0 16px' } }), skeleton(2)));
         tabsEl.hidden = true;
         fill(railEl, 'none', () => []);
+        team.update(null);
         fill(panel, 'none', () => []);
         renderAside('task-none:' + S.detailErr, () => [asideHead('判断が必要'), skeleton(3)]);
         return;
@@ -4057,6 +4110,7 @@
         if (again) again.focus({ preventScroll: true });
       }
       const phaseSel = S.ui.phaseSel[t.task_id] || 'all';
+      team.update(KagiroiView.residentCollaboration(t));
       // A v4 Task runs no v2 phases: the hero shows its own facts instead.
       fill(railEl, 'rail|' + baseKey + '|' + phaseSel + '|' + resident, () => (resident ? [] : phaseRail(t, steps, phaseSel, next => { S.ui.phaseSel[t.task_id] = next; if (tab !== 'summary' && tab !== 'progress') selectTab('summary'); else update(); })));
       const airTab = ['resident', 'handover', 'unknown'].includes(tab) || (resident && tab === 'progress');
@@ -4064,6 +4118,66 @@
       asideTask(t, steps, arts, selectTab);
     };
   };
+  // Keep the same disclosure and rows across polls. In particular, a new
+  // message must not replace an older message the owner is selecting.
+  function collaborationBand(taskId) {
+    const roster = h('div', { class: 'coop-roster' });
+    const feed = h('ol', { id: 'coop-feed', 'aria-label': '新しい記録から', 'aria-live': 'polite', 'aria-relevant': 'additions' });
+    const empty = h('p', { class: 'muted', text: '発言や保存、検証の記録はまだありません。' });
+    let current, all = false;
+    const history = btn('', { variant: 'ghost', size: 'sm', on: () => { all = !all; render(); } });
+    history.setAttribute('aria-controls', feed.id);
+    const el = trackDetails(h('details', { class: 'coop details-plain', hidden: true },
+      h('summary', null, icon('chevD', 14, 'chev'), 'AIの共同作業', h('span', { class: 'muted', text: '名前だけでは本人を確認できません' })),
+      h('div', { class: 'coop-body' }, roster, empty, feed, history)), taskId + ':collaboration', true);
+    function person(m) {
+      return h('span', { class: 'coop-person' },
+        h('span', { class: 'coop-no num', text: m.number }), h('bdi', null, marked(m.name)));
+    }
+    function row(e, by, to) {
+      const message = e.kind === 'message';
+      return h('li', { class: message ? 'coop-message' : 'coop-fact' },
+        h('div', { class: 'coop-line' },
+          h('span', { class: 'coop-source', text: message ? e.label : 'Kagiroiの記録' }),
+          by ? person(by) : null, to ? ['→', person(to)] : null,
+          message ? null : h('strong', { class: e.tone, text: e.label }),
+          e.path ? h('code', null, marked(e.path)) : null,
+          h('span', { class: 'coop-seq num', text: '記録 ' + e.sequence })),
+        message ? h('p', { dir: 'auto' }, marked(e.text)) : null);
+    }
+    function render() {
+      const { members, entries } = current;
+      fill(roster, JSON.stringify(members), () => members.map(m => h('span', { class: 'coop-member' },
+        person(m), h('span', { text: m.role }), h('span', { class: 'muted', text: m.source }))));
+      empty.hidden = entries.length > 0;
+      const visible = all ? entries : entries.slice(0, 3);
+      const key = JSON.stringify([visible, members.map(m => m.name)]);
+      fill(feed, key, () => {
+        const previous = new Map([...feed.children].map(li => [li._key, li]));
+        return visible.map(e => {
+          const by = members[e.by - 1], to = members[e.to - 1];
+          const k = JSON.stringify([e, by?.name, to?.name]);
+          if (previous.has(k)) return previous.get(k);
+          const li = row(e, by, to);
+          li._key = k;
+          return li;
+        });
+      });
+      history.hidden = entries.length <= 3;
+      history.setAttribute('aria-expanded', String(all));
+      history.textContent = all ? '最新の3件に戻す' : '前の記録を表示（' + Math.max(0, entries.length - 3) + '件）';
+    }
+    return { el, update(model) {
+      // Do not drop a selected row off the short list as new events arrive.
+      if (current && model && model.entries.length > 3 && model.entries[0].sequence !== current.entries[0]?.sequence) {
+        const selection = document.getSelection();
+        if (selection && !selection.isCollapsed && feed.contains(selection.anchorNode)) all = true;
+      }
+      current = model;
+      el.hidden = !model;
+      if (model) render();
+    } };
+  }
   // The top of the Task page, in the order a person needs it: what was asked
   // (a short title) and how far it is (heroHead), where it stands and what to
   // do next (nowBand). Identifiers, the pinned model and the full request text
@@ -4085,7 +4199,7 @@
         h('dd', { class: x.st === 'ok' ? 'fig-ok' : x.st === 'bad' ? 'fig-bad' : '' }, swapText('rfig:' + t.task_id + ':' + key, x.value)));
       return h('div', { class: 'now-head' },
         h('h1', { title: intentText, dir: 'auto', text: KagiroiView.sentenceOf(intentText) }),
-        h('dl', { class: 'hero-figs' }, rfig('cand', '候補', f.candidate), rfig('exec', '最後の実行', f.execute), rfig('verify', '検証', f.verification)));
+        h('dl', { class: 'hero-figs' }, rfig('cand', '候補', f.candidate), rfig('exec', 'AIのテスト', f.execute), rfig('verify', '検証', f.verification)));
     }
     const phases = phasesOf(t, steps).filter(p => p.id !== 'extra');
     const phasesDone = phases.filter(p => p.status === 'done').length;
@@ -5181,7 +5295,7 @@
         await reread(ids);
       } })) : null,
       run.kind === 'revoke' && !run.complete && run.lines ? h('div', { class: 'rcpt-acts' }, btn('もう一度', { size: 'sm', on: () => runStopAll('revoke') })) : null,
-      h('p', { class: 'rcpt-foot', text: run.kind === 'close' ? '開けるのは、次の起動です。説明だけは、だれでも読めます。' : '相手の側の登録は、Kagiroiからは消せません。Muse（ChatGPT）の設定で消してください。' }));
+      h('p', { class: 'rcpt-foot', text: run.kind === 'close' ? '開けるのは、次の起動です。説明だけは、だれでも読めます。' : '相手の側の登録は、Kagiroiからは消せません。相手（ChatGPT、Muse、Claude Codeなど）の設定で消してください。' }));
   }
   // A refusal in words: what the server refused left the record as it was; a
   // lost answer never says so.
@@ -5263,7 +5377,8 @@
         const code = e && e.message;
         if (code === 'presence_cancelled') setMsg(until && Date.now() >= until - 500 ? '時間が切れました。もう一度押してください。' : '指紋の確認をやめました。何も許可していません。', 'amber');
         else if (/^oauth_confirmation_/.test(code || '')) { setMsg('6文字が一致しません。何も許可していません。', 'error'); shout('6文字が一致しません。何も許可していません。'); }
-        else if (code === 'provider_not_allowed_for_loopback') setMsg('このMacに戻る接続は、模擬クライアントか「その他」としてしか許可できません。何も許可していません。', 'error');
+        else if (code === 'provider_not_allowed_for_loopback') setMsg('この申請にクラウドの提供元は選べません。何も許可していません。', 'error');
+        else if (code === 'provider_requires_loopback') setMsg('このMacのAIを選べるのは、許可の行き先がこのMacのときだけです。何も許可していません。', 'error');
         else if (code === 'entrance_closed') setMsg('入口を閉じています。開くのは、次の起動です。何も許可していません。', 'amber');
         else if (code === 'connection_revoked_meanwhile') setMsg('許可の途中で、この接続が取り消されました。許可はすぐに取り消しました。', 'amber');
         else setMsg(refusal(e), 'error');
@@ -5294,7 +5409,7 @@
     if (row.redirectHost) facts.push({ mark: 'observed', text: '行き先 ' + row.redirectHost + (KagiroiView.loopbackHost(row.redirectHost) ? '（このMac）' : '') });
     if (row.name) facts.push({ mark: 'claimed', text: '名乗った名前 ' + row.name });
     const p = draftPermit({ name: approval.display_name, provider: approval.provider, role: row.role, operations: row.operationIds, work, title: t ? KagiroiView.titleOf(t.request.intent) : '作業', expiresAt: row.grantExpiresAt, offline: row.offline, facts, tag: KagiroiView.tagOf(row.ids.subject_id), stateLabel: conn ? '任せる前' : '申請中' });
-    return { sheet: KagiroiView.signingSheet(row.via === 'attach' ? 'attach' : 'admit', { name: approval.display_name, operations: row.operationIds, offline: row.offline }), body: permitCard(p, { flat: true, heading: 'h3' }) };
+    return { sheet: KagiroiView.signingSheet(row.via === 'attach' ? 'attach' : 'admit', { name: approval.display_name, operations: row.operationIds, via: row.via, offline: row.offline }), body: permitCard(p, { flat: true, heading: 'h3' }) };
   }
   const listedRow = id => { const a = (S.air.admissions || []).find(x => x.admission_id === id); return a ? KagiroiView.admissionsOf([a], airTask(a.task_id) || (S.tasks || []).find(t => t.task_id === a.task_id))[0] || null : null; };
   // 参加: the binding is the server's, read again before the challenge, and
@@ -5326,9 +5441,11 @@
         S.air.match.delete(row.id);
         say(approval.display_name + 'を参加させました。');
         toast(approval.display_name + 'を許可しました', 'plain', row.via === 'oauth' ? 'ブラウザの待ちの画面が、相手のところへ戻ります' : null);
-        const g = KagiroiView.GUIDES;
         const kind = S.route.name === 'ai' && S.route.params.page === 'new' ? S.route.params.kind : null;
-        if (!kind && row.via !== 'attach') { const k = Object.keys(g).find(x => g[x].provider === approval.provider) || 'other'; go('#/ai/new/' + k + '?task=' + enc(row.taskId)); }
+        if (row.via !== 'attach') {
+          const chosen = KagiroiView.guideKindOf({ provider: approval.provider, onThisMac: row.redirectHost ? KagiroiView.loopbackHost(row.redirectHost) : null });
+          if (kind !== chosen || S.route.query.get('task') !== row.taskId) go('#/ai/new/' + chosen + '?task=' + enc(row.taskId));
+        }
         await reread([row.taskId]);
       },
     });
@@ -5357,6 +5474,41 @@
       done: async () => { say(p.name + 'が書き込み担当です。'); toast(p.name + 'を書き込み担当にしました', 'plain', 'まだ操作の記録はありません'); await reread([p.taskId]); },
     });
   }
+  // 隔離の外での検査: the one way an AI's code runs on this Mac without the
+  // isolation. The owner reads the recorded diff on the same paper first.
+  async function openBootCheckSheet(t, x) {
+    let task, text, art;
+    try {
+      task = viewTask((await TaskApi.get(t.task_id)).task);
+      art = KagiroiView.fixedDiffOf(task, x.fix_id);
+      if (!art) { toast('この版の差分の記録を確かめられません', 'error'); return; }
+      text = await TaskApi.artifactText(t.task_id, art.name);
+    } catch (e) { toast('差分を読めません: ' + refusal(e), 'error'); return; }
+    const binding = () => KagiroiView.bootCheckBinding(task, x.fix_id);
+    let shown = binding();
+    const read = h('input', { type: 'checkbox', id: 'boot-read', on: { change: () => { if (sheetOpen) sheetOpen.setReady(); } } });
+    const writers = KagiroiView.writersByVersion(task);
+    openSheet({
+      allowed: () => read.checked,
+      paper: () => ({ sheet: KagiroiView.signingSheet('boot'), body: [
+        h('p', { class: 'sign-work' }, h('span', { class: 'kp-k', text: '作業' }), h('b', null, marked(KagiroiView.titleOf(task.request.intent))), h('span', { class: 'pill outline', text: x.label }), shown.run > 1 ? h('span', { class: 'muted', text: '起動検査' + shown.run + '回目' }) : null),
+        writers.length ? h('section', { class: 'sign-sec' }, h('h3', { text: 'だれが書いたか' }), writerList(writers)) : null,
+        h('section', { class: 'sign-sec' }, h('h3', { text: '動かす変更（差分）' }), h('div', { class: 'sign-diff', tabindex: '0', role: 'region', 'aria-label': '動かす変更の差分' }, diffView(text, t.task_id + ':boot:' + art.sha256, null, true))),
+        h('label', { class: 'check', for: 'boot-read' }, read, h('span', { text: '差分を最後まで読みました' }))].filter(Boolean) }),
+      recheck: async () => {
+        const now = viewTask((await TaskApi.get(t.task_id)).task);
+        const fix = KagiroiView.candidateOf(now).fixed.find(f => f.fix_id === x.fix_id);
+        if (!fix || !fix.canBoot) return null;
+        task = now;
+        const same = JSON.stringify(binding()) === JSON.stringify(shown);
+        shown = binding();
+        return { changed: !same };
+      },
+      run: onChallenge => TaskApi.runBootCheck(t.task_id, shown, onChallenge),
+      settle: async () => { const d = await TaskApi.get(t.task_id); const f = (d.task.external.fixed || []).find(y => y.fix_id === x.fix_id); return f && f.boot_check && f.boot_check.run >= shown.run ? 'done' : 'not'; },
+      done: async () => { say('検査を受け付けました。'); toast('検査を受け付けました', 'plain', '終わると、この版の結果が変わります'); await reread([t.task_id]); },
+    });
+  }
   // 反映: the exact approval. The paper restates what the server will check;
   // the server checks every value again and creates the branch create-only.
   const BRANCH_RE = /^(?!.*\.\.)[a-z0-9][a-z0-9._/-]{0,99}$/;
@@ -5381,14 +5533,14 @@
     const writers = resident ? KagiroiView.writersByVersion(task) : [];
     const check = resident ? KagiroiView.reviewCheck(task) : { ok: true, text: null };
     const values = (() => { const d = h('details', { class: 'kp-ids details-plain' }); smoothDetails(d); const row = (k, v) => [h('dt', { text: k }), h('dd', { class: 'mono', text: String(v == null ? '—' : v) })]; d.append(h('summary', null, icon('chevD', 14, 'chev'), 'サーバーが照合する値'), h('dl', { class: 'kp-idlist' }, row('Task', task.task_id), row('記録番号', held ? held.approved_sequence : task.sequence), row('差分', 'sha256:' + (held ? held.review_diff_sha256 : review.sha256)), row('基点commit', held ? held.source_commit : task.request.source.commit))); return d; })();
-    let approval = held || { approved_sequence: task.sequence, review_diff_sha256: review.sha256, source_commit: task.request.source.commit };
+    const approval = held || { approved_sequence: task.sequence, review_diff_sha256: review.sha256, source_commit: task.request.source.commit };
     openSheet({
       allowed: () => branchOk(branch.value.trim()) && (held || check.ok),
       paper: () => ({ sheet: KagiroiView.signingSheet('reflect', { presence: needsPresence, evaluatorTouched: !!(r && r.evaluatorTouched) }), body: [
         h('p', { class: 'sign-work' }, h('span', { class: 'kp-k', text: '作業' }), h('b', null, marked(KagiroiView.titleOf(task.request.intent)))),
         h('section', { class: 'sign-sec' }, h('h3', { text: '変わるファイル（' + files.length + '件）' }), h('ul', { class: 'sign-files' }, files.slice(0, 12).map(f => h('li', { class: 'mono' }, marked(f))), files.length > 12 ? h('li', { class: 'muted', text: 'ほか ' + (files.length - 12) + '件' }) : null)),
         writers.length ? h('section', { class: 'sign-sec' }, h('h3', { text: 'だれが書いたか' }), writerList(writers)) : null,
-        h('section', { class: 'sign-sec' }, h('h3', { text: '検証' }), h('p', { class: check.ok ? '' : 'red', text: check.ok ? (resident ? '版' + (r ? r.revision : '—') + ' が検証に合格しています' : '修正後の検証が成立しています') : check.text })),
+        h('section', { class: 'sign-sec' }, h('h3', { text: '検証' }), h('p', { class: check.ok ? '' : 'red', text: check.ok ? (resident ? (r ? r.label : '版—') + ' が検証に合格しています' : '修正後の検証が成立しています') : check.text })),
         h('label', { class: 'field', for: 'apv-branch' }, h('span', { text: '作成するブランチ' }), branch, branchNote), values].filter(Boolean) }),
       recheck: async () => {
         const [d, a] = await Promise.all([TaskApi.get(t.task_id), TaskApi.artifacts(t.task_id)]);
@@ -5396,8 +5548,8 @@
         const art = (a.artifacts || []).find(x => x.name === KagiroiView.reviewDiffName(viewTask(d.task)));
         if (d.task.state !== 'awaiting_approval' || !art) return null;
         const same = d.task.sequence === approval.approved_sequence && art.sha256 === approval.review_diff_sha256;
-        if (!same) { approval = { approved_sequence: d.task.sequence, review_diff_sha256: art.sha256, source_commit: d.task.request.source.commit }; task = viewTask(d.task); }
-        return { changed: !same };
+        // A changed review needs its own sheet, including its diff and writers.
+        return same ? { changed: false } : null;
       },
       run: onChallenge => { const full = { approved_sequence: approval.approved_sequence, review_diff_sha256: approval.review_diff_sha256, source_commit: approval.source_commit, target_branch: branch.value.trim() }; return needsPresence ? TaskApi.approveWithPresence(t.task_id, full, onChallenge) : TaskApi.approve(t.task_id, full); },
       settle: async () => { const d = await TaskApi.get(t.task_id); const granted = (d.task.events || []).some(e => e.payload && e.payload.type === 'approval_granted'); return granted && !held ? 'done' : d.task.state === 'awaiting_approval' ? 'not' : held ? (d.reflection_hold ? 'not' : 'done') : 'unknown'; },
@@ -5492,7 +5644,7 @@
     const allowed = KagiroiView.providersFor(row);
     const guide = o.kind ? KagiroiView.GUIDES[o.kind] : null;
     if (answers.name == null) answers.name = row.label.displayName || (guide && guide.name) || '';
-    if (answers.provider == null) { const want = row.label.provider || (guide && guide.provider) || null; answers.provider = allowed.some(p => p.id === want) ? want : allowed.length === 2 && allowed[0].id === 'local_test' ? 'local_test' : 'other'; }
+    if (answers.provider == null) { const want = row.label.provider || (guide && guide.provider) || null; answers.provider = allowed.some(p => p.id === want) ? want : row.via === 'invitation' ? 'local_test' : 'other'; }
     const others = (S.air.admissions || []).filter(a => a.state === 'pending' && a.admission_id !== row.id);
     const differs = (field, value) => (others.some(a => a[field] !== value) ? ' differs' : '');
     const q2 = h('section', { class: 'mt-q' }), q3 = h('section', { class: 'mt-q' }), paper = h('section', { class: 'mt-paper' });
@@ -5521,7 +5673,7 @@
       const tg = target();
       const host = row.redirectHost ? h('p', { class: 'mt-host' + differs('redirect_host', row.redirectHost) }, h('span', { class: 'mono' }, marked(row.redirectHost)), tg.id === 'mac' ? h('span', { class: 'mt-hostnote', text: '（このMac）' }) : null, glyph('observed')) : h('p', { class: 'mt-hostnone', text: '行き先はありません（許可の画面を通らない、直接の申請です）' });
       let acts = null;
-      if (tg.id === 'mac') acts = h('div', { class: 'mt-choices' }, choice('このMacの中に戻ります。練習どおりです', () => { answers.target = true; paintAll(); }, answers.target === true), choice('違います', () => { answers.target = false; paintAll(); refuseFocus('行き先が違うものは、許可しないでください。'); }, answers.target === false));
+      if (tg.id === 'mac') acts = h('div', { class: 'mt-choices' }, choice(answers.provider === KagiroiView.LOCAL_TEST_PROVIDER ? 'このMacの中に戻ります。練習どおりです' : 'このMacの中に戻ります。いまつないでいる、このMacのAIです', () => { answers.target = true; paintAll(); }, answers.target === true), choice('違います', () => { answers.target = false; paintAll(); refuseFocus('行き先が違うものは、許可しないでください。'); }, answers.target === false));
       else if (tg.id === 'same') acts = h('div', null, h('p', { class: 'mt-expect' }, '資料にある行き先: ', h('span', { class: 'mono', text: tg.expected }), '（2026-11-25 の確認）'), h('div', { class: 'mt-choices' }, choice('同じです', () => { answers.target = true; paintAll(); }, answers.target === true), choice('違います', () => { answers.target = false; paintAll(); refuseFocus('行き先が違うものは、許可しないでください。'); }, answers.target === false)));
       else if (tg.id === 'different') acts = h('p', { class: 'mt-stop' }, mark('triangle', 'amber', 14), h('span', { text: '資料の行き先（' + tg.expected + '）と違います。OpenAI dotsとしては許可できません。' }));
       else if (tg.id === 'incomparable') acts = h('div', null, h('p', { class: 'mt-expect', text: '比べられる値が、まだありません。' + (answers.provider === 'meta_muse' ? 'この行き先がMetaのものかを、Kagiroiは判断できません。' : 'この行き先がだれのものかを、Kagiroiは判断できません。') }), h('div', { class: 'mt-choices' }, choice('相手の画面で確かめた行き先と同じ', () => { answers.target = true; paintAll(); }, answers.target === true), choice('確かめていない', () => { answers.target = false; paintAll(); refuseFocus('先に、相手の画面で行き先を確かめてください。確かめられないときは断れます。'); }, answers.target === false)));
@@ -5605,7 +5757,7 @@
   // from the form and then from the invitation's label.
   const guideForm = kind => keep('guide:' + kind, () => {
     const g = KagiroiView.GUIDES[kind];
-    return { name: g.name, scope: 'talk', intent: '', path: '', read: '', tests: false, seen: false, until: 'day', profile: 'rust_cargo_test', candidates: 3, ops: null, handoff: false, use: null, draft: null, page: false };
+    return { name: g.name, named: false, scope: 'talk', intent: '', path: '', read: '', tests: false, seen: false, until: 'day', profile: 'rust_cargo_test', candidates: 3, ops: null, handoff: false, use: null, draft: null, page: false };
   });
   const UNTIL = [['day', '1日'], ['today', '今日いっぱい'], ['3d', '3日'], ['7d', '7日'], ['task', '作業の期限まで']];
   function untilMs(id, now, deadline) {
@@ -5628,12 +5780,20 @@
     const roster = S.air.roster;
     const own = S.air.own.get(taskId) || null;
     const pend = taskId && roster ? (roster.admissions || []).filter(a => a.task_id === taskId && a.via !== 'attach') : [];
-    const pending = pend.find(a => a.invitation_label && a.invitation_label.provider === KagiroiView.GUIDES[kind].provider) || pend[0] || null;
+    const f = guideForm(kind), g = KagiroiView.GUIDES[kind];
+    const pending = pend.find(a => a.invitation_label && KagiroiView.guideOwns(kind, { provider: a.invitation_label.provider, onThisMac: a.redirect_host ? KagiroiView.loopbackHost(a.redirect_host) : null }))
+      || pend.find(a => !a.invitation_label) || (g.route === 'terminal' ? null : pend[0]) || null;
     // The permit this path made: another provider's on the same 作業 is not
     // this guide's, and an ended one no longer counts once the owner starts again.
-    const mine = task ? (task.external.residents || []).map(r => permitFor(taskId, r.subject_id)).filter(p => p && p.provider === KagiroiView.GUIDES[kind].provider) : [];
+    const mine = task ? (task.external.residents || []).map(r => permitFor(taskId, r.subject_id)).filter(p => p && KagiroiView.guideOwns(kind, p)) : [];
     const again = S.route.query.get('again') === '1';
     const permit = mine.filter(p => !p.ended).pop() || (again ? null : mine.pop()) || null;
+    // Until the owner types one, the name is the permit's, else the next free one.
+    if (!f.named) {
+      f.name = permit ? permit.name : KagiroiView.nextName(g.name, permits().living);
+      const typed = S.kept.get('guide-name:' + kind);
+      if (typed && typed.value !== f.name) typed.value = f.name;
+    }
     const pres = S.air.presence, ctxPres = (S.ctx && S.ctx.capabilities && S.ctx.capabilities.owner_presence) || null;
     const presence = pres ? { registered: (pres.credentials || []).length, closed: pres.registration_closed || null, storeOk: !(pres.store && pres.store.available === false), open: pres.initial_registration_open === true, required: pres.required_for_all_approvals === true }
       : ctxPres ? { registered: ctxPres.registered_credentials || 0, closed: ctxPres.registration_closed || null, storeOk: ctxPres.store_available !== false, open: ctxPres.initial_registration_open === true, required: ctxPres.required_for_all_approvals === true } : null;
@@ -5646,12 +5806,19 @@
   const cmdBox = (text, what, label) => h('div', { class: 'cmd' }, h('code', { class: 'mono', text }), copyBtn(text, what, label));
   const hintLine = () => { const s = S.ctx && S.ctx.start_hint; return s && s.command ? h('div', { class: 'gd-hint' }, h('p', { text: '起動し直す一行（サーバーを起動した端末で実行します）' }), cmdBox(s.command, '起動し直す一行', '起動し直す一行をコピー')) : null; };
   const shellWord = text => (/^[A-Za-z0-9_./:@%+=-]+$/.test(text) ? text : "'" + String(text).replace(/'/g, "'\\''") + "'");
+  // A tool of the checkout this server was started from.
+  const toolLine = name => {
+    const base = (S.ctx && S.ctx.start_hint && S.ctx.start_hint.cwd) || (S.ctx && S.ctx.repository);
+    return '/usr/bin/python3 -I -S ' + shellWord((base ? base.replace(/\/$/, '') + '/' : '') + 'tools/kagiroi_resident_client/' + name);
+  };
   const practiceLine = r => {
     const e = (S.ctx && S.ctx.resident_entrance) || {};
-    // The checkout this server was started from, where its tools are.
-    const base = (S.ctx && S.ctx.start_hint && S.ctx.start_hint.cwd) || (S.ctx && S.ctx.repository);
-    return '/usr/bin/python3 -I -S ' + shellWord((base ? base.replace(/\/$/, '') + '/' : '') + 'tools/kagiroi_resident_client/rehearsal_client.py') + ' --port ' + (r.port || '') + (e.target_nonce ? ' --target ' + shellWord(e.target_nonce) : '');
+    return toolLine('rehearsal_client.py') + ' --port ' + (r.port || '') + (e.target_nonce ? ' --target ' + shellWord(e.target_nonce) : '');
   };
+  const localLines = (kind, x) => KagiroiView.localSteps(kind, { mcpUrl: x.reach.mcpUrl, name: x.permit ? x.permit.name : guideForm(kind).name, setup: toolLine('local_ai_setup.py') });
+  const cmdStep = (s, i) => h('li', null, h('p', null, i == null ? null : h('span', { class: 'num', text: String(i + 1) }), s.text), cmdBox(s.command, 'コマンド', 'コマンドをコピー: ' + s.command));
+  const ASK_ROWS = [['名前', 'Kagiroi'], ['認証', 'OAuth（自動で登録します）'], ['クライアントIDとシークレット', 'なし。必須と言われたら、ここで止めます'], ['APIキー・パスワード', 'ありません。入れないでください']];
+  const askTable = rows => h('table', { class: 'asktable' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '聞かれること' }), h('th', { scope: 'col', text: '答え' }))), h('tbody', null, rows.map(([k, v]) => h('tr', null, h('th', { scope: 'row', text: k }), h('td', { text: v })))));
   const GUIDE_BODY = {
     prep(kind, m, x) {
       const g = generation(), p = x.presence, page = TaskApi.passkeyPage();
@@ -5688,6 +5855,16 @@
       const draw = routeDrawing(kind, x);
       if (kind === 'practice') return [draw, h('p', { class: 'gd-lead', text: 'ターミナルに貼って実行します。パスワードやコードは貼りません。' }), x.reach.port ? cmdBox(practiceLine(x.reach), '練習コマンド', '練習コマンドをコピー') : h('p', { class: 'gd-gate' }, mark('triangle', 'amber', 14), h('span', { text: x.reach.text })),
         h('p', { class: 'muted', text: '模擬クライアントが自分で登録し、このMacのブラウザに許可の画面を開きます。開いたら、次の段で招待コードを作ります。' }), activityBox(x), h('div', { class: 'gd-acts' }, btn('許可の画面が開いた', { variant: 'primary', on: () => openStep(kind, 'invite', true) }))];
+      if (KagiroiView.GUIDES[kind].route === 'terminal') {
+        const lines = localLines(kind, x);
+        if (!lines) return [draw, h('p', { class: 'gd-gate' }, mark('triangle', 'amber', 14), h('span', { text: x.reach.text }))];
+        const undo = h('details', { class: 'details-plain gd-more' }); smoothDetails(undo);
+        undo.append(h('summary', null, icon('chevD', 14, 'chev'), 'やめるとき'), h('div', { class: 'gd-morebody' }, h('p', { text: '先に、この画面で鍵を無効にします。そのあと、このMacのターミナルで片付けます。' }), h('ol', { class: 'gd-lines' }, lines.undo.map(s => cmdStep(s)))));
+        return [draw, h('p', { class: 'gd-lead', text: lines.connect.length ? 'このMacのターミナルで、上から順に実行します。パスワードやコードは貼りません。' : 'つなぎたいAIの設定に、このURLを登録します。' }),
+          lines.connect.length ? h('ol', { class: 'gd-lines' }, lines.connect.map((s, i) => cmdStep(s, i))) : [h('div', { class: 'urlrow' }, h('code', { class: 'mono', 'aria-label': '相手に入れるURL' }, lines.url), copyBtn(lines.url, 'URL', 'URLをコピー')), askTable([ASK_ROWS[0], ['URL', '上の欄の値'], ...ASK_ROWS.slice(1), ['続けて使う許可', 'つけます。つけないと、鍵は10分で切れます']])],
+          h('p', { class: 'muted', text: 'Kagiroiが止められるのは、この入口を通る操作だけです。このMacで動くAIは、自分の道具でほかのファイルにも触れます。' + (kind === 'mac-muse' ? '専用のプロファイルでは、Kagiroiの道具だけを選びます。' : '') }),
+          activityBox(x), lines.undo.length ? undo : null, h('div', { class: 'gd-acts' }, btn('許可の画面が開いた', { variant: 'primary', on: () => openStep(kind, 'invite', true) }))];
+      }
       if (kind === 'dots') {
         const outside = text => h('li', null, mark('dotted', '', 14), h('span', null, text), h('span', { class: 'sr', text: 'Kagiroiの外' }));
         return [draw, h('p', { class: 'gd-lead', text: 'トンネルの作成、鍵の発行、ログインは、あなたがOpenAIの画面とご自分の端末で行います。Kagiroiは鍵を受け取りません。' }),
@@ -5715,11 +5892,11 @@
       const url = x.reach.mcpUrl;
       const tunnel = kind === 'dots';
       const usable = !!url && (x.reach.reach === 'declared_public' || tunnel);
-      const rows = [['名前', 'Kagiroi'], ['URL', tunnel ? 'トンネルの側で決まったURL' : '上の欄の値'], ['認証', 'OAuth（自動で登録します）'], ['クライアントIDとシークレット', 'なし。必須と言われたら、ここで止めます'], ['APIキー・パスワード', 'ありません。入れないでください'], ['続けて使う許可', 'つけると、取り消すまで使い続けられます'], ['操作ごとの確認', '残したままにします']];
+      const rows = [ASK_ROWS[0], ['URL', tunnel ? 'トンネルの側で決まったURL' : '上の欄の値'], ...ASK_ROWS.slice(1), ['続けて使う許可', 'つけると、取り消すまで使い続けられます'], ['操作ごとの確認', '残したままにします']];
       const sheet = '名前: Kagiroi\nURL: ' + (url || '') + '\n認証: OAuth（自動で登録）\nクライアントIDとシークレット: なし\nAPIキー・パスワード: なし';
       return [h('div', { class: 'urlrow' + (usable ? '' : ' off') }, h('code', { class: 'mono', 'aria-label': '相手に入れるURL' }, url || '—'), usable ? copyBtn(url, 'URL', 'URLをコピー') : null),
         tunnel ? h('p', { class: 'muted', text: 'これはトンネルの向け先です。ChatGPTに入れるのは、トンネルの側で決まったURLです。' }) : !usable ? h('p', { class: 'gd-gate' }, mark('triangle', 'amber', 14), h('span', { text: 'このURLは、このMacの中でしか使えません。公開の入口が決まると、ここに入ります。' })) : null,
-        h('table', { class: 'asktable' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '聞かれること' }), h('th', { scope: 'col', text: '答え' }))), h('tbody', null, rows.map(([k, v]) => h('tr', null, h('th', { scope: 'row', text: k }), h('td', { text: v }))))),
+        askTable(rows),
         activityBox(x),
         h('div', { class: 'gd-acts' }, btn('許可の画面が開いた', { variant: 'primary', on: () => openStep(kind, 'invite', true) }), usable && !tunnel ? btn('URLをコピー', { icon: 'copy', on: () => copy(url, 'URL') }) : null, kind === 'muse' && usable ? btn('登録の文をコピー', { icon: 'copy', on: () => copy(sheet, '登録の文') }) : null)];
     },
@@ -5730,7 +5907,7 @@
         const left = h('span', { class: 'code-bar' }, h('i', { style: { '--v': String(Math.max(0, Math.min(1, inv.leftMs / 300000))) } }));
         return [h('div', { class: 'code', data: { until: String(inv.expiresAt) } }, h('div', { class: 'code-chars mono', 'aria-label': '招待コード ' + inv.code.split('').join(' ') }, h('span', { text: inv.code.slice(0, 4) }), h('span', { text: inv.code.slice(5) })), h('p', { class: 'code-hidden', text: '画面が隠れている間は出しません' }),
           h('div', { class: 'code-side' }, h('b', { class: 'num' }, countDown(inv.expiresAt)), left)),
-          h('p', { class: 'gd-lead', text: '許可の画面に、あなたが入力します。AIや会話には渡しません。' }), h('p', { class: 'gd-strong', text: '入力する前に、その画面の「許可したあとの行き先」を見てください。' }),
+          h('p', { class: 'gd-lead', text: '許可の画面に、あなたが入力します。AIや会話には渡しません。' }), h('p', { class: 'gd-strong', text: '入力する前に、その画面の「許可したあとの行き先」を見てください。' + (KagiroiView.GUIDES[kind].place === 'mac' ? 'このMacのAIなら、127.0.0.1 か localhost です。' : '') }),
           h('p', { class: 'muted' }, 'あと ', countDown(inv.expiresAt), '。1回だけ使えます。', inv.wrong ? ' 違うコードが入力されました（' + inv.wrong + '回）。' : ''), activityBox(x, 3),
           h('div', { class: 'gd-acts' }, btn('コピー', { icon: 'copy', on: () => copy(inv.code.replace('-', ''), '招待コード') }), btn('取り消す', { variant: 'danger', on: e => cancelInvite(x.task.task_id, e.currentTarget) }))];
       }
@@ -5764,7 +5941,7 @@
     match(kind, m, x) {
       if (x.permit) return [h('p', { class: 'gd-lead', text: '許可しました' + (x.permit.admittedAt ? '（記録 #' + x.permit.admittedAt + '）' : '') + '。' })];
       const rows = (S.air.admissions || []).filter(a => a.task_id === (x.task && x.task.task_id) && a.state === 'pending');
-      const id = rows.some(a => a.admission_id === S.ui.matchPick) ? S.ui.matchPick : rows[0] && rows[0].admission_id;
+      const id = rows.some(a => a.admission_id === S.ui.matchPick) ? S.ui.matchPick : x.admission && rows.some(a => a.admission_id === x.admission.admission_id) ? x.admission.admission_id : rows[0] && rows[0].admission_id;
       const row = id ? listedRow(id) : null;
       const last = ((x.roster && x.roster.decided) || []).find(d => x.task && d.task_id === x.task.task_id && d.via !== 'attach');
       const was = last ? { denied: '前の申請は、' + KagiroiView.clockOf(last.decided_unix_ms) + ' に断りました。記録には何も残っていません。', expired: '前の申請は、時間が切れて消えました。', revoked: '前の申請は、許可の途中で取り消されました。' }[last.decision] : null;
@@ -5778,10 +5955,12 @@
       if (p.ladder.first) {
         const t = p.ladder.first, at = KagiroiView.observedAt(airInfo(p.taskId).observed, t.accepted);
         return [h('div', { class: 'gd-first' }, mark('disc', 'green', 20), h('div', null, h('b', { text: '最初の操作が記録されました' }), h('dl', { class: 'gd-kv' }, h('dt', { text: 'だれが' }), h('dd', null, marked(p.name), p.provider === KagiroiView.LOCAL_TEST_PROVIDER ? '（模擬クライアント）' : '（外部AI・提供元は未確認）'), h('dt', { text: '何を' }), h('dd', { text: KagiroiView.operationWord(t.operation) + 'を1回' }), h('dt', { text: '記録' }), h('dd', { class: 'num', text: '#' + t.sequence + (at ? '（このMacが ' + KagiroiView.clockOf(at) + ' に受け付け）' : '') })))),
-          h('p', { class: 'gd-unknown' }, h('b', { text: '分かっていないこと' }), p.provider === KagiroiView.LOCAL_TEST_PROVIDER ? '相手は練習の模擬クライアントです。MuseやChatGPTとつながることは、これでは分かりません。' : '相手が' + ({ openai_dots: 'OpenAI', meta_muse: 'Meta' }[p.provider] || 'その提供元') + 'かどうかは確かめていません。', 'これはMac側の記録で、Kagiroiの中での操作ではありません。')];
+          h('p', { class: 'gd-unknown' }, h('b', { text: '分かっていないこと' }), p.provider === KagiroiView.LOCAL_TEST_PROVIDER ? '相手は練習の模擬クライアントです。MuseやChatGPTとつながることは、これでは分かりません。' : p.onThisMac ? '名前は、あなたが決めたものです。相手が本当に' + (KagiroiView.GUIDES[kind].name || 'そのAI') + 'かどうかは確かめていません。' : '相手が' + ({ openai_dots: 'OpenAI', meta_muse: 'Meta' }[p.provider] || 'その提供元') + 'かどうかは確かめていません。', 'これはMac側の記録で、Kagiroiの中での操作ではありません。')];
       }
       const ask = 'Kagiroi の kagiroi_describe を呼んで、自分の役割とできる操作を教えてください。そのあと kagiroi_interact を1回だけ使って、progress に「つながりました」と送ってください。ファイルはまだ変えないでください。';
+      const lines = localLines(kind, x);
       return [h('p', { class: 'gd-lead', text: p.ladder.text }), ladderView(p.ladder, Date.now()),
+        lines && lines.start ? h('ol', { class: 'gd-lines' }, cmdStep(lines.start)) : null,
         kind === 'practice' ? h('p', { class: 'muted', text: '練習の相手は、ひとりでに発言を1回送ります。ターミナルの「6/6」を見てください。' })
           : [h('p', { text: '相手に、この文を1回送ってください。' }), h('div', { class: 'askbox' }, h('p', { text: ask }), copyBtn(ask, '最初の依頼', '最初の依頼をコピー'))],
         h('div', { class: 'gd-acts' }, kind === 'practice' ? null : btn('最初の依頼をコピー', { variant: 'primary', icon: 'copy', on: () => copy(ask, '最初の依頼') }), p.actions.undo ? btn('違う相手だった：取り消す', { variant: 'danger', icon: 'x', on: e => runStop('key', p, e.currentTarget) }) : null)];
@@ -5789,7 +5968,9 @@
     write(kind, m, x) {
       const p = x.permit;
       if (!p) return [];
-      if (p.writer) return [h('p', { class: 'gd-lead' }, marked(p.name), 'が、この作業の書き込み担当です。'), h('div', { class: 'gd-acts' }, btn('許可証を見る', { href: permitHref(p) }))];
+      if (p.writer) return [h('p', { class: 'gd-lead' }, marked(p.name), 'が、この作業の書き込み担当です。'),
+        h('p', { text: '相手に、この文を1回送ってください。何を頼んだかは、相手が Kagiroi から読みます。' }), h('div', { class: 'askbox' }, h('p', { text: KagiroiView.WORK_ASK }), copyBtn(KagiroiView.WORK_ASK, '本番の依頼', '本番の依頼をコピー')),
+        h('div', { class: 'gd-acts' }, btn('許可証を見る', { href: permitHref(p) }))];
       if (!p.canWrite) return [h('p', { class: 'gd-lead', text: '読むだけの許可です。書き込みも任せるには、できることを変えて、新しい許可証で入れ直します。' }), h('div', { class: 'gd-acts' }, btn('許可証を見る', { href: permitHref(p) }))];
       return [h('p', { class: 'gd-lead' }, marked(p.name), 'に、この作業の書き込みと検証を任せます。同時に任せられるのは1人です。'),
         p.ladder.reached < 4 ? h('p', { class: 'muted', text: 'まだ連絡は来ていません。任せても、最初の記録があるまで「書いている」とは出しません。' }) : null,
@@ -5829,7 +6010,7 @@
     const clash = h('small', { class: 'mt-clash', role: 'status', 'aria-live': 'polite' });
     const input = keep('guide-name:' + kind, () => h('input', { class: 'input gd-name', id: 'gd-name-' + kind, value: f.name, maxlength: '64', spellcheck: 'false', autocomplete: 'off', 'aria-label': '名前', placeholder: '例: アシスタント' }));
     const check = () => { const hit = KagiroiView.nameClash(f.name, permits().living); const made = KagiroiView.admissionApproval({ displayName: f.name, provider: 'other' }); clash.textContent = hit ? hit.text : f.name && made.error ? made.error.text : ''; return !hit && !made.error; };
-    input.oninput = () => { f.name = input.value; check(); paintDraft(); };
+    input.oninput = () => { f.name = input.value; f.named = true; check(); paintDraft(); };
     check();
     return h('label', { class: 'field' }, h('span', { text: '名前（あなたが決める）' }), input, clash);
   }
@@ -5849,11 +6030,12 @@
     const path = h('textarea', { class: 'input mono', rows: '2', spellcheck: 'false', placeholder: 'README.md\ndocs', 'aria-label': '変えてよい場所（1行に1つ）' });
     const readPath = h('textarea', { class: 'input mono', rows: '2', spellcheck: 'false', placeholder: '空なら、変えてよい場所と同じです', 'aria-label': '読んでよい場所（1行に1つ）' });
     const tests = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'テストの実行' }), seen = h('input', { type: 'checkbox' });
+    const profile = h('select', { class: 'input', 'aria-label': '検証の方法' }, h('option', { value: 'rust_cargo_test', text: 'cargo test（隔離、ネットワークなし）' }), h('option', { value: 'kagiroi_development_cycle', text: 'Kagiroiの開発サイクル' }));
+    const meets = scopeNote(() => KagiroiView.pathList(path.value), { profile, resident: true, field: path, implicitRead: true });
     const seenRow = h('label', { class: 'kp-warn gd-seen', hidden: true }, seen, h('span', { text: 'テストを走らせている間は、読んでよい場所の外も見えます（この版のファイルすべて）。' }));
-    const work = h('div', { class: 'gd-workform', hidden: true }, h('label', { class: 'field' }, h('span', { text: '何を' }), intent), h('div', { class: 'gd-two' }, h('label', { class: 'field' }, h('span', { text: '変えてよい場所' }), path), h('label', { class: 'field' }, h('span', { text: '読んでよい場所' }), readPath)), h('label', { class: 'gd-switch' }, tests, h('span', null, h('b', { text: 'テストの実行' }), h('small', { text: 'ネットワークなしの、隔離した場所で動かします。' }))), seenRow);
+    const work = h('div', { class: 'gd-workform', hidden: true }, h('label', { class: 'field' }, h('span', { text: '何を' }), intent, h('small', { class: 'muted', text: KagiroiView.INTENT_NOTE })), h('div', { class: 'gd-two' }, h('label', { class: 'field' }, h('span', { text: '変えてよい場所' }), path), h('label', { class: 'field' }, h('span', { text: '読んでよい場所' }), readPath)), meets, h('p', { class: 'muted', text: '何人かに同時に頼むときは、AIごとに作業を分け、変えてよい場所が重ならないようにします。' }), h('label', { class: 'gd-switch' }, tests, h('span', null, h('b', { text: 'テストの実行' }), h('small', { text: 'ネットワークなしの、隔離した場所で動かします。' }))), seenRow);
     const radio = (id, title, text) => { const r = h('input', { type: 'radio', name: 'gd-scope-' + kind, value: id, checked: f.scope === id ? true : null }); r.addEventListener('change', () => { f.scope = id; f.ops = null; show(); }); return h('label', { class: 'gd-card' }, r, h('span', null, h('b', { text: title }), h('small', { text }))); };
     const ops = h('div', { class: 'gd-ops' });
-    const profile = h('select', { class: 'input', 'aria-label': '検証の方法' }, h('option', { value: 'rust_cargo_test', text: 'cargo test（隔離、ネットワークなし）' }), h('option', { value: 'kagiroi_development_cycle', text: 'Kagiroiの開発サイクル' }));
     const cand = h('select', { class: 'input', 'aria-label': '検証に出せる回数' }, [1, 2, 3].map(n => h('option', { value: String(n), text: n + '回', selected: n === 3 ? true : null })));
     const handoff = h('input', { type: 'checkbox' });
     const more = h('details', { class: 'details-plain gd-more' }); smoothDetails(more);
@@ -5883,17 +6065,20 @@
     }
     untilBox.replaceChildren(untilField(kind, null));
     intent.addEventListener('input', () => { f.intent = intent.value; paintDraft(); });
-    path.addEventListener('input', () => { f.path = path.value; paint(); });
+    path.addEventListener('input', () => { f.path = path.value; meets._paint(); paint(); });
     readPath.addEventListener('input', () => { f.read = readPath.value; paint(); });
     tests.addEventListener('change', () => { f.tests = tests.checked; f.ops = null; if (!tests.checked) seen.checked = false; paint(); });
     seen.addEventListener('change', () => { f.seen = seen.checked; });
     handoff.addEventListener('change', () => { const set = new Set(guideGrant(kind, null).operations); if (handoff.checked) set.add('handoff'); else set.delete('handoff'); f.ops = set; paint(); });
-    const el = h('form', { class: 'gd-form', novalidate: true }, nameField(kind), h('div', { class: 'field' }, h('span', { text: '提供元' }), h('p', { class: 'gd-prov' }, glyph('owner'), h('span', { text: (KagiroiView.RESIDENT_PROVIDERS.find(p => p.id === g.provider) || {}).label + '（この道で決まっています。Kagiroiは確かめません）' }))),
+    const el = h('form', { class: 'gd-form', novalidate: true }, nameField(kind), h('div', { class: 'field' }, h('span', { text: '提供元' }), h('p', { class: 'gd-prov' }, glyph('owner'), h('span', { text: (KagiroiView.RESIDENT_PROVIDERS.find(p => p.id === g.provider) || {}).label + (g.route === 'terminal' ? '（このMacのAIは、どれも「その他」と記録します。Kagiroiは確かめません）' : '（この道で決まっています。Kagiroiは確かめません）') }))),
       h('div', { class: 'gd-cards', role: 'radiogroup', 'aria-label': '任せること' }, radio('talk', 'まず話すだけ（おすすめ）', '見えるもの README.md ・ 読む、発言する ・ 1日'), radio('work', '作業を頼む', '変えてよい場所を決めて、書き込みも任せられるようにします')), work, untilBox, more, read, pickOpen, msg,
       h('div', { class: 'gd-acts' }, go1, h('small', { class: 'muted', text: 'まだ、だれにも何も許しません。' })));
     el.addEventListener('submit', async e => {
       e.preventDefault();
       const say1 = (text, tone) => { msg.className = 'form-msg' + (tone ? ' ' + tone : ''); msg.textContent = text; };
+      const scopeBefore = [f.scope, path.value, profile.value];
+      const selectionPending = () => f.scope === 'work' && meets._selecting();
+      if (selectionPending()) { say1('ファイルの選択を反映するか、選択を解除してください。', 'error'); return; }
       const made0 = KagiroiView.admissionApproval({ displayName: f.name, provider: g.provider });
       if (made0.error) { say1(made0.error.text, 'error'); return; }
       const hit = KagiroiView.nameClash(f.name, permits().living);
@@ -5903,6 +6088,9 @@
       let head = null;
       try { head = ((await TaskApi.source()).head) || {}; } catch (_) { head = {}; }
       if (!head.commit) { say1('元のソースを確かめられません。', 'error'); go1.disabled = false; return; }
+      if (selectionPending() || scopeBefore[0] !== f.scope || scopeBefore[1] !== path.value || scopeBefore[2] !== profile.value) {
+        say1('変更範囲をもう一度確認してください。', 'error'); go1.disabled = false; return;
+      }
       const now = Date.now(), talk = f.scope === 'talk', grant = guideGrant(kind, null);
       const text = talk ? f.name.trim() + 'とつながることを確かめる' : intent.value.trim();
       const draft = KagiroiView.residentDraft(f.draft, { intent: (kind === 'practice' && text ? KagiroiView.PRACTICE : '') + text, pathScope: talk ? 'README.md' : path.value, readScope: talk ? 'README.md' : readPath.value.trim() || path.value, profile: talk ? 'rust_cargo_test' : profile.value, executeTests: !talk && tests.checked, baseVisible: !talk && seen.checked, maxCandidates: Number(cand.value),
@@ -5945,19 +6133,19 @@
   // このMac ─ 入口 ─ 相手, as lines: solid where a request came over that leg
   // in this run, dashed where none has, a gap where Kagiroi cannot know.
   function routeDrawing(kind, x) {
-    const some = ((x.roster && x.roster.activity) || []).some(a => Number(a.count) > 0);
+    const some = KagiroiView.guideHeard(kind, x.roster, x.permit);
     const relayed = !!(x.reach && x.reach.relayedAt);
-    const practice = kind === 'practice', dots = kind === 'dots';
-    const who = KagiroiView.GUIDES[kind].name || 'ほかの外部AI';
+    const g = KagiroiView.GUIDES[kind], practice = kind === 'practice', near = g.place === 'mac', dots = kind === 'dots';
+    const who = near && !practice ? guideForm(kind).name || 'このMacのAI' : g.name || 'ほかの外部AI';
     const slim = innerWidth < 560, W = slim ? 336 : 600, half = slim ? 46 : 56, X = slim ? [47, 168, 289] : [60, 300, 540];
-    const s = svgEl('svg', { viewBox: '0 0 ' + W + ' 88', class: 'route', role: 'img', 'aria-label': 'このMacの入口と' + who + 'のあいだ: ' + (practice ? (some ? '要求が届いています' : 'まだ何も届いていません') : dots ? (some ? '入口に要求が届いています。トンネルの先は見えません' : 'トンネルの先は見えません') : relayed ? '中継を通った要求が届いています' : '公開の入口は未決定か、まだ何も届いていません') });
+    const s = svgEl('svg', { viewBox: '0 0 ' + W + ' 88', class: 'route', role: 'img', 'aria-label': 'このMacの入口と' + who + 'のあいだ: ' + (near ? (some ? '要求が届いています' : 'まだ何も届いていません') : dots ? (some ? '入口に要求が届いています。トンネルの先は見えません' : 'トンネルの先は見えません') : relayed ? '中継を通った要求が届いています' : '公開の入口は未決定か、まだ何も届いていません') });
     const node = (x0, label, sub) => { s.append(svgEl('rect', { x: x0 - half, y: 22, width: half * 2, height: 44, rx: 10, class: 'node' })); const t = svgEl('text', { x: x0, y: sub ? 41 : 48, class: 't' }); t.textContent = label; s.append(t); if (sub) { const u = svgEl('text', { x: x0, y: 57, class: 'u' }); u.textContent = sub; s.append(u); } };
     const leg = (a, b, cls) => s.append(svgEl('line', { x1: a, y1: 44, x2: b, y2: 44, class: 'leg ' + cls }));
     const word = (x0, text) => { const t = svgEl('text', { x: x0, y: 34, class: 'w' }); t.textContent = text; s.append(t); };
-    node(X[0], 'このMac', '作業サーバー'); node(X[1], '入口', x.reach && x.reach.port ? (slim ? '' : '127.0.0.1') + ':' + x.reach.port : 'なし'); node(X[2], who, practice ? (slim ? '模擬' : '模擬クライアント') : '相手');
+    node(X[0], 'このMac', '作業サーバー'); node(X[1], '入口', x.reach && x.reach.port ? (slim ? '' : '127.0.0.1') + ':' + x.reach.port : 'なし'); node(X[2], who, practice ? (slim ? '模擬' : '模擬クライアント') : near ? 'このMacの中' : '相手');
     const edge = half + 2, mid = (X[1] + X[2]) / 2;
     leg(X[0] + edge, X[1] - edge, some ? 'solid' : 'dashed');
-    if (practice) leg(X[1] + edge, X[2] - edge, some ? 'solid' : 'dashed');
+    if (near) leg(X[1] + edge, X[2] - edge, some ? 'solid' : 'dashed');
     else { const room = slim ? 8 : 28; if (!slim) leg(X[1] + edge, mid - room, 'dashed'); word(mid, slim ? '' : '見えません'); if (!slim || relayed) leg(mid + room, X[2] - edge, relayed ? 'solid' : 'dashed'); s.append(svgEl('circle', { cx: mid, cy: 44, r: 3, class: 'gap' }), svgEl('circle', { cx: mid - (slim ? 9 : 12), cy: 44, r: 2, class: 'gap' }), svgEl('circle', { cx: mid + (slim ? 9 : 12), cy: 44, r: 2, class: 'gap' })); if (slim) { const t = svgEl('text', { x: mid, y: 80, class: 'w' }); t.textContent = '見えません'; s.append(t); } }
     return h('div', { class: 'route-box' }, s);
   }
@@ -6024,7 +6212,7 @@
         el.body.hidden = !isOpen; el.body.setAttribute('aria-label', s.title);
         fill(el.hd, JSON.stringify([s.n, s.title, s.state, s.brief]), () => [stepMark(s), h('span', { class: 'gd-num num', text: String(s.n) }), h('span', { class: 'gd-tt' }, h('b', { text: s.title }), s.brief ? h('small', { text: s.brief }) : null), h('span', { class: 'gd-word', text: STEP_WORD[s.state] }), icon('chevD', 14, 'chev')]);
         if (isOpen) {
-          fill(el.body, JSON.stringify([s.id, s.state, s.lock, keyBase, x.permit ? permitKey(x.permit) : null]), () => (s.state === 'locked' && s.lock ? [h('p', { class: 'gd-lock' }, mark('lock', '', 16), h('span', { text: s.lock })), x.gate && !x.gate.open && s.lock === x.gate.text ? hintLine() : null, !x.pageOk && s.lock.startsWith('localhost') ? btn('localhostで開き直す', { icon: 'external', href: TaskApi.passkeyPage().url }) : null] : GUIDE_BODY[s.id](kind, m, x)));
+          fill(el.body, JSON.stringify([s.id, s.state, s.lock, keyBase, x.permit ? permitKey(x.permit) : null, s.id === 'route' || s.id === 'first' ? guideForm(kind).name : null]), () => (s.state === 'locked' && s.lock ? [h('p', { class: 'gd-lock' }, mark('lock', '', 16), h('span', { text: s.lock })), x.gate && !x.gate.open && s.lock === x.gate.text ? hintLine() : null, !x.pageOk && s.lock.startsWith('localhost') ? btn('localhostで開き直す', { icon: 'external', href: TaskApi.passkeyPage().url }) : null] : GUIDE_BODY[s.id](kind, m, x)));
         }
         wanted.push(el.li);
       }
@@ -6049,13 +6237,14 @@
       mark(shape, tone, 16), h('div', { class: 'dq-main' }, h('small', { text: d.label }), h('b', null, marked(d.title)), open ? h('p', { text: d.text }) : null, open && d.work ? h('p', { class: 'muted' }, marked(d.work)) : null),
       h('div', { class: 'dq-acts' }, btn(act.label, { variant: open && d.kind !== 'nowriter' ? 'primary' : null, href: act.href, on: act.on })));
   }
+  const GUIDE_ICON = { command: 'flask', terminal: 'terminal', tunnel: 'plug', public: 'globe' };
   function guideCards() {
     const r = reach(), practiced = airTasksAll().some(t => KagiroiView.isPractice(t) && (t.external.residents || []).some(x => { const p = permitFor(t.task_id, x.subject_id); return p && p.firstOk; }));
     const ready = airTasksAll().filter(t => !TERMINAL.has(t.state) && !t.cancel_requested && t.external.expired !== true && !(t.external.residents || []).length && !KagiroiView.isPractice(t)).length;
     const pub = r.reach === 'declared_public';
-    const state = { practice: practiced ? '練習済み' : 'おすすめ', dots: null, muse: ready ? 'Muse: 用意できた作業 ' + ready + '件・公開の入口は' + (pub ? '名乗り中' : '未決定') : null, other: null };
+    const state = { practice: practiced ? '練習済み' : 'おすすめ', muse: ready ? 'Muse: 用意できた作業 ' + ready + '件・公開の入口は' + (pub ? '名乗り中' : '未決定') : null };
     return h('section', { class: 'ai-sec', 'aria-labelledby': 'ai-welcome' }, h('h2', { id: 'ai-welcome', text: '迎える' }),
-      h('div', { class: 'ai-cards' }, Object.values(KagiroiView.GUIDES).map(g => h('a', { class: 'ai-card ' + g.id, href: '#/ai/new/' + g.id }, h('span', { class: 'ai-cardtop' }, icon({ practice: 'flask', dots: 'plug', muse: 'globe', other: 'plus' }[g.id], 16), h('b', { text: g.short || g.title })), h('p', { text: g.card }), state[g.id] ? h('small', { class: g.id === 'practice' && !practiced ? 'rec' : null, text: state[g.id] }) : null))));
+      KagiroiView.GUIDE_PLACES.map(place => [h('h3', { class: 'ai-place' }, place.label, h('small', { text: place.note })), h('div', { class: 'ai-cards' }, Object.values(KagiroiView.GUIDES).filter(g => g.place === place.id).map(g => h('a', { class: 'ai-card ' + g.id, href: '#/ai/new/' + g.id }, h('span', { class: 'ai-cardtop' }, icon(GUIDE_ICON[g.route], 16), h('b', { text: g.short || g.title })), h('p', { text: g.card }), state[g.id] ? h('small', { class: g.id === 'practice' && !practiced ? 'rec' : null, text: state[g.id] }) : null)))]));
   }
   function aiHome() {
     setTitle('外部AI');
@@ -6148,8 +6337,23 @@
     return known;
   }
   const candKey = t => { const c = (t && S.candidates && S.candidates.get(t.task_id)) || {}; return JSON.stringify([c.key, c.loading, !!c.view, c.error ? c.error.message : null]); };
-  function changesBlock(t) {
-    const cand = KagiroiView.candidateOf(t), c = candidateText(t);
+  function failureDetails(taskId, name) {
+    const body = h('div', { class: 'mono' });
+    const details = trackDetails(h('details', { class: 'fix-reason' }, h('summary', { text: '検査が止まった理由' }), body),
+      taskId + ':failure:' + name, false);
+    details.addEventListener('toggle', async () => {
+      if (!details.open || body.childElementCount) return;
+      body.textContent = '記録を読んでいます…';
+      try {
+        const lines = KagiroiView.failureLines(JSON.parse(await TaskApi.artifactText(taskId, name)));
+        if (!lines.length) throw new Error();
+        body.replaceChildren(...lines.map(text => h('div', { text })));
+      } catch (_) { body.textContent = '検査の記録を読み取れません。'; }
+    });
+    return details;
+  }
+  function changesBlock(t, cand = KagiroiView.candidateOf(t)) {
+    const c = candidateText(t);
     const omitted = c.view ? c.view.diff_omitted || [] : [];
     const reasons = { binary: '文字のファイルではない', too_large: '大きすぎる', base_not_regular: '元が通常のファイルではない', base_unreadable: '元を読めない', over_total: '表示できる大きさを超えた' };
     const writers = KagiroiView.writersByVersion(t);
@@ -6157,12 +6361,20 @@
       cand.unsaved ? h('p', { class: 'gd-gate' }, mark('ring', 'blue', 14), h('span', { text: cand.unsaved.label + '。保存されるまで候補には入りません。' })) : null,
       cand.blocked.length ? h('p', { class: 'gd-gate red' }, mark('hatched', 'red', 14), h('span', null, cand.blockedText, ' ', h('a', { href: '#/tasks/' + enc(t.task_id) + '?tab=unknown', text: '確かめる' }))) : null,
       cand.lastExecute ? h('p', { class: 'ai-line' }, mark(cand.lastExecute.tone === 'green' ? 'disc' : cand.lastExecute.tone === 'red' ? 'hatched' : 'ring', cand.lastExecute.tone === 'green' ? 'green' : cand.lastExecute.tone, 14), h('span', { text: cand.lastExecute.text }), h('span', { class: 'muted num', text: '記録 #' + cand.lastExecute.sequence })) : null,
-      cand.fixed.length ? h('ul', { class: 'fixlist' }, cand.fixed.map(x => h('li', null, mark(x.passed && x.current ? 'disc' : x.passed ? 'ring' : !x.outcome ? 'ring' : 'triangle', x.passed && x.current ? 'green' : !x.outcome ? 'blue' : x.passed ? '' : 'amber', 14), h('b', { text: '版' + x.revision }), h('span', { text: x.verification }), x.note ? h('small', { class: 'muted', text: x.current ? '' : '古い版の結果です。いまの版ではありません。' }) : null,
+      cand.fixed.length ? h('ul', { class: 'fixlist' }, cand.fixed.map(x => h('li', null, mark(x.passed && x.current ? 'disc' : x.passed ? 'ring' : !x.outcome ? 'ring' : 'triangle', x.passed && x.current ? 'green' : !x.outcome ? 'blue' : x.passed ? '' : 'amber', 14), h('b', { text: x.label }), h('span', { text: x.verification }), x.note ? h('small', { class: 'muted', text: x.current ? '' : '古い版の結果です。いまの版ではありません。' }) : null,
+        x.failureReport ? failureDetails(t.task_id, x.failureReport) : null,
         x.canReview ? btn('レビューに出す', { size: 'sm', icon: 'eye', title: '検証に合格したこの版を、あなたの確認に出します（何も許しません）', on: async e => {
           const b = e.currentTarget; b.disabled = true;
           try { await TaskApi.requestReview(t.task_id, x.fix_id); toast('レビューに出しました', 'plain'); await reread([t.task_id]); }
           catch (err) { b.disabled = false; toast(refusal(err), 'error'); }
+        } }) : null,
+        x.canBoot ? btn(x.boot.run ? 'もう一度、隔離の外で検査する' : '差分を読んで、検査を走らせる', { size: 'sm', icon: 'key', title: 'この変更をこのMacで動かし、OSの起動まで確かめます（パスキー）', on: () => openBootCheckSheet(t, x) }) : null,
+        x.boot.canStop ? btn('検査を止める', { size: 'sm', icon: 'stop', on: async e => {
+          const b = e.currentTarget; b.disabled = true;
+          try { await TaskApi.stopBootCheck(t.task_id, x.fix_id); toast('検査を止めるよう頼みました', 'plain'); await reread([t.task_id]); }
+          catch (err) { b.disabled = false; toast(refusal(err), 'error'); }
         } }) : null))) : null,
+      S.detail && S.detail.task_id === t.task_id && KagiroiView.bootHoldText(S.detailBootHold) ? h('p', { class: 'gd-gate' }, mark('ring', 'blue', 14), h('span', { text: KagiroiView.bootHoldText(S.detailBootHold) })) : null,
       writers.length ? writerList(writers) : null,
       c.loading && !c.view ? skeleton(3)
         : c.error ? h('p', { class: 'gd-gate red' }, mark('hatched', 'red', 14), h('span', { text: '変更を読めません。' + refusal(c.error) }))
@@ -6186,40 +6398,129 @@
     const line = e => {
       const codes = (e.codes || []).filter(Boolean);
       return e.kind === 'ai'
-        ? h('li', { class: 'rec-ai' }, h('span', { class: 'rec-n num', text: '#' + e.sequence }), h('div', null, h('p', { class: 'rec-aihead' }, glyph('claimed'), h('b', { text: e.label || 'AIの説明' }), h('span', null, marked(e.who || '')), e.scopeLabel ? h('span', { class: 'chip', text: e.scopeLabel }) : null), h('p', { class: 'rec-words' }, marked(e.text))), h('time', { class: 'num', text: e.at ? KagiroiView.clockOf(e.at) : '' }), copyNumber(e))
-        : h('li', { class: 'rec-fact ' + (e.tone || '') }, h('span', { class: 'rec-n num', text: '#' + e.sequence }), h('div', null, h('span', null, marked(e.label)), e.who ? h('small', { class: 'muted' }, marked(e.who)) : null, codes.length ? (() => { const d = h('details', { class: 'rec-codes' }); d.append(h('summary', { text: '符号' }), h('span', { class: 'mono', text: codes.join(' ') })); return d; })() : null), h('time', { class: 'num', text: e.at ? KagiroiView.clockOf(e.at) : '' }), copyNumber(e));
+        ? h('li', { class: 'rec-ai' }, h('span', { class: 'rec-n num', text: '#' + e.sequence }), h('div', null, h('p', { class: 'rec-aihead' }, glyph('claimed'), h('b', { text: e.label || 'AIの説明' }), h('span', null, marked(e.who || '')), e.scopeLabel ? h('span', { class: 'chip', text: e.scopeLabel }) : null), h('p', { class: 'rec-words' }, marked(e.text)), e.proposal ? h('div', { class: 'rec-next' }, h('span', { class: 'muted', text: '変える場所' }), e.proposal.places.map(p => h('code', { text: p })), btn('下書きにする', { size: 'sm', icon: 'plus', on: () => draftProposal(e) })) : null), h('time', { class: 'num', text: e.at ? KagiroiView.clockOf(e.at) : '' }), copyNumber(e))
+        : h('li', { class: 'rec-fact ' + (e.tone || '') }, h('span', { class: 'rec-n num', text: '#' + e.sequence }), h('div', null, h('span', null, marked(e.label)), e.attempt ? h('small', { class: 'muted num', text: e.attempt }) : null, e.who ? h('small', { class: 'muted' }, marked(e.who)) : null, codes.length ? (() => { const d = h('details', { class: 'rec-codes' }); d.append(h('summary', { text: '符号' }), h('span', { class: 'mono', text: codes.join(' ') })); return d; })() : null), h('time', { class: 'num', text: e.at ? KagiroiView.clockOf(e.at) : '' }), copyNumber(e));
     };
     return h('section', { class: 'ai-block', 'aria-label': '記録' }, h('header', { class: 'ai-bhead' }, h('h2', { text: '記録' }), h('span', { class: 'muted', text: '時刻は、この起動で受け付けた分だけです' })), seg,
       shown.length ? h('ol', { class: 'rec' }, shown.map(g => h('li', { class: 'rec-group' }, h('ul', null, g.map(line))))) : h('p', { class: 'ai-quiet', text: filter === 'all' ? 'まだ、記録された操作はありません。' : 'この絞り込みに当たる記録はありません。' }),
       order.length > max ? btn('残り ' + (order.length - max) + '件を出す', { size: 'sm', on: () => { S.ui.recMore = true; update(); } }) : null,
-      h('p', { class: 'muted small', text: '「AIの説明」は相手が書いたものです。状態は、記録の事実だけから出しています。' }));
+      h('p', { class: 'muted small', text: '「AIの説明」と「次の仕事の提案」は、相手が書いたものです。提案だけでは何も始まりません。状態は、記録の事実だけから出しています。' }));
   }
+  const draftProposal = e => { S.ui.proposal = KagiroiView.proposalDraft(e); S.ui.newMode = 'resident'; go('#/new'); };
   const copyNumber = e => h('button', { class: 'icon-btn rec-copy', type: 'button', 'aria-label': '記録番号 #' + e.sequence + ' をコピー', title: '記録番号をコピー', on: { click: () => copy('#' + e.sequence, '記録番号') } }, icon('copy', 13));
+  function openTeam(t, mac, entrance) {
+    const enough = () => {
+      const g = generation();
+      return g && g.leftMs >= 1860000 && g.requests >= 16;
+    };
+    const short = '検査の受付には作業サーバーの残り時間が最低31分必要です。新しく起動してから進めてください。';
+    if (!enough()) { toast(short, 'error'); return; }
+    const guest = KagiroiView.teamInvites(t, 'guest');
+    const destination = ' --url ' + shellWord(new URL(entrance.describe_url).origin)
+      + ' --target ' + shellWord(entrance.target_nonce);
+    const msg = h('p', { class: 'sign-msg', role: 'status', 'aria-live': 'polite' });
+    const close = btn('閉じる', { on: closeOverlay });
+    let active = true, bundle = null;
+    const mode = segmented({ label: '2人の作業場所', value: 'mac', size: 'md', options: [
+      { id: 'mac', label: 'Macのモデル' }, { id: 'guest', label: 'Kagiroi内で学習', disabled: !guest },
+    ], onChange: paint });
+    const steps = h('div', { class: 'team-steps' });
+    function paint() {
+      const inside = mode.seg.value === 'guest';
+      const [writer, reader] = (inside ? guest : mac).map(spec => spec.label.display_name);
+      const command = inside ? 'python3 -I -S tools/kagiroi_resident_client/guest_team.py' + destination + ' --spec out/review/examples.json --out guest-trial-' + t.task_id.slice(5, 17)
+        : toolLine('team.py') + destination;
+      steps.replaceChildren(
+        h('p', { text: inside
+          ? '2人が例から条件を学びます。Nagi が決定木で境界のテストを作り、不合格を確認すると Sora が式を組み立てて直します。'
+          : 'Qwen が検査の観点を提案し、Muse が案を書きます。Qwen が読み直し、必要なら修正してから隔離検査に出します。' }),
+        h('p', { class: 'mono', text: t.request.work.path_scope[0] }),
+        h('p', { text: inside
+          ? 'Rustの反復処理に限り、第2引数に応じて返す件数を確かめます。ARM64の試験用OSを1台起動します。依頼の受付と2回の隔離検査はMacで行います。'
+          : t.request.work.max_candidates > 1
+            ? '落ちたテストを特定できたら、1回だけ2人で直して新しい版を検査します。最初の不合格も記録に残ります。'
+            : '検査は1回です。不合格のときはその記録を残して停止します。' }),
+        h('p', { text: inside
+          ? '1. サーバーとは別の検査用コピーに out/review/examples.json を用意し、そのコピーの直下で実行します（Python 3.11以上）。'
+          : '1. このMacのターミナルで常駐クライアントを起動します。両モデルはインストール済みで停止中のものを順に使います。' }),
+        cmdBox(command, '起動コマンド', '起動コマンドをコピー'),
+        h('p', { text: '2. 招待を作ってコピーし、起動したクライアントにだけ貼り付けてください。招待には秘密のコードが含まれます。' }),
+        h('p', { text: '3. 申請を確認して2人の参加を許可し、' + writer + ' を書き込み担当にします。' + reader + ' は読み取りと発言だけです。' }));
+    }
+    paint();
+    const send = btn('招待をコピー', { disabled: true, on: () => {
+      if (bundle) copy(bundle, '2人分の招待', ok => { if (ok) msg.textContent = 'チームの入力欄に貼り付け、参加申請を2件確認してください。'; });
+    } });
+    const create = btn('2人を招待する', { variant: 'primary', icon: 'plus', on: async () => {
+      if (!enough()) { msg.textContent = short; return; }
+      const invites = mode.seg.value === 'guest' ? guest : mac;
+      const other = mode.seg.value === 'guest' ? 'mac' : 'guest';
+      mode.seg.disable(other, true);
+      create.disabled = true;
+      const made = [];
+      try {
+        for (const spec of invites) {
+          const a = await TaskApi.invite(spec);
+          made.push(a);
+          if (!active || a.target_nonce !== entrance.target_nonce || a.task_id !== t.task_id ||
+              a.role !== spec.role || !a.code || !a.invitation_id) throw new Error();
+        }
+        bundle = JSON.stringify({ schema: 'kagiroi.resident.team.v1', task: t.task_id, commit: t.request.source.commit,
+          invites: made.map(a => [a.invitation_id, a.code]) });
+        msg.textContent = '招待の有効時間は5分です。2人分をまとめてコピーできます。';
+        send.disabled = false;
+        send.focus();
+      } catch (_) {
+        const results = await Promise.allSettled(made.map(a => TaskApi.cancelInvitation(a.invitation_id)));
+        const note = results.some(r => r.status === 'rejected') ? '一部の取り消しを確認できません。招待一覧を確認してください。' : '招待を作れませんでした。作業と接続先を確認してください。';
+        if (active) {
+          msg.textContent = note;
+          if (results.every(r => r.status === 'fulfilled')) {
+            create.disabled = false;
+            mode.seg.disable(other, !guest);
+          }
+        } else toast(note, 'error');
+      }
+    } });
+    const title = h('h2', { id: 'team-title', text: 'このMacで2人に頼む', tabindex: '-1' });
+    const card = h('div', { class: 'signsheet team-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'team-title' },
+      h('header', { class: 'sign-head' }, title),
+      h('div', { class: 'sign-body' }, mode,
+        guest ? null : h('p', { class: 'muted', text: 'Kagiroi内の学習には、Rustのファイル1件と2回分の検査枠が必要です。' }), steps),
+      h('footer', { class: 'sign-foot' }, h('p', { class: 'sign-note', text: '開始後も検査までです。承認・統合・OSへの反映は行いません。' }),
+        msg, h('div', { class: 'acts' }, close, create, send)));
+    trapFocus(card);
+    openOverlay([h('div', { class: 'scrim', on: { click: closeOverlay } }), h('div', { class: 'sheet-wrap' }, card)],
+      title, () => { active = false; bundle = null; });
+  }
   function residentPanel(t) {
+    const pair = KagiroiView.teamInvites(t), entrance = S.ctx && S.ctx.resident_entrance;
     const ps = permits(), mine = ps.living.concat(ps.ended).filter(p => p.taskId === t.task_id);
     const holds = KagiroiView.startHoldsOf(S.detailStartHolds);
-    const r = KagiroiView.reviewOf(t), ext = t.external || {};
+    const r = KagiroiView.reviewOf(t), ext = t.external || {}, cand = KagiroiView.candidateOf(t);
     const usage = ext.usage || {};
     const ids = trackDetails(h('details', { class: 'kp-ids details-plain' }), t.task_id + ':resident-ids', false);
-    ids.append(h('summary', null, icon('chevD', 14, 'chev'), '技術的な識別子'), h('dl', { class: 'kp-idlist' }, h('dt', { text: 'Task ID' }), h('dd', { class: 'mono', text: t.task_id }), h('dt', { text: 'grant_epoch / writer_epoch' }), h('dd', { class: 'mono', text: ext.grant_epoch + ' / ' + ext.writer_epoch }), h('dt', { text: 'candidate_head' }), h('dd', { class: 'mono', text: ext.candidate_head || '—' }), (ext.fixed || []).map(x => [h('dt', { text: '版' + x.workspace_revision }), h('dd', { class: 'mono', text: x.fix_id })])));
+    ids.append(h('summary', null, icon('chevD', 14, 'chev'), '技術的な識別子'), h('dl', { class: 'kp-idlist' }, h('dt', { text: 'Task ID' }), h('dd', { class: 'mono', text: t.task_id }), h('dt', { text: 'grant_epoch / writer_epoch' }), h('dd', { class: 'mono', text: ext.grant_epoch + ' / ' + ext.writer_epoch }), h('dt', { text: 'candidate_head' }), h('dd', { class: 'mono', text: ext.candidate_head || '—' }), cand.fixed.map(x => [h('dt', { text: x.label }), h('dd', { class: 'mono', text: x.fix_id })])));
     return h('div', { class: 'ai tab' + (KagiroiView.isPractice(t) ? ' practice' : '') },
       h('p', { class: 'tab-scope' }, KagiroiView.residentScope(t).map(s => h('span', { class: 'pill outline', text: s.label })), h('span', { class: 'muted', text: 'このMacの作業サーバーの記録です。' + (Number.isFinite(Number(usage.wall_time_ms)) ? ' テストに使った時間 ' + fmtMs(Number(usage.wall_time_ms)) + '。' : '') })),
       holds.length ? h('p', { class: 'gd-gate' }, mark('ring', 'blue', 14), h('span', null, holds.map(x => h('span', { class: 'holdline', text: x.text })))) : null,
       r ? reviewStrip(t, r) : null,
+      pair && entrance && !entrance.closed && entrance.describe_url && entrance.target_nonce
+        ? h('div', { class: 'gd-acts' }, btn('このMacで2人に頼む', { icon: 'plus', variant: 'primary', on: () => openTeam(t, pair, entrance) })) : null,
       mine.length ? mine.filter(p => !p.ended).map(p => permitCard(p)).concat(mine.filter(p => p.ended).map(p => permitRow(p))) : h('div', { class: 'tab-empty' }, h('p', { text: 'この作業には、まだだれもいません。' }), btn('外部AIを迎える', { variant: 'primary', icon: 'plus', on: e => openWelcome(e.currentTarget, t) })),
       mine.some(p => !p.ended) && !TERMINAL.has(t.state) ? h('div', { class: 'gd-acts' }, btn('外部AIを迎える', { icon: 'plus', on: e => openWelcome(e.currentTarget, t) }), mine.filter(p => !p.ended && p.canWrite).length > 1 || ext.handoff ? btn('交代', { icon: 'updown', href: '#/tasks/' + enc(t.task_id) + '?tab=handover' }) : null) : null,
-      changesBlock(t), recordBlock(t, null), ids, h('p', { class: 'muted small', text: KagiroiView.SCOPE_NOTE }));
+      changesBlock(t, cand), recordBlock(t, null), ids, h('p', { class: 'muted small', text: KagiroiView.SCOPE_NOTE }));
   }
   function openWelcome(anchor, t) {
-    openMenu(anchor, Object.values(KagiroiView.GUIDES).filter(g => (g.id === 'practice') === KagiroiView.isPractice(t)).map(g => ({ label: g.short || g.title, icon: g.id === 'practice' ? 'flask' : g.id === 'dots' ? 'plug' : g.id === 'muse' ? 'globe' : 'plus', on: () => go('#/ai/new/' + g.id + '?task=' + enc(t.task_id)) })));
+    openMenu(anchor, Object.values(KagiroiView.GUIDES).filter(g => (g.id === 'practice') === KagiroiView.isPractice(t)).map(g => ({ label: g.short || g.title, icon: GUIDE_ICON[g.route], on: () => go('#/ai/new/' + g.id + '?task=' + enc(t.task_id)) })));
   }
   function reviewStrip(t, r) {
-    return h('div', { class: 'ai-note amber' }, mark('triangle', 'amber', 14), h('div', null, h('b', { text: '版' + r.revision + ' が、あなたの確認を待っています' }), h('p', { text: '差分を読んでから、承認か取り下げを決めます。' })),
+    return h('div', { class: 'ai-note amber' }, mark('triangle', 'amber', 14), h('div', null, h('b', { text: r.label + ' が、あなたの確認を待っています' }), h('p', { text: '差分を読んでから、承認か取り下げを決めます。' })),
       h('div', { class: 'dq-acts' }, btn('差分を読む', { variant: 'primary', href: '#/inbox?task=' + enc(t.task_id) }), r.canWithdraw ? btn('取り下げ', { on: async e => { const b = e.currentTarget; b.disabled = true; try { await TaskApi.withdrawReview(t.task_id); toast('レビューを取り下げました', 'plain'); await reread([t.task_id]); } catch (err) { b.disabled = false; toast(refusal(err), 'error'); } } }) : null));
   }
   function residentSummary(t) {
     const facts = KagiroiView.residentFacts(t);
-    return h('div', { class: 'ai tab' }, h('section', { class: 'ai-block' }, h('header', { class: 'ai-bhead' }, h('h2', { text: '作業の道' }), h('span', { class: 'muted', text: 'Mac側のみ' })), pathView(KagiroiView.pathOf(t)), h('dl', { class: 'gd-kv' }, [['変更', facts.candidate], ['最後のテスト実行', facts.execute], ['いまの版の検証', facts.verification]].map(([label, fact]) => [h('dt', { text: label }), h('dd', { text: fact.text })]))));
+    return h('div', { class: 'ai tab' }, h('section', { class: 'ai-block' }, h('header', { class: 'ai-bhead' }, h('h2', { text: '作業の道' }), h('span', { class: 'muted', text: 'Mac側のみ' })), pathView(KagiroiView.pathOf(t)), h('dl', { class: 'gd-kv' }, [['変更', facts.candidate], ['外部AIが実行した最後のテスト', facts.execute], ['いまの版の検証', facts.verification]].map(([label, fact]) => [h('dt', { text: label }), h('dd', { text: fact.text })]))));
   }
   // 交代 (M6): one pen, two permits, never two writers.
   function handoverPanel(t) {
@@ -6293,6 +6594,8 @@
     const pathScope = h('textarea', { class: 'input mono', rows: '3', placeholder: 'src/lib.rs\ntests', spellcheck: 'false' });
     const readScope = h('textarea', { class: 'input mono', rows: '3', placeholder: 'src\ntests\nCargo.toml', spellcheck: 'false' });
     const profile = h('select', { class: 'input' }, option('rust_cargo_test', 'rust_cargo_test（cargo test、ネットワークなしの隔離環境）', true), option('kagiroi_development_cycle', 'kagiroi_development_cycle（Kagiroiの開発サイクル）'));
+    const meets = scopeNote(() => KagiroiView.pathList(pathScope.value), { profile, resident: true, field: pathScope });
+    pathScope.addEventListener('input', () => meets._paint());
     const executeTests = h('input', { type: 'checkbox' });
     const baseVisible = h('input', { type: 'checkbox' });
     const baseVisibleRow = h('label', { class: 'field check', hidden: true }, baseVisible, h('span', { text: 'テストを走らせている間は、読んでよい場所の外も見えます（この版のファイルすべて）。' }));
@@ -6301,11 +6604,31 @@
     const hours = h('select', { class: 'input' }, option('4', '4時間'), option('24', '1日', true), option('72', '3日'), option('168', '7日'), option('720', '30日'));
     const msg = h('p', { class: 'form-msg', role: 'status', 'aria-live': 'polite' });
     const submit = btn('この内容で用意する', { variant: 'primary', icon: 'plus', type: 'submit' });
-    let draft = null;
-    const el = h('form', { class: 'res-form' },
+    let draft = null, proposed = null;
+    const from = h('p', { class: 'form-msg', role: 'status', hidden: true });
+    const follow = h('select', { class: 'input js-goal-choice' });
+    const goalChoices = () => KagiroiView.goalChoices(S.tasks, S.ctx && S.ctx.repository);
+    follow._paint = () => {
+      const id = follow.value;
+      const tasks = goalChoices();
+      const choices = tasks.map(t => {
+        const title = KagiroiView.titleOf(t.request.intent);
+        const parts = KagiroiView.hiddenMarks(title);
+        return [t.task_id, parts ? parts.map(p => typeof p === 'string' ? p : '⟨' + p.mark + '⟩').join('') : title];
+      });
+      const missing = id && !tasks.some(t => t.task_id === id);
+      fill(follow, JSON.stringify([choices, missing ? id : null]), () => [
+        option('', '新しい目標', !id),
+        ...choices.map(([key, text]) => option(key, shortId(key) + '　' + text, key === id)),
+        ...(missing ? [option(id, '先のTaskを読み取れません', true)] : []),
+      ]);
+    };
+    const el = h('form', { class: 'res-form' }, from,
       h('div', { class: 'res-scope' }, h('span', { class: 'pill', text: 'Mac側のみ' }), h('span', { class: 'muted', text: 'すべての欄を自分で決める形式です。作ったあと「外部AIを迎える」で招待し、申請を照らして許可します。' })),
-      field('依頼内容', intent),
+      field('依頼内容', intent, KagiroiView.INTENT_NOTE),
+      field('同じ目標で進めるTask（任意）', follow, '選ぶとTask一覧でひとまとめに表示します。許可や作業内容は引き継ぎません。'),
       field('変えてよい場所（1行に1つ）', pathScope, 'このrepositoryの中の場所。ファイルかディレクトリ。直す範囲を書きます。'),
+      meets,
       field('読んでよい場所（1行に1つ）', readScope, '変えてよい場所を含めてください。'),
       field('検証の方法', profile),
       h('label', { class: 'field check' }, executeTests, h('span', { text: 'テスト（cargo test）の実行を許す（ネットワークなしの、隔離した場所）' })),
@@ -6316,14 +6639,24 @@
     el.addEventListener('submit', async e => {
       e.preventDefault();
       msg.className = 'form-msg'; msg.textContent = '';
+      if (meets._selecting()) {
+        msg.className = 'form-msg error'; msg.textContent = 'ファイルの選択を反映するか、選択を解除してください。'; return;
+      }
+      const scopeBefore = pathScope.value, profileBefore = profile.value;
       let src = null;
       try { src = await TaskApi.source(); } catch (err) { msg.className = 'form-msg error'; msg.textContent = '原本のHEADを確認できません（' + err.message + '）。'; return; }
+      if (meets._selecting() || scopeBefore !== pathScope.value || profileBefore !== profile.value) {
+        msg.className = 'form-msg error'; msg.textContent = '変更範囲をもう一度確認してください。'; return;
+      }
       const head = (src && src.head) || {};
       // The same draft sent again keeps its request_id and body (#449 review).
-      const made = KagiroiView.residentDraft(draft, { intent: intent.value, pathScope: pathScope.value, readScope: readScope.value, profile: profile.value,
+      if (follow.value && !goalChoices().some(t => t.task_id === follow.value)) {
+        msg.className = 'form-msg error'; msg.textContent = '先のTaskを確認できません。選び直してください。'; return;
+      }
+      const made = KagiroiView.residentDraft(draft, { follows: follow.value, intent: intent.value, pathScope: pathScope.value, readScope: readScope.value, profile: profile.value,
         executeTests: executeTests.checked, baseVisible: baseVisible.checked, maxCandidates: Number(maxCandidates.value), hours: Number(hours.value), now: Date.now(),
         repository: S.ctx && S.ctx.repository, commit: head.commit, service: S.ctx && S.ctx.repository ? S.ctx.repository.split('/').filter(Boolean).pop() : null },
-      () => 'resident-' + crypto.randomUUID());
+      () => KagiroiView.proposalRequestId(proposed, crypto.randomUUID()));
       if (made.error) { msg.className = 'form-msg error'; msg.textContent = made.error.text; return; }
       draft = made;
       setLoading(submit, true, '作成しています…');
@@ -6339,7 +6672,9 @@
         msg.className = 'form-msg error'; msg.textContent = KagiroiView.residentCreateRefusal(err);
       }
     });
-    return { el };
+    // A proposal fills the request and the places; every other field stays.
+    const carry = d => { proposed = d.operation; intent.value = d.intent; pathScope.value = d.pathScope; readScope.value = d.readScope; from.textContent = d.from; from.hidden = false; meets._paint(); };
+    return { el, carry, refresh: () => { follow._paint(); meets._paint(); } };
   }
   const TAB_RENDER = {
     resident: t => residentPanel(t), handover: t => handoverPanel(t), unknown: t => unknownPanel(t),
@@ -6501,11 +6836,11 @@
     const approved = ['applying', 'completed'].includes(t.state) || !!refl;
     fill(A.scope, [JSON.stringify(f), t.state, refl && refl.commit, t.guest_actual, t.acceptance_eligible, t.release_proof].join('|'), () => h('div', { class: 'card' }, scopeList([
       { st: f.candidate.st, title: '候補', text: f.candidate.text, state: f.candidate.value, key: 'rcand:' + t.task_id },
-      { st: f.execute.st, title: '最後のテスト実行', text: f.execute.text, state: f.execute.value, key: 'rexec:' + t.task_id },
+      { st: f.execute.st, title: '外部AIが実行した最後のテスト', text: f.execute.text, state: f.execute.value, key: 'rexec:' + t.task_id },
       { st: f.verification.st, title: '検証', text: f.verification.text, state: f.verification.value, key: 'rverify:' + t.task_id },
       { st: approved ? 'ok' : 'no', title: '人の承認', text: approved ? '検証した候補・基点commit・branch名の一致をserverが確認し、パスキーの確認とともに記録しました。' : '承認すると、serverが検証した候補・基点commit・branch名の一致を確認して記録します。', state: approved ? '承認済み' : '未承認' },
       { st: refl ? 'ok' : 'no', title: '指定branchへの反映', text: refl ? refl.target_ref + ' → ' + shortSha(refl.commit) + '（新規作成のみ・作業ツリーは不変）' : '承認後に新しいbranchだけを作成します。push・PRは行いません。', state: refl ? '作成済み' : '未反映' },
-      { st: t.guest_actual ? 'ok' : 'no', title: '実guest検証', text: 'このTaskはMac側だけで実行しています。', state: t.guest_actual ? '成立' : '対象外' },
+      { st: t.guest_actual ? 'ok' : 'no', title: 'Taskの実行場所', text: t.guest_actual ? 'ゲスト上でTaskを実行します。' : 'TaskはこのMacで実行します。検証にOSの起動が必要な場合は仮想マシンを使います。', state: t.guest_actual ? 'ゲスト' : 'Mac' },
       { st: 'no', title: 'acceptance・release', text: 'acceptance_eligible=' + t.acceptance_eligible + ' · release_proof=' + t.release_proof, state: '対象外' },
     ])));
   }
@@ -6776,7 +7111,7 @@
     paintApprove();
     return [h('article', { class: 'rc-detail review', 'aria-label': t.request.intent },
       h('div', { class: 'rc-meta' }, resident ? mark('triangle', 'amber', 16) : avatar(t.request.service, true), h('span', null, h('b', { text: resident ? '変更の確認' : t.request.service }), h('small', { class: 'mono', text: '記録 ' + t.sequence })), h('span', { class: 'grow' }), pill(t, !connected())), what,
-      resident ? h('div', { class: 'rc-who' }, writers.length ? [h('h3', { text: 'だれが、どの版を書いたか' }), writerList(writers)] : null, h('p', { class: 'ai-line' }, mark(check.ok ? 'disc' : 'triangle', check.ok ? 'green' : 'amber', 14), h('span', { text: check.ok ? '版' + (r ? r.revision : '—') + ' が、検証に合格しています' : check.text })), check.ok && check.text ? h('p', { class: 'kp-warn' }, mark('triangle', 'amber', 12), h('span', { text: check.text })) : null) : h('p', { class: 'rc-why' }, h('b', { text: 'なぜ' }), ' ', stateOf(t).desc),
+      resident ? h('div', { class: 'rc-who' }, writers.length ? [h('h3', { text: 'だれが、どの版を書いたか' }), writerList(writers)] : null, h('p', { class: 'ai-line' }, mark(check.ok ? 'disc' : 'triangle', check.ok ? 'green' : 'amber', 14), h('span', { text: check.ok ? (r ? r.label : '版—') + ' が、検証に合格しています' : check.text })), check.ok && check.text ? h('p', { class: 'kp-warn' }, mark('triangle', 'amber', 12), h('span', { text: check.text })) : null) : h('p', { class: 'rc-why' }, h('b', { text: 'なぜ' }), ' ', stateOf(t).desc),
       diffBox, h('p', { class: 'rc-not' }, h('b', { text: 'これで起きないこと' }), 'push、PR、いまの作業ツリーの変更、既存のブランチの上書き'),
       all ? h('label', { class: 'bigcheck' }, all, h('span', { text: 'すべてのファイルを見た' })) : null),
     bar(approve, btn('差分をTaskで開く', { icon: 'diff', href: link + (resident ? '?tab=diff' : '?tab=diff') }), why)];
@@ -6800,6 +7135,7 @@
     f.scroll.append(wrap);
     const form = patchForm();
     const residentNew = residentForm();
+    if (S.ui.proposal) { residentNew.carry(S.ui.proposal); S.ui.proposal = null; }
     // The composer depends on whether the agent adapter is available, which is
     // known only once the context arrives: rebuild it when that changes.
     let nl = null, nlAgent = null;
@@ -6810,6 +7146,9 @@
     function renderMode() {
       const next = mode() === 'nl' ? composer() : mode() === 'resident' ? residentNew.el : form.el;
       if (body.firstChild === next) return;
+      // A direct visit to #/new can load the Task list while the resident
+      // form is detached. It missed any updates for mounted controls.
+      if (next === residentNew.el) residentNew.refresh();
       crossfade(body, () => body.replaceChildren(next));
     }
     renderMode();
@@ -6898,6 +7237,7 @@
       createText: v => '「' + v + '」を許可する', emptyText: 'patchを貼ると、変更されるファイルを候補に出します', validate: v => !/^\//.test(v) && !/(^|\/)\.\.(\/|$)/.test(v),
       onChange: () => { coverage(); requestId = crypto.randomUUID(); } });
     const coverEl = h('small', { class: 'cover' });
+    const meets = scopeNote(() => paths.cbx.value);
     let allowAll = null;
     const verifier = h('input', { class: 'input mono', required: true, placeholder: 'verify.py', spellcheck: 'false' });
     let programs = [];
@@ -6905,6 +7245,7 @@
       options: () => [{ label: 'serverが許可した実行環境', items: programs.map(p => ({ value: p, label: p, icon: 'terminal' })) }], emptyText: 'serverの文脈を取得できていません', onChange: () => { requestId = crypto.randomUUID(); } });
     const patch = h('textarea', { class: 'input mono', required: true, rows: 6, spellcheck: 'false', placeholder: 'diff --git a/src/example.py b/src/example.py', on: { input: () => { paths.cbx.refresh(); coverage(); } } });
     function coverage() {
+      meets._paint();
       const files = patchFiles(), allowed = paths.cbx.value;
       const missing = files.filter(f => !allowed.includes(f));
       coverEl.className = 'cover' + (missing.length ? ' warn' : '');
@@ -6932,7 +7273,7 @@
         body: [h('div', { class: 'field wide' }, h('span', { text: 'repository' }), repo, h('small', { id: 'repo-hint', text: 'serverの起動時に固定されたrepositoryです。別のrepositoryは扱えません。' })), field('source commit', commit, '対象を固定する40桁のGit commit', true)],
         check: () => !repo.value ? [commit, 'serverの文脈を取得できていません'] : !/^[0-9a-f]{40}$/.test(commit.value) ? [commit, '40桁の16進数のcommit hashを入力してください'] : null },
       { label: '変更', title: '提案patchと変更してよい範囲', desc: 'unified diffを貼るか、ファイルを落とします。許可したファイル以外は変更できません。',
-        body: [drop.el, field('提案patch', patch, '検証スクリプト自体は変更対象に含めないでください。', true), h('div', { class: 'field wide' }, h('label', { for: paths.cbx.input.id, text: '変更を許可するファイル' }), paths, h('div', { class: 'cover-row' }, coverEl, allowAll))],
+        body: [drop.el, field('提案patch', patch, '検証スクリプト自体は変更対象に含めないでください。', true), h('div', { class: 'field wide' }, h('label', { for: paths.cbx.input.id, text: '変更を許可するファイル' }), paths, h('div', { class: 'cover-row' }, coverEl, allowAll), meets)],
         check: () => !patch.value.trim() ? [patch, '提案patchを入れてください'] : !serverLimits() ? [patch, 'serverの上限を確認できていません'] : utf8Bytes(patch.value) > serverLimits().max_proposal_diff_bytes ? [patch, '提案patchが上限（' + fmtBytes(serverLimits().max_proposal_diff_bytes) + '）を超えています'] : !paths.cbx.value.length ? [paths.cbx.input, '変更を許可するファイルを1つ以上選んでください'] : null },
       { label: '検証', title: '修正前は失敗し、修正後に成功すること', desc: '同じ検証を隔離コピーで修正前後に実行します。原本への反映や外部送信は行いません。同じ内容の再送は同じTaskへ戻ります。',
         body: [h('div', { class: 'fgrid' }, field('検証スクリプト', verifier, 'source commitに含まれるPythonファイルの相対パス。network・子プロセス・secretは使えません。'), field('Python実行環境', program), field('修正前に期待する終了コード', failExit, '1〜255')), limits],
@@ -7518,6 +7859,261 @@
         }) : h('div', { class: 'crc-empty', text: loaded ? '変更ファイルの記録がありません' : '提案patchを読み込んでいます…' })),
       h('p', { class: 'crc-foot', text: '提案patchのファイルを比べています。統合や順序の判断はしません。' }));
   }
+  // Places as code, with how many more there are.
+  const placeCodes = x => [x.paths.map((p, i) => [i ? '、' : null, h('code', { class: 'mono' }, marked(p))]), x.more ? ' ほか' + x.more + '件' : null];
+  // The list is local to this exact request. A second read before applying
+  // checks that the proposed selection still belongs to the same source.
+  function forecastPicker(view, apply, implicitRead) {
+    const picker = h('details', { class: 'fp' });
+    const heading = h('summary');
+    const chosen = new Set();
+    const search = h('input', { type: 'search', class: 'input', placeholder: 'ファイル名や検査名で検索', 'aria-label': '見積もりの検索' });
+    search.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
+    });
+    const option = (value, label) => h('option', { value, text: label });
+    const select = h('select', { class: 'input', 'aria-label': '検査の条件' },
+      option('all', 'すべて'), view.rows.filter(r => r[1]).map(([label, n, k]) => option(k, label + '（' + n + '）')),
+      view.items.some(i => i.live) ? option('live', 'OS検査あり') : null, option('chosen', '選択中のみ'));
+    const list = h('div', { class: 'fp-list' });
+    const count = h('span', { class: 'fp-count' });
+    const status = h('p', { role: 'status' });
+    const confirm = h('div', { class: 'fp-confirm', hidden: true });
+    const small = (text, on) => btn(text, { variant: 'ghost', size: 'sm', on });
+    const choose = small('一致分を選ぶ', () => {
+      if (allFitting()) for (const i of matches) if (i.selectable) chosen.add(i.path);
+      paint();
+    });
+    const clear = small('選択解除', () => { chosen.clear(); paint(); });
+    const next = small('さらに表示', () => { limit += 16; paint(); });
+    const showPlan = plan => {
+      if (!plan) return h('p', { text: 'まとめたときの検査は未判定です。変更全体の検査で確認してください。' });
+      const n = plan.gates.length;
+      return h('div', { class: 'fp-joint' },
+        h('strong', { text: 'まとめて変更する場合　' + plan.label + (plan.live ? ' ・ OS検査あり' : '') }),
+        h('p', { text: '別々の計画では延べ' + plan.individual + '項目。まとめると' + n + '項目（隔離内' + plan.inside + '、隔離外' + (n - plan.inside) + '）です。' }),
+        plan.added.length ? h('p', { text: 'まとめることで新たに必要な検査が' + plan.added.length + '項目あります。' }) : null,
+        h('p', { text: plan.why }),
+        h('details', null, h('summary', { text: '計画に含まれる検査' }),
+          h('ul', null, plan.gates.map(g => h('li', null, plan.added.includes(g.id) ? h('b', { text: '追加　' }) : null,
+            g.isolated ? '隔離内　' : '隔離外　', g.package ? g.package + ' ' : '', h('code', { text: g.id }))))));
+    };
+    let revision = 0;
+    const stale = '同じ原本と検査計画を確認できません。見積もりを取り直してください。';
+    const selectedPlan = async paths => {
+      const expected = view.items.filter(i => paths.includes(i.path));
+      let fresh;
+      try { fresh = KagiroiView.forecastView(await TaskApi.verificationPreview(paths), paths); } catch (_) { return null; }
+      return fresh.base === view.base && JSON.stringify(fresh.items) === JSON.stringify(expected) ? fresh : null;
+    };
+    const review = btn('選択を確認', { size: 'sm', on: async () => {
+      const paths = KagiroiView.forecastSubset(view.items, [...chosen]);
+      if (!paths || review.disabled) return;
+      update();
+      const current = revision;
+      let combined = null;
+      if (paths.length > 1) {
+        status.textContent = 'まとめて変更した場合の検査を調べています…';
+        review.disabled = true;
+        const plan = await selectedPlan(paths);
+        if (current !== revision) return;
+        review.disabled = false;
+        if (!review.isConnected) { update(); return; }
+        if (!plan) { status.textContent = stale; return; }
+        combined = plan.combined;
+        status.textContent = paths.length + ' / 32件を選択中';
+      }
+      const save = btn('この' + paths.length + '件に絞る', { variant: 'primary', size: 'sm', on: async () => {
+        if (save.disabled) return;
+        save.disabled = true;
+        status.textContent = '原本をもう一度確かめています…';
+        const fresh = await selectedPlan(paths);
+        if (!confirm.contains(save)) return;
+        if (!save.isConnected || confirm.hidden) { update(); return; }
+        if (!fresh || JSON.stringify(fresh.combined) !== JSON.stringify(combined)) {
+          status.textContent = stale;
+          return;
+        }
+        if (!apply(paths)) {
+          update();
+          status.textContent = '入力内容が変わりました。範囲を確認してください。';
+        }
+      } });
+      confirm.hidden = false;
+      confirm.replaceChildren(h('strong', { text: '変更できる範囲を次のファイルに置き換えます' }),
+        h('ul', null, paths.map(path => h('li', null, h('code', null, marked(path))))),
+        paths.length > 1 ? showPlan(combined) : null,
+        h('p', { text: implicitRead
+          ? '読む範囲の指定はそのままです。空欄の場合は変更範囲に従います。依頼はまだ送信しません。'
+          : '読む範囲は変更しません。選んだファイルを含めて指定してください。依頼はまだ送信しません。' }),
+        h('div', { class: 'fp-actions' }, save, small('戻る', () => { update(); review.focus(); })));
+      save.focus();
+    } });
+    let matches = [], limit = 16;
+    const allFitting = () => {
+      const add = matches.filter(i => i.selectable && !chosen.has(i.path)).length;
+      return add > 0 && chosen.size + add <= 32;
+    };
+    const checks = i => h('details', null, h('summary', { text: i.label + (i.live ? ' ・ OS検査あり' : '') }),
+      h('p', { text: i.why }),
+      i.gates.length ? h('ul', null, i.gates.map(g => h('li', null, g.isolated ? '隔離内　' : '隔離外　',
+        g.package ? h('b', { text: g.package + ' ' }) : null, h('code', { text: g.id })))) : null);
+    const update = () => {
+      revision++;
+      confirm.hidden = true;
+      confirm.replaceChildren();
+      picker.toggleAttribute('data-selecting', chosen.size > 0);
+      heading.textContent = '検査の内訳を見て依頼範囲を絞る' + (chosen.size ? '（' + chosen.size + '件選択中）' : '');
+      status.textContent = chosen.size + ' / 32件を選択中' + (chosen.size === 32 ? '　追加するには選択を減らしてください。' : '');
+      clear.disabled = review.disabled = !chosen.size;
+      choose.disabled = !allFitting();
+      for (const box of list.querySelectorAll('input')) box.disabled = box.dataset.blocked === 'yes' || (!box.checked && chosen.size >= 32);
+    };
+    function paint() {
+      const q = search.value.trim().toLowerCase(), filter = select.value;
+      matches = view.items.filter(i =>
+        (filter === 'all' || filter === i.route || (filter === 'live' && i.live) || (filter === 'chosen' && chosen.has(i.path)))
+        && (!q || [i.path, ...i.gates.map(g => g.id + ' ' + (g.package || ''))].some(s => s.toLowerCase().includes(q))));
+      count.textContent = matches.length + '件';
+      list.replaceChildren(...matches.slice(0, limit).map(i => {
+        const box = h('input', { type: 'checkbox', checked: chosen.has(i.path), data: { blocked: i.selectable ? 'no' : 'yes' },
+          on: { change() {
+            if (box.checked && i.selectable && chosen.size < 32) chosen.add(i.path);
+            else { chosen.delete(i.path); box.checked = false; }
+            if (select.value === 'chosen') paint(); else update();
+          } } });
+        return h('div', { class: 'fp-item' }, h('label', null, box, h('code', null, marked(i.path))),
+          i.selectable ? null : h('p', { text: '入力欄の区切りと重なる名前のため選べません。' }), checks(i));
+      }));
+      next.hidden = matches.length <= limit;
+      update();
+    }
+    const reset = () => { limit = 16; paint(); };
+    search.addEventListener('input', reset);
+    select.addEventListener('change', reset);
+    paint();
+    return add(picker, [heading,
+      h('div', { class: 'fp-tools' }, search, select), h('div', { class: 'fp-actions' }, count, choose, clear),
+      list, next, h('div', { class: 'fp-actions' }, status, review), confirm]);
+  }
+
+  function forecastPanel(query, apply, implicitRead) {
+    const body = h('div', { class: 'scope-forecast-result' });
+    const ask = btn('ファイル別の検査を見積もる', { variant: 'ghost', size: 'sm', on: async () => {
+      if (ask.disabled) return;
+      ask.disabled = true;
+      body.textContent = '原本の検査計画を調べています…';
+      let reply;
+      try { reply = await TaskApi.verificationPreview(query); } catch (_) { reply = null; }
+      if (!ask.isConnected) { ask.disabled = false; body.textContent = ''; return; }
+      const view = KagiroiView.forecastView(reply, query);
+      if (view.message) body.textContent = view.message;
+      else body.replaceChildren(h('p', { text: view.title }),
+        h('dl', { class: 'scope-counts' }, view.rows.map(([label, count]) =>
+          h('div', null, h('dt', { text: label }), h('dd', { text: String(count) + '件' })))),
+        h('p', { text: view.note }), forecastPicker(view, apply, implicitRead));
+      ask.disabled = false;
+    } });
+    return h('div', { class: 'scope-forecast' }, ask, body);
+  }
+  function scopeNote(paths, { profile, resident = false, field, implicitRead = false, cls } = {}) {
+    const el = h('div', { class: 'js-scopenote scope-note ' + (cls || ''), role: 'status', hidden: true });
+    const restriction = i => {
+      const line = h('p', null, placeCodes(i), i.text);
+      if (i.paths.length <= 3 && i.paths.join('').length < 160) return line;
+      return h('details', null, h('summary', { text: '手動での確認が必要になる範囲（' + i.paths.length + '件）' }), line);
+    };
+    // A polling update can change overlap warnings while the owner is
+    // choosing files. Keep the picker if the requested scope is unchanged.
+    let undo, panel, panelKey;
+    el._selecting = () => !!el.querySelector('.fp[data-selecting]');
+    const writeScope = text => {
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    };
+    el._paint = () => {
+      if (undo && (undo.after !== field.value || undo.profile !== profile.value)) undo = null;
+      const scope = paths(), w = KagiroiView.scopeWarning(scope, S.tasks);
+      const preview = profile && KagiroiView.scopePreview(scope, profile.value, resident, S.ctx);
+      const query = profile && KagiroiView.forecastQuery(scope, profile.value, resident, S.ctx);
+      const key = JSON.stringify([query, !!undo]);
+      if (panelKey !== key) {
+        panelKey = key;
+        panel = query && field ? forecastPanel(query, selected => {
+          const current = KagiroiView.forecastQuery(paths(), profile.value, resident, S.ctx);
+          if (!el.isConnected || JSON.stringify(current) !== JSON.stringify(query)
+              || field.form?.querySelector('button[type=submit]:disabled')) return false;
+          undo = { before: field.value, after: selected.join('\n'), profile: profile.value };
+          panelKey = null;
+          writeScope(undo.after);
+          return true;
+        }, implicitRead) : null;
+      }
+      const warnings = preview ? preview.warnings : [];
+      const caution = !!w || warnings.length > 0;
+      el.hidden = !w && !preview;
+      el.classList.toggle('scope-info', !caution);
+      fill(el, JSON.stringify([w, preview, query, !!undo]), () => el.hidden ? [] : [
+        caution ? mark('triangle', 'amber', 14) : icon('info', 14),
+        h('div', null,
+          preview ? [h('b', { text: '検査の見通し' }), warnings.map(restriction),
+            preview.text ? h(warnings.length ? 'p' : 'span', { text: (warnings.length ? '' : '　') + preview.text }) : null] : null,
+          undo ? btn('絞り込みを元に戻す', { variant: 'ghost', size: 'sm', on: () => {
+            if (!undo || field.value !== undo.after) return;
+            const raw = undo.before;
+            undo = null;
+            writeScope(raw);
+          } }) : null,
+          panel,
+          w ? [w.items.map(i => h('p', { title: i.id }, '「', marked(i.title), '」も ', placeCodes(i), ' を変えられます。')),
+            h('p', { text: (w.more ? 'ほかに' + w.more + '件の作業とも重なります。' : '') + w.text })] : null)
+      ]);
+    };
+    if (profile) profile.addEventListener('change', el._paint);
+    el._paint();
+    return el;
+  }
+  // Whether the accepted changes fit together and which open Tasks may
+  // collide, above the Tasks. Words and counts are task_view.js's.
+  function fitCard(m) {
+    const link = t => h('a', { href: '#/tasks/' + enc(t.id), title: t.id }, marked(t.title));
+    const joined = (list, sep) => list.map((t, i) => [i ? sep : null, link(t)]);
+    const row = r => h('li', null, h('b', null, joined(r.tasks, ' と ')), h('span', null, r.say.map(x => (typeof x === 'string' ? x : ['「', link(x), '」'])), r.paths.length ? ['： ', placeCodes(r)] : null));
+    const rows = g => {
+      if (g.rows.length <= 3) return h('ul', null, g.rows.map(row));
+      const rest = trackDetails(h('details', { class: 'details-plain gd-more' }), 'fit:' + g.id, false);
+      rest.append(h('summary', null, icon('chevD', 14, 'chev'), 'ほか' + (g.rows.length - 3) + g.unit), h('ul', null, g.rows.slice(3).map(row)));
+      return [h('ul', null, g.rows.slice(0, 3).map(row)), rest];
+    };
+    const again = iconBtn('refresh', '調べ直す', () => askFit(true));
+    again.disabled = S.fit.busy;
+    // Open where there is room beside the Tasks; the counts stay in sight.
+    const which = m.groups.length ? trackDetails(h('details', { class: 'details-plain gd-more fit-more' }), 'fit:which', window.matchMedia('(min-width: 821px)').matches) : null;
+    if (which) which.append(h('summary', null, icon('chevD', 14, 'chev'), h('span', null, m.groups.map((g, i) => [i ? ' ・ ' : null, h('span', { class: 'fit-count', text: g.label + ' ' + g.count })]))),
+      h('div', { class: 'fit-groups' }, m.groups.map(g => h('div', { class: 'fit-group' }, m.groups.length > 1 ? h('h3', { text: g.label }) : null, h('div', null, rows(g), g.notes.map(n => h('p', { class: 'muted', text: n })))))));
+    const hand = m.hand ? trackDetails(h('details', { class: 'details-plain gd-more fit-hand' }), 'fit:hand', false) : null;
+    if (hand) hand.append(h('summary', null, icon('chevD', 14, 'chev'), '手でまとめる手順'), h('div', { class: 'gd-morebody' }, h('p', { text: m.hand.text }), h('ol', null, m.hand.names.map(t => h('li', null, link(t)))), cmdBox(m.hand.commands, 'コマンド', 'まとめるコマンドをコピー'), h('p', { text: m.hand.check }), cmdBox(m.hand.verify, 'コマンド', '確かめるコマンドをコピー'), h('p', null, h('code', { class: 'mono', text: m.hand.tree })), h('p', { text: m.hand.next })));
+    return h('section', { class: 'block fit', 'aria-labelledby': 'fit-title' },
+      h('div', { class: 'block-head' }, icon('branch', 15), h('h2', { id: 'fit-title', text: '変更どうしは合うか' }), h('span', { class: 'meta' }, m.when ? h('span', { class: 'num', text: m.when }) : null, again)),
+      h('div', { class: 'block-body' },
+        m.note ? h('p', { class: 'fit-note', role: 'status', text: m.note }) : null,
+        m.text ? h('div', { class: 'fit-main' }, mark(m.mark[0], m.mark[1], 14), h('div', null, h('p', { text: m.text }), m.names.length ? h('p', { class: 'fit-names' }, joined(m.names, '、'), m.more ? ' ほか' + m.more + '件' : null) : null)) : null,
+        which, hand, m.foot ? h('p', { class: 'fit-note', text: m.foot }) : null));
+  }
+  // What the AIs proposed as the next work, of every Task, in one place. The
+  // words are theirs; nothing starts until the owner sends the form.
+  function proposalsCard(m) {
+    const row = p => h('li', { class: 'next-row' }, h('p', { class: 'next-text' }, marked(p.text)),
+      h('div', { class: 'rec-next' }, h('span', { class: 'muted' }, marked(p.who), ' ・ ', h('a', { href: '#/tasks/' + enc(p.task.id) + '?tab=resident', title: p.task.id }, marked(p.task.title))), p.proposal.places.map(x => h('code', { text: x })),
+        h('span', { class: 'next-acts' }, btn('いまは隠す', { size: 'sm', variant: 'ghost', on: () => { S.prefs.nextAside = [...(S.prefs.nextAside || []), p.operation_id].slice(-200); savePrefs(); update(); } }), btn('下書きにする', { size: 'sm', icon: 'plus', on: () => draftProposal(p) }))));
+    const more = m.items.length > 3 ? trackDetails(h('details', { class: 'details-plain gd-more fit-more' }), 'next:more', false) : null;
+    if (more) more.append(h('summary', null, icon('chevD', 14, 'chev'), 'ほか' + (m.items.length - 3) + '件'), h('ul', null, m.items.slice(3).map(row)));
+    const back = m.hidden ? btn('隠した' + m.hidden + '件を出す', { size: 'sm', variant: 'ghost', on: () => { S.prefs.nextAside = []; savePrefs(); update(); } }) : null;
+    return h('section', { class: 'block fit next', 'aria-labelledby': 'next-title' },
+      h('div', { class: 'block-head' }, icon('spark', 15), h('h2', { id: 'next-title', text: 'AIからの次の仕事の提案' }), h('span', { class: 'meta' }, h('span', { class: 'num', text: m.items.length + '件' }), back)),
+      h('div', { class: 'block-body' }, m.items.length ? h('ul', null, m.items.slice(0, 3).map(row)) : null, more));
+  }
   // Task totals split into parts by state or by service.
   function compactBreakdown(list, by) {
     const groups = new Map();
@@ -7592,6 +8188,8 @@
     sweepSize();
     updateChrome();
     if (current) current();
+    for (const el of document.querySelectorAll('.js-goal-choice')) el._paint();
+    for (const el of document.querySelectorAll('.js-scopenote')) el._paint();
     dockFallback();
     if (MAIN && MAIN.classList.contains('mount') && tagMount()) armMount();
     flushAfter();

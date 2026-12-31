@@ -10,7 +10,7 @@
 //! (`abi::signal_upcall`, stage B2-1): an entry inside the passthrough range,
 //! the reserve below the interrupted stack and a guard range. A new
 //! registration drops it; it follows the registration's root and clones.
-use abi::svc_redirect::SvcRedirectConfigV1;
+use abi::svc_redirect::{SvcRedirectConfigV1, SvcRedirectStackV1};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Linux/AArch64 `exit`: the end of one thread.
@@ -89,6 +89,7 @@ struct Entry {
     pid: u32,
     root: u64,
     config: SvcRedirectConfigV1,
+    stack: SvcRedirectStackV1,
     #[cfg(any(test, kagiroi_linux_personality_active))]
     signal: Option<SignalUpcallV1>,
 }
@@ -124,6 +125,7 @@ impl<const N: usize> SvcRedirectTableV1<N> {
             pid,
             root,
             config,
+            stack: SvcRedirectStackV1::NONE,
             #[cfg(any(test, kagiroi_linux_personality_active))]
             signal: None,
         });
@@ -165,6 +167,18 @@ impl<const N: usize> SvcRedirectTableV1<N> {
         }
     }
 
+    /// Bind only the calling execution in the root that registered it.
+    pub fn set_stack(&self, pid: u32, root: u64, stack: SvcRedirectStackV1) -> Result<(), isize> {
+        let mut entry = self.entries[Self::slot(pid)].lock();
+        match entry.as_mut() {
+            Some(e) if e.pid == pid && e.root == root => {
+                e.stack = stack;
+                Ok(())
+            }
+            _ => Err(-abi::errno::ENOENT),
+        }
+    }
+
     pub fn clear(&self, pid: u32) {
         let slot = Self::slot(pid);
         let mut entry = self.entries[slot].lock();
@@ -177,14 +191,20 @@ impl<const N: usize> SvcRedirectTableV1<N> {
 
     /// The registration of `pid` made in address-space `root`. A registration
     /// made in another root is dropped.
+    #[cfg(any(test, kagiroi_linux_personality_active))]
     pub fn lookup(&self, pid: u32, root: u64) -> Option<SvcRedirectConfigV1> {
+        self.target(pid, root).map(|(config, _)| config)
+    }
+
+    /// Obtain the handler and its work area in a single observation.
+    pub fn target(&self, pid: u32, root: u64) -> Option<(SvcRedirectConfigV1, SvcRedirectStackV1)> {
         if !self.maybe_registered(pid) {
             return None;
         }
         let slot = Self::slot(pid);
         let mut entry = self.entries[slot].lock();
         match *entry {
-            Some(e) if e.pid == pid && e.root == root => Some(e.config),
+            Some(e) if e.pid == pid && e.root == root => Some((e.config, e.stack)),
             Some(e) if e.pid == pid => {
                 *entry = None;
                 let _ = self.present[slot].compare_exchange(
@@ -220,6 +240,8 @@ impl<const N: usize> SvcRedirectTableV1<N> {
                     pid: child,
                     root: child_root,
                     config,
+                    // A child can share the address space with its parent.
+                    stack: SvcRedirectStackV1::NONE,
                     signal,
                 });
                 self.present[slot].store(child, Ordering::Release);
@@ -309,14 +331,30 @@ pub(crate) fn signal_upcall(
 /// registered but its address space could not be observed even after a few
 /// tries (another core was changing it): the caller repeats the call instead
 /// of letting the Kernel run a call the handler claimed.
-#[cfg(not(test))]
+#[cfg(all(not(test), kagiroi_linux_personality_active))]
 pub(crate) fn current(pid: u32) -> Result<Option<SvcRedirectConfigV1>, ()> {
+    match current_target(pid) {
+        Ok(target) => Ok(target.map(|(config, _)| config)),
+        Err(()) => Err(()),
+    }
+}
+
+#[cfg(not(test))]
+pub(crate) fn register_stack(pid: u32, stack: SvcRedirectStackV1) -> Result<(), isize> {
+    let root = current_root(pid).ok_or(-abi::errno::ESRCH)?;
+    SVC_REDIRECTS.set_stack(pid, root, stack)
+}
+
+#[cfg(not(test))]
+pub(crate) fn current_target(
+    pid: u32,
+) -> Result<Option<(SvcRedirectConfigV1, SvcRedirectStackV1)>, ()> {
     if !SVC_REDIRECTS.maybe_registered(pid) {
         return Ok(None);
     }
     for _ in 0..64 {
         if let Some(root) = current_root(pid) {
-            return Ok(SVC_REDIRECTS.lookup(pid, root));
+            return Ok(SVC_REDIRECTS.target(pid, root));
         }
         core::hint::spin_loop();
     }

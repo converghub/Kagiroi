@@ -44,10 +44,9 @@ static LOST: AtomicU32 = AtomicU32::new(0);
 static LOCK: AtomicU32 = AtomicU32::new(0);
 static LEDGER: Global<Ledger> = Global::new(Ledger::new());
 
-/// The calling thread, never 0. A vfork child has its parent's, which is
-/// parked until the child is gone.
+/// One distinct key per live task, even when its TLS is shared.
 fn me() -> u64 {
-    clone::tpidr() | 1
+    u64::from(super::task_id())
 }
 
 /// Runs `f` on the ledger; what it could not keep is counted as lost. A
@@ -102,12 +101,19 @@ pub(super) fn note(site: Site, operation: u64, errno: i64, peer: u64) {
     }
 }
 
+// Only an opt-in recipe observer asks for ENOSYS. Keep the stable
+// refusal filter and row encoding unchanged for all other executions.
+#[inline(always)]
+fn traced(nr: u64, ret: i64) -> bool {
+    recorded(ret) || (ret == -38 && linux_libos::recipe::owns(nr) && super::recipe::observing())
+}
+
 /// The call `nr` from `pc` (0: a rewritten site) leaves the libOS with `ret`.
 /// This is all a call that was not refused pays: two comparisons and one read
 /// of a word no such call writes.
 #[inline(always)]
 pub(super) fn left(nr: u64, ret: i64, pc: u64) {
-    if recorded(ret) || BUSY.load(Ordering::Relaxed) != 0 {
+    if traced(nr, ret) || BUSY.load(Ordering::Relaxed) != 0 {
         settle(nr, ret, pc);
     }
 }
@@ -122,7 +128,7 @@ fn settle(nr: u64, ret: i64, pc: u64) {
         return;
     }
     let me = me();
-    if recorded(ret) {
+    if traced(nr, ret) {
         let lost = LOST.load(Ordering::Relaxed);
         let caller = caller();
         with(|ledger| ledger.answered(me, caller, nr as u32, -ret as u16, lost));
@@ -184,11 +190,20 @@ fn append(rows: &[u8]) -> bool {
     let Some(name) = super::procself::environment(ENVIRONMENT) else {
         return false;
     };
+    write_regular(name, OPEN, rows)
+}
+
+/// An offline demand recorder can append only to its precreated file.
+pub(super) fn append_existing(path: &'static core::ffi::CStr, row: &[u8]) -> bool {
+    write_regular(path.as_ptr() as u64, OPEN & !0o100, row)
+}
+
+fn write_regular(name: u64, flags: u64, rows: &[u8]) -> bool {
     if arm::rejudges() {
         return false;
     }
     let call = |nr, a, b, c, d| super::dispatch(nr, a, b, c, d, 0, 0, true);
-    let fd = call(NR_OPENAT, AT_FDCWD, name, OPEN, 0o600);
+    let fd = call(NR_OPENAT, AT_FDCWD, name, flags, 0o600);
     if fd < 0 {
         return false;
     }

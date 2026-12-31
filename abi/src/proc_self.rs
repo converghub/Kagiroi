@@ -213,6 +213,45 @@ pub fn directory_progress_v1(value: u64, capacity: u64) -> Option<(usize, usize)
 /// has been installed in that case.
 pub const OP_REOPEN_MEMORY_V1: u64 = 24;
 
+/// Open the caller's anonymous one-way byte stream again with *independent*
+/// status. x1 is its public descriptor, x2 the new word (access, optional
+/// status, large-file bit and exec mark). x3..5 are zero. No peer selector
+/// or object identifier. Access 0 and 2 install the receiving end, 1 the
+/// sending end. The caller's own direction is always its to retain. The
+/// other one needs the stream's maker: an unrestricted execution with the
+/// caller's own user in the caller's own domain (EACCES otherwise). A type
+/// or context mismatch returns EOPNOTSUPP before publication. The same live
+/// endpoint, including any subsequent narrowing, backs both descriptions.
+pub const OP_REOPEN_STREAM_V1: u64 = 29;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamV1(u32);
+
+impl StreamV1 {
+    const ACCESS: u32 = 3;
+    const ALLOWED: u32 = Self::ACCESS | crate::linux_descriptor::WRITABLE | O_LARGEFILE | O_CLOEXEC;
+
+    pub const fn word(self) -> u32 {
+        self.0
+    }
+
+    /// Whether an endpoint with these rights now serves the new word. No
+    /// type bit of the held word is lost, and a word cannot supply a right
+    /// absent from the endpoint itself.
+    pub const fn serves(self, held: u32, receives: bool, sends: bool) -> bool {
+        held & !Self::ALLOWED == 0 && receives != sends && sends == (self.0 & 1 != 0)
+    }
+}
+
+pub fn reopen_stream_v1(number: u64, word: u64) -> Option<(i32, StreamV1)> {
+    if word & !u64::from(StreamV1::ALLOWED) != 0
+        || word & u64::from(StreamV1::ACCESS) == u64::from(StreamV1::ACCESS)
+    {
+        return None;
+    }
+    Some((i32::try_from(number).ok()?, StreamV1(word as u32)))
+}
+
 /// Add the bits x1 (nonzero, 32 bits) to the calling task's withheld word
 /// and return the word; x1 = 0 only returns it. x2..x5 are zero. No call
 /// takes a bit away: a new task starts with its maker's word and an image
@@ -221,6 +260,102 @@ pub const OP_REOPEN_MEMORY_V1: u64 = 24;
 /// it, so one opened before no longer answers the task. A filtered task gets
 /// EPERM.
 pub const OP_WITHHOLD_V1: u64 = 25;
+
+/// Set the lower bound for subsequent implicit allocations in the caller's
+/// own, unshared descriptor table. x1 is between zero and the original
+/// reservation, x2..x5 are zero. No slot is published, moved or retired.
+/// Copies inherit the bound. Image replacement restores the reservation.
+/// A stale, confined, filtered or vfork caller cannot change the table.
+pub const OP_DESCRIPTOR_FLOOR_V1: u64 = 26;
+
+/// Exclusive upper allocation bounds of the caller's descriptor table.
+/// x1 selects read (zero arguments), initialize once, or exchange (x2:
+/// current, x3: maximum). x4 and x5 are zero. Values are nonnegative i32s.
+/// Initialize returns the effective pair. Exchange returns the previous
+/// pair and cannot increase the maximum. A read or exchange before first
+/// initialization fails with ENOENT. No existing entry is closed or moved.
+/// The result packs current into bits 0..31 and maximum into bits 32..62.
+pub const OP_DESCRIPTOR_BOUNDS_V1: u64 = 27;
+pub const BOUNDS_READ_V1: u64 = 0;
+pub const BOUNDS_INIT_V1: u64 = 1;
+pub const BOUNDS_EXCHANGE_V1: u64 = 2;
+
+/// One bounded opaque record for the successor of the calling execution.
+/// x1 selects stage, take or cancel. x2 and x3 give an input or output and
+/// its byte length. x4 and x5 are zero. No other task or handle is selected.
+/// Staging replaces the pending record, cancel removes it. Only a committed
+/// image replacement exposes the staged bytes once, never a clone or peer.
+/// Take returns zero for no record, otherwise the complete byte count.
+pub const OP_IMAGE_RECORD_V1: u64 = 28;
+pub const IMAGE_STAGE_V1: u64 = 1;
+pub const IMAGE_TAKE_V1: u64 = 2;
+pub const IMAGE_CANCEL_V1: u64 = 3;
+pub const MAX_IMAGE_RECORD_V1: usize = 4096;
+
+pub const fn image_record_args_v1(op: u64, address: u64, length: u64) -> bool {
+    match op {
+        IMAGE_STAGE_V1 | IMAGE_TAKE_V1 => {
+            address != 0 && length > 0 && length <= MAX_IMAGE_RECORD_V1 as u64
+        }
+        IMAGE_CANCEL_V1 => address | length == 0,
+        _ => false,
+    }
+}
+
+/// Select the calling thread's runnable CPUs from its own allocation.
+/// x1 is a bitmap, x2..x5 are zero. Only allocated online CPUs count.
+/// An empty selection fails without changing the current selection.
+/// There is no PID argument. A filtered caller needs its own judged call.
+pub const OP_SELECT_CPUS_V1: u64 = 31;
+pub const SELECT_CPUS_LINUX_CALLS_V1: [u32; 1] = [122];
+/// The number of the CPU currently executing the caller. x1..x5 are zero.
+pub const OP_RUNNING_CPU_V1: u64 = 32;
+pub const RUNNING_CPU_LINUX_CALLS_V1: [u32; 1] = [168];
+
+/// The effective choice must contain at least one permitted, online CPU.
+pub const fn cpu_selection_v1(request: u64, allocation: u64, online: u64) -> Option<u64> {
+    let chosen = request & allocation & online;
+    if chosen == 0 { None } else { Some(chosen) }
+}
+
+/// Whether the caller's thread group takes in the orphans among its
+/// descendants, in place of its domain's first process. x1 only reads,
+/// clears or sets the mark, x2..x5 are zero. The result is the mark that
+/// holds afterwards. An image replacement keeps it, a new group starts
+/// without it, and the nearest marked ancestor of the same domain counts.
+/// No other group can be named. A filtered caller needs a judged prctl.
+pub const OP_ADOPTION_V1: u64 = 30;
+pub const ADOPTION_READ_V1: u64 = 0;
+pub const ADOPTION_CLEAR_V1: u64 = 1;
+pub const ADOPTION_SET_V1: u64 = 2;
+pub const ADOPTION_LINUX_CALLS_V1: [u32; 1] = [167];
+
+/// The mark to store (`Some(None)`: only read it), or `None` for no request.
+pub const fn adoption_v1(request: u64) -> Option<Option<bool>> {
+    match request {
+        ADOPTION_READ_V1 => Some(None),
+        ADOPTION_CLEAR_V1 => Some(Some(false)),
+        ADOPTION_SET_V1 => Some(Some(true)),
+        _ => None,
+    }
+}
+
+pub const fn descriptor_bounds_word_v1(current: u64, maximum: u64) -> Option<u64> {
+    if current <= maximum && maximum <= i32::MAX as u64 {
+        Some(current | maximum << 32)
+    } else {
+        None
+    }
+}
+
+pub const fn descriptor_bounds_pair_v1(word: u64) -> Option<[u64; 2]> {
+    let low = word & u32::MAX as u64;
+    let high = word >> 32;
+    match descriptor_bounds_word_v1(low, high) {
+        Some(_) => Some([low, high]),
+        None => None,
+    }
+}
 
 pub fn reopen_memory_v1(number: u64, mark: u64) -> Option<(i32, bool)> {
     if mark > 1 {
@@ -826,8 +961,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn successor_records_are_bounded_and_have_no_peer_selector() {
+        assert_eq!(OP_IMAGE_RECORD_V1, 28);
+        for op in [IMAGE_STAGE_V1, IMAGE_TAKE_V1] {
+            assert!(image_record_args_v1(op, 0x1000, 4096));
+            for (address, len) in [(0, 1), (1, 0), (1, 4097), (1, u64::MAX)] {
+                assert!(!image_record_args_v1(op, address, len));
+            }
+        }
+        assert!(image_record_args_v1(IMAGE_CANCEL_V1, 0, 0));
+        assert!(!image_record_args_v1(IMAGE_CANCEL_V1, 0, 1));
+        assert!(!image_record_args_v1(IMAGE_CANCEL_V1, 1, 0));
+        assert!(!image_record_args_v1(4, 1, 1));
+    }
+
+    #[test]
+    fn descriptor_bounds_return_whole_nonnegative_words_only() {
+        let max = i32::MAX as u64;
+        for pair in [[0, 0], [0, max], [1, 1], [700, 900], [max, max]] {
+            let word = descriptor_bounds_word_v1(pair[0], pair[1]).unwrap();
+            assert_eq!(descriptor_bounds_pair_v1(word), Some(pair));
+            assert_eq!(word >> 63, 0);
+        }
+        for (lo, hi) in [
+            (1, 0),
+            (0, max + 1),
+            (max + 1, max + 1),
+            (u64::MAX, u64::MAX),
+        ] {
+            assert_eq!(descriptor_bounds_word_v1(lo, hi), None);
+            assert_eq!(descriptor_bounds_pair_v1(lo | hi << 32), None);
+        }
+        assert_eq!(OP_DESCRIPTOR_BOUNDS_V1, 27);
+    }
+
+    #[test]
+    fn selecting_cpus_and_sampling_the_running_cpu_have_distinct_judgments() {
+        use crate::linux_seccomp::{TicketUseV1, ticketed_linux_call_v1};
+        for (op, expected, calls, nr) in [
+            (OP_SELECT_CPUS_V1, 31, &SELECT_CPUS_LINUX_CALLS_V1, 122),
+            (OP_RUNNING_CPU_V1, 32, &RUNNING_CPU_LINUX_CALLS_V1, 168),
+        ] {
+            assert_eq!(op, expected);
+            assert_eq!(calls, &[nr]);
+            assert!(ticketed_linux_call_v1(nr as usize));
+            let use_of_call = TicketUseV1::Call { calls, fd: None };
+            for candidate in [122, 123, 168] {
+                assert_eq!(use_of_call.matches(candidate, &[0; 6]), candidate == nr);
+            }
+        }
+    }
+
+    #[test]
+    fn an_adoption_request_reads_or_stores_one_mark() {
+        assert_eq!((OP_ADOPTION_V1, ADOPTION_LINUX_CALLS_V1), (30, [167]));
+        assert_eq!(
+            [0, 1, 2].map(adoption_v1),
+            [Some(None), Some(Some(false)), Some(Some(true))]
+        );
+        assert_eq!([3, u64::MAX].map(adoption_v1), [None, None]);
+    }
+
+    #[test]
     fn reopening_a_held_object_accepts_only_a_number_and_a_mark() {
         assert_eq!(OP_REOPEN_MEMORY_V1, 24);
+        assert_eq!(OP_DESCRIPTOR_FLOOR_V1, 26);
         assert_eq!(reopen_memory_v1(0, 0), Some((0, false)));
         let last = i32::MAX;
         assert_eq!(reopen_memory_v1(last as u64, 1), Some((last, true)));
@@ -835,6 +1033,50 @@ mod tests {
         assert_eq!(reopen_memory_v1(u64::MAX, 1), None);
         assert_eq!(reopen_memory_v1(3, 2), None);
         assert_eq!(reopen_memory_v1(3, u64::from(O_CLOEXEC)), None);
+    }
+
+    #[test]
+    fn new_stream_status_cannot_supply_a_right_the_endpoint_lacks() {
+        assert_eq!(OP_REOPEN_STREAM_V1, 29);
+        let options = [
+            O_CLOEXEC,
+            O_NONBLOCK,
+            O_LARGEFILE,
+            crate::linux_descriptor::APPEND,
+        ];
+        for access in 0..=2u32 {
+            for number in [0, 9, i32::MAX] {
+                for subset in 0..16 {
+                    let mut word = access;
+                    for (i, flag) in options.iter().enumerate() {
+                        if subset & (1 << i) != 0 {
+                            word |= flag;
+                        }
+                    }
+                    let (fd, request) = reopen_stream_v1(number as u64, word.into()).unwrap();
+                    assert_eq!((fd, request.word()), (number, word));
+                    for held in [0, 1, 2, 3, O_CLOEXEC | 1, O_NONBLOCK, 0x10000001, 1 << 31] {
+                        for read in [false, true] {
+                            for write in [false, true] {
+                                // The endpoint decides, not the word it is
+                                // held by: only foreign type bits refuse.
+                                let expected = held != 0x10000001
+                                    && held != 1 << 31
+                                    && read != write
+                                    && write == (access == 1);
+                                assert_eq!(request.serves(held, read, write), expected);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for n in [i32::MAX as u64 + 1, 1 << 32, u64::MAX] {
+            assert_eq!(reopen_stream_v1(n, 0), None);
+        }
+        for word in [3, 7, 0o100, 0o1000, 1 << 31, 1 << 32, u64::MAX] {
+            assert_eq!(reopen_stream_v1(0, word), None);
+        }
     }
 
     #[test]

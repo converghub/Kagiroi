@@ -372,6 +372,17 @@ pub unsafe extern "C" fn sync_el0_rust(frame: *mut TrapFrame, esr: u64, far: u64
                         };
                         tf.set_x(0, result as u64);
                     }
+                    abi::svc_redirect::SVC_REDIRECT_OP_STACK_V1 if (3..6).all(|i| tf.x(i) == 0) => {
+                        let (base, len) = (tf.x(1), tf.x(2));
+                        let result = match abi::svc_redirect::SvcRedirectStackV1::new(base, len) {
+                            Some(stack) if validate_user_range(base, len as usize) => {
+                                crate::proc::svc_redirect::register_stack(pid, stack)
+                                    .map_or_else(|errno| errno, |()| 0)
+                            }
+                            _ => -abi::errno::EINVAL,
+                        };
+                        tf.set_x(0, result as u64);
+                    }
                     abi::svc_redirect::SVC_REDIRECT_OP_CLEAR_V1 if (1..6).all(|i| tf.x(i) == 0) => {
                         crate::proc::svc_redirect::SVC_REDIRECTS.clear(pid);
                         tf.set_x(0, 0);
@@ -2467,7 +2478,7 @@ fn svc_redirect_copy_is_transient(
 /// written (`svc_redirect_unwritable`).
 fn svc_redirect_enter(pid: u32, nr: usize, tf: &mut TrapFrame) -> bool {
     use abi::svc_redirect::{SvcRedirectFrameV1, svc_redirect_frame_address_v1};
-    let config = match crate::proc::svc_redirect::current(pid) {
+    let (config, stack) = match crate::proc::svc_redirect::current_target(pid) {
         Ok(Some(config)) => config,
         Ok(None) => return false,
         Err(()) => {
@@ -2484,11 +2495,15 @@ fn svc_redirect_enter(pid: u32, nr: usize, tf: &mut TrapFrame) -> bool {
     if !config.selects(nr, pc.wrapping_sub(4)) || pstate & 0x1f != 0 {
         return false;
     }
+    let interrupted_sp = sp;
+    // An exhausted nested stack cannot be used. The ordinary unwritable
+    // frame rule also covers this case (address zero admits no frame).
+    let sp = stack.select(interrupted_sp).unwrap_or(0);
     let Some(frame_at) = svc_redirect_frame_address_v1(sp) else {
         return svc_redirect_unwritable(nr, tf);
     };
     let mut frame = SvcRedirectFrameV1 {
-        sp,
+        sp: interrupted_sp,
         pc,
         pstate,
         nr: nr as u64,

@@ -729,6 +729,54 @@ fn scalar_comparisons_preserve_double_precision_and_unrelated_flags() {
 }
 
 #[test]
+fn sqrtsd_preserves_upper_lanes_flags_and_nan_payloads() {
+    use remu64::Flags;
+    let flags = Flags::CF | Flags::PF | Flags::DF | Flags::OF;
+    let upper = 0xabcd_0123_4567_89ab_u128 << 64;
+    for cached in [false, true] {
+        for src in [0xc1, 0x07] {
+            reset();
+            if cached {
+                enable_cache();
+            }
+            assert!(guest_map(4096, 4096));
+            assert!(guest_map(8192, 4096));
+            assert!(write(4096, &[0xf2, 0x0f, 0x51, src, 0xff, 0xe6]));
+            assert!(seal(4096, 4096, 5));
+            for (input, expected) in [
+                (9.0f64.to_bits(), 3.0f64.to_bits()),
+                (2.0f64.to_bits(), std::f64::consts::SQRT_2.to_bits()),
+                ((-0.0f64).to_bits(), (-0.0f64).to_bits()),
+                ((-4.0f64).to_bits(), 0xfff8_0000_0000_0000),
+                (f64::INFINITY.to_bits(), f64::INFINITY.to_bits()),
+                (0x7ff0_0000_0000_002a, 0x7ff8_0000_0000_002a),
+                (0xfff8_0000_0000_0042, 0xfff8_0000_0000_0042),
+            ] {
+                let reg = if src == 0xc1 { input } else { !input };
+                let source = [u128::from(reg), 91];
+                STATE.with_borrow_mut(|s| {
+                    s.vm.cpu.ymm_regs[0] = [upper | 1, 49];
+                    s.vm.cpu.ymm_regs[1] = source;
+                    s.vm.cpu.rflags = flags;
+                });
+                // A memory operand at the page end must read exactly 8 bytes.
+                assert!(write(12280, &(!reg).to_le_bytes()));
+                set_reg(6, CALLS);
+                set_reg(7, 12280);
+                set_reg(16, 4096);
+                assert_eq!(resume(), 2, "{}", error());
+                STATE.with_borrow(|s| {
+                    assert_eq!(s.vm.cpu.ymm_regs[0], [upper | u128::from(expected), 49]);
+                    assert_eq!(s.vm.cpu.ymm_regs[1], source);
+                    assert_eq!(s.vm.cpu.rflags.bits(), flags.bits());
+                });
+            }
+        }
+    }
+    reset();
+}
+
+#[test]
 fn double_moves_and_minmax_preserve_payloads_alignment_and_upper_halves() {
     use remu64::Flags;
     let before = 0xabcd_0123_4567_89ab_0987_6543_210f_edcb_u128;

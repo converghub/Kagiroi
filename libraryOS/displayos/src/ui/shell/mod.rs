@@ -16,8 +16,11 @@
 extern crate alloc;
 
 mod aliases;
+mod almanac;
+mod app_dock;
 mod apps;
 mod arrangement;
+mod bar;
 mod boot;
 mod carry;
 mod command;
@@ -39,6 +42,7 @@ pub(crate) use command::{console_theme_alias, shell_word};
 mod config;
 mod custom;
 mod describe;
+mod dock_set;
 mod dots;
 mod draw_list;
 mod format;
@@ -48,6 +52,7 @@ mod grain_scene;
 mod guide;
 mod history;
 mod input_line;
+mod kept;
 mod keys;
 #[allow(unused_imports)]
 pub use boot::{boot_grain_scene, boot_material, boot_table_image};
@@ -61,34 +66,46 @@ pub use draw_list::{
 };
 pub mod spatial;
 mod stage;
-#[allow(unused_imports)]
+mod stamps;
 #[allow(unused_imports)]
 pub use grain_scene::{GrainScene, paint_grain_reference};
 #[allow(unused_imports)]
 pub use stage::{
     SHELL_STAGE_AMBIENT_MS, SHELL_STAGE_SAMPLE_MS, ShellStageAskV1, ShellStageFrameV1, ShellStageV1,
 };
+#[allow(unused_imports)]
+pub use stamps::ShellStampV1;
 mod layout;
 mod menu;
 pub mod motion;
 #[allow(unused_imports)]
 pub use menu::{
-    SHELL_MENU_ITEMS, ShellMenuAboutV1, ShellMenuDoV1, ShellMenuItemV1, ShellMenuTargetV1,
-    ShellMenuV1, shell_menu, shell_switcher,
+    SHELL_MENU_ITEMS, ShellDockPickV1, ShellDockWindowV1, ShellMenuAboutV1, ShellMenuDoV1,
+    ShellMenuItemV1, ShellMenuTargetV1, ShellMenuV1, shell_dock_menu, shell_dock_own_menu,
+    shell_menu, shell_menu_target,
 };
+mod glass;
+mod home;
 mod mac;
 mod notices;
+mod overview;
 mod paint;
 mod palette;
 mod panels;
 mod panes;
 mod parts;
+mod pen;
+mod pixels;
 mod pointer;
 mod processes;
 mod programs;
 mod rates;
 mod requests;
+mod rise;
 mod scale;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use paint::shell_short_texts_for_tests;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use scale::set_shell_scale_for_tests;
@@ -96,24 +113,35 @@ pub use scale::set_shell_scale_for_tests;
 pub use scale::{DisplayScale, shell_scale};
 mod settings;
 mod settings_file;
+mod sign;
 mod snapshot;
 mod start;
+mod system;
 mod task;
 mod theme;
 mod toasts;
 mod trial;
 mod undo;
+mod update_art;
 mod update_board;
+mod update_picture;
 mod updates;
 mod views;
 #[allow(unused_imports)]
 pub use task::{TaskAction, TaskDrawer, TaskPage, TaskTab};
+mod welcome;
 mod widgets;
 
 #[allow(unused_imports)]
 pub use aliases::{
     SHELL_ALIAS_NAME_MAX, SHELL_ALIAS_SLOTS, SHELL_RESERVED_WORDS, ShellAliasV1, parse_shell_alias,
     shell_alias_expanded, shell_word_is_reserved,
+};
+#[allow(unused_imports)]
+pub use app_dock::{
+    SHELL_DOCK_GROWS, SHELL_DOCK_SIZES, ShellAppDockV1, ShellDockBlockV1, ShellDockDoV1,
+    ShellDockFaceV1, ShellDockItemV1, ShellDockKeyV1, ShellDockLookV1, ShellDockMoveV1,
+    ShellDockNameV1, shell_dock_face,
 };
 #[allow(unused_imports)]
 pub use apps::{
@@ -124,6 +152,12 @@ pub use apps::{
 pub use arrangement::{
     SHELL_MORE_TERMINALS, ShellArrangementV1, parse_shell_panes, parse_shell_tabs,
     write_shell_arrangement,
+};
+#[allow(unused_imports)] // the native desktop only
+pub use bar::{
+    ShellBarAimV1, ShellBarCardV1, ShellBarDoV1, ShellBarPlanV1, ShellBarSignV1, ShellBarStepV1,
+    ShellBarUiV1, shell_bar_content, shell_bar_place, shell_bar_plan, shell_bar_sheet,
+    shell_bar_sign_at, shell_bar_wash,
 };
 #[allow(unused_imports)]
 pub use boot::{
@@ -141,7 +175,7 @@ pub(crate) use config::shell_history_enabled;
 pub use config::{
     SHELL_CONFIG_FILE, SHELL_PANEL_KIND_COUNT, SHELL_PROMPT_ARROW_BYTES, SHELL_PROMPT_NAME_BYTES,
     SHELL_SETTINGS_FILE, SHELL_TOOL_SLOTS, SHELL_UTC_OFFSET_MIN, ShellAiV1, ShellBlockColorsV1,
-    ShellConfigErrorV1, ShellConfigV1, ShellCursorV1, ShellKeyboardV1, ShellLightV1,
+    ShellConfigErrorV1, ShellConfigV1, ShellCursorV1, ShellFrameV1, ShellKeyboardV1, ShellLightV1,
     ShellPanelKindV1, ShellPanelSlotV1, ShellPromptTextV1, ShellPromptV1, ShellSideV1, ShellStepV1,
     ShellTerminalColorsV1, apply_shell_config, apply_shell_request, load_shell_config,
     note_saved_programs, note_shell_programs, parse_shell_config, parse_shell_utc_offset,
@@ -160,6 +194,8 @@ pub use custom::{
 #[allow(unused_imports)] // the host tests only
 pub use describe::shell_sources_json;
 #[allow(unused_imports)]
+pub use dock_set::{SHELL_DOCK_GROW, ShellDockListV1, ShellDockSetV1, ShellDockShowV1};
+#[allow(unused_imports)]
 pub use dots::{SHELL_DOT_LIMIT, ShellDotV1, ShellMarkV1, shell_mark_point};
 #[allow(unused_imports)]
 pub use format::shell_date_line;
@@ -173,6 +209,8 @@ pub use fx::{
     shell_fx_origin,
 };
 #[allow(unused_imports)]
+pub use glass::{Glass, thinner};
+#[allow(unused_imports)]
 pub use grain_paint::GrainTiming;
 #[allow(unused_imports)] // the native desktop's programs only
 pub use guide::shell_panel_guide;
@@ -182,13 +220,17 @@ pub use history::{
     with_shell_messages,
 };
 #[allow(unused_imports)]
+pub use home::{ShellDeskV1, ShellDockPlaceV1, shell_dock_room};
+#[allow(unused_imports)]
 pub use input_line::{SHELL_INPUT_CANDIDATES, ShellInputTextV1, ShellInputV1};
+#[allow(unused_imports)]
+pub use kept::shell_config_kept;
 #[allow(unused_imports)]
 pub use keys::{ShellKeysAskV1, shell_key_rows, shell_keys_asked};
 #[allow(unused_imports)]
 pub use layout::{
-    SHELL_DOCK_SLOTS, SHELL_MIN_H, SHELL_MIN_W, ShellChromeV1, ShellDockRequestV1, ShellDockV1,
-    ShellLayoutV1, ShellPanelPlacementV1, ShellPlacesV1, ShellRect, shell_layout,
+    SHELL_DOCK_SLOTS, SHELL_MIN_H, SHELL_MIN_W, SHELL_TOP_BAR_H, ShellChromeV1, ShellDockRequestV1,
+    ShellDockV1, ShellLayoutV1, ShellPanelPlacementV1, ShellPlacesV1, ShellRect, shell_layout,
     shell_layout_between, shell_layout_slides, shell_slide_cover, shell_status_host_slot,
     shell_viewport_layout,
 };
@@ -207,11 +249,19 @@ pub use notices::{
     ShellNoticeTextV1, ShellNoticeV1, ShellNoticesV1, shell_window_notices,
 };
 #[allow(unused_imports)]
+pub use overview::{
+    ShellOverviewAtV1, ShellOverviewHitV1, ShellOverviewV1, ShellViewedV1, shell_overview_image,
+};
+#[allow(unused_imports)]
+pub use palette::search::{
+    ShellEntrySignV1, shell_search_image, shell_search_rect, shell_search_signs,
+};
+#[allow(unused_imports)]
 pub use palette::{
-    SHELL_MESSAGE_ROWS, SHELL_PALETTE_ROWS, ShellActionV1, ShellFocusV1, ShellIoV1, ShellMemoV1,
-    ShellOutcomeV1, ShellPaletteKeyV1, ShellPaletteRowV1, ShellPaletteV1, ShellSheetV1, shell_act,
-    shell_keys_toggled, shell_mac_sheet, shell_messages_toggled, shell_palette_entries,
-    shell_palette_key, shell_palette_toggled,
+    SHELL_MESSAGE_ROWS, SHELL_PALETTE_ROWS, ShellActionV1, ShellFileSearchV1, ShellFocusV1,
+    ShellIoV1, ShellMemoV1, ShellOutcomeV1, ShellPaletteKeyV1, ShellPaletteRowV1, ShellPaletteV1,
+    ShellSheetV1, shell_act, shell_keys_toggled, shell_mac_sheet, shell_messages_toggled,
+    shell_palette_entries, shell_palette_key, shell_palette_toggled, shell_view_title,
 };
 #[allow(unused_imports)]
 pub use panes::{
@@ -230,13 +280,15 @@ pub use parts::{
     shell_parts_composed, shell_parts_key, shell_parts_opened, shell_parts_pointer,
     shell_parts_registered, shell_parts_stamped, shell_parts_typing, shell_parts_wheel,
 };
+#[allow(unused_imports)]
+pub use pixels::{Image, Place, reduced};
 #[cfg(target_os = "none")]
 pub(crate) use pointer::active_navigation;
 #[allow(unused_imports)]
 pub use pointer::{
     ShellGripMomentV1, ShellGripPhaseV1, ShellHitV1, ShellPressV1, ShellSlideV1, ShellToolV1,
     ShellUiV1, ShellViewV1, scroll_back_at, set_shell_ui, shell_chosen_moment, shell_chosen_row,
-    shell_chosen_sliding, shell_click, shell_grip_moment, shell_grip_moving, shell_hit,
+    shell_chosen_sliding, shell_click, shell_grip_moment, shell_grip_moving, shell_hit, shell_look,
     shell_release, shell_slide_ticked, shell_ui,
 };
 #[allow(unused_imports)]
@@ -260,10 +312,17 @@ pub use requests::{
     ShellTryV1,
 };
 #[allow(unused_imports)]
+pub use rise::{
+    ShellPoseV1, ShellRiseOfV1, ShellRiseSeenV1, ShellRiseStartV1, ShellRiseV1, ShellRisesV1,
+    ShellRisingV1, ShellStandsV1, ShellTrailV1, ShellWentV1, shell_went,
+};
+#[allow(unused_imports)]
 pub use settings::{
     ShellSettingKindV1, ShellSettingV1, ShellSettingsButtonV1, ShellSettingsKeyV1,
-    ShellSettingsSectionV1, ShellSettingsV1, ShellSettingsValuesV1, shell_settings_key,
-    shell_settings_leave, shell_settings_opened, shell_text_edited,
+    ShellSettingsSectionV1, ShellSettingsV1, ShellSettingsValuesV1, shell_settings_chosen,
+    shell_settings_dock_kept, shell_settings_dragged, shell_settings_in_view, shell_settings_key,
+    shell_settings_leave, shell_settings_moving, shell_settings_opened, shell_settings_wheel,
+    shell_text_edited,
 };
 #[allow(unused_imports)]
 pub use settings_file::{
@@ -271,15 +330,21 @@ pub use settings_file::{
     write_shell_settings_json,
 };
 #[allow(unused_imports)]
+pub use sign::{SIGN_MAX_BYTES, SIGN_MAX_PARTS, Sign};
+#[allow(unused_imports)]
 pub use snapshot::{
     SHELL_HISTORY_LEN, SHELL_MAX_EVENTS, SHELL_MAX_WINDOWS, SHELL_PROGRAM_OUTPUTS,
     SHELL_START_NOTES, SHELL_START_PROGRAMS, SHELL_STARTUP_STEPS, SHELL_TOTALS, ShellDiskV1,
     ShellEventV1, ShellInputLatencyV1, ShellLinuxV1, ShellNetV1, ShellNoteV1, ShellPaceV1,
     ShellProgramStateV1, ShellProgramV1, ShellPulseV1, ShellSnapshotV1, ShellStartV1,
-    ShellStartupV1, ShellTermLinesV1, ShellWindowV1, shell_storage_label,
+    ShellStartupV1, ShellTermLinesV1, ShellWindowV1, ShellWorkV1, shell_storage_label,
 };
 #[allow(unused_imports)]
 pub use start::ShellOpenV1;
+#[allow(unused_imports)]
+pub use system::{
+    ShellSystemPageV1, ShellSystemUiV1, shell_system_came, shell_system_key, shell_system_moving,
+};
 #[allow(unused_imports)]
 pub use theme::{
     SHELL_TEXT_BODY, SHELL_TEXT_NOTE, SHELL_TEXT_STRONG, SHELL_TEXT_TITLE, ShellFontV1,
@@ -288,9 +353,10 @@ pub use theme::{
 };
 #[allow(unused_imports)]
 pub use toasts::{
-    SHELL_TOAST_AGAIN, SHELL_TOAST_ASK_LIFE_MS, SHELL_TOAST_BACK, SHELL_TOAST_LATER,
-    SHELL_TOAST_LIFE_MS, SHELL_TOAST_MARGIN, SHELL_TOAST_OPEN, SHELL_TOAST_W, SHELL_TOASTS_SHOWN,
-    ShellToastHitV1, ShellToastV1, ShellToastsV1, shell_toast_lines,
+    SHELL_HUNG_EDGE, SHELL_TOAST_AGAIN, SHELL_TOAST_ASK_LIFE_MS, SHELL_TOAST_BACK,
+    SHELL_TOAST_LATER, SHELL_TOAST_LIFE_MS, SHELL_TOAST_MARGIN, SHELL_TOAST_OPEN, SHELL_TOAST_W,
+    SHELL_TOASTS_SHOWN, ShellHungV1, ShellToastHitV1, ShellToastV1, ShellToastsV1,
+    shell_toast_lines,
 };
 #[allow(unused_imports)]
 pub use trial::{SHELL_TRIAL_UNSEEN, ShellTrialV1, ShellWorkedV1};
@@ -306,11 +372,19 @@ pub use update_board::{
     ShellUpdateWaitingV1, ShellUpdateWayV1, ShellUpdatesV1,
 };
 #[allow(unused_imports)] // as above
+pub use update_picture::{ShellInstalledV1, ShellPictureV1, shell_emblem, shell_picture};
+#[allow(unused_imports)] // as above
 pub use updates::{
-    ShellUpdatesKeyV1, ShellUpdatesPressV1, ShellUpdatesUiV1, set_shell_updates, shell_updates_key,
-    shell_updates_stir,
+    ShellUpdatesKeyV1, ShellUpdatesPressV1, ShellUpdatesUiV1, set_shell_updates,
+    shell_updates_chosen, shell_updates_key, shell_updates_moving, shell_updates_stir,
 };
 pub use views::shell_tab_order_moved;
+#[allow(unused_imports)] // the native desktop's first start only
+pub use welcome::{
+    ShellWelcomeAskV1, ShellWelcomeCardV1, ShellWelcomeDoV1, ShellWelcomeKeyV1, ShellWelcomePageV1,
+    ShellWelcomePlanV1, ShellWelcomeV1, shell_welcome_foot, shell_welcome_over_dock,
+    shell_welcome_page, shell_welcome_place, shell_welcome_rings, shell_welcome_sheet,
+};
 #[allow(unused_imports)]
 pub use widgets::ButtonLevel as ShellButtonLevelV1;
 // The buttons of a window's title band: only a display with a window
@@ -471,11 +545,9 @@ pub fn render_shell_values_without_dots(
     taken
 }
 
-/// How long a notice takes to arrive in the bottom bar, and how long the
-/// wave from a press runs: while either lasts the shell is drawn every
-/// frame.
+/// How long a notice takes to arrive in the bottom bar: while it does the
+/// shell is drawn every frame.
 pub const SHELL_NOTICE_ARRIVE_MS: u64 = panels::NOTICE_ARRIVE_MS;
-pub const SHELL_RIPPLE_MS: u64 = panels::RIPPLE_MS;
 /// What the shell's own terminal is called: the title of its card, its
 /// tab in the top bar, its row among the windows.
 pub const SHELL_TERMINAL_TITLE: &str = SHELL_TERMINAL_TITLES[0];

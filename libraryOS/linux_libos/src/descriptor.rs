@@ -3,16 +3,23 @@
 //! The Kernel reports each descriptor's facts in its record
 //! (`abi::proc_self::FdRecordV1`: the class, the permission bits, owner,
 //! inode and length its object holds, whether the object is gone, the
-//! position) and moves a position only to where it is told
-//! (`abi::linux_descriptor`: lseek with `SEEK_SET`, the previous position
-//! returned). The `struct stat` an object without a fact reports, the whence
-//! rules and every errno are here, and so is ioctl's answer for an object
+//! position). For an absolute move the Kernel returns the previous value.
+//! For a relative move it adds the signed displacement to the live cursor
+//! and returns the resulting position. This module resolves the other
+//! whence values, the `struct stat` fields and ioctl's answer for an object
 //! that takes no request.
 
 use abi::channel::{WORD_STATE_MASK_V1, WORD_TYPE_MASK_V1};
 use abi::proc_self::{self as wire, FdRecordV1};
 
 pub use abi::linux_fido_sysfs::HidrawPath;
+
+/// Linux discards all other open options for a path reference. Apply
+/// this after judging the original registers, before choosing a mount.
+pub const fn path_flags(flags: u32) -> u32 {
+    use abi::boot_view::{O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW, O_PATH};
+    flags & (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+}
 
 /// The image copies through the terminating byte, which is excluded from
 /// the kernel's owned path. Both use exactly the same call and mode rules.
@@ -82,6 +89,83 @@ pub fn stat(record: &FdRecordV1) -> Result<[u8; abi::linux_stat::BYTES], i64> {
     Ok(st.to_le_bytes())
 }
 
+/// Companion handles are native objects of this execution. They are
+/// outside the Linux descriptor namespace even when the user guesses a
+/// number instead of enumerating the public descriptors.
+pub fn names_companion(nr: u64, [a, b, c, d, e]: [u64; 5]) -> bool {
+    let reserved = |n| abi::poll_arm::companion_v1(n & u64::from(u32::MAX));
+    match nr {
+        // epoll_ctl, dup3, sendfile, tee, splice and copy_file_range.
+        21 => reserved(a) || reserved(c),
+        24 | 71 | 77 => reserved(a) || reserved(b),
+        76 | 285 => reserved(a) || reserved(c),
+        // mmap ignores the fd entirely for an anonymous mapping.
+        222 => d & 0x20 == 0 && reserved(e),
+        // AArch64 operations whose first argument names an open file.
+        7
+        | 10
+        | 13
+        | 16
+        | 22
+        | 23
+        | 25
+        | 27
+        | 28
+        | 29
+        | 32
+        | 44
+        | 46
+        | 47
+        | 50
+        | 52
+        | 55
+        | 57
+        | 61..=70
+        | 74
+        | 75
+        | 80
+        | 82..=84
+        | 86
+        | 87
+        | 200..=212
+        | 223
+        | 241
+        | 242
+        | 269
+        | 286
+        | 287
+        | 441 => reserved(a),
+        _ => false,
+    }
+}
+
+/// Files backed by Linux anonymous inodes do not have a device type.
+/// Only call this after checking the live bell is an event or poll set.
+pub fn anonymous_stat() -> [u8; abi::linux_stat::BYTES] {
+    abi::linux_stat::Stat::new(0o600, 1, 0, 1).to_le_bytes()
+}
+
+/// The stat of a terminal's end: a character device whatever object carries
+/// its bytes (C libraries buffer by line only on one). A master is
+/// `/dev/ptmx` (5:2), a slave `/dev/pts/<slot>` (136:slot). The inode and
+/// the owner stay the carrying object's.
+pub fn terminal_stat(
+    record: &FdRecordV1,
+    master: bool,
+    slot: usize,
+) -> [u8; abi::linux_stat::BYTES] {
+    let (bits, rdev) = if master {
+        (0o666, 5 << 8 | 2)
+    } else {
+        (0o620, 136 << 8 | (slot as u64 & 0xff))
+    };
+    let mut st = abi::linux_stat::Stat::new(S_IFCHR | bits, 1, 0, record.inode.max(1));
+    st.st_uid = record.uid;
+    st.st_gid = record.gid;
+    st.st_rdev = rdev;
+    st.to_le_bytes()
+}
+
 /// Whether a descriptor of `class` has no position (lseek is ESPIPE).
 pub fn unseekable(class: u16) -> bool {
     matches!(
@@ -118,7 +202,8 @@ pub fn seek_target(whence: u64, offset: i64, position: u64, size: u64) -> Result
         .ok_or(-EINVAL)
 }
 
-/// ioctl of a descriptor of `class` (`None`: the number is not open), or
+/// Default ioctl response after the approved regular-file effects. A
+/// descriptor of `class` (`None`: the number is not open), or
 /// `None` for the libOS device adapter: a claimed device takes its own
 /// requests. No other object of the Kernel's table takes one: a terminal is
 /// the libOS's (stage STD), a channel's and a socket's queue too (stage U),
@@ -258,6 +343,20 @@ pub fn directory_records(snapshot: &[u8], output: &mut [u8]) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_reference_retains_only_lookup_constraints_and_the_exec_mark() {
+        use abi::boot_view::{O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW, O_PATH};
+        for directory in [0, O_DIRECTORY] {
+            for follow in [0, O_NOFOLLOW] {
+                for mark in [0, O_CLOEXEC] {
+                    let kept = O_PATH | directory | follow | mark;
+                    let dropped = !(O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                    assert_eq!(super::path_flags(kept | dropped), kept);
+                }
+            }
+        }
+    }
+
     use super::*;
     use abi::channel::{WORD_LISTENING_V1, WORD_STREAM_V1};
 
@@ -463,6 +562,49 @@ mod tests {
     }
 
     #[test]
+    fn auxiliary_handles_are_not_linux_numbers_or_mmap_offsets() {
+        let n = abi::poll_arm::COMPANION_FIRST_V1 as u64;
+        for nr in [23, 25, 46, 57, 62, 63, 64, 80] {
+            assert!(names_companion(nr, [n, 0, 0, 0, 0]));
+            assert!(!names_companion(nr, [3, n, n, n, n]));
+        }
+        assert!(names_companion(24, [3, n, 0, 0, 0]));
+        assert!(names_companion(222, [0, 0, 0, 1, n]));
+        assert!(!names_companion(222, [0, 0, 0, 0x22, n]));
+        assert!(!names_companion(436, [n, n, 0, 0, 0]));
+        assert!(!names_companion(19, [n, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn anonymous_inodes_do_not_relabel_other_bells() {
+        assert_eq!(mode_of(&anonymous_stat()), 0o600);
+        assert_eq!(
+            mode_of(&stat(&record(wire::CLASS_BELL)).unwrap()),
+            S_IFCHR | 0o600
+        );
+    }
+
+    #[test]
+    fn a_terminals_end_is_a_character_device_over_its_socket() {
+        let end = FdRecordV1 {
+            flags: WORD_STREAM_V1 | 2,
+            inode: 77,
+            uid: 1000,
+            gid: 5,
+            ..record(wire::CLASS_CHANNEL)
+        };
+        assert_eq!(mode_of(&stat(&end).unwrap()), S_IFSOCK | 0o600);
+        for (master, bits, rdev) in [(true, 0o666, 0x502), (false, 0o620, 0x8803)] {
+            let st = terminal_stat(&end, master, 3);
+            assert_eq!(mode_of(&st), S_IFCHR | bits);
+            assert_eq!(st[8..16], 77u64.to_le_bytes());
+            assert_eq!(st[20..32], [1, 0, 0, 0, 0xe8, 3, 0, 0, 5, 0, 0, 0]);
+            assert_eq!(st[32..40], u64::to_le_bytes(rdev));
+            assert_eq!(st[48..56], [0; 8]);
+        }
+    }
+
+    #[test]
     fn a_stat_takes_the_objects_facts_and_the_classes_defaults() {
         // The defaults the Kernel's own fstat answered before (stage FD).
         for (class, mode) in [
@@ -521,6 +663,19 @@ mod tests {
         };
         assert_eq!(stat(&route), Err(-ESTALE));
         assert_eq!(stat(&record(wire::CLASS_WORKSPACE)), Err(-EBADF));
+    }
+
+    #[test]
+    fn locked_relative_movement_matches_the_signed_position_model() {
+        let max = i64::MAX as u64;
+        for position in [0, 1, 7, max - 1, max] {
+            for delta in [i64::MIN, -7, -1, 0, 1, 7, i64::MAX] {
+                let actual = abi::linux_descriptor::relative_position(position as usize, delta)
+                    .map(|position| position as u64)
+                    .ok_or(-EINVAL);
+                assert_eq!(actual, seek_target(SEEK_CUR, delta, position, 0));
+            }
+        }
     }
 
     #[test]

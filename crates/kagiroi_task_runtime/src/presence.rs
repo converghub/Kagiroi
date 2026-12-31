@@ -287,16 +287,18 @@ pub enum PresencePurpose {
     AdmitResident,
     AssignWriter,
     ExpandGrant,
+    RunBootCheck,
     RememberConnection,
     RegisterPresenceCredential,
 }
 
 impl PresencePurpose {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ApproveReflection,
         Self::AdmitResident,
         Self::AssignWriter,
         Self::ExpandGrant,
+        Self::RunBootCheck,
         Self::RememberConnection,
         Self::RegisterPresenceCredential,
     ];
@@ -307,6 +309,7 @@ impl PresencePurpose {
             Self::AdmitResident => "admit_resident",
             Self::AssignWriter => "assign_writer",
             Self::ExpandGrant => "expand_grant",
+            Self::RunBootCheck => "run_boot_check",
             Self::RememberConnection => "remember_connection",
             Self::RegisterPresenceCredential => "register_presence_credential",
         }
@@ -395,6 +398,20 @@ pub struct ExpandGrantBinding {
     pub after: GrantV1,
 }
 
+/// `run_boot_check`: the one fixed candidate whose code the owner read and
+/// lets this Mac build and boot, outside the sandbox, and which run of that
+/// check it is, so a record never starts a second one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunBootCheckBinding {
+    pub task_id: String,
+    pub fix_id: String,
+    pub verification_id: String,
+    pub diff_sha256: String,
+    pub source_commit: String,
+    pub run: u32,
+}
+
 /// `remember_connection`: the connection to remember, as the owner saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -420,6 +437,7 @@ pub enum PresenceBinding {
     AdmitResident(AdmitResidentBinding),
     AssignWriter(AssignWriterBinding),
     ExpandGrant(ExpandGrantBinding),
+    RunBootCheck(RunBootCheckBinding),
     RememberConnection(RememberConnectionBinding),
     RegisterPresenceCredential(RegisterCredentialBinding),
 }
@@ -439,6 +457,7 @@ impl PresenceBinding {
             Self::AdmitResident(_) => PresencePurpose::AdmitResident,
             Self::AssignWriter(_) => PresencePurpose::AssignWriter,
             Self::ExpandGrant(_) => PresencePurpose::ExpandGrant,
+            Self::RunBootCheck(_) => PresencePurpose::RunBootCheck,
             Self::RememberConnection(_) => PresencePurpose::RememberConnection,
             Self::RegisterPresenceCredential(_) => PresencePurpose::RegisterPresenceCredential,
         }
@@ -459,6 +478,7 @@ impl PresenceBinding {
             Self::AdmitResident(binding) => encode(purpose, binding),
             Self::AssignWriter(binding) => encode(purpose, binding),
             Self::ExpandGrant(binding) => encode(purpose, binding),
+            Self::RunBootCheck(binding) => encode(purpose, binding),
             Self::RememberConnection(binding) => encode(purpose, binding),
             Self::RegisterPresenceCredential(binding) => encode(purpose, binding),
         }
@@ -493,6 +513,7 @@ impl PresenceBinding {
             PresencePurpose::AdmitResident => Self::AdmitResident(typed(binding)?),
             PresencePurpose::AssignWriter => Self::AssignWriter(typed(binding)?),
             PresencePurpose::ExpandGrant => Self::ExpandGrant(typed(binding)?),
+            PresencePurpose::RunBootCheck => Self::RunBootCheck(typed(binding)?),
             PresencePurpose::RememberConnection => Self::RememberConnection(typed(binding)?),
             PresencePurpose::RegisterPresenceCredential => {
                 Self::RegisterPresenceCredential(typed(binding)?)
@@ -539,6 +560,14 @@ impl PresenceBinding {
             }
             Self::AssignWriter(b) => change(&b.task_id, &b.subject_id, &b.before, &b.after),
             Self::ExpandGrant(b) => change(&b.task_id, &b.subject_id, &b.before, &b.after),
+            Self::RunBootCheck(b) => {
+                task(&b.task_id)
+                    && prefixed_hex(&b.fix_id, "fix-", 32)
+                    && prefixed_hex(&b.verification_id, "ver-", 32)
+                    && lower_hex(&b.diff_sha256, &[64])
+                    && lower_hex(&b.source_commit, &[40, 64])
+                    && b.run > 0
+            }
             Self::RememberConnection(b) => {
                 prefixed_hex(&b.connection_id, "conn-", 32)
                     && token(&b.client_id, 256)

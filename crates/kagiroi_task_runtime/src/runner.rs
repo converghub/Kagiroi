@@ -711,6 +711,9 @@ pub struct RunnerConfig {
     /// The host RAM the canonical profile's heavy stages take from the host
     /// ledger every runner and session on the host shares (#195).
     pub host_ram: crate::host_ram::HostRamConfig,
+    /// How many heavy runs a host's dispatcher holds side by side. The host
+    /// server sizes it to its Mac; the default is one at a time.
+    pub run_limits: crate::host_ram::RunLimits,
     /// Explicit isolated diagnostic evaluation only. None keeps result reuse
     /// disabled; candidate data and ambient environment cannot enable it.
     pub gate_reuse: Option<crate::verification_reuse_request::GateReuseConfig>,
@@ -735,7 +738,9 @@ pub struct RunnerConfig {
 /// What a resident `execute` runs instead of `cargo test` when a host sets
 /// [`RunnerConfig::resident_execute_stand_in`]: `/bin/sh -c <script>` in the
 /// materialized candidate, under the same process-tree supervisor, deadline,
-/// stop observer and record as the real run.
+/// stop observer and record as the real run. A validate and a boot check
+/// take their verdict from it too: exit 0 passes, and exit 75 of a validate
+/// says that only the boot check remains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentExecuteStandIn {
     pub script: String,
@@ -1066,6 +1071,22 @@ pub fn dispatch_resident_operation_with_stop(
 ) -> Result<DispatchOutcome, TaskError> {
     dispatch_locked_with_stop(store, id, stop, |dir, initial| {
         crate::resident::run::dispatch(store, dir, initial, operation_id, config, stop)
+    })
+}
+
+/// The dispatcher's entry for a boot check the owner allowed
+/// (`boot:<fix_id>:<run>`), under the Task's run lease
+/// ([`crate::resident::run::boot_check::dispatch`]). `NotStarted` only when
+/// nothing was recorded.
+pub fn dispatch_boot_check_with_stop(
+    store: &FileTaskStore,
+    id: &str,
+    fix_id: &str,
+    config: &RunnerConfig,
+    stop: &Arc<AtomicBool>,
+) -> Result<DispatchOutcome, TaskError> {
+    dispatch_locked_with_stop(store, id, stop, |dir, initial| {
+        crate::resident::run::boot_check::dispatch(store, &dir, initial, fix_id, config, stop)
     })
 }
 
@@ -1814,38 +1835,52 @@ pub(crate) struct VerifiedEnd {
     pub record: Value,
 }
 
+const MANIFEST_NAMES: &[&str] = &["Cargo.toml", "Cargo.lock"];
+const BUILD_SCRIPT: &str = "build.rs";
+const CARGO_CONFIG_DIR: &str = ".cargo";
+const TOOLCHAIN_PREFIX: &str = "rust-toolchain";
+
+/// Composer hints only. No effect on the request, its scope or the verdict:
+/// the runner checks the actual changed files, never this projection.
+pub fn verification_scope() -> Value {
+    json!({
+        "planner_prefixes": crate::canonical::PLANNER_PREFIXES,
+        "impact_manifest": crate::canonical::IMPACT_MANIFEST,
+        "scripts_prefix": crate::canonical::SCRIPT_PREFIX,
+        "cycle_script": crate::canonical::OWN_CYCLE,
+        "kernel_source": "kernel/src",
+        "kernel_build": "kernel/build.rs",
+        "manifests": MANIFEST_NAMES,
+        "build_script": BUILD_SCRIPT,
+        "cargo_config_dir": CARGO_CONFIG_DIR,
+        "toolchain_prefix": TOOLCHAIN_PREFIX,
+    })
+}
+
 /// A resident candidate's paths the evaluator reads (A25): for the canonical
 /// profile the base commit's xtask and what it plans from; for
 /// `rust_cargo_test` the manifests, build scripts, Cargo configuration and
 /// toolchain pins `cargo test` follows.
-fn evaluator_inputs(changed: &[String], canonical: bool) -> Vec<String> {
-    let file_name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+pub(crate) fn evaluator_inputs(changed: &[String], canonical: bool) -> Vec<String> {
     changed
         .iter()
         .filter(|path| {
             let path = path.as_str();
-            let name = file_name(path);
             if canonical {
-                path.starts_with("xtask/")
-                    || path.starts_with("crates/autogenesis_core/")
-                    || path.starts_with("crates/kagiroi_controller_checks/")
-                    || path.starts_with("crates/kagiroi_gate_plan_report/")
-                    || path.starts_with("crates/kagiroi_task_runtime/")
-                    || path.starts_with("crates/kagiroi_host_admission/")
-                    || path.starts_with("tools/kagiroi_dev_controller/")
-                    || path.starts_with("tools/kagiroi_broker/")
-                    || crate::canonical::planner_input_changed(&[path.to_string()]).is_some()
-                    || path == "docs/reference/traceability/autogenesis-impact-manifest.json"
-                    || path == "scripts/kagiroi_dev_cycle.py"
-                    || path == "Cargo.toml"
-                    || path == "Cargo.lock"
-                    || path.starts_with(".cargo/")
-                    || path.starts_with("rust-toolchain")
+                crate::canonical::planner_input(path)
+                    || path == crate::canonical::OWN_CYCLE
+                    || MANIFEST_NAMES.contains(&path)
+                    || path
+                        .split_once('/')
+                        .is_some_and(|(root, _)| root == CARGO_CONFIG_DIR)
+                    || path.starts_with(TOOLCHAIN_PREFIX)
             } else {
-                matches!(name.as_str(), "Cargo.toml" | "Cargo.lock" | "build.rs")
-                    || path.starts_with(".cargo/")
-                    || path.contains("/.cargo/")
-                    || name.starts_with("rust-toolchain")
+                let mut parts = path.rsplit('/');
+                let name = parts.next().unwrap_or(path);
+                MANIFEST_NAMES.contains(&name)
+                    || name == BUILD_SCRIPT
+                    || parts.any(|part| part == CARGO_CONFIG_DIR)
+                    || name.starts_with(TOOLCHAIN_PREFIX)
             }
         })
         .cloned()
@@ -2351,7 +2386,8 @@ fn perform_agent(
         Verified::Copy { copy, .. } => tree_digest(copy)?,
         Verified::Snapshot(snapshot) => snapshot.tree_sha256().to_string(),
     };
-    let (verification, passed) = if let Some(lanes_root) = &lanes_root {
+    let mut outside_isolation = false;
+    let (verification, passed, boot_check_remaining) = if let Some(lanes_root) = &lanes_root {
         // The repository's own DevelopmentCycleV1, in a Task-owned lane; its
         // candidate-executing gates run in its isolated Seatbelt lane.
         let outcome = canonical_verify::verify(
@@ -2366,7 +2402,8 @@ fn perform_agent(
                 dependencies: &dependencies.digest,
             },
         )?;
-        (outcome.record, outcome.passed)
+        outside_isolation = outcome.outside_isolation;
+        (outcome.record, outcome.passed, outcome.boot_check_remaining)
     } else {
         // The plan made this area for exactly this profile.
         let area = verify_cargo
@@ -2396,6 +2433,7 @@ fn perform_agent(
         (
             json!({"profile":"rust_cargo_test","argv":["cargo","test","--offline","--locked"],"exit_code":verified.exit_code}),
             verified.exit_code == Some(0),
+            false,
         )
     };
     // The canonical profile's lane stays on disk after its lease is released.
@@ -2419,12 +2457,20 @@ fn perform_agent(
             crate::deps::vendor_digest(&vendor).ok().as_deref()
                 == Some(dependencies.digest.as_str())
         }
+        // The owner's run used the account's own crate cache, never the
+        // prepared area.
+        None if outside_isolation => true,
         None => {
             verification["dependencies"]["vendor_sha256"].as_str()
                 == Some(dependencies.digest.as_str())
         }
     };
     let same_tree = tree_kept && dependencies_kept;
+    if boot_check_remaining && same_tree && agent_done.is_some() {
+        // An agent Task stops for the cycle's own reason; the event below
+        // would end it with a general one.
+        return Err(crate::canonical::boot_check_refusal());
+    }
     if !passed || !same_tree {
         run.record_event(TaskEventV1::VerificationCompleted { passed: false })?;
         if agent_done.is_none() {
@@ -2435,7 +2481,11 @@ fn perform_agent(
             record["dependencies_kept"] = json!(dependencies_kept);
             return Ok(VerifiedEnd {
                 passed: false,
-                outcome: crate::resident::VerificationOutcomeV1::Failed,
+                outcome: if boot_check_remaining && same_tree {
+                    crate::resident::VerificationOutcomeV1::BootCheckRemaining
+                } else {
+                    crate::resident::VerificationOutcomeV1::Failed
+                },
                 record,
             });
         }
@@ -4360,6 +4410,28 @@ mod agent_change_tests {
 
     const Z: &str = "0000000000000000000000000000000000000000";
     const A: &str = "1111111111111111111111111111111111111111";
+
+    #[test]
+    fn verification_inputs_keep_their_root_and_component_boundaries() {
+        for (path, cycle, cargo) in [
+            ("xtask/src/lib.rs", true, false),
+            ("xtaskish/src/lib.rs", false, false),
+            ("scripts/kagiroi_dev_cycle.py", true, false),
+            ("scripts/other.py", false, false),
+            ("Cargo.toml", true, true),
+            ("pkg/Cargo.lock", false, true),
+            ("pkg/build.rs", false, true),
+            (".cargo/config.toml", true, true),
+            ("pkg/.cargo/config.toml", false, true),
+            ("pkg/.cargo2/config.toml", false, false),
+            ("rust-toolchain.toml", true, true),
+            ("pkg/rust-toolchain", false, true),
+        ] {
+            let files = [path.to_owned()];
+            let matched = |profile| !super::evaluator_inputs(&files, profile).is_empty();
+            assert_eq!((matched(true), matched(false)), (cycle, cargo), "{path}");
+        }
+    }
 
     #[test]
     fn only_regular_file_changes_inside_the_scope_are_accepted() {

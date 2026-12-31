@@ -40,6 +40,8 @@ pub enum ShellChangeSourceV1 {
     Redo,
     /// The settings view.
     Settings,
+    /// The dock itself: a sign that was carried, or one of its menus.
+    Dock,
     /// A program of the guest that may ask for panels (`requests.rs`).
     Program,
 }
@@ -54,6 +56,7 @@ impl ShellChangeSourceV1 {
             Self::Undo => "取り消し",
             Self::Redo => "やり直し",
             Self::Settings => "設定",
+            Self::Dock => "ドック",
             Self::Program => "プログラム",
         }
     }
@@ -90,7 +93,7 @@ impl ShellUndoRefusedV1 {
         match (self, undo) {
             (Self::Nothing, true) => "取り消す変更がありません",
             (Self::Nothing, false) => "やり直す変更がありません",
-            (Self::Superseded, _) => "そのあと構成が変わったので、何も変えていません",
+            (Self::Superseded, _) => "そのあと設定が変わったので、何も変えていません",
         }
     }
 }
@@ -151,6 +154,33 @@ impl ShellChangesV1 {
             (row.at_ms, row.what) = (at_ms, what);
             self.states.truncate(self.at + 1);
             self.steps.truncate(self.at);
+            self.states[self.at] = *after;
+            self.steps[self.at - 1] = what;
+            return;
+        }
+        // So does a value that is moved through its steps in one go, a slider
+        // that is drawn along: taken back, it is where it was before.
+        if source == ShellChangeSourceV1::Settings
+            && self.at > 0
+            && self.at + 1 == self.states.len()
+            && self.states[self.at] == *before
+            && touched(&self.states[self.at - 1], before) == touched(before, after)
+            && let Some(row) = self
+                .rows
+                .last_mut()
+                .filter(|row| row.source == source && at_ms.saturating_sub(row.at_ms) < ONE_GO_MS)
+        {
+            let was = self.states[self.at - 1];
+            if was == *after {
+                // Back where it began: nothing was changed.
+                self.states.truncate(self.at);
+                self.steps.truncate(self.at - 1);
+                self.at -= 1;
+                self.rows.pop();
+                return;
+            }
+            let what = describe(&was, after);
+            (row.at_ms, row.what) = (at_ms, what);
             self.states[self.at] = *after;
             self.steps[self.at - 1] = what;
             return;
@@ -249,15 +279,46 @@ impl ShellChangesV1 {
     }
 }
 
+/// Changes of one setting that follow each other sooner than this are one.
+const ONE_GO_MS: u64 = 900;
+
+/// What differs between two compositions, a bit for each part of them.
+fn touched(a: &ShellConfigV1, b: &ShellConfigV1) -> u64 {
+    let mut out = 0;
+    let mut part = 0;
+    let mut note = |differs: bool| {
+        out |= u64::from(differs) << part;
+        part += 1;
+    };
+    macro_rules! parts {
+        ($($name:ident)*) => { $( note(a.$name != b.$name); )* };
+    }
+    parts!(
+        frame side light light_custom motion mark keyboard panels custom trial rail tools apps
+        aliases utc_offset_min prompt ai history toasts cursor cursor_blink
+    );
+    // A slider moves one of these; each is a part of its own.
+    let (d, e) = (&a.dock, &b.dock);
+    note(d.size != e.size);
+    note((d.place, d.show, d.grow, d.blocks) != (e.place, e.show, e.grow, e.blocks));
+    note((d.order, d.off) != (e.order, e.off));
+    let (t, u) = (&a.theme, &b.theme);
+    note(t.preset != u.preset);
+    note(t.font_scale != u.font_scale);
+    note(t.side_percent != u.side_percent);
+    let rest = |theme: &super::theme::ShellThemeV1| super::theme::ShellThemeV1 {
+        font_scale: 0,
+        side_percent: 0,
+        ..*theme
+    };
+    note(rest(t) != rest(u));
+    out
+}
+
 /// The most that the first of several changes takes of a label. With what
 /// stands behind it and the palette's "取り消す: " before it, it still fits
 /// one line of the palette (`ShellText`).
 const HEAD_BYTES: usize = 48;
-
-/// A name as the palette shows it: "Midnight".
-fn named(name: &str) -> ShellText {
-    super::palette::capitalized(name)
-}
 
 /// Where the panels stand, in the words of the palette.
 const fn side(side: ShellSideV1) -> &'static str {
@@ -280,30 +341,49 @@ fn describe(before: &ShellConfigV1, after: &ShellConfigV1) -> ShellText {
         count += 1;
     };
     if *after == ShellConfigV1::DEFAULT {
-        return format::plain("構成を既定に戻す");
+        return format::plain("はじめの設定に戻す");
     }
     if before.theme.preset != after.theme.preset {
         note(format::text(format_args!(
-            "テーマ {} → {}",
-            named(before.theme.preset.name()).as_str(),
-            named(after.theme.preset.name()).as_str()
+            "見た目 {} → {}",
+            before.theme.preset.said(),
+            after.theme.preset.said()
         )));
     } else {
-        for token in super::theme::ShellThemeTokenV1::ALL {
+        use super::theme::ShellThemeTokenV1 as Token;
+        for token in Token::ALL {
             if token.get(&before.theme) != token.get(&after.theme) {
-                note(format::text(format_args!("テーマの値 {}", token.name())));
+                note(match token {
+                    Token::font => format::plain("書体"),
+                    Token::font_scale => format::text(format_args!(
+                        "文字の大きさ {}% → {}%",
+                        before.theme.font_scale, after.theme.font_scale
+                    )),
+                    Token::side_percent => format::plain("側列の幅"),
+                    _ => format::text(format_args!("見た目の値 {}", token.name())),
+                });
             }
         }
     }
     if before.light != after.light {
         note(format::text(format_args!(
             "光 {} → {}",
-            named(before.light.name()).as_str(),
-            named(after.light.name()).as_str()
+            before.light.said(),
+            after.light.said()
         )));
     }
     if before.light_custom != after.light_custom {
         note(format::plain("自作の光の色"));
+    }
+    if before.frame != after.frame {
+        note(format::text(format_args!(
+            "デスクトップの形 {} → {}",
+            before.frame.said(),
+            after.frame.said()
+        )));
+    }
+    if before.dock != after.dock {
+        note(format::plain("ドック"));
     }
     if before.side != after.side {
         note(format::text(format_args!(
@@ -373,8 +453,8 @@ fn describe(before: &ShellConfigV1, after: &ShellConfigV1) -> ShellText {
     }
     if before.mark != after.mark {
         note(format::text(format_args!(
-            "印 {}",
-            named(after.mark.name()).as_str()
+            "上のバーの印 {}",
+            after.mark.said()
         )));
     }
     if before.rail != after.rail {
@@ -387,12 +467,49 @@ fn describe(before: &ShellConfigV1, after: &ShellConfigV1) -> ShellText {
     if before.keyboard != after.keyboard {
         note(format::text(format_args!(
             "キーボードの配列 {} → {}",
-            before.keyboard.name(),
-            after.keyboard.name()
+            before.keyboard.said(),
+            after.keyboard.said()
         )));
     }
     if before.prompt != after.prompt {
         note(format::plain("プロンプト"));
+    }
+    for (was, now, on, off) in [
+        (
+            before.toasts,
+            after.toasts,
+            "知らせを札で出す",
+            "知らせを札で出さない",
+        ),
+        (
+            before.history,
+            after.history,
+            "入力の履歴を残す",
+            "入力の履歴を残さない",
+        ),
+        (
+            before.cursor_blink,
+            after.cursor_blink,
+            "カーソルを点滅させる",
+            "カーソルの点滅を止める",
+        ),
+    ] {
+        if was != now {
+            note(format::plain(if now { on } else { off }));
+        }
+    }
+    if before.cursor != after.cursor {
+        note(format::text(format_args!(
+            "カーソルの形 {} → {}",
+            before.cursor.label(),
+            after.cursor.label()
+        )));
+    }
+    if before.ai != after.ai {
+        note(format::plain("外部AIの見せ方"));
+    }
+    if before.aliases != after.aliases {
+        note(format::plain("コマンドの別名"));
     }
     if before.utc_offset_min != after.utc_offset_min {
         note(format::text(format_args!(
@@ -401,7 +518,7 @@ fn describe(before: &ShellConfigV1, after: &ShellConfigV1) -> ShellText {
         )));
     }
     match count {
-        0 => format::plain("構成"),
+        0 => format::plain("設定"),
         1 => first,
         _ => {
             let mut out = ShellText::EMPTY;

@@ -13,6 +13,10 @@ workspace = true
 [dependencies]
 abi = { path = "../../abi" }
 
+[target.'cfg(all(target_os = "none", target_arch = "aarch64"))'.dependencies]
+# One lock-free update covers both the IPC generation and the entire vector.
+portable-atomic = { version = "1.13.1", default-features = false }
+
 [lib]
 path = "src/lib.rs"
 

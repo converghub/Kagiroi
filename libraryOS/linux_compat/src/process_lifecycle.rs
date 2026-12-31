@@ -6,6 +6,7 @@
 //! complete generation-tagged PIDs and never truncate a thread-group snapshot.
 
 pub(crate) mod descriptor_handoff;
+mod vfork_siblings;
 
 use abi::execution_creation::EXECUTION_CREATION_ROOT_ALIGNMENT_V1;
 use abi::proc::{PID_SLOT_COUNT_V1, is_dynamic_pid_v1, pid_slot_v1};
@@ -119,6 +120,8 @@ impl LinuxExecutionDomainIdentityV1 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LinuxProcessGroupRecordV1 {
+    /// Nonempty from V2 shared-root reservation to exact exit or exec.
+    sibling_issuer: Option<LinuxThreadLiveIdentityV1>,
     state: LinuxProcessLifecycleStateV1,
     leader_pid: u32,
     parent_pid: u32,
@@ -138,6 +141,7 @@ struct LinuxProcessGroupRecordV1 {
 impl LinuxProcessGroupRecordV1 {
     const fn vacant() -> Self {
         Self {
+            sibling_issuer: None,
             state: LinuxProcessLifecycleStateV1::Vacant,
             leader_pid: 0,
             parent_pid: 0,
@@ -282,6 +286,8 @@ enum LinuxForkChildAddressSpaceV1 {
     /// parent/child TGID pair may share the root, under one composite fence
     /// held until the child's exec or exit.
     SharedRootVfork,
+    /// One bounded shared-root child per distinct live issuing thread.
+    SharedRootSiblingsV2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1071,6 +1077,7 @@ impl<'a> LinuxForkChildAwaitingKernelResultV1<'a> {
                     fence_epoch: parent.fence_epoch,
                 },
                 calling_tid: parent.pid,
+                sibling_issuer: policy.sibling_issuer(),
                 child: process,
                 child_leader: leader_thread,
                 execution_domain: shared_domain,
@@ -1108,15 +1115,15 @@ impl Drop for LinuxForkChildAwaitingKernelResultV1<'_> {
     }
 }
 
-/// One composite fence over exactly the vfork parent and child TGIDs. It owns
-/// both TGID operation guards, so neither group can complete terminal
-/// preparation while they share one root, and it is consumed only by the
-/// child's exact exec or exit. Drop quarantines the pair.
+/// One composite per parent/child pair. Each owns a separate operation
+/// guard on the parent and one on the child until exact exec or exit.
+/// Drop quarantines the pair and any remaining V2 siblings.
 #[must_use = "the composite fence must be released by the child's exact exec or exit"]
 struct LinuxVforkCompositeFenceV1<'a> {
     registry: &'a LinuxProcessLifecycleRegistryV1,
     parent: LinuxProcessLiveIdentityV1,
     calling_tid: u32,
+    sibling_issuer: Option<LinuxThreadLiveIdentityV1>,
     child: LinuxProcessLiveIdentityV1,
     child_leader: LinuxThreadLiveIdentityV1,
     execution_domain: LinuxExecutionDomainIdentityV1,
@@ -1151,6 +1158,7 @@ impl LinuxVforkCompositeFenceV1<'_> {
             self.child_leader,
             self.execution_domain,
             exec_domain,
+            self.sibling_issuer,
         )?;
         self.release_guards();
         Ok(())
@@ -1159,6 +1167,9 @@ impl LinuxVforkCompositeFenceV1<'_> {
     /// The child exited while still on the shared root: release both guards
     /// so its terminal preparation can drain.
     fn release_on_child_exit(mut self) -> Result<(), LinuxProcessLifecycleErrorV1> {
+        if self.sibling_issuer.is_some() {
+            return self.release_and_retire_exited_child();
+        }
         let registry = self.registry;
         registry.validate_vfork_pair(
             self.parent,
@@ -1170,14 +1181,9 @@ impl LinuxVforkCompositeFenceV1<'_> {
         Ok(())
     }
 
-    /// Until A5 the Linux exit runs in the Kernel personality, and an
-    /// image-replacement exec keeps the original child, blocked, on the shared
-    /// root until it exits. When the endpoint observes that exact exit, both
-    /// guards are released and the exited child's group, leader and TGID
-    /// fence are retired, so the parent may share its root again. A child that
-    /// still has other threads, or that another group names as its parent or
-    /// process group, keeps its records (a later registration conflict).
-    /// Removal condition: the A5 owned exit with B2.3B wait/reap.
+    /// For V2 keep the parent guard until retirement commits. Any failure
+    /// leaves an unresolved fence, so Drop closes the still-shared set.
+    /// Removal condition: owned exit and reap.
     fn release_and_retire_exited_child(mut self) -> Result<(), LinuxProcessLifecycleErrorV1> {
         let registry = self.registry;
         let (parent, child, child_leader, domain) = (
@@ -1186,9 +1192,22 @@ impl LinuxVforkCompositeFenceV1<'_> {
             self.child_leader,
             self.execution_domain,
         );
-        registry.validate_vfork_pair(parent, child, child_leader, domain)?;
-        self.release_guards();
-        registry.retire_exited_vfork_child(parent, child, child_leader, domain)
+        if self.sibling_issuer.is_some() {
+            drop(self.child_guard.take());
+            registry.retire_exited_vfork_child(
+                parent,
+                child,
+                child_leader,
+                domain,
+                self.sibling_issuer,
+            )?;
+            self.release_guards();
+            Ok(())
+        } else {
+            registry.validate_vfork_pair(parent, child, child_leader, domain)?;
+            self.release_guards();
+            registry.retire_exited_vfork_child(parent, child, child_leader, domain, None)
+        }
     }
 
     fn release_guards(&mut self) {
@@ -1562,6 +1581,7 @@ impl LinuxProcessLifecycleRegistryV1 {
             thread.state == LinuxProcessLifecycleStateV1::LiveOwned
                 && inner.groups[index].state == LinuxProcessLifecycleStateV1::Vacant
                 && thread.pid != thread.tgid
+                && !inner.groups.iter().any(|g| g.is_suspended_caller(thread))
                 && is_dynamic_pid_v1(thread.pid)
                 && pid_slot_v1(thread.pid) == index
                 && abi::proc::pid_generation_v1(thread.pid)
@@ -1998,7 +2018,7 @@ impl LinuxProcessLifecycleRegistryV1 {
     ) -> Result<Option<alloc::vec::Vec<ReleasedProcessGroup>>, LinuxProcessLifecycleErrorV1> {
         let root_slot = pid_slot_v1(reserved_pid);
         let root = inner.groups[root_slot];
-        if !Self::is_older_occupant(root, reserved_pid) {
+        if !Self::is_older_occupant(root, reserved_pid) || root.sharing(inner) {
             return Ok(None);
         }
         let capacity = |_| LinuxProcessLifecycleErrorV1::SnapshotCapacityExceeded;
@@ -2069,6 +2089,12 @@ impl LinuxProcessLifecycleRegistryV1 {
         let slot = pid_slot_v1(policy.leader_pid);
         let mut inner = self.inner.lock();
 
+        for pid in [policy.parent_pid, policy.process_group] {
+            let target = inner.groups[pid_slot_v1(pid)];
+            if target.leader_pid == pid && target.sibling_issuer.is_some() {
+                return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+            }
+        }
         let group = inner.groups[slot];
         if group.state != LinuxProcessLifecycleStateV1::Vacant {
             return Err(state_conflict(
@@ -2094,6 +2120,7 @@ impl LinuxProcessLifecycleRegistryV1 {
 
         inner.groups[slot] = LinuxProcessGroupRecordV1 {
             state: LinuxProcessLifecycleStateV1::Installing,
+            sibling_issuer: None,
             leader_pid: policy.leader_pid,
             parent_pid: policy.parent_pid,
             process_group: policy.process_group,
@@ -2159,6 +2186,9 @@ impl LinuxProcessLifecycleRegistryV1 {
             },
         )?;
         self.validate_thread_locked(&inner, parent)?;
+        if group.sibling_issuer.is_some() {
+            return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+        }
         self.ensure_no_installing_thread_locked(&inner, parent.tgid)?;
 
         let child_slot = pid_slot_v1(child_pid);
@@ -2247,6 +2277,9 @@ impl LinuxProcessLifecycleRegistryV1 {
             },
         )?;
         self.validate_thread_locked(&inner, parent)?;
+        if group.sibling_issuer.is_some() {
+            return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+        }
         self.ensure_no_installing_thread_locked(&inner, parent.tgid)?;
 
         let child_slot = pid_slot_v1(policy.child_pid);
@@ -2279,6 +2312,12 @@ impl LinuxProcessLifecycleRegistryV1 {
                 }
                 group.execution_domain
             }
+            LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2 => {
+                if !self.vfork_siblings_valid(&inner, group.execution_domain, parent, None) {
+                    return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+                }
+                group.execution_domain
+            }
         };
 
         let authority_generation = next_nonwrapping(inner.authority_sequence)
@@ -2290,6 +2329,7 @@ impl LinuxProcessLifecycleRegistryV1 {
 
         inner.groups[child_slot] = LinuxProcessGroupRecordV1 {
             state: LinuxProcessLifecycleStateV1::Installing,
+            sibling_issuer: policy.sibling_issuer(),
             leader_pid: policy.child_pid,
             parent_pid: parent.tgid,
             process_group: group.process_group,
@@ -2432,6 +2472,13 @@ impl LinuxProcessLifecycleRegistryV1 {
         if group.parent_pid == parent_pid {
             return Ok(group.mutation_sequence);
         }
+        if group.sharing(&inner)
+            || inner.groups[pid_slot_v1(parent_pid)]
+                .sibling_issuer
+                .is_some()
+        {
+            return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+        }
         let next = self.next_group_mutation_or_quarantine(&mut inner, process.tgid)?;
         inner.groups[pid_slot_v1(process.tgid)].parent_pid = parent_pid;
         inner.groups[pid_slot_v1(process.tgid)].adopted_group_epoch = 0;
@@ -2461,6 +2508,13 @@ impl LinuxProcessLifecycleRegistryV1 {
         self.ensure_no_installing_thread_locked(&inner, process.tgid)?;
         if group.process_group == process_group {
             return Ok(group.mutation_sequence);
+        }
+        if group.sharing(&inner)
+            || inner.groups[pid_slot_v1(process_group)]
+                .sibling_issuer
+                .is_some()
+        {
+            return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
         }
         let next = self.next_group_mutation_or_quarantine(&mut inner, process.tgid)?;
         inner.groups[pid_slot_v1(process.tgid)].process_group = process_group;
@@ -2845,6 +2899,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         let leader = inner.threads[slot];
         let expected_group = LinuxProcessGroupRecordV1 {
             state: LinuxProcessLifecycleStateV1::LiveOwnedPendingAck,
+            sibling_issuer: None,
             leader_pid: request.target_pid,
             parent_pid: policy.parent_pid,
             process_group: policy.process_group,
@@ -3217,7 +3272,8 @@ impl LinuxProcessLifecycleRegistryV1 {
                 }
                 false
             }
-            LinuxForkChildAddressSpaceV1::SharedRootVfork => {
+            LinuxForkChildAddressSpaceV1::SharedRootVfork
+            | LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2 => {
                 if child_domain != request.execution_domain {
                     return Err(LinuxProcessLifecycleErrorV1::InvalidExecutionDomain);
                 }
@@ -3332,6 +3388,12 @@ impl LinuxProcessLifecycleRegistryV1 {
 
     /// A successful same-PID exec replaced the address space but did not
     /// create a new process. Update only the existing, quiescent leader.
+    ///
+    /// The Kernel swaps a root only once no other execution uses it, so the
+    /// swap itself reports that every other thread of the process in `old`
+    /// has ended; none of those exits reached this registry. Their records go
+    /// with the old domain. Any other thread record of the process is one the
+    /// swap does not explain, and refuses the rebind.
     fn rebind_single_leader_after_exec(
         &self,
         pid: u32,
@@ -3343,21 +3405,35 @@ impl LinuxProcessLifecycleRegistryV1 {
             return Err(LinuxProcessLifecycleErrorV1::InvalidExecutionDomain);
         }
         let _guard = linux_tgid_generation_fence_v1().admit_operation(pid, process.fence_epoch)?;
+        let other_thread = |t: &LinuxThreadRecordV1| {
+            t.state != LinuxProcessLifecycleStateV1::Vacant && t.tgid == pid && t.pid != pid
+        };
         let mut inner = self.inner.lock();
         let group = self.validate_group_locked(&inner, process)?;
         let leader = self.validate_live_pid_locked(&inner, pid)?;
-        if leader.tgid != pid
+        if group.sharing(&inner)
+            || leader.tgid != pid
             || leader.group_authority_generation != group.authority_generation
             || group.execution_domain != old
             || leader.execution_domain != old
             || Self::execution_domain_in_use_locked(&inner, new)
             || inner.threads.iter().any(|t| {
-                t.state != LinuxProcessLifecycleStateV1::Vacant && t.tgid == pid && t.pid != pid
+                other_thread(t)
+                    && (t.state != LinuxProcessLifecycleStateV1::LiveOwned
+                        || t.execution_domain != old)
             })
         {
             return Err(LinuxProcessLifecycleErrorV1::SnapshotDrift);
         }
+        let next = next_nonwrapping(inner.topology_sequence)
+            .ok_or(LinuxProcessLifecycleErrorV1::TopologySequenceExhausted)?;
         self.next_group_mutation_or_quarantine(&mut inner, pid)?;
+        if inner.threads.iter().any(other_thread) {
+            for thread in inner.threads.iter_mut().filter(|t| other_thread(t)) {
+                *thread = LinuxThreadRecordV1::vacant();
+            }
+            inner.topology_sequence = next;
+        }
         let slot = pid_slot_v1(pid);
         inner.groups[slot].execution_domain = new;
         inner.threads[slot].execution_domain = new;
@@ -3371,12 +3447,20 @@ impl LinuxProcessLifecycleRegistryV1 {
         child_leader: LinuxThreadLiveIdentityV1,
         shared_domain: LinuxExecutionDomainIdentityV1,
         exec_domain: LinuxExecutionDomainIdentityV1,
+        issuer: Option<LinuxThreadLiveIdentityV1>,
     ) -> Result<(), LinuxProcessLifecycleErrorV1> {
         if !exec_domain.is_valid() || exec_domain == shared_domain {
             return Err(LinuxProcessLifecycleErrorV1::InvalidExecutionDomain);
         }
         let mut inner = self.inner.lock();
-        self.validate_vfork_pair_locked(&inner, parent, child, child_leader, shared_domain)?;
+        self.validate_vfork_pair_locked(
+            &inner,
+            parent,
+            child,
+            child_leader,
+            shared_domain,
+            issuer,
+        )?;
         if Self::execution_domain_in_use_locked(&inner, exec_domain)
             || inner.threads.iter().any(|thread| {
                 thread.state != LinuxProcessLifecycleStateV1::Vacant
@@ -3388,23 +3472,32 @@ impl LinuxProcessLifecycleRegistryV1 {
         }
         self.next_group_mutation_or_quarantine(&mut inner, child.tgid)?;
         let slot = pid_slot_v1(child.tgid);
+        inner.groups[slot].sibling_issuer = None;
         inner.groups[slot].execution_domain = exec_domain;
         inner.threads[slot].execution_domain = exec_domain;
         Ok(())
     }
 
-    /// Retires an exited vfork child after its composite fence released both
-    /// guards (see `release_and_retire_exited_child`).
+    /// Retires an exited vfork child after releasing its child guard
+    /// (see `release_and_retire_exited_child`).
     fn retire_exited_vfork_child(
         &self,
         parent: LinuxProcessLiveIdentityV1,
         child: LinuxProcessLiveIdentityV1,
         child_leader: LinuxThreadLiveIdentityV1,
         shared_domain: LinuxExecutionDomainIdentityV1,
+        issuer: Option<LinuxThreadLiveIdentityV1>,
     ) -> Result<(), LinuxProcessLifecycleErrorV1> {
         let child_slot = pid_slot_v1(child.tgid);
         let mut inner = self.inner.lock();
-        self.validate_vfork_pair_locked(&inner, parent, child, child_leader, shared_domain)?;
+        self.validate_vfork_pair_locked(
+            &inner,
+            parent,
+            child,
+            child_leader,
+            shared_domain,
+            issuer,
+        )?;
         let referenced = inner.threads.iter().enumerate().any(|(slot, thread)| {
             slot != child_slot
                 && thread.state != LinuxProcessLifecycleStateV1::Vacant
@@ -3441,7 +3534,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         shared_domain: LinuxExecutionDomainIdentityV1,
     ) -> Result<(), LinuxProcessLifecycleErrorV1> {
         let inner = self.inner.lock();
-        self.validate_vfork_pair_locked(&inner, parent, child, child_leader, shared_domain)
+        self.validate_vfork_pair_locked(&inner, parent, child, child_leader, shared_domain, None)
     }
 
     fn validate_vfork_pair_locked(
@@ -3451,6 +3544,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         child: LinuxProcessLiveIdentityV1,
         child_leader: LinuxThreadLiveIdentityV1,
         shared_domain: LinuxExecutionDomainIdentityV1,
+        issuer: Option<LinuxThreadLiveIdentityV1>,
     ) -> Result<(), LinuxProcessLifecycleErrorV1> {
         let parent_group = self.validate_group_locked(inner, parent)?;
         let child_group = self.validate_group_locked(inner, child)?;
@@ -3460,12 +3554,19 @@ impl LinuxProcessLifecycleRegistryV1 {
             || child_group.execution_domain != shared_domain
             || leader.execution_domain != shared_domain
             || child_group.parent_pid != parent.tgid
-            || !Self::vfork_pair_domain_is_exclusive_locked(
-                inner,
-                shared_domain,
-                parent.tgid,
-                Some(child.tgid),
-            )
+            || child_group.sibling_issuer != issuer
+            || !match issuer {
+                Some(caller) => {
+                    caller.tgid == parent.tgid
+                        && self.vfork_siblings_valid(inner, shared_domain, caller, Some(child.tgid))
+                }
+                None => Self::vfork_pair_domain_is_exclusive_locked(
+                    inner,
+                    shared_domain,
+                    parent.tgid,
+                    Some(child.tgid),
+                ),
+            }
         {
             return Err(LinuxProcessLifecycleErrorV1::SnapshotDrift);
         }
@@ -3622,8 +3723,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         }
     }
 
-    /// Submitted, PendingAck and awaiting-result Drop: quarantine only the
-    /// exact generation-tagged child group.
+    /// Quarantine the exact generation and any still-sharing V2 family.
     fn quarantine_fork_child(&self, request: LinuxForkChildMechanismRequestV1) {
         let mut inner = self.inner.lock();
         let child_slot = pid_slot_v1(request.child_pid);
@@ -3658,6 +3758,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         (
             LinuxProcessGroupRecordV1 {
                 state: LinuxProcessLifecycleStateV1::Installing,
+                sibling_issuer: policy.sibling_issuer(),
                 leader_pid: request.child_pid,
                 parent_pid: request.parent_tgid,
                 process_group: request.process_group,
@@ -3700,6 +3801,7 @@ impl LinuxProcessLifecycleRegistryV1 {
             Self::expected_fork_child_installing(policy, request);
         group.leader_pid == template_group.leader_pid
             && group.parent_pid == template_group.parent_pid
+            && group.sibling_issuer == template_group.sibling_issuer
             && group.process_group == template_group.process_group
             && group.adopted_group_epoch == template_group.adopted_group_epoch
             && group.execution_domain == template_group.execution_domain
@@ -3738,7 +3840,7 @@ impl LinuxProcessLifecycleRegistryV1 {
     }
 
     /// The parent group and thread stay the exact live generation, and a
-    /// vfork root remains shared by exactly this pair.
+    /// vfork root remains shared by the admitted pair or bounded set.
     fn validate_fork_parent_locked(
         &self,
         inner: &LinuxProcessLifecycleRegistryInnerV1,
@@ -3757,6 +3859,17 @@ impl LinuxProcessLifecycleRegistryV1 {
         self.validate_thread_locked(inner, parent)?;
         match policy.address_space {
             LinuxForkChildAddressSpaceV1::CopyOnWrite => Ok(()),
+            LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2 => {
+                if !self.vfork_siblings_valid(
+                    inner,
+                    request.execution_domain,
+                    parent,
+                    Some(request.child_pid),
+                ) {
+                    return Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain);
+                }
+                Ok(())
+            }
             LinuxForkChildAddressSpaceV1::SharedRootVfork => {
                 if group.execution_domain != request.execution_domain {
                     return Err(LinuxProcessLifecycleErrorV1::StaleGeneration);
@@ -3815,6 +3928,7 @@ impl LinuxProcessLifecycleRegistryV1 {
         (
             LinuxProcessGroupRecordV1 {
                 state: LinuxProcessLifecycleStateV1::Installing,
+                sibling_issuer: None,
                 leader_pid: policy.leader_pid,
                 parent_pid: policy.parent_pid,
                 process_group: policy.process_group,
@@ -3868,6 +3982,15 @@ impl LinuxProcessLifecycleRegistryV1 {
     }
 
     fn quarantine_group_locked(&self, inner: &mut LinuxProcessLifecycleRegistryInnerV1, tgid: u32) {
+        self.quarantine_sharing_family(inner, tgid);
+        self.quarantine_single_group_locked(inner, tgid);
+    }
+
+    fn quarantine_single_group_locked(
+        &self,
+        inner: &mut LinuxProcessLifecycleRegistryInnerV1,
+        tgid: u32,
+    ) {
         let slot = pid_slot_v1(tgid);
         if inner.groups[slot].leader_pid == tgid {
             inner.groups[slot].state = LinuxProcessLifecycleStateV1::Quarantined;
@@ -4864,6 +4987,51 @@ mod tests {
     }
 
     #[test]
+    fn an_exec_retires_the_threads_that_ended_before_it() {
+        let _locked = TEST_LOCK.lock().unwrap();
+        let registry = linux_process_lifecycle_registry_v1();
+        let former = commit_group(registry);
+        let threads = [(); 2].map(|()| commit_thread(registry, former.leader_thread()).pid());
+        let other = commit_group(registry);
+        let others = commit_thread(registry, other.leader_thread()).pid();
+        let process = former.process();
+        let pid = process.tgid();
+        let (leader, parent, old) = registry.clone_parent_facts(pid).unwrap();
+        let new = domain(fresh_pid());
+        let slot = pid_slot_v1(threads[1]);
+        let held = |pid| {
+            registry.thread_record(pid).unwrap().state != LinuxProcessLifecycleStateV1::Vacant
+        };
+
+        // One whose registration is not finished, or that is in another
+        // domain, is not one the swap ended: nothing changes.
+        type Spoil = fn(&mut LinuxThreadRecordV1);
+        let spoils: [Spoil; 2] = [
+            |t| t.state = LinuxProcessLifecycleStateV1::Installing,
+            |t| t.execution_domain = domain(fresh_pid()),
+        ];
+        for spoil in spoils {
+            let exact = registry.inner.lock().threads[slot];
+            spoil(&mut registry.inner.lock().threads[slot]);
+            assert_eq!(
+                registry.rebind_single_leader_after_exec(pid, old, new),
+                Err(LinuxProcessLifecycleErrorV1::SnapshotDrift)
+            );
+            registry.inner.lock().threads[slot] = exact;
+            assert!(threads.iter().all(|&t| held(t)));
+            assert_eq!(registry.clone_parent_facts(pid), Ok((leader, parent, old)));
+        }
+
+        registry
+            .rebind_single_leader_after_exec(pid, old, new)
+            .unwrap();
+        assert!(!threads.iter().any(|&t| held(t)));
+        assert_eq!(registry.clone_parent_facts(pid), Ok((leader, parent, new)));
+        assert!(held(others));
+        assert_drains(registry, process, 0x9106);
+    }
+
+    #[test]
     fn shared_execution_domain_is_rejected_for_live_and_installing_groups() {
         let _lock = TEST_LOCK.lock().expect("test lock");
         let registry = linux_process_lifecycle_registry_v1();
@@ -5696,6 +5864,193 @@ mod tests {
         );
     }
 
+    fn admit_sibling(
+        registry: &'static LinuxProcessLifecycleRegistryV1,
+        issuer: LinuxThreadLiveIdentityV1,
+        digest: u8,
+    ) -> LinuxVforkCompositeFenceV1<'static> {
+        let shared = registry
+            .group_record(issuer.tgid())
+            .unwrap()
+            .execution_domain;
+        let policy = fork_policy(issuer, LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2);
+        let (pending, ack) = fork_to_awaiting(registry, policy, digest);
+        let LinuxForkChildCompletionV1::SharedRootAdmitted(composite) = pending
+            .complete_kernel_result(admitted(ack, shared))
+            .unwrap()
+        else {
+            panic!("shared-root admission required")
+        };
+        composite
+    }
+
+    #[test]
+    fn shared_v2_keeps_one_guard_per_issuer_until_exit_or_exec() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let registry = linux_process_lifecycle_registry_v1();
+        let owner = commit_group(registry);
+        let leader = owner.leader_thread();
+        let callers = [
+            leader,
+            commit_thread(registry, leader),
+            commit_thread(registry, leader),
+            commit_thread(registry, leader),
+        ];
+        let [a, b, c, d] = callers.map(|caller| admit_sibling(registry, caller, 0xa2));
+        let process = owner.process();
+        assert_drain_pending(registry, process, 3011, 4);
+        for f in [&a, &b, &c, &d] {
+            assert_drain_pending(registry, f.child(), 3012, 1);
+        }
+        assert!(matches!(
+            registry.begin_thread_registration(a.child_leader(), fresh_pid(), 0),
+            Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain)
+        ));
+        assert!(
+            registry
+                .begin_fork_child_registration(fork_policy(
+                    a.child_leader(),
+                    LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2
+                ))
+                .is_err()
+        );
+        assert!(
+            registry
+                .update_parent(a.child(), INIT_REAPER_PLACEHOLDER_PID_V1)
+                .is_err()
+        );
+        assert!(
+            registry
+                .rebind_single_leader_after_exec(
+                    a.child().tgid(),
+                    a.execution_domain,
+                    admitted_domain(a.child().tgid())
+                )
+                .is_err()
+        );
+        let reserved = same_slot_next_generation(callers[1].pid());
+        registry
+            .reclaim_released_thread_slot_with(reserved, |_| panic!("caller is pinned"))
+            .unwrap();
+        assert_eq!(
+            registry.resolve_live_thread(callers[1].pid()),
+            Ok(callers[1])
+        );
+        d.release_and_retire_exited_child().unwrap();
+        assert_drain_pending(registry, process, 3013, 3);
+        let b_id = b.child();
+        b.release_on_child_exec(admitted_domain(b_id.tgid()))
+            .unwrap();
+        assert_drains(registry, b_id, 3014);
+        assert_drain_pending(registry, process, 3015, 2);
+        let c_id = c.child();
+        c.release_on_child_exec(admitted_domain(c_id.tgid()))
+            .unwrap();
+        assert_drains(registry, c_id, 3016);
+        assert_drain_pending(registry, process, 3017, 1);
+        a.release_and_retire_exited_child().unwrap();
+        assert_drains(registry, process, 3018);
+    }
+
+    #[test]
+    fn shared_v2_counts_reservations_and_cancels_only_the_exact_child() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let registry = linux_process_lifecycle_registry_v1();
+        let owner = commit_group(registry);
+        let leader = owner.leader_thread();
+        let [b, c, d, e] = core::array::from_fn(|_| commit_thread(registry, leader));
+        let reserve = |issuer| {
+            registry.begin_fork_child_registration(fork_policy(
+                issuer,
+                LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2,
+            ))
+        };
+        let first = reserve(leader).unwrap();
+        assert!(matches!(
+            reserve(leader),
+            Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain)
+        ));
+        assert!(matches!(
+            registry.begin_fork_child_registration(fork_policy(
+                b,
+                LinuxForkChildAddressSpaceV1::SharedRootVfork
+            )),
+            Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain)
+        ));
+        let (awaiting, ack) = fork_to_awaiting(
+            registry,
+            fork_policy(b, LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2),
+            0xa3,
+        );
+        let third = admit_sibling(registry, c, 0xa4);
+        let fourth = reserve(d).unwrap();
+        assert!(matches!(
+            reserve(e),
+            Err(LinuxProcessLifecycleErrorV1::SharedExecutionDomain)
+        ));
+        drop(first);
+        let fifth = reserve(e).unwrap();
+        assert!(matches!(
+            awaiting.complete_kernel_result(kernel_result(
+                ack,
+                LinuxCloneKernelOutcomeV1::InvalidatedClosed
+            )),
+            Ok(LinuxForkChildCompletionV1::Retired)
+        ));
+        drop(fourth);
+        drop(fifth);
+        assert_drain_pending(registry, owner.process(), 3020, 1);
+        third.release_and_retire_exited_child().unwrap();
+        assert_drains(registry, owner.process(), 3021);
+    }
+
+    #[test]
+    fn shared_v2_quarantine_spares_exec_and_blocks_the_remaining_family() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let registry = linux_process_lifecycle_registry_v1();
+        for blocked_retire in [true, false] {
+            let owner = commit_group(registry);
+            let leader = owner.leader_thread();
+            let b = commit_thread(registry, leader);
+            let c = commit_thread(registry, leader);
+            let first = admit_sibling(registry, leader, 0xa5);
+            let second = admit_sibling(registry, b, 0xa6);
+            let exec_child = second.child();
+            second
+                .release_on_child_exec(admitted_domain(exec_child.tgid()))
+                .unwrap();
+            let third_pid = if blocked_retire {
+                let third = admit_sibling(registry, c, 0xa7);
+                let child = third.child();
+                let extra_guard = linux_tgid_generation_fence_v1()
+                    .admit_operation(child.tgid, child.fence_epoch)
+                    .unwrap();
+                assert!(third.release_and_retire_exited_child().is_err());
+                drop(extra_guard);
+                child.tgid
+            } else {
+                let policy = fork_policy(c, LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2);
+                let (pending, ack) = fork_to_awaiting(registry, policy, 0xa8);
+                assert!(matches!(
+                    pending.complete_kernel_result(kernel_result(
+                        ack,
+                        LinuxCloneKernelOutcomeV1::InvalidatedOutcomeUnknown
+                    )),
+                    Ok(LinuxForkChildCompletionV1::Quarantined)
+                ));
+                policy.child_pid
+            };
+            for pid in [leader.pid(), first.child().tgid(), third_pid] {
+                assert_eq!(
+                    registry.group_record(pid).unwrap().state,
+                    LinuxProcessLifecycleStateV1::Quarantined
+                );
+            }
+            drop(first);
+            assert_drains(registry, exec_child, 3030);
+        }
+    }
+
     #[test]
     fn vfork_composite_fence_accepts_only_the_exact_pair_until_child_exec() {
         let _lock = TEST_LOCK.lock().expect("test lock");
@@ -5763,6 +6118,7 @@ mod tests {
                 composite.child_leader(),
                 shared_root,
                 shared_root,
+                None,
             ),
             Err(LinuxProcessLifecycleErrorV1::InvalidExecutionDomain)
         );

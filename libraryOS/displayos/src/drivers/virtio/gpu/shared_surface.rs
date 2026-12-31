@@ -144,6 +144,20 @@ pub(crate) struct SharedSurfaceUpload {
     pub dst: TextureRegion,
     pub slot: usize,
 }
+// One shared import needs ATTACH, TRANSFER and DETACH before the borrow
+// can end. Hundreds of synchronous commands can block an entire opening
+// animation. Ordinary large clients already have a retained atlas tile.
+// Shared diagnostics and client cursors still exercise the loan protocol.
+const SHARED_ROW_BUDGET: usize = (virgl_composition::SHARED_SEGMENTS - 1) * 4096;
+
+fn use_shared_upload(slot: usize, stride: u32, height: u32, verify: bool) -> bool {
+    verify
+        || slot == MAX_WINDOW_QUADS
+        || stride
+            .checked_mul(height)
+            .is_some_and(|n| n as usize <= SHARED_ROW_BUDGET)
+}
+
 fn note_shared_import(key: abi::klog2::DawnSurfaceCommit, step: u32, detail: u32) {
     if cfg!(feature = "dawn-virgl-shared") {
         static SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -190,7 +204,18 @@ impl GpuRuntime {
         }
         // Even worst-case physically fragmented rows fit the bounded attach
         // packet. Each stripe is detached and unmapped before the next one.
-        let budget = (virgl_composition::SHARED_SEGMENTS - 1) * 4096;
+        if !use_shared_upload(
+            input.slot,
+            input.stride,
+            input.dst.height,
+            cfg!(any(
+                feature = "dawn-virgl-shared",
+                feature = "dawn-virgl-motion"
+            )),
+        ) {
+            return false;
+        }
+        let budget = SHARED_ROW_BUDGET;
         if input.dst.width as usize * 4 > budget {
             return false;
         }

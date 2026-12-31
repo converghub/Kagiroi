@@ -123,7 +123,15 @@ pub(super) fn passcred(fd: u64) -> bool {
 }
 
 fn is_end(fd: u64) -> bool {
-    kind(fd) == END
+    if fd < MAX_NUMBER as u64 {
+        return kind(fd) == END;
+    }
+    // Large public numbers have no cache entry. Ask for the current
+    // class on every operation so a close, reuse or exec cannot leave
+    // a stale mark. The channel operation still checks the actual end.
+    fd <= i32::MAX as u64
+        && matches!(record_of(fd), Some((abi::proc_self::CLASS_CHANNEL, flags))
+            if kind_of_word(flags) == END)
 }
 
 /// The kind an end's flags word names.
@@ -337,15 +345,13 @@ pub(super) fn child(nr: u64, a: u64, b: u64, c: u64) -> Option<i64> {
 
 /// Whether this module answers call `nr` on number `a` now.
 pub(super) fn owns(nr: u64, a: u64, b: u64) -> bool {
-    is_end(a)
-        && match nr {
-            eventfd::NR_READ | eventfd::NR_WRITE | NR_READV | NR_WRITEV | NR_LSEEK | NR_FSTAT => {
-                true
-            }
-            NR_IOCTL => b == FIONREAD,
-            eventfd::NR_FCNTL => b == F_GETPIPE_SZ || b == F_SETPIPE_SZ,
-            _ => false,
-        }
+    let candidate = match nr {
+        eventfd::NR_READ | eventfd::NR_WRITE | NR_READV | NR_WRITEV | NR_LSEEK | NR_FSTAT => true,
+        NR_IOCTL => b == FIONREAD,
+        eventfd::NR_FCNTL => b == F_GETPIPE_SZ || b == F_SETPIPE_SZ,
+        _ => false,
+    };
+    candidate && is_end(a)
 }
 
 /// The ordinary call `nr` on `a` answered `ret`: an EINVAL to a transfer,
@@ -423,7 +429,8 @@ fn serve(nr: u64, a: u64, b: u64, c: u64) -> i64 {
 }
 
 /// newfstatat or statx of a channel end's empty name (`AT_EMPTY_PATH`, as
-/// glibc's fstat issues it): the Kernel's answer with the type of a FIFO.
+/// glibc's fstat issues it): the Kernel's answer with the type of a FIFO or
+/// a socket. A terminal's end keeps its own type (`descriptor::fstat`).
 pub(super) fn stat_empty_name(
     nr: u64,
     a: u64,
@@ -445,7 +452,10 @@ pub(super) fn stat_empty_name(
     let ifmt = if socket { S_IFSOCK } else { S_IFIFO };
     let ret = super::descriptor::kernel(nr, a, b, c, d, e, 0, judged);
     // SAFETY: the name read for this successful call.
-    if ret != 0 || unsafe { (b as *const u8).read_volatile() } != 0 {
+    if ret != 0
+        || super::pty::visible(a).is_some()
+        || unsafe { (b as *const u8).read_volatile() } != 0
+    {
         return Some(ret);
     }
     Some(if nr == NR_STATX {

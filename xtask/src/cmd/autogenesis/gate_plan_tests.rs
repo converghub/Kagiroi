@@ -39,6 +39,16 @@ fn failed_gate_output_is_bounded_escaped_and_diagnostic_only() {
         "producer_run_id": "run-example",
         "blocking_reason": "CHILD_PROCESS_EXIT_FAILED",
     });
+    let mut stdout = b"test module::case ... FAILED\n    app::unrelated_helper\n".to_vec();
+    stdout.extend(vec![b'x'; FAILED_GATE_OUTPUT_TAIL_BYTES]);
+    let diagnostic = failed_gate_output_diagnostic(&verdict, &stdout, &stderr).unwrap();
+    assert_eq!(diagnostic["failed_tests"], json!(["module::case"]));
+    assert!(
+        !diagnostic["stdout"]["tail"]
+            .as_str()
+            .unwrap()
+            .contains("module::case")
+    );
     let diagnostic = failed_gate_output_diagnostic(&verdict, b"", &stderr).unwrap();
     assert_eq!(diagnostic["role"], "diagnostic_fallback");
     assert_eq!(diagnostic["acceptance_eligible"], false);
@@ -2426,6 +2436,69 @@ fn scripted_collect_run_records_passes_ordinary_failures_and_timeouts_in_plan_or
     for id in ["a", "b", "c", "d"] {
         assert!(receipt_exists(root.path(), id), "{id}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn scripted_isolated_run_leaves_what_it_cannot_isolate_and_goes_on() {
+    let source = workspace_generation().unwrap();
+    let test = |gate_id: &str| {
+        json!({"gate_id": gate_id, "invalidated": true, "completion_contract": "process_exit",
+            "command": format!("cargo check --package {gate_id}")})
+    };
+    let exited = |code| BoundedGateOutput {
+        child_outcome: Some("exited".to_string()),
+        ..scripted_exit(code)
+    };
+    let run = |script: Vec<(&'static str, Result<BoundedGateOutput>)>| {
+        let root = tempfile::tempdir().unwrap();
+        let mut executor = ScriptedExecutor {
+            script: script.into(),
+            ..ScriptedExecutor::default()
+        };
+        let plan = json!({"plan_input_digest": TEST_PLAN_DIGEST, "gates": [
+            test("a"), scripted_host_gate("host", "doc-index"), test("b"),
+        ]});
+        let execution_dir = root.path().join("gate-executions");
+        fs::create_dir_all(&execution_dir).unwrap();
+        let summary = run_gate_schedule_and_finish(
+            &plan,
+            &execution_dir,
+            &source,
+            Some(CandidateExecution::SeatbeltCargo),
+            GateExecutionPolicy::CollectIndependentFailures,
+            &mut executor,
+            None,
+        )
+        .unwrap();
+        assert!(receipt_exists(root.path(), "host"));
+        (summary, executor.calls)
+    };
+    let accepted = |m: &Value| m["acceptance_eligible"] == true;
+    // It never starts, is recorded as unmet, and the next gate runs.
+    let (summary, calls) = run(vec![("a", Ok(exited(0))), ("b", Ok(exited(0)))]);
+    assert_eq!(calls, ["a", "b"]);
+    assert!(summary.stopped.is_none(), "{:?}", summary.stopped);
+    assert!(summary.not_run.is_empty());
+    assert_eq!(
+        measured(&summary, "blocking_reason"),
+        [
+            json!("not_applicable"),
+            json!(CANDIDATE_EXECUTION_NOT_ISOLATABLE_REASON),
+            json!("not_applicable"),
+        ]
+    );
+    assert!(only_gates_left_outside_isolation(
+        &summary.measurements,
+        accepted
+    ));
+    // A failure beside it stays a failure.
+    let (summary, calls) = run(vec![("a", Ok(exited(0))), ("b", Ok(exited(1)))]);
+    assert_eq!(calls, ["a", "b"]);
+    assert!(!only_gates_left_outside_isolation(
+        &summary.measurements,
+        accepted
+    ));
 }
 
 #[cfg(unix)]

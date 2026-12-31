@@ -12,6 +12,21 @@ pub fn finish(composer: &mut Composer, mut insert: impl FnMut(&[char])) {
     }
 }
 
+/// Whether Japanese goes in after `key`, for a key that switches that; `kana`
+/// says whether it does now.
+pub fn switched(key: &KeyEvent, kana: bool, composing: bool) -> Option<bool> {
+    match key {
+        KeyEvent::ImeToggle => Some(!kana),
+        KeyEvent::ImeOn => Some(true),
+        KeyEvent::ImeOff => Some(false),
+        // Without a composition to act on, the conversion keys switch like
+        // Kana and Eisu: some hosts send those two as these.
+        KeyEvent::ImeConvert if !composing => Some(true),
+        KeyEvent::ImeNonConvert if !composing => Some(false),
+        _ => None,
+    }
+}
+
 /// Gives `key` to the composer of the text that has the keyboard. `insert`
 /// gets what is committed, to be put in at the caret. True when the composer
 /// used the key and the text does nothing more for it. `shift` is held: with
@@ -23,17 +38,7 @@ pub fn feed(
     mut insert: impl FnMut(&[char]),
 ) -> bool {
     let composing = !composer.preedit().is_empty();
-    let switch = match key {
-        KeyEvent::ImeToggle => Some(!composer.enabled()),
-        KeyEvent::ImeOn => Some(true),
-        KeyEvent::ImeOff => Some(false),
-        // Without a composition to act on, the conversion keys switch like
-        // Kana and Eisu: some hosts send those two as these.
-        KeyEvent::ImeConvert if !composing => Some(true),
-        KeyEvent::ImeNonConvert if !composing => Some(false),
-        _ => None,
-    };
-    if let Some(on) = switch {
+    if let Some(on) = switched(key, composer.enabled(), composing) {
         if !on {
             // What is composed stays: the switch takes no text back.
             finish(composer, insert);
@@ -67,6 +72,7 @@ pub fn feed(
         // Keys of the desktop, keys that only look around and keys without a
         // meaning leave what is composed where it is.
         KeyEvent::AltTab
+        | KeyEvent::AltShiftTab
         | KeyEvent::AltDigit(_)
         | KeyEvent::AltF4
         | KeyEvent::PrintScreen { .. }

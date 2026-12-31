@@ -301,7 +301,7 @@ fn verify_shell_ux_contract_markers(render_hud: bool) {
         "clipboard-check".chars().count()
     );
 
-    crate::ui::compositor::alt_tab_cycle();
+    crate::ui::shell_overview::go_back();
     if render_hud {
         crate::drivers::framebuffer::hud_render();
     }

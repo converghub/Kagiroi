@@ -14,6 +14,29 @@ pub fn supervisor_termination_confirmed(receipt: &Value, schema: &str, argv: &Va
             .is_some_and(|n| n > 0 && n <= i32::MAX as u64)
     };
     let outcome = receipt["outcome"].as_str();
+    if let Some(cpu) = receipt.get("cpu_watch") {
+        let Some(limit) = receipt["limits"]["cpu_seconds"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .and_then(|n| n.checked_mul(1_000_000_000))
+        else {
+            return false;
+        };
+        let Some(peak) = cpu["peak_observed_ns"].as_u64() else {
+            return false;
+        };
+        if schema != TREE_SUPERVISOR_SCHEMA
+            || cpu["mode"] != "sampled_per_process"
+            || cpu["hard_cpu_limit_claim"] != false
+            || cpu["threshold_seconds"] != receipt["limits"]["cpu_seconds"]
+            || cpu["unobserved_descendants"].as_u64().is_none()
+            || (outcome == Some("cpu_budget_exceeded") && peak < limit)
+        {
+            return false;
+        }
+    } else if outcome == Some("cpu_budget_exceeded") {
+        return false;
+    }
     let exit = receipt.get("exit_code");
     let signal = receipt.get("signal");
     let exit_valid = exit.is_some_and(|v| v.is_null() || v.as_u64().is_some_and(|n| n <= 255));
@@ -36,6 +59,7 @@ pub fn supervisor_termination_confirmed(receipt: &Value, schema: &str, argv: &Va
                     | "timed_out"
                     | "cancelled"
                     | "parent_disconnected"
+                    | "cpu_budget_exceeded"
                     | "memory_budget_exceeded"
                     | "memory_observation_failed"
             )
@@ -145,6 +169,33 @@ mod tests {
             "escaped_descendants_killed":0,
             "limits":{"cpu_seconds":1,"fsize_bytes":1024,"core_bytes":0,"nofile":128}
         })
+    }
+
+    #[test]
+    fn cpu_stop_needs_a_tree_sample_at_the_declared_limit_and_clean_termination() {
+        let mut receipt = valid_tree_receipt();
+        receipt["outcome"] = json!("cpu_budget_exceeded");
+        receipt["signal"] = json!(15);
+        receipt["exit_code"] = Value::Null;
+        let accepted =
+            |r: &Value| supervisor_termination_confirmed(r, TREE_SUPERVISOR_SCHEMA, &r["argv"]);
+        assert!(!accepted(&receipt));
+        receipt["cpu_watch"] = json!({"mode":"sampled_per_process", "hard_cpu_limit_claim":false,
+            "threshold_seconds":1,"peak_observed_ns":1_000_000_000,"unobserved_descendants":0});
+        assert!(accepted(&receipt));
+        for (key, value) in [
+            ("threshold_seconds", json!(2)),
+            ("mode", json!("unknown")),
+            ("hard_cpu_limit_claim", json!(true)),
+            ("peak_observed_ns", json!(999_999_999)),
+            ("unobserved_descendants", Value::Null),
+        ] {
+            let mut bad = receipt.clone();
+            bad["cpu_watch"][key] = value;
+            assert!(!accepted(&bad));
+        }
+        receipt["survivors_after_stop_count"] = json!(1);
+        assert!(!accepted(&receipt));
     }
 
     #[test]

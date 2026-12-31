@@ -3808,6 +3808,27 @@ fn align_up_usize(value: usize, align: usize) -> usize {
     (value + align - 1) & !(align - 1)
 }
 
+/// What the client owning compositor window `window_id` calls its program
+/// (`xdg_toplevel.set_app_id`). `None` when no live toplevel maps to the
+/// window, empty while the client has not said it, and `None` too while the
+/// server is at work: a window that arrives is asked about from within it.
+pub(crate) fn wayland_window_app_id(window_id: u16) -> Option<alloc::string::String> {
+    if window_id < WAYLAND_WINDOW_BASE {
+        return None;
+    }
+    let guard = WAYLAND_RUNTIME.try_lock()?;
+    let clients = &guard.as_ref()?.clients;
+    clients
+        .iter()
+        .find(|client| {
+            client
+                .toplevels
+                .iter()
+                .any(|(_, top)| top.window_id() == window_id)
+        })
+        .map(|client| alloc::string::String::from(client.app_id_label()))
+}
+
 /// Asks the client owning compositor window `window_id` to close that
 /// toplevel (`xdg_toplevel.close`). The client decides whether and how to
 /// close; DisplayOS never tears down client objects on its behalf. Returns

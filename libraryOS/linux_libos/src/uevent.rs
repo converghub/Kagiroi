@@ -12,6 +12,7 @@ pub const NETLINK_KOBJECT_UEVENT: u64 = 15;
 /// The udev multicast group (libudev's `UDEV_MONITOR_UDEV`).
 pub const UDEV_GROUP: u32 = 2;
 pub const SOL_SOCKET: u64 = 1;
+pub const SO_TYPE: u64 = 3;
 pub const SO_RCVBUF: u64 = 8;
 pub const SO_PASSCRED: u64 = 16;
 pub const SO_ATTACH_FILTER: u64 = 26;
@@ -38,15 +39,15 @@ pub const EOPNOTSUPP: i64 = 95;
 
 /// socket(AF_NETLINK, type, NETLINK_KOBJECT_UEVENT): a raw or datagram
 /// socket, non-blocking (no blocking receive is offered: never silently
-/// change the mode).
-pub fn socket_type(ty: u64) -> Result<(), i64> {
+/// change the mode). The answer is what SO_TYPE reports.
+pub fn socket_type(ty: u64) -> Result<i32, i64> {
     if ty & !(O_NONBLOCK | O_CLOEXEC | 15) != 0 || !matches!(ty & 15, 2 | 3) {
         return Err(-EPROTONOSUPPORT);
     }
     if ty & O_NONBLOCK == 0 {
         return Err(-EOPNOTSUPP);
     }
-    Ok(())
+    Ok((ty & 15) as i32)
 }
 
 /// A `struct sockaddr_nl`.

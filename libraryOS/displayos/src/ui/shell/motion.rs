@@ -57,6 +57,12 @@ pub const RING_TURN_MS: u64 = 700;
 /// after the rays it replaces have begun to go (`terminal::marks::POP_MS`).
 pub const STROKE_MS: u64 = 360;
 pub const STROKE_DELAY_MS: u64 = 80;
+/// A picture in grains goes over into another, a front of light crossing it
+/// (`update_art.rs`).
+pub const PICTURE_MS: u64 = 520;
+/// A program that went in lights up on its stage, and its grains fly off to
+/// make the save point.
+pub const TURN_MS: u64 = 1_600;
 /// A bar takes its new length in this time, along `ease_spring`.
 pub const BAR_MS: u64 = 700;
 /// The band that runs along the top of a card at work crosses it in this

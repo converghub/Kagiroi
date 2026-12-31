@@ -36,6 +36,7 @@ const O_DIRECTORY: u32 = 0o040000;
 const O_NOFOLLOW: u32 = 0o100000;
 const O_LARGEFILE: u32 = 0o400000;
 const O_CLOEXEC: u32 = 0o2000000;
+const O_PATH: u32 = abi::boot_view::O_PATH;
 const AT_REMOVEDIR: u32 = 0x200;
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const MAX_LINKS_FOLLOWED: usize = 40;
@@ -400,7 +401,7 @@ impl BackendMount {
     /// The access mode the open description `token` of this mount was
     /// opened with (stage 5b-5: the direct path adopts it).
     pub(crate) fn access_mode(&self, token: u64) -> Result<u32, isize> {
-        Ok(self.descriptions[self.index(token)?].flags & O_ACCMODE)
+        Ok(self.descriptions[self.index(token)?].flags & (O_ACCMODE | O_PATH))
     }
 
     fn attributes(&mut self, node: NodeId) -> Result<Attributes, isize> {
@@ -598,6 +599,20 @@ impl BackendMount {
         Ok((directory, name))
     }
 
+    /// The parent and the last component of a name to be made. The mount's own
+    /// root (no name left), `.` and `..` are there already.
+    fn new_entry(&mut self, base: u64, path: &[u8]) -> Result<(NodeId, Vec<u8>), isize> {
+        if path.is_empty() {
+            self.base(base)?;
+            return Err(-EEXIST);
+        }
+        let (directory, name) = self.writable_parent(base, path)?;
+        if matches!(name.as_slice(), b"." | b"..") {
+            return Err(-EEXIST);
+        }
+        Ok((directory, name))
+    }
+
     /// The absolute path of a directory, ending in NUL.
     fn path_of(&mut self, directory: NodeId) -> Result<Vec<u8>, isize> {
         let mut names: Vec<Vec<u8>> = Vec::new();
@@ -675,7 +690,9 @@ impl BackendMount {
         path: &[u8],
         flags: u32,
         mode: u32,
+        progress: bool,
     ) -> Result<(i64, NodeId), isize> {
+        let path_only = super::custody::path_open(flags)?;
         let allowed = O_ACCMODE
             | O_CREAT
             | O_EXCL
@@ -686,7 +703,8 @@ impl BackendMount {
             | O_DIRECTORY
             | O_NOFOLLOW
             | O_LARGEFILE
-            | O_NONBLOCK;
+            | O_NONBLOCK
+            | O_PATH;
         let access = flags & O_ACCMODE;
         if flags & !allowed != 0 || access == 3 || (flags & O_TRUNC != 0 && access == 0) {
             return Err(-EINVAL);
@@ -706,6 +724,7 @@ impl BackendMount {
         let mut made = false;
         let node = match self.component(directory, &leaf) {
             Ok(_) if exclusive => return Err(-EEXIST),
+            Ok(node) if path_only => node,
             Ok(node) => {
                 let attributes = self.attributes(node)?;
                 match attributes.kind {
@@ -741,7 +760,7 @@ impl BackendMount {
         if flags & O_DIRECTORY != 0 && kind != NodeKind::Directory {
             return Err(-ENOTDIR);
         }
-        if kind == NodeKind::Fifo {
+        if !path_only && kind == NodeKind::Fifo {
             // Its ends are the Kernel's: nothing is open here.
             return Ok((abi::linux_workspace::FIFO_DESCRIPTION as i64, node));
         }
@@ -753,6 +772,18 @@ impl BackendMount {
             if !made && self.journal.watched() {
                 self.tell(IN_MODIFY, node, Some(At::new(directory.0, &leaf)));
             }
+        }
+        // Resolve and authorize each slice like a fresh open. There is
+        // neither a file token nor an observable open event until the
+        // complete content has checked out. A temporarily read-only view
+        // of a writable mount does not meet this condition.
+        if progress
+            && kind == NodeKind::File
+            && flags & (O_ACCMODE | O_CREAT | O_TRUNC) == 0
+            && self.backend.info().caps.contains(BackendCaps::READ_ONLY)
+            && !self.backend.prepare_retain(node).map_err(errno)?
+        {
+            return Err(abi::compat_connection::RESULT_CHECKING_V1 as isize);
         }
         self.backend.retain(node).map_err(errno)?;
         let token = (u64::from(self.number) << MOUNT_SHIFT) | self.next;
@@ -882,6 +913,16 @@ impl BackendMount {
         request: WorkspaceRequest<'_>,
         out: &mut [u8],
     ) -> Result<i64, isize> {
+        self.dispatch_name(request, out, false)
+    }
+
+    /// Only participating name-ring clients can consume progress replies.
+    pub(super) fn dispatch_name(
+        &mut self,
+        request: WorkspaceRequest<'_>,
+        out: &mut [u8],
+        progress: bool,
+    ) -> Result<i64, isize> {
         let h = request.header;
         if h.workspace != self.identity {
             return Err(-EXDEV);
@@ -889,15 +930,21 @@ impl BackendMount {
         if out.len() != h.output_limit as usize {
             return Err(-EINVAL);
         }
+        if h.handle != 0
+            && self.descriptions[self.index(h.handle)?].flags & O_PATH != 0
+            && let Some(result) = super::custody::path_operation(&request)
+        {
+            return result;
+        }
         let now = (self.clock)();
         match request.operation {
             Op::Mkdir => {
-                let (parent, name) = self.writable_parent(h.directory, request.first)?;
+                let (parent, name) = self.new_entry(h.directory, request.first)?;
                 self.create(parent, &name, Create::Directory, h.offset as u32)?;
                 Ok(0)
             }
             Op::SymlinkAt => {
-                let (parent, name) = self.writable_parent(h.directory, request.first)?;
+                let (parent, name) = self.new_entry(h.directory, request.first)?;
                 self.create(
                     parent,
                     &name,
@@ -910,8 +957,12 @@ impl BackendMount {
                 if mount_of_token(h.other_directory) != self.number {
                     return Err(-EXDEV);
                 }
+                if request.first.is_empty() {
+                    self.new_entry(h.other_directory, request.second)?;
+                    return Err(-EPERM);
+                }
                 let node = self.lookup(h.directory, request.first, false)?;
-                let (parent, name) = self.writable_parent(h.other_directory, request.second)?;
+                let (parent, name) = self.new_entry(h.other_directory, request.second)?;
                 if self.attributes(node)?.kind == NodeKind::Directory {
                     return Err(-EPERM);
                 }
@@ -927,6 +978,16 @@ impl BackendMount {
                 }
                 if mount_of_token(h.other_directory) != self.number {
                     return Err(-EXDEV);
+                }
+                // The root of a mount is an entry of the mount above it.
+                match (request.first.is_empty(), request.second.is_empty()) {
+                    (false, false) => {}
+                    (true, true) if h.flags == 0 => return Ok(0),
+                    (true, true) => return Err(-EEXIST),
+                    _ => {
+                        self.left.clear();
+                        return Err(-EXDEV);
+                    }
                 }
                 let (from, old) = self.writable_parent(h.directory, request.first)?;
                 let (to, new) = self.writable_parent(h.other_directory, request.second)?;
@@ -960,6 +1021,10 @@ impl BackendMount {
                 if !matches!(h.flags, 0 | AT_REMOVEDIR) {
                     return Err(-EINVAL);
                 }
+                if request.first.is_empty() {
+                    let removes = h.flags == AT_REMOVEDIR;
+                    return Err(if removes { -EBUSY } else { -EISDIR });
+                }
                 let (parent, name) = self.writable_parent(h.directory, request.first)?;
                 let node = self.component(parent, &name)?;
                 let is_directory = self.attributes(node)?.kind == NodeKind::Directory;
@@ -984,8 +1049,13 @@ impl BackendMount {
                 if !out.is_empty() && out.len() != abi::linux_workspace::INODE_BYTES {
                     return Err(-EINVAL);
                 }
-                let (token, node) =
-                    self.open(h.directory, request.first, h.flags, h.offset as u32)?;
+                let (token, node) = self.open(
+                    h.directory,
+                    request.first,
+                    h.flags,
+                    h.offset as u32,
+                    progress,
+                )?;
                 if !out.is_empty() {
                     let kind = self.attributes(node)?.kind;
                     let number = if matches!(kind, NodeKind::File | NodeKind::Fifo) {
@@ -1115,7 +1185,11 @@ impl BackendMount {
             }
             Op::SyncMapped => {
                 for token in request.input.chunks_exact(8) {
-                    self.write_back(u64::from_le_bytes(token.try_into().unwrap()))?;
+                    let handle = u64::from_le_bytes(token.try_into().unwrap());
+                    if self.descriptions[self.index(handle)?].flags & O_PATH != 0 {
+                        return Err(-EBADF);
+                    }
+                    self.write_back(handle)?;
                 }
                 self.backend.sync().map_err(errno)?;
                 Ok(0)
@@ -1129,7 +1203,7 @@ impl BackendMount {
                 if path.len() > out.len() {
                     return Err(-ERANGE);
                 }
-                let (token, _) = self.open(h.directory, request.first, O_DIRECTORY, 0)?;
+                let (token, _) = self.open(h.directory, request.first, O_DIRECTORY, 0, false)?;
                 out[..path.len()].copy_from_slice(&path);
                 Ok(token)
             }
@@ -1142,8 +1216,12 @@ impl BackendMount {
                 out[..path.len()].copy_from_slice(&path);
                 Ok(path.len() as i64)
             }
-            Op::ReadlinkAt => {
-                let node = self.lookup(h.directory, request.first, false)?;
+            Op::Readlink | Op::ReadlinkAt => {
+                let node = if request.operation == Op::Readlink {
+                    self.descriptions[self.index(h.handle)?].node
+                } else {
+                    self.lookup(h.directory, request.first, false)?
+                };
                 let mut target = Vec::new();
                 match self.backend.link_target(node, &mut target) {
                     Ok(LinkKind::Symbolic) => {}
@@ -1315,7 +1393,7 @@ impl BackendMount {
             // has not declared. The caller falls back or reports it.
             Op::BindSocket | Op::ConnectSocket => Err(-EOPNOTSUPP),
             Op::Mkfifo => {
-                let (parent, name) = self.writable_parent(h.directory, request.first)?;
+                let (parent, name) = self.new_entry(h.directory, request.first)?;
                 if !self.fifos {
                     return Err(-EOPNOTSUPP);
                 }
@@ -1334,8 +1412,7 @@ impl BackendMount {
                     .copy_from_slice(&room);
                 Ok(room.len() as i64)
             }
-            // The Kernel sends these only for a read-only route.
-            Op::Readlink | Op::AccessDescription => Err(-EOPNOTSUPP),
+            Op::AccessDescription => Err(-EOPNOTSUPP),
         }
     }
 }
@@ -1386,6 +1463,93 @@ mod tests {
 
     fn fresh() -> BackendMount {
         mount_on(Volume::format(RamDevice::new(256), [1; 16], clock()).unwrap())
+    }
+
+    #[test]
+    fn a_path_handle_reads_the_held_link_after_unlink() {
+        let mut fs = fresh();
+        let link = b"link".as_slice();
+        call(
+            &mut fs,
+            Call {
+                op: Op::SymlinkAt,
+                first: link,
+                second: b"target",
+                ..Default::default()
+            },
+            &mut [],
+        )
+        .unwrap();
+        let handle = open(&mut fs, link, O_PATH | O_NOFOLLOW).unwrap();
+        call(
+            &mut fs,
+            Call {
+                op: Op::Unlink,
+                first: link,
+                ..Default::default()
+            },
+            &mut [],
+        )
+        .unwrap();
+        let read = || Call {
+            op: Op::Readlink,
+            handle,
+            ..Default::default()
+        };
+        let mut out = [b'?'; 7];
+        assert_eq!(call(&mut fs, read(), &mut out[..3]), Ok(3));
+        assert_eq!(&out, b"tar????");
+        assert_eq!(call(&mut fs, read(), &mut out), Ok(6));
+        assert_eq!(&out, b"target?");
+        close(&mut fs, handle);
+        assert_eq!(call(&mut fs, read(), &mut out), Err(-EBADF));
+    }
+
+    #[test]
+    fn a_path_handle_preserves_identity_and_never_adopts_read_access() {
+        let mut fs = fresh();
+        put(&mut fs, b"note", b"abc");
+        assert_eq!(open(&mut fs, b"note", O_PATH | O_TRUNC), Err(-EINVAL));
+        let handle = open(&mut fs, b"note", O_PATH | O_CLOEXEC).unwrap();
+        assert_eq!(fs.access_mode(handle), Ok(O_PATH));
+        let mut guard = [0xa5; 8];
+        for op in [
+            Op::Read,
+            Op::List,
+            Op::MapReadSnapshot,
+            Op::RecordLockOrigin,
+        ] {
+            assert_eq!(
+                call(
+                    &mut fs,
+                    Call {
+                        op,
+                        handle,
+                        ..Default::default()
+                    },
+                    &mut guard
+                ),
+                Err(-EBADF),
+                "{op:?}"
+            );
+            assert_eq!(guard, [0xa5; 8]);
+        }
+        let mut stat = [0; 128];
+        assert_eq!(
+            call(
+                &mut fs,
+                Call {
+                    op: Op::Stat,
+                    handle,
+                    ..Default::default()
+                },
+                &mut stat
+            ),
+            Ok(128)
+        );
+        assert_eq!(&stat[48..56], &3u64.to_le_bytes());
+        close(&mut fs, handle);
+        assert_eq!(read_all(&mut fs, b"note").unwrap(), b"abc");
     }
 
     #[test]
@@ -1923,6 +2087,10 @@ mod tests {
         assert_eq!(mkdir(&mut mount, b"dawn"), Ok(0));
         assert_eq!(mkdir(&mut mount, b"dawn"), Err(-EEXIST));
         assert_eq!(mkdir(&mut mount, b"dawn/.config"), Ok(0));
+        for there in [&b"."[..], b"..", b"dawn/.", b"dawn/.."] {
+            assert_eq!(mkdir(&mut mount, there), Err(-EEXIST));
+        }
+        assert_eq!(mkdir(&mut mount, b"missing/."), Err(-ENOENT));
         put(&mut mount, b"dawn/.config/app.toml", b"a = 1\n");
         let link = |mount: &mut BackendMount, name: &[u8], target: &[u8]| {
             call(

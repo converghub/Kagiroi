@@ -178,6 +178,34 @@ fn a_bound_reference_is_served_on_its_own_connection_for_the_admitted_operation_
 }
 
 #[test]
+fn name_only_references_never_gain_io_rights_on_adoption() {
+    let mut direct = Direct::new();
+    let mut ring = Ring::new();
+    let flags = abi::boot_view::O_PATH | abi::boot_view::O_CLOEXEC;
+    let (_, path) = direct.bind(WS, 0x20, flags, |_| Ok(ring.info(3))).unwrap();
+    assert_eq!(rights_of(0x20, flags), Rights::NONE);
+    assert_eq!(rights_of(0x20, abi::boot_view::O_PATH), Rights::NONE);
+    for (i, op) in [
+        OP_READ_V1,
+        OP_PREAD_V1,
+        OP_WRITE_V1,
+        OP_PWRITE_V1,
+        OP_LIST_V1,
+        OP_TRUNCATE_V1,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let seq = i as u64 + 1;
+        ring.request(0, seq, op, path, 0, 8, 0);
+        assert!(direct.serve(3, 0, (path, op), |_, _, _| panic!(
+            "data request reached mount"
+        )));
+        assert_eq!(ring.result(0), (seq, -(abi::errno::EBADF as i64)));
+    }
+}
+
+#[test]
 fn rights_length_retirement_and_revocation_refuse_before_any_use() {
     let mut direct = Direct::new();
     let mut ring = Ring::new();

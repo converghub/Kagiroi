@@ -1305,6 +1305,85 @@ fn the_kernel_projects_no_call_and_a_workspace_group_writes_only_on_its_connecti
     );
 }
 
+#[test]
+fn name_only_boot_handles_are_checked_before_data_or_mapping_effects() {
+    in_order(
+        "proc/descriptor_io.rs",
+        "fn transfer_captured<T: Tables>(",
+        &[
+            "fds.get(fd).cloned()",
+            "if !permitted || entry.name_only() { return Err(-abi::errno::EBADF);",
+            "file.read(buf, count, offset)",
+        ],
+    );
+    in_order(
+        "proc/resident_descriptors.rs",
+        "fn capture_directory(",
+        &[
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "entry.directory()",
+        ],
+    );
+    in_order(
+        "storage/boot_open.rs",
+        "fn pinned(",
+        &[
+            "fds.get(fd)",
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "descriptions::pinned_file(&entry.kind)",
+        ],
+    );
+    in_order(
+        "memory/descriptor_mapping.rs",
+        "fn map_fixed(",
+        &[
+            "let entry = held(fd)",
+            "if entry.name_only() { return Err(check(Site::AdapterFd, EBADF));",
+            "map_boot_file(",
+        ],
+    );
+}
+
+#[test]
+fn name_only_file_offers_keep_their_restriction_through_binding_and_mapping() {
+    use file_offers::{FileOffer, FileOffers, OfferDomain};
+    let offers = sync::Mutex::new(FileOffers::new());
+    let row = FileOffer {
+        connection: 2,
+        reference: 3,
+        token: 4,
+        inode: 5,
+        flags: abi::boot_view::O_PATH | abi::boot_view::O_NOFOLLOW,
+    };
+    for domain in [OfferDomain::Files, OfferDomain::Workspace] {
+        offers.lock().issue(row, domain, 9, || Ok(())).unwrap();
+        let claim = FileOffers::claim(&offers, 2, 3, 9, || Ok(())).unwrap();
+        assert_eq!(claim.offer().flags, row.flags);
+        drop(claim);
+        assert_eq!(offers.lock().take_returned(domain, 9), Some(row.token));
+    }
+    in_order(
+        "proc/resident_connections.rs",
+        "fn bind_file(",
+        &[
+            "claim_file(kind, &caller, scope, id, reference)?",
+            "const KEPT: u32 =",
+            "abi::boot_view::O_PATH",
+            "issued.flags & KEPT | cloexec",
+        ],
+    );
+    in_order(
+        "proc/resident_connections.rs",
+        "fn map_shared(",
+        &[
+            "if file.scope != scope { return Err(-abi::errno::ESTALE);",
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "let access = entry.flags & abi::linux_descriptor::ACCESS;",
+            "file_window::lend(",
+        ],
+    );
+}
+
 /// The Kernel lends a shared backing's pages only to a holder of a workspace
 /// description of the file the bound server made the backing for, in the
 /// caller's live workspace and within the description's access mode.
@@ -1467,7 +1546,7 @@ fn a_socket_is_issued_by_networkos_bound_once_by_its_group_and_rung_by_the_kerne
             "judged(pid)?;",
             "network_stamp(pid)?",
             "socket_lending::bind_socket(",
-            "fds.alloc(FdEntry {",
+            "fds.alloc(FdEntry::fresh(FdKind::Bell { bell, end }, cloexec))",
         ],
     );
     in_order(

@@ -261,20 +261,26 @@ pub fn with_shared<T>(
 /// Bytes per checked window of a file's content (the image budget's window).
 pub const CHECK_WINDOW: usize = image_budget::WINDOW_BYTES;
 
-/// Files whose whole content was held to its digest through a store reader,
-/// with the digest of each [`CHECK_WINDOW`] of it, in order: a later read of
-/// one window is checked against its own digest without reading the rest.
-static CHECKED: spin::Mutex<alloc::collections::BTreeMap<[u8; 32], Vec<[u8; 32]>>> =
+/// Only whole files that matched their digest. A tree entry with the same
+/// digest but a different declared length cannot borrow a successful check.
+struct CheckedContent {
+    size: u64,
+    windows: Vec<[u8; 32]>,
+}
+
+static CHECKED: spin::Mutex<alloc::collections::BTreeMap<[u8; 32], CheckedContent>> =
     spin::Mutex::new(alloc::collections::BTreeMap::new());
 
 /// The window digests of a file whose content checked out, if it did.
 pub fn checked(sha256: &[u8; 32]) -> Option<Vec<[u8; 32]>> {
-    CHECKED.lock().get(sha256).cloned()
+    CHECKED.lock().get(sha256).map(|file| file.windows.clone())
 }
 
-/// Remembers a file whose content checked out window by window.
-pub fn remember_checked(sha256: [u8; 32], windows: Vec<[u8; 32]>) {
-    CHECKED.lock().insert(sha256, windows);
+pub(crate) fn is_checked(sha256: &[u8; 32], size: u64) -> bool {
+    CHECKED
+        .lock()
+        .get(sha256)
+        .is_some_and(|file| file.size == size)
 }
 
 /// The SHA-256 of one checked window.
@@ -330,6 +336,165 @@ pub fn read_content<S: StoreSource>(
     Ok(take)
 }
 
+/// One window per read-only mount. The provider serves up to a MiB,
+/// whereas callers frequently read a few pages at a time. Keep a private
+/// copy and compare every fill with the window digest from the successful
+/// whole-object pass. Never keep an alias of the provider's writable pages.
+#[derive(Default)]
+pub(crate) struct CheckedWindow {
+    current: Option<WindowKey>,
+    data: Vec<u8>,
+}
+
+#[derive(PartialEq)]
+struct WindowKey {
+    sequence: u64,
+    object: u64,
+    digest: [u8; 32],
+    size: u64,
+    start: u64,
+}
+
+impl CheckedWindow {
+    pub(crate) fn read<S: StoreSource>(
+        &mut self,
+        image: &mut StoreImage<S>,
+        sha256: &kagiroi_pkg_format::Sha256Digest,
+        size: u64,
+        offset: u64,
+        output: &mut [u8],
+    ) -> Result<usize, StoreError> {
+        if output.is_empty() || offset >= size {
+            return Ok(0);
+        }
+        let object = locate(image, sha256, size)?;
+        let length = (size - offset).min(output.len() as u64) as usize;
+        let mut done = 0;
+        while done < length {
+            let cursor = offset + done as u64;
+            let index = cursor / CHECK_WINDOW as u64;
+            let start = index * CHECK_WINDOW as u64;
+            let key = WindowKey {
+                digest: sha256.0,
+                size,
+                start,
+                sequence: image.superblock().sequence,
+                object,
+            };
+            if self.current.as_ref() != Some(&key) {
+                let expected = CHECKED
+                    .lock()
+                    .get(&key.digest)
+                    .filter(|entry| entry.size == size)
+                    .and_then(|entry| entry.windows.get(usize::try_from(index).ok()?))
+                    .copied()
+                    .ok_or(StoreError::Inconsistent {
+                        what: "未検証の範囲",
+                    })?;
+                let n = (size - start).min(CHECK_WINDOW as u64) as usize;
+                // Invalidate first. Even a failed or partial fill may have
+                // overwritten bytes belonging to the previously cached key.
+                self.current = None;
+                self.data.clear();
+                self.data
+                    .try_reserve_exact(n)
+                    .map_err(|_| StoreError::Read)?;
+                self.data.resize(n, 0);
+                if read_content(image, object, size, start, &mut self.data)? != n {
+                    return Err(StoreError::Read);
+                }
+                if window_digest(&self.data) != expected {
+                    return Err(StoreError::Digest {
+                        what: "ファイルの範囲",
+                    });
+                }
+                self.current = Some(key);
+            }
+            let inside = (cursor - start) as usize;
+            let n = (length - done).min(self.data.len() - inside);
+            output[done..done + n].copy_from_slice(&self.data[inside..inside + n]);
+            done += n;
+        }
+        Ok(done)
+    }
+}
+
+/// A private, unpublished prefix. Neither an open handle nor a window of
+/// file bytes is kept between calls.
+pub(crate) struct ContentCheck {
+    sha256: kagiroi_pkg_format::Sha256Digest,
+    size: u64,
+    source: Option<(u64, u64)>,
+    offset: u64,
+    whole: crate::image_digest::Sha256Stream,
+    windows: Vec<[u8; 32]>,
+}
+
+impl ContentCheck {
+    pub(crate) fn new(sha256: kagiroi_pkg_format::Sha256Digest, size: u64) -> Self {
+        Self {
+            sha256,
+            size,
+            source: None,
+            offset: 0,
+            whole: crate::image_digest::Sha256Stream::new(),
+            windows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn matches(&self, sha256: &kagiroi_pkg_format::Sha256Digest, size: u64) -> bool {
+        self.sha256 == *sha256 && self.size == size
+    }
+
+    /// Consume the prefix so that any error drops it. Only an unfinished
+    /// successful step returns a prefix to resume.
+    pub(crate) fn advance<S: StoreSource>(
+        mut self,
+        image: &mut StoreImage<S>,
+        max_windows: usize,
+    ) -> Result<Option<Self>, StoreError> {
+        let at = locate(image, &self.sha256, self.size)?;
+        if is_checked(&self.sha256.0, self.size) {
+            return Ok(None);
+        }
+        let source = (image.superblock().sequence, at);
+        if self.source.is_some_and(|previous| previous != source) {
+            self = Self::new(self.sha256, self.size);
+        }
+        self.source = Some(source);
+        let length = (self.size - self.offset).min(CHECK_WINDOW as u64) as usize;
+        let mut buffer = alloc::vec![0u8; length];
+        for _ in 0..max_windows {
+            if self.offset == self.size {
+                break;
+            }
+            let n = read_content(image, at, self.size, self.offset, &mut buffer)?;
+            if n == 0 {
+                return Err(StoreError::Read);
+            }
+            self.whole.update(&buffer[..n]);
+            self.windows.push(window_digest(&buffer[..n]));
+            self.offset += n as u64;
+        }
+        if self.offset < self.size {
+            return Ok(Some(self));
+        }
+        if self.whole.finalize() != self.sha256.0 {
+            return Err(StoreError::Digest {
+                what: "ファイル"
+            });
+        }
+        CHECKED.lock().insert(
+            self.sha256.0,
+            CheckedContent {
+                size: self.size,
+                windows: self.windows,
+            },
+        );
+        Ok(None)
+    }
+}
+
 /// Streams a file's whole content once in [`CHECK_WINDOW`]s, holds it to
 /// `sha256` and remembers its window digests ([`checked`]).
 pub fn check_content<S: StoreSource>(
@@ -337,29 +502,10 @@ pub fn check_content<S: StoreSource>(
     sha256: &kagiroi_pkg_format::Sha256Digest,
     size: u64,
 ) -> Result<(), StoreError> {
-    if checked(&sha256.0).is_some() {
-        return Ok(());
+    let mut check = ContentCheck::new(*sha256, size);
+    while let Some(next) = check.advance(image, usize::MAX)? {
+        check = next;
     }
-    let at = locate(image, sha256, size)?;
-    let mut whole = crate::image_digest::Sha256Stream::new();
-    let mut windows = Vec::new();
-    let mut buffer = alloc::vec![0u8; CHECK_WINDOW.min(size as usize).max(1)];
-    let mut offset = 0u64;
-    while offset < size {
-        let n = read_content(image, at, size, offset, &mut buffer)?;
-        if n == 0 {
-            return Err(StoreError::Read);
-        }
-        whole.update(&buffer[..n]);
-        windows.push(window_digest(&buffer[..n]));
-        offset += n as u64;
-    }
-    if whole.finalize() != sha256.0 {
-        return Err(StoreError::Digest {
-            what: "ファイル"
-        });
-    }
-    remember_checked(sha256.0, windows);
     Ok(())
 }
 

@@ -1889,7 +1889,7 @@ mod tests {
     /// tokens are saved the page says so, and the same code presented again
     /// is a replay that revokes the connection (#448 review).
     #[test]
-    fn a_reload_while_the_code_is_redeemed_waits_and_keeps_the_used_mark() {
+    fn outside_isolation_a_reload_while_the_code_is_redeemed_waits_and_keeps_the_used_mark() {
         use kagiroi_task_runtime::FileTaskStore;
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();

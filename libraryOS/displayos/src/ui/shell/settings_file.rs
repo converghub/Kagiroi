@@ -254,11 +254,12 @@ fn line_value(value: &Value) -> Result<String, ShellConfigErrorV1> {
 
 /// The groups of the JSON form and the prefix of their keys in the text
 /// form; `theme` also holds the preset, as `preset`.
-const GROUPS: [(&str, &str); 7] = [
+const GROUPS: [(&str, &str); 8] = [
     ("theme", "theme."),
     ("light_colors", "light."),
     ("prompt", "prompt."),
     ("ai", "ai."),
+    ("dock", "dock."),
     ("custom", "custom."),
     ("apps", "app."),
     ("aliases", "alias."),
@@ -409,7 +410,7 @@ pub(super) fn quoted(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
 }
 
 /// Keys whose values are switches, and keys whose values are lists.
-const SWITCHES: [&str; 9] = [
+const SWITCHES: [&str; 10] = [
     "motion",
     "rail",
     "history",
@@ -419,8 +420,9 @@ const SWITCHES: [&str; 9] = [
     "ai.badges",
     "ai.terminal",
     "cursor_blink",
+    "dock.blocks",
 ];
-const LISTS: [&str; 2] = ["tools", "panels"];
+const LISTS: [&str; 4] = ["tools", "panels", "dock.order", "dock.off"];
 
 /// A value of the text form as JSON: a switch as a boolean, a list as an
 /// array, a number of the look as a number, anything else as a string.
@@ -443,7 +445,7 @@ fn json_value(out: &mut impl fmt::Write, key: &str, value: &str) -> fmt::Result 
         }
         return out.write_char(']');
     }
-    let number = key.starts_with("theme.")
+    let number = (key.starts_with("theme.") || key.starts_with("dock."))
         && !value.is_empty()
         && value.len() <= 3
         && value.bytes().all(|b| b.is_ascii_digit());

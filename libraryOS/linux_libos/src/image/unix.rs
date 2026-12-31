@@ -278,9 +278,9 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judg
     serve(s, nr, b, c, d, e, f)
 }
 
-/// A vfork child's call (its table is its own, the numbers' words its
-/// parent's): a pair it makes, and a call on a number the Kernel names a
-/// socket's end. Nothing is noted for the number.
+/// A vfork child probes its own socket ends. The shared sendmsg and
+/// recvmsg paths, including vector calls, resolve and install rights
+/// through the calling child's view in rights.rs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn child(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Option<i64> {
     if nr == NR_SOCKETPAIR {
@@ -431,7 +431,8 @@ fn serve(s: Sock, nr: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
         NR_LSEEK => -ESPIPE,
         NR_FSTAT => {
             let ret = super::descriptor::fstat(s.fd, b);
-            if ret != 0 {
+            // A terminal's end keeps its own type.
+            if ret != 0 || super::pty::visible(s.fd).is_some() {
                 return ret;
             }
             // SAFETY: the stat the Kernel just wrote there (st_mode at 16).
@@ -577,7 +578,13 @@ fn send_once(fd: u64, buffer: u64, length: u64, flags: u64, objects: &[i32]) -> 
         fd,
         buffer,
         length,
-        flags | (objects.len() as u64) << wire::COUNT_SHIFT_V1,
+        flags
+            | if objects.iter().any(|n| *n < 0) {
+                wire::SEND_GROUPS_V1
+            } else {
+                0
+            }
+            | (objects.len() as u64) << wire::COUNT_SHIFT_V1,
         at,
     );
     super::epoll::sent(fd, length, flags & wire::SEND_ALL_OR_NOTHING_V1 != 0, ret);
@@ -693,7 +700,9 @@ fn recv_once(fd: u64, buffer: u64, length: u64, flags: u64, room: usize, info: &
         fd,
         buffer,
         length,
-        flags | (room as u64) << wire::COUNT_SHIFT_V1,
+        flags
+            | if room > 0 { wire::RECV_GROUPS_V1 } else { 0 }
+            | (room as u64) << wire::COUNT_SHIFT_V1,
         (info as *mut Info) as u64,
     );
     if ret == blocking::WOULD_BLOCK {
@@ -888,9 +897,15 @@ fn sendmsg(s: Sock, msg: u64, flags: u64) -> i64 {
     let mut objects = [0i32; MAX_OBJECTS];
     let mut markers = [-1i32; MAX_OBJECTS];
     let mut marked = 0;
-    let Some(sent_objects) = rights::expand(&app[..count], &mut objects, &mut markers, &mut marked)
-    else {
-        return -EINVAL;
+    let sent_objects = match rights::expand(&app[..count], &mut objects, &mut markers, &mut marked)
+    {
+        Ok(count) => count,
+        Err(errno) => {
+            for &m in &markers[..marked] {
+                svc6(super::eventfd::NR_CLOSE, m as u64, 0, 0, 0, 0, 0);
+            }
+            return errno;
+        }
     };
     let ret = if named && s.kind != SEQPACKET {
         send_named(
@@ -945,7 +960,7 @@ fn recvmsg(s: Sock, msg: u64, flags: u64) -> i64 {
         .saturating_sub(if s.passcred { CRED_SPACE } else { 0 })
         .saturating_sub(HEADER)
         / 4;
-    let room = (rights_room * 3).min(MAX_OBJECTS);
+    let room = rights_room.saturating_mul(3).min(MAX_OBJECTS);
     let mut info = Info::new();
     let (ret, cut) = recv_flags(s, &iov[..n], flags, room, &mut info);
     if ret < 0 {

@@ -21,6 +21,11 @@
                 }
             }
         }
+        // The search opens its own window even when a pager or a line
+        // editor owns the terminal. Neither gets a synthetic key.
+        if let Some(search) = ui::shell_palette::take_file_search() {
+            crate::shell::commands::find_files(search);
+        }
         // A command explicitly chosen from the palette submits to the terminal.
         if ui::shell_palette::has_pending_run() {
             if pager_state.take().is_some() {
@@ -128,9 +133,12 @@
                     handled_key = true;
                     if let core::ops::ControlFlow::Break(key) = crate::shell::program_keys::dispatch(
                         ev,
-                        ui::window::shell_crossing_space()
-                            || ui::shell_palette::city_has_keyboard()
-                            || (matches!(ev, KeyEvent::F4) && ui::memo::has_keyboard()),
+                        !ui_runtime::key_is_of_line()
+                            && (ui::window::shell_crossing_space()
+                                || ui::shell_palette::city_has_keyboard()
+                                || ui::input::desktop_has_keys()
+                                || ui::shell_palette::desk_reads()
+                                || (matches!(ev, KeyEvent::F4) && ui::memo::has_keyboard())),
                         |key| { ui::shell_palette::key(key); },
                         |key| crate::shell::program_keys::key(key, now_ms_loop),
                     ) {
@@ -241,6 +249,14 @@
                     // the input line and is submitted as if Enter had been
                     // pressed there. Undo brings the replaced line back.
                     if let Some(command) = ui::shell_palette::take_run() {
+                        // A desk opens a program with a window by itself; a
+                        // line that needs a terminal brings the terminal up.
+                        if ui::shell::shell_ui().desk {
+                            if crate::shell::commands::open_quietly(&command) {
+                                continue;
+                            }
+                            ui::shell_palette::show_terminal();
+                        }
                         if crate::runtime::run_job::takes_lines() {
                             // The next step reads it in a terminal of its own.
                             if crate::shell::terminal_sessions::open_terminal() {
@@ -453,6 +469,7 @@
                     // `?` at an empty prompt opens the list of keys
                     // (`shell_keys_asked` says when); otherwise it is typed.
                     if let KeyEvent::Char(ch) = *ev
+                        && !ui_runtime::key_is_of_line()
                         && ui::shell::shell_keys_asked(ch, ui::shell::ShellKeysAskV1 {
                             line_empty: line_len == 0,
                             composing: composer.enabled() || !composer.preedit().is_empty(),
@@ -469,7 +486,7 @@
                     // Then the terminal's Japanese composer: it takes what it
                     // composes with, and gives back what is committed.
                     let mut committed = alloc::vec::Vec::new();
-                    let shift = drivers::keyboard::shift_is_held();
+                    let shift = ui_runtime::key_with_shift();
                     let taken = ui::text_target::feed(composer, ev, shift, |text| {
                         committed.extend_from_slice(text);
                     });
@@ -528,7 +545,7 @@
                 if let Some(ev) = event.as_ref()
                     && crate::shell::assist_live::key(
                         ev,
-                        drivers::keyboard::shift_is_held(),
+                        ui_runtime::key_with_shift(),
                         line_buf,
                         &mut line_len,
                         &mut cursor,
@@ -581,7 +598,7 @@
                             _ => line_len,
                         };
                         let home_or_end = matches!(ev, KeyEvent::Home | KeyEvent::End);
-                        if home_or_end && drivers::keyboard::shift_is_held() {
+                        if home_or_end && ui_runtime::key_with_shift() {
                             let anchor = line_selection_anchor.get_or_insert(before);
                             let lo = (*anchor).min(cursor);
                             let hi = (*anchor).max(cursor);
@@ -747,7 +764,7 @@
                         // command on the next line: what was typed waits
                         // in the bar, and the Enter after it runs the whole.
                         if !crate::runtime::run_job::takes_lines()
-                            && (drivers::keyboard::shift_is_held()
+                            && (ui_runtime::key_with_shift()
                                 || crate::shell::paste::ends_continued(&line_buf[..line_len]))
                         {
                             let piece = crate::shell::paste::continued(&line_buf[..line_len]);
@@ -1080,7 +1097,7 @@
                         handled_key = true;
                         let before = cursor;
                         cursor = ui::terminal::prev_grapheme_boundary(line_buf.as_slice(), cursor);
-                        if drivers::keyboard::shift_is_held() {
+                        if ui_runtime::key_with_shift() {
                             let anchor = line_selection_anchor.get_or_insert(before);
                             let lo = (*anchor).min(cursor);
                             let hi = (*anchor).max(cursor);
@@ -1096,7 +1113,7 @@
                         let before = cursor;
                         let ni = word_left_index(line_buf.as_slice(), line_len, cursor);
                         cursor = ni;
-                        if drivers::keyboard::shift_is_held() {
+                        if ui_runtime::key_with_shift() {
                             let anchor = line_selection_anchor.get_or_insert(before);
                             let lo = (*anchor).min(cursor);
                             let hi = (*anchor).max(cursor);
@@ -1112,7 +1129,7 @@
                         let before = cursor;
                         cursor =
                             ui::terminal::next_grapheme_cursor(&line_buf[..line_len], cursor);
-                        if drivers::keyboard::shift_is_held() {
+                        if ui_runtime::key_with_shift() {
                             let anchor = line_selection_anchor.get_or_insert(before);
                             let lo = (*anchor).min(cursor);
                             let hi = (*anchor).max(cursor);
@@ -1128,7 +1145,7 @@
                         let before = cursor;
                         let ni = word_right_index(line_buf.as_slice(), line_len, cursor);
                         cursor = ni;
-                        if drivers::keyboard::shift_is_held() {
+                        if ui_runtime::key_with_shift() {
                             let anchor = line_selection_anchor.get_or_insert(before);
                             let lo = (*anchor).min(cursor);
                             let hi = (*anchor).max(cursor);
@@ -1198,7 +1215,7 @@
                         // Chooses the block before or after the chosen one;
                         // past the newest, back to the prompt. With Shift,
                         // the failed one before or after.
-                        if drivers::keyboard::shift_is_held() {
+                        if ui_runtime::key_with_shift() {
                             if !ui::terminal::surface_pick_failed(matches!(ev, KeyEvent::CtrlUp)) {
                                 ui::shell_feed::notify(
                                     ui::shell::ShellNoticeKindV1::Info,
@@ -1249,9 +1266,9 @@
                         redraw_line(&line_buf[0..line_len], cursor);
                         prompt_drawn = true;
                     }
-                    Some(KeyEvent::AltTab) => {
+                    Some(ev @ (KeyEvent::AltTab | KeyEvent::AltShiftTab)) => {
                         handled_key = true;
-                        ui::compositor::alt_tab_cycle();
+                        ui::shell_overview::lap(matches!(ev, KeyEvent::AltShiftTab));
                     }
                     Some(KeyEvent::F2) => {
                         handled_key = true;
@@ -1259,16 +1276,19 @@
                         drivers::framebuffer::hud_render();
                     }
                     Some(KeyEvent::F3) => {
-                        // The former ambient PTE debug probe was removed.
-                        // Keep F3 explicitly reserved instead of restoring
-                        // debug authority or hiding future enum additions.
+                        // What is open; the sheet itself takes the next F3.
                         handled_key = true;
+                        if ui::shell_feed::shell_active() {
+                            ui::shell_overview::toggle();
+                        }
                     }
                     Some(KeyEvent::AltDigit(n)) => {
                         handled_key = true;
-                        // The nth tab's window gets the keyboard; the
-                        // first terminal's tab is the first.
-                        ui::compositor::focus_nth_tab(usize::from(n));
+                        // On a desk the nth sign of the dock; beside one
+                        // the nth tab, the first terminal's being the first.
+                        if !ui::shell_dock::open_nth(usize::from(n)) {
+                            ui::compositor::focus_nth_tab(usize::from(n));
+                        }
                     }
                     Some(KeyEvent::AltF4) => {
                         handled_key = true;

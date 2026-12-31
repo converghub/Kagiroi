@@ -210,8 +210,62 @@ fn a_question_mark_asks_for_the_keys_only_at_an_empty_idle_prompt() {
     }
 }
 
-// ---- the panel ----------------------------------------------------------------
+// ---- the table ----------------------------------------------------------------
 
-// ---- the menu -----------------------------------------------------------------
+/// On a desk the list begins with what works everywhere, and says nothing
+/// that holds on the bench only.
+#[test]
+fn a_desk_has_a_list_of_keys_of_its_own() {
+    let rows = |desk: bool| -> Vec<_> { shell::shell_key_rows(desk).collect() };
+    let (bench, desk) = (rows(false), rows(true));
+    assert_eq!(desk[0].0, "どこでも");
+    let says = |rows: &[(&str, &[&str], &str)], key: &str| -> Vec<String> {
+        let own = rows.iter().filter(|(_, keys, _)| keys.contains(&key));
+        own.map(|(group, _, what)| format!("{group}: {what}"))
+            .collect()
+    };
+    // F1 prints the commands on the bench; on a desk it opens this list.
+    assert_eq!(says(&bench, "F1"), ["画面: コマンドの一覧"]);
+    assert_eq!(says(&desk, "F1"), ["ホーム: このキーの一覧"]);
+    // What asks for the list says so in both.
+    assert_eq!(says(&bench, "?"), ["画面: このキーの一覧"]);
+    assert_eq!(says(&desk, "?"), ["端末: 空の行で、この一覧"]);
+    // These do something at the terminal's prompt only.
+    for key in ["F2", "F8"] {
+        assert_eq!(says(&bench, key).len(), 1, "{key}");
+        assert!(says(&desk, key).is_empty(), "{key}");
+    }
+    // The settings say what the sheet says.
+    let mut snap = super::shell_home_tests::on_desk(ShellViewV1::Settings);
+    let cfg = ShellConfigV1::DEFAULT;
+    snap.ui = shell::shell_settings_opened(&cfg, snap.ui);
+    let page = |desk: bool| {
+        let mut ui = snap.ui;
+        ui.desk = desk;
+        ui = shell::shell_settings_opened(&cfg, ui);
+        ui.settings
+            .map(|open| open.turned_to(shell::ShellSettingsSectionV1::Keyboard))
+    };
+    assert_ne!(page(true), page(false));
+}
 
-// ---- the table and the keys' handling ----------------------------------------
+/// On the smallest usual desk nothing of it has to be looked for further
+/// down, in any look and beside any dock of the usual size.
+#[test]
+fn a_desk_shows_its_whole_list_of_keys_at_once() {
+    for preset in shell::ShellThemePresetV1::ALL {
+        let cfg = ShellConfigV1::DEFAULT.with_theme_kept(preset);
+        let mut snap = super::shell_home_tests::on_desk(ShellViewV1::Home);
+        snap.ui = shell::shell_keys_toggled(cfg, snap.ui).ui;
+        let l = super::shell_home_tests::desk(1280, 720, &cfg, ShellViewV1::Home, 0);
+        let mut down = shell::shell_palette_key(cfg, snap.ui, Key::Down).ui;
+        down.palette = down.palette.map(|open| open.held(&l, &ShellMacV1::OFF));
+        assert_eq!(down.palette.unwrap().selected, 0, "{preset:?}");
+        // And it ends above the dock.
+        let sheet = shell::shell_search_rect(&l, &snap).unwrap();
+        assert!(
+            sheet.bottom() + 12 <= l.main.bottom(),
+            "{preset:?}: {sheet:?}"
+        );
+    }
+}

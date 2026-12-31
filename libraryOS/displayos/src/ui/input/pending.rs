@@ -21,9 +21,14 @@ pub enum UiInput {
 #[derive(Clone, Copy)]
 pub(crate) struct Captured {
     pub(crate) event: UiInput,
-    // Some(shift) marks F4 and its still-queued suffix. Shift is part of
-    // the press (e.g. Shift+Left), not a property of the eventual frame.
-    switch: Option<bool>,
+    /// F4 and its still-queued suffix.
+    switch: bool,
+    /// Shift as it was at the key. It is part of the press (Shift+Left,
+    /// Shift+Tab), not of the frame that handles it: by then a quick hand
+    /// has let go of it.
+    shift: bool,
+    /// Typed over the serial line of a desk.
+    line: bool,
 }
 
 pub(crate) enum Delivery {
@@ -34,8 +39,9 @@ pub(crate) enum Delivery {
 
 impl Captured {
     pub(crate) fn record(event: UiInput, pending: bool) -> Option<Self> {
-        let mut switch = None;
+        let (mut switch, mut shift) = (false, false);
         if let UiInput::Key(key) = event {
+            shift = keyboard::shift_is_held();
             if (pending || matches!(key, KeyEvent::F4))
                 && !client_seat::takes_keys()
                 && (memo::has_keyboard()
@@ -43,23 +49,49 @@ impl Captured {
                         && !super::desktop_has_keys()
                         && compositor::city_from_memo()))
             {
-                switch = Some(keyboard::shift_is_held());
+                switch = true;
             } else if super::route_key_event(key) && !super::should_enqueue_key_for_shell(key) {
                 return None;
             }
         }
-        Some(Self { event, switch })
+        Some(Self {
+            event,
+            switch,
+            shift,
+            line: false,
+        })
+    }
+
+    /// A key that came over the serial line of a desk. Whoever sits at the
+    /// desk goes on in the windows and the search meanwhile: the key is the
+    /// terminal's, whatever has the keyboard.
+    pub(crate) fn of_line(key: KeyEvent) -> Self {
+        Self {
+            event: UiInput::Key(key),
+            switch: false,
+            shift: keyboard::shift_is_held(),
+            line: true,
+        }
+    }
+
+    pub(crate) fn is_of_line(&self) -> bool {
+        self.line
+    }
+
+    /// Whether the key was pressed with Shift.
+    pub(crate) fn with_shift(&self) -> bool {
+        self.shift
     }
 
     pub(crate) fn deliver(self) -> Delivery {
         let UiInput::Key(key) = self.event else {
             return Delivery::Consumed;
         };
-        let Some(shift) = self.switch else {
+        if !self.switch {
             return Delivery::Shell(key);
-        };
+        }
         if super::is_memo_key(key) {
-            memo::take_key(key, shift);
+            memo::take_key(key, self.shift);
             Delivery::Consumed
         } else if super::is_global_key(key)
             || super::desktop_has_keys()
@@ -109,7 +141,7 @@ impl<const N: usize> InputQueue<N> {
             }
         }
         // Never arm a switch when the F4 itself was rejected.
-        if item.switch.is_some() {
+        if item.switch {
             self.switches += 1;
         }
         (true, evicted)
@@ -117,7 +149,7 @@ impl<const N: usize> InputQueue<N> {
 
     pub(crate) fn pop(&mut self) -> Option<Captured> {
         let item = self.items.dequeue()?;
-        if item.switch.is_some() {
+        if item.switch {
             self.switches -= 1;
         }
         Some(item)

@@ -131,6 +131,186 @@ fn only_a_local_pass_of_this_base_and_generation_with_isolated_gates_passes() {
         parse_cycle(&serde_json::to_vec(&live_block).unwrap(), &isolated, BASE, GENERATION, None),
         Err(TaskError::Rejected(reason)) if reason == "development_cycle_blocked:LIVE_REQUIRED_BUT_NOT_ACCEPTED"
     ));
+    // What a cycle without the boot check records when everything else
+    // passed: still no pass, but read apart from a failure.
+    let remaining = |change: &dyn Fn(&mut Value)| {
+        let mut value = cycle(
+            ("blocked", "blocked", "LIVE_REQUIRED_BUT_NOT_ACCEPTED"),
+            "typed_blocked",
+        );
+        for phase in value["phases"].as_array_mut().unwrap() {
+            if phase["phase"] == "live" {
+                phase["blocking_reason"] = json!("LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED");
+            } else if phase["phase"] == "review_decision" {
+                phase["status"] = json!("blocked");
+                phase["blocking_reason"] = json!("DEVELOPMENT_CYCLE_PHASES_NOT_ACCEPTED");
+            }
+        }
+        change(&mut value);
+        serde_json::to_vec(&value).unwrap()
+    };
+    let same = remaining(&|_| ());
+    let read = read_cycle(&same, &isolated, BASE, GENERATION, None, Gates::Isolated).unwrap();
+    assert!(read.boot_check_remaining);
+    assert!(
+        !read_cycle(&ok, &isolated, BASE, GENERATION, None, Gates::Isolated)
+            .unwrap()
+            .boot_check_remaining
+    );
+    assert!(
+        reason(&same, &isolated, BASE, GENERATION)
+            .contains("development_cycle_blocked:LIVE_REQUIRED_BUT_NOT_ACCEPTED")
+    );
+    // Its gates are held to the same terms.
+    for (gates, refusal) in [
+        (vec![], "development_cycle_executed_no_isolated_gate"),
+        (
+            vec![gate_verdict(
+                "cargo-test-1",
+                Some("seatbelt_rust_cargo"),
+                false,
+            )],
+            "development_cycle_gate_not_accepted:cargo-test-1",
+        ),
+        (
+            vec![gate_verdict("host-1", None, true)],
+            "development_cycle_gate_not_isolated:host-1",
+        ),
+    ] {
+        let error = read_cycle(&same, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap_err();
+        assert!(error.to_string().contains(refusal), "{refusal}: {error}");
+    }
+    // Any other phase, reason or missing gate plan is an ordinary block.
+    let phase = |name: &'static str, status: &'static str| {
+        move |value: &mut Value| {
+            for phase in value["phases"].as_array_mut().unwrap() {
+                if phase["phase"] == name {
+                    phase["status"] = json!(status);
+                }
+            }
+        }
+    };
+    for other in [
+        remaining(&phase("gate_plan", "blocked")),
+        remaining(&phase("gate_plan", "not_required")),
+        remaining(&phase("cleanup", "blocked")),
+        remaining(&phase("impact", "blocked")),
+        remaining(&|value| value["blocking_reason"] = json!("LOCAL_GATES_NOT_ACCEPTED")),
+        remaining(&|value| {
+            for phase in value["phases"].as_array_mut().unwrap() {
+                if phase["phase"] == "live" {
+                    phase["blocking_reason"] = json!("LIVE_VERIFICATION_PATH_MISSING");
+                }
+            }
+        }),
+    ] {
+        let error =
+            read_cycle(&other, &isolated, BASE, GENERATION, None, Gates::Isolated).unwrap_err();
+        assert!(
+            error.to_string().contains("development_cycle_blocked:"),
+            "{error}"
+        );
+    }
+    // Gates the isolated lane cannot run, with the boot check or without it.
+    let left_gate = || {
+        let mut value = json!({"gate_id": "host-gate", "acceptance_eligible": false,
+            "candidate_execution": "not_isolatable", "process_exit_code": null,
+            "process_exit_success": false,
+            "blocking_reason": "CANDIDATE_EXECUTION_NOT_ISOLATABLE"});
+        move |change: &dyn Fn(&mut Value)| {
+            change(&mut value);
+            ("host-gate".to_string(), serde_json::to_vec(&value).unwrap())
+        }
+    };
+    let gates_left = |live: (&str, &str), change: &dyn Fn(&mut Value)| {
+        remaining(&|value| {
+            value["blocking_reason"] = json!("LOCAL_GATES_NOT_ACCEPTED");
+            for phase in value["phases"].as_array_mut().unwrap() {
+                if phase["phase"] == "gate_plan" {
+                    phase["status"] = json!("blocked");
+                    phase["blocking_reason"] = json!("GATES_LEFT_OUTSIDE_ISOLATION");
+                } else if phase["phase"] == "live" {
+                    phase["status"] = json!(live.0);
+                    phase["blocking_reason"] = json!(live.1);
+                }
+            }
+            change(value);
+        })
+    };
+    let ran = gate_verdict("cargo-test-1", Some("seatbelt_rust_cargo"), true);
+    let disabled = ("typed_blocked", "LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED");
+    for live in [disabled, ("not_required", "not_applicable")] {
+        let record = gates_left(live, &|_| {});
+        let gates = [ran.clone(), left_gate()(&|_| {})];
+        let read = read_cycle(&record, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap();
+        assert!(read.boot_check_remaining);
+        assert_eq!(read.gates[1].execution_kind, LEFT_OUTSIDE_ISOLATION);
+        assert!(!read.gates[1].obligation_satisfied);
+        assert!(reason(&record, &gates, BASE, GENERATION).contains("development_cycle_blocked:"));
+        for (gates, refusal) in [
+            (vec![ran.clone()], "development_cycle_left_gate_missing"),
+            (
+                vec![left_gate()(&|_| {})],
+                "development_cycle_executed_no_isolated_gate",
+            ),
+            (
+                vec![
+                    gate_verdict("cargo-test-1", Some("seatbelt_rust_cargo"), false),
+                    left_gate()(&|_| {}),
+                ],
+                "development_cycle_gate_not_accepted:cargo-test-1",
+            ),
+            (
+                vec![
+                    ran.clone(),
+                    left_gate()(&|gate| gate["process_exit_code"] = json!(1)),
+                ],
+                "development_cycle_gate_not_isolated:host-gate",
+            ),
+            (
+                vec![
+                    ran.clone(),
+                    left_gate()(&|gate| gate["blocking_reason"] = json!("STALE_SOURCE_GENERATION")),
+                ],
+                "development_cycle_gate_not_isolated:host-gate",
+            ),
+        ] {
+            let error =
+                read_cycle(&record, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap_err();
+            assert!(error.to_string().contains(refusal), "{refusal}: {error}");
+        }
+    }
+    let gates = [ran, left_gate()(&|_| {})];
+    for other in [
+        // Another failure, another reason, or a boot check that failed.
+        gates_left(disabled, &phase("cleanup", "blocked")),
+        gates_left(disabled, &|value| {
+            for phase in value["phases"].as_array_mut().unwrap() {
+                if phase["phase"] == "gate_plan" {
+                    phase["blocking_reason"] = json!("INVALIDATED_GATE_FAILED");
+                }
+            }
+        }),
+        gates_left(("blocked", "LOCAL_GATES_NOT_ACCEPTED"), &|_| {}),
+        gates_left(disabled, &|value| {
+            value["blocking_reason"] = json!("STALE_SOURCE_GENERATION")
+        }),
+    ] {
+        let error =
+            read_cycle(&other, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap_err();
+        assert!(
+            error.to_string().contains("development_cycle_blocked:"),
+            "{error}"
+        );
+    }
+    // A gate left under a record that does not say so is refused.
+    let error = read_cycle(&same, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("development_cycle_gate_not_isolated:host-gate"),
+        "{error}"
+    );
     // A phase that did not pass, even under a passing verdict.
     let live = cycle(PASS, "typed_blocked");
     assert!(
@@ -185,7 +365,7 @@ fn gate_receipts_stay_inside_the_cycle_directory() {
     let ok = format!("{CYCLE_DIR}/gate-plan/gate-executions/cargo-test-1.json");
     let report = json!({"measurements": [receipt("cargo-test-1", &ok)]});
     assert_eq!(
-        gate_receipts(&serde_json::to_vec(&report).unwrap()).unwrap(),
+        gate_receipts(&serde_json::to_vec(&report).unwrap(), Gates::Isolated).unwrap(),
         [GateReceipt {
             gate_id: "cargo-test-1".into(),
             path: ok.clone(),
@@ -201,7 +381,7 @@ fn gate_receipts_stay_inside_the_cycle_directory() {
         json!({}),
     ] {
         assert!(
-            gate_receipts(&serde_json::to_vec(&bad).unwrap()).is_err(),
+            gate_receipts(&serde_json::to_vec(&bad).unwrap(), Gates::Isolated).is_err(),
             "{bad}"
         );
     }
@@ -217,7 +397,12 @@ fn reuse_measurement_requires_a_distinct_digest_bound_diagnostic_kind() {
         "release_proof":false,"direct_merge":false,"deadline_exceeded":false,
         "reuse_observation":{"path":format!("{CYCLE_DIR}/gate-plan/gate-executions/{id}.reuse.json"),
             "digest":format!("sha256:{}",crate::sha256(bytes)),"exists":true}});
-    let read = |v: Value| gate_receipts(&serde_json::to_vec(&json!({"measurements":[v]})).unwrap());
+    let read = |v: Value| {
+        gate_receipts(
+            &serde_json::to_vec(&json!({"measurements":[v]})).unwrap(),
+            Gates::Isolated,
+        )
+    };
     let receipts = read(measurement.clone()).unwrap();
     assert_eq!(receipts[0].kind, GateResultKind::Reuse);
     assert!(receipts[0].check_digest(bytes).is_ok());
@@ -250,7 +435,7 @@ fn reuse_measurement_requires_a_distinct_digest_bound_diagnostic_kind() {
         .remove("digest");
     assert!(read(missing).is_err());
     let duplicate = json!({"measurements":[measurement.clone(),measurement]});
-    assert!(gate_receipts(&serde_json::to_vec(&duplicate).unwrap()).is_err());
+    assert!(gate_receipts(&serde_json::to_vec(&duplicate).unwrap(), Gates::Isolated).is_err());
 }
 
 #[test]
@@ -466,5 +651,252 @@ fn the_origin_opt_in_is_the_brokers_exact_encoding() {
             origin_opt_in_bytes(Path::new(refused)).is_err(),
             "{refused}"
         );
+    }
+}
+
+/// The broker ends every flight it does not accept with one exit; its record
+/// says whether that was the cycle's own verdict and nothing else.
+#[test]
+fn a_flight_refused_for_its_cycles_verdict_alone_is_told_apart_by_the_brokers_record() {
+    let mut value = cycle(
+        ("blocked", "blocked", "LIVE_REQUIRED_BUT_NOT_ACCEPTED"),
+        "typed_blocked",
+    );
+    for phase in value["phases"].as_array_mut().unwrap() {
+        if phase["phase"] == "live" {
+            phase["blocking_reason"] = json!("LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED");
+        } else if phase["phase"] == "review_decision" {
+            phase["status"] = json!("blocked");
+            phase["blocking_reason"] = json!("DEVELOPMENT_CYCLE_PHASES_NOT_ACCEPTED");
+        }
+    }
+    let gates = [gate_verdict(
+        "cargo-test-1",
+        Some("seatbelt_rust_cargo"),
+        true,
+    )];
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let read = read_cycle(&bytes, &gates, BASE, GENERATION, None, Gates::Isolated).unwrap();
+    // As the broker wrote it for a real cycle that left only the boot check.
+    let end = json!({
+        "schema": "kagiroi.build_flight_broker.development_cycle_process_exit.v1",
+        "cycle_id": read.cycle_id, "source_generation": GENERATION, "plan_only": false,
+        "wrapper_exit_code": 1,
+        "failures": ["DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO", "DEVELOPMENT_CYCLE_NOT_ACCEPTED",
+            "DEVELOPMENT_CYCLE_LOCAL_SLO_NOT_ACCEPTED"],
+        "child_blocking_reason": "LIVE_REQUIRED_BUT_NOT_ACCEPTED",
+        "child_blocking_reason_preserved": true,
+        "blocking_reason": "LIVE_REQUIRED_BUT_NOT_ACCEPTED",
+        "status": "awaiting_review", "verdict": "blocked", "blocked": true,
+        "acceptance_eligible": false, "release_proof": false,
+    });
+    let alone =
+        |end: &Value| refused_for_its_verdict_alone(&serde_json::to_vec(end).unwrap(), &read);
+    assert!(alone(&end));
+    for (field, other) in [
+        ("schema", json!("kagiroi.other.v1")),
+        ("cycle_id", json!("another-cycle")),
+        (
+            "source_generation",
+            json!(format!("sha256:{}", "e".repeat(64))),
+        ),
+        ("plan_only", json!(true)),
+        ("wrapper_exit_code", json!(101)),
+        ("child_blocking_reason_preserved", json!(false)),
+        ("child_blocking_reason", json!("LOCAL_GATES_NOT_ACCEPTED")),
+        (
+            "blocking_reason",
+            json!("DEVELOPMENT_CYCLE_TERMINAL_EVENT_INVALID"),
+        ),
+        ("failures", json!([])),
+        (
+            "failures",
+            json!([
+                "DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO",
+                "DEVELOPMENT_CYCLE_TERMINAL_EVENT_INVALID"
+            ]),
+        ),
+    ] {
+        let mut wrong = end.clone();
+        wrong[field] = other;
+        assert!(!alone(&wrong), "{field}");
+    }
+    assert!(!refused_for_its_verdict_alone(b"{", &read));
+}
+
+#[test]
+fn the_owners_run_passes_only_with_every_gate_on_the_host_and_nothing_left() {
+    // A gate the host ran names no isolation.
+    let gates = [gate_verdict("cargo-test-1", None, true)];
+    let record = |verdict, live: &str, reason: Option<&str>| {
+        let mut value = cycle(verdict, live);
+        if let Some(reason) = reason {
+            for phase in value["phases"].as_array_mut().unwrap() {
+                if phase["phase"] == "live" {
+                    phase["blocking_reason"] = json!(reason);
+                }
+            }
+        }
+        serde_json::to_vec(&value).unwrap()
+    };
+    let read = |record: &[u8], gates: &[(String, Vec<u8>)]| {
+        read_cycle(record, gates, BASE, GENERATION, None, Gates::Host)
+    };
+    let booted = record(PASS, "passed", None);
+    let passed = read(&booted, &gates).unwrap();
+    assert!(!passed.boot_check_remaining);
+    assert_eq!(passed.gates.len(), 1);
+    // The same record is none of an isolated verification's.
+    assert!(read_cycle(&booted, &gates, BASE, GENERATION, None, Gates::Isolated).is_err());
+
+    let blocked = ("blocked", "blocked", "LIVE_REQUIRED_BUT_NOT_ACCEPTED");
+    let refusal = |result: Result<Cycle, TaskError>| result.err().unwrap().to_string();
+    // What is left is no result here: the run is the one that leaves nothing.
+    let left = record(
+        blocked,
+        "typed_blocked",
+        Some("LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED"),
+    );
+    assert!(
+        refusal(read(&left, &gates))
+            .contains("development_cycle_blocked:LIVE_REQUIRED_BUT_NOT_ACCEPTED")
+    );
+    let failed = record(blocked, "blocked", Some("LIVE_EXECUTION_FAILED"));
+    assert!(refusal(read(&failed, &gates)).contains("development_cycle_blocked:"));
+    // The Mac's one VM in use says nothing of the change.
+    let busy = record(blocked, "typed_blocked", Some("SHARED_GUEST_SLOT_BUSY"));
+    assert!(refusal(read(&busy, &gates)).contains("boot_check_vm_busy"));
+    for (gates, reason) in [
+        (
+            [gate_verdict(
+                "cargo-test-1",
+                Some("seatbelt_rust_cargo"),
+                true,
+            )],
+            "development_cycle_gate_not_on_host:cargo-test-1",
+        ),
+        (
+            [gate_verdict("cargo-test-1", None, false)],
+            "development_cycle_gate_not_accepted:cargo-test-1",
+        ),
+    ] {
+        assert!(refusal(read(&booted, &gates)).contains(reason), "{reason}");
+    }
+}
+
+#[test]
+fn the_owners_run_is_the_repositorys_own_cycle_with_the_emulator_on_its_path() {
+    let lane = Path::new("/lane");
+    let command = own_cycle(lane, BASE).unwrap();
+    let args: Vec<String> = command
+        .argv
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_string())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "-I",
+            "-S",
+            "scripts/kagiroi_dev_cycle.py",
+            "run",
+            "--base",
+            BASE,
+            "--ensure-target"
+        ]
+    );
+    let path = command.env.iter().find(|(key, _)| key == "PATH").unwrap();
+    assert!(path.1.ends_with(":/opt/homebrew/bin"), "{}", path.1);
+    // A change to what runs it is not for it to judge.
+    let changed = |path: &str| own_cycle_input_changed(&[path.to_string()]);
+    assert!(changed("scripts/kagiroi_dev_cycle.py"));
+    assert!(!changed("libraryOS/displayos/src/browser_words.rs"));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn only_the_owner_boot_launcher_watches_cpu_without_setting_the_inherited_timer() {
+    use crate::cargo_domain::{TREE_DOMAIN, owner_boot_command, tree_supervised_command};
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("scripts")).unwrap();
+    let inherited = |kind| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        assert_eq!(unsafe { libc::getrlimit(kind, &mut limit) }, 0);
+        limit
+    };
+    let cpu = inherited(libc::RLIMIT_CPU);
+    let inherited_fsize = inherited(libc::RLIMIT_FSIZE).rlim_max.min(8 << 30);
+    std::fs::write(
+        root.join(OWN_CYCLE),
+        r#"
+import resource, time
+time.sleep(0.08)
+cpu = resource.getrlimit(resource.RLIMIT_CPU)
+print('watch' if cpu == (resource.RLIM_INFINITY,)*2 else 'kernel')
+assert resource.getrlimit(resource.RLIMIT_FSIZE)[0] == EXPECT_FSIZE
+assert resource.getrlimit(resource.RLIMIT_NOFILE)[0] <= 16384
+assert resource.getrlimit(resource.RLIMIT_CORE)[0] == 0
+"#
+        .replace("EXPECT_FSIZE", &inherited_fsize.to_string()),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut wrong = own_cycle(&root, BASE).unwrap();
+    wrong.argv.push("--unexpected".into());
+    assert!(owner_boot_command(wrong, &root.join("wrong.json"), deadline).is_err());
+    for owner in [false, true] {
+        let request = own_cycle(&root, BASE).unwrap();
+        let path = root.join(format!("receipt-{owner}.json"));
+        let command = if owner {
+            owner_boot_command(request, &path, deadline)
+        } else {
+            tree_supervised_command(
+                request.argv,
+                &root,
+                request.env,
+                &path,
+                deadline,
+                lane_limits(&[]),
+            )
+        }
+        .unwrap();
+        let result = crate::domain::execute(command, deadline, 4096, || false, TREE_DOMAIN);
+        if owner && (cpu.rlim_cur != libc::RLIM_INFINITY || cpu.rlim_max != libc::RLIM_INFINITY) {
+            assert!(
+                matches!(result, Err(crate::TaskError::Rejected(reason)) if reason.starts_with("command_spawn_failed:"))
+            );
+            assert!(!path.exists());
+            continue;
+        }
+        let receipt = result.unwrap();
+        assert!(receipt.child_reaped);
+        assert_eq!(
+            receipt.exit_code,
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&receipt.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&receipt.stdout).trim(),
+            if owner { "watch" } else { "kernel" }
+        );
+        let record = receipt.supervisor.unwrap();
+        if owner {
+            assert_eq!(record["cpu_watch"]["mode"], "sampled_per_process");
+            assert_eq!(record["cpu_watch"]["hard_cpu_limit_claim"], false);
+            assert_eq!(
+                record["cpu_watch"]["threshold_seconds"],
+                record["limits"]["cpu_seconds"]
+            );
+            assert!(record["cpu_watch"]["peak_observed_ns"].as_u64().unwrap() > 0);
+        } else {
+            assert!(record.get("cpu_watch").is_none());
+        }
     }
 }

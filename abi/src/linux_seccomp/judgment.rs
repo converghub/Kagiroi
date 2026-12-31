@@ -22,6 +22,10 @@ pub fn ticketed_linux_call_v1(nr: usize) -> bool {
                 | 25
                 | 56
         )
+        || crate::proc_self::SELECT_CPUS_LINUX_CALLS_V1
+            .iter()
+            .chain(&crate::proc_self::RUNNING_CPU_LINUX_CALLS_V1)
+            .any(|t| *t as usize == nr)
         || crate::image_replacement::JUDGED_EXEC_CALLS_V1
             .iter()
             .any(|t| *t as usize == nr)

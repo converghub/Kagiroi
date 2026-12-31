@@ -554,6 +554,52 @@ fn open(dirfd: u64, name: u64, flags: u64) -> Option<i64> {
         (Resolution::Found(_), Some(found)) => found,
         _ => return None,
     };
+    open_entry(i, e, initial, flags)
+}
+
+/// Use the held boot member's canonical name only inside the immutable
+/// index. Never route the name to an overlay, a loader alias or a new link.
+#[inline(never)]
+pub(super) fn reopen_file(held: &abi::proc_self::FdRecordV1, flags: u32) -> Option<i64> {
+    use abi::proc_self as wire;
+    if held.inode == 0 || flags & !(wire::O_CLOEXEC | wire::O_LARGEFILE) != 0 {
+        return None;
+    }
+    let mut raw = [0u8; wire::MAX_NAME_BYTES_V1];
+    let got = svc6(
+        NR_PROC_SELF,
+        wire::OP_FD_NAME_V1,
+        held.number as u64,
+        raw.as_mut_ptr() as u64,
+        raw.len() as u64,
+        0,
+        0,
+    );
+    let (class, len) = wire::split_fd_name(got)?;
+    if class != wire::CLASS_FILE || len >= wire::MAX_NAME_BYTES_V1 || raw[0] != b'/' {
+        return None;
+    }
+    let path = raw.get(..len)?;
+    let (view, stamp) = acquire()?;
+    let route = (stamp >> 32) as u32;
+    let entry = if route & index::MAP_FLAG_NO_WORKSPACE_SCOPE_V1 != 0
+        && let Resolution::Found(i) = index::resolve_mapped(&view, path, false, route)
+        && view.locate(path).0 == Some(i)
+    {
+        view.entry(i).map(|e| (i, e))
+    } else {
+        None
+    };
+    release();
+    let (i, e) = entry?;
+    if !linux_libos::proc_self::same_boot_file(held, path, &e) {
+        return None;
+    }
+    let initial = route & index::MAP_FLAG_INITIAL_CREDENTIALS_V1 != 0;
+    open_entry(i, e, initial, flags)
+}
+
+fn open_entry(i: u32, e: index::Entry, initial: bool, flags: u32) -> Option<i64> {
     let refusal = if initial {
         index::open_refusal_initial(&e, flags)
     } else {

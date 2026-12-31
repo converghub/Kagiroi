@@ -19,11 +19,11 @@
 //!
 //! fork copies the table; exec hands numbers over in the eventfd note
 //! (`eventfd::prepare_exec`); SCM_RIGHTS carries a device number with a
-//! bell end and a marker page (`rights.rs`). A vfork child reads the table through its own
-//! view (`clone.rs`) and changes nothing in it.
+//! bell end and a marker page (`rights.rs`). A vfork child inherits the
+//! device words in its own descriptor snapshot (`clone.rs`).
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use linux_libos::random_device::{self as device, AT_EMPTY_PATH, O_APPEND, O_NONBLOCK, O_PATH};
+use linux_libos::random_device::{self as device, AT_EMPTY_PATH, O_PATH};
 
 use super::clone::ChildView;
 use super::console::MINOR_CONSOLE;
@@ -61,6 +61,9 @@ const F_DUPFD_CLOEXEC: u64 = 1030;
 static DEVICE_OF: [AtomicU32; eventfd::MAX_NUMBER] =
     [const { AtomicU32::new(0) }; eventfd::MAX_NUMBER];
 static COUNT: AtomicU32 = AtomicU32::new(0);
+/// High descriptor numbers are sparse: changing a resource limit does
+/// not expand every image's static tables.
+pub(super) static HIGH: super::numbers::Numbers = super::numbers::Numbers::new();
 const PRESENT: u32 = 1 << 31;
 const FLAGS: u32 = 0x00ff_ffff;
 
@@ -78,11 +81,34 @@ fn is_error(ret: i64) -> bool {
 
 /// The device word of `fd`, when it is a device number.
 pub(super) fn device_of(fd: u64) -> Option<u32> {
-    if COUNT.load(Ordering::Acquire) == 0 || fd as usize >= eventfd::MAX_NUMBER {
+    if COUNT.load(Ordering::Acquire) == 0 {
         return None;
     }
-    let word = DEVICE_OF[fd as usize].load(Ordering::Acquire);
+    let word = cell(fd)?.load(Ordering::Acquire);
     (word & PRESENT != 0).then_some(word)
+}
+
+fn cell(n: u64) -> Option<&'static AtomicU32> {
+    DEVICE_OF.get(n as usize).or_else(|| HIGH.slot(n))
+}
+
+pub(super) fn reserve(n: u64) -> bool {
+    (n as usize) < eventfd::MAX_NUMBER || HIGH.reserve(n)
+}
+
+/// Copy the complete classification, including the minor and open flags,
+/// into the still-private view. Never infer a device from a memfd alone.
+pub(super) fn capture_devices(
+    numbers: &linux_libos::child_view::EventNumbers<{ eventfd::MAX_NUMBER }>,
+) {
+    numbers.capture_devices(&DEVICE_OF);
+}
+
+pub(super) fn visible(view: Option<ChildView>, fd: u64) -> Option<u32> {
+    match view {
+        Some(child) => child.device(fd),
+        None => device_of(fd),
+    }
 }
 
 pub(super) fn any() -> bool {
@@ -94,35 +120,56 @@ pub(super) fn any() -> bool {
 /// retaining only placeholders present in the child's actual table.
 pub(super) fn after_fork() {
     let mut count = 0;
-    for (index, entry) in DEVICE_OF.iter().enumerate() {
+    let mut check = |n, entry: &AtomicU32| {
         if entry.load(Ordering::Relaxed) & PRESENT != 0 {
-            let class = super::pipe::record_of(index as u64).map(|(class, _)| class);
+            let class = super::pipe::record_of(n).map(|(class, _)| class);
             if linux_libos::clone::inherited_device(class) {
                 count += 1;
             } else {
                 entry.store(0, Ordering::Relaxed);
             }
         }
+    };
+    for (index, entry) in DEVICE_OF.iter().enumerate() {
+        check(index as u64, entry);
     }
+    HIGH.each(eventfd::MAX_NUMBER as u64, u64::MAX, check);
     COUNT.store(count, Ordering::Release);
 }
 
 /// Record `fd` as a device number (a placeholder the Kernel holds).
-pub(super) fn adopt(fd: i64, word: u32) {
-    if fd < 0 || fd as usize >= eventfd::MAX_NUMBER || word & PRESENT == 0 {
-        return;
+pub(super) fn adopt(fd: i64, word: u32) -> bool {
+    if fd < 0 || word & PRESENT == 0 || !reserve(fd as u64) {
+        return false;
     }
-    if DEVICE_OF[fd as usize].swap(word, Ordering::AcqRel) & PRESENT == 0 {
+    let Some(slot) = cell(fd as u64) else {
+        return false;
+    };
+    if slot.swap(word, Ordering::AcqRel) & PRESENT == 0 {
         COUNT.fetch_add(1, Ordering::AcqRel);
+    }
+    true
+}
+
+fn duplicate(result: i64, word: u32) -> i64 {
+    if is_error(result) || adopt(result, word) {
+        result
+    } else {
+        svc6(eventfd::NR_CLOSE, result as u64, 0, 0, 0, 0, 0);
+        -(abi::errno::ENOMEM as i64)
+    }
+}
+
+fn erase(slot: &AtomicU32) {
+    if slot.swap(0, Ordering::AcqRel) & PRESENT != 0 {
+        COUNT.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
 /// Forget `fd` (closed or replaced at the Kernel).
 pub(super) fn forget(fd: u64) {
-    if (fd as usize) < eventfd::MAX_NUMBER
-        && DEVICE_OF[fd as usize].swap(0, Ordering::AcqRel) & PRESENT != 0
-    {
-        COUNT.fetch_sub(1, Ordering::AcqRel);
+    if let Some(slot) = cell(fd) {
+        erase(slot);
     }
 }
 
@@ -131,6 +178,9 @@ pub(super) fn forget_range(first: u64, last: u64) {
     if !any() {
         return;
     }
+    HIGH.each(first.max(eventfd::MAX_NUMBER as u64), last, |_, slot| {
+        erase(slot)
+    });
     let top = last.min(eventfd::MAX_NUMBER as u64 - 1);
     let mut n = first;
     while n <= top {
@@ -148,7 +198,7 @@ pub(super) fn is_path_call(nr: u64) -> bool {
 }
 
 /// Whether a call on a number is the device's.
-pub(super) fn owns(nr: u64, a: u64, b: u64) -> bool {
+pub(super) fn owns(nr: u64, a: u64) -> bool {
     if !any() {
         return false;
     }
@@ -164,7 +214,6 @@ pub(super) fn owns(nr: u64, a: u64, b: u64) -> bool {
         | eventfd::NR_DUP
         | eventfd::NR_FCNTL
         | eventfd::NR_CLOSE => device_of(a).is_some(),
-        eventfd::NR_DUP3 => device_of(a).is_some() || device_of(b).is_some(),
         // The terminal requests of a console number (stage STD).
         super::pty::NR_IOCTL => device_of(a).is_some_and(is_console),
         _ => false,
@@ -332,12 +381,26 @@ fn open(minor: u8, flags: u32) -> i64 {
     if is_error(fd) {
         return fd;
     }
-    if fd as usize >= eventfd::MAX_NUMBER {
-        svc6(eventfd::NR_CLOSE, fd as u64, 0, 0, 0, 0, 0);
-        return -24; // EMFILE
+    // The live description carries status through copies, including
+    // copies into a different address space. Keep just the device identity
+    // and immutable open flags in the number table.
+    let mutable = kept & abi::linux_descriptor::WRITABLE;
+    if mutable != 0 {
+        let result = svc6(
+            eventfd::NR_FCNTL,
+            fd as u64,
+            F_SETFL,
+            u64::from(mutable),
+            0,
+            0,
+            0,
+        );
+        if is_error(result) {
+            svc6(eventfd::NR_CLOSE, fd as u64, 0, 0, 0, 0, 0);
+            return result;
+        }
     }
-    adopt(fd, word(minor, kept));
-    fd
+    duplicate(fd, word(minor, kept & !abi::linux_descriptor::WRITABLE))
 }
 
 /// Fill `len` bytes at `buf` from the generator: the bytes written, or the
@@ -429,11 +492,9 @@ fn first_iovec(iov: u64, count: u64) -> Option<(u64, usize)> {
 /// site is issued again through the redirect, so a filter judges it, and the
 /// device answers the judged call.
 pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64 {
-    let Some(word) = device_of(a).or_else(|| device_of(b).filter(|_| nr == eventfd::NR_DUP3))
-    else {
+    let Some(word) = device_of(a) else {
         return svc6(nr, a, b, c, d, 0, 0);
     };
-    let flags = word & FLAGS;
     match nr {
         eventfd::NR_CLOSE => {
             forget(a);
@@ -441,54 +502,13 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64
         }
         eventfd::NR_DUP => {
             let new = svc6(nr, a, 0, 0, 0, 0, 0);
-            if !is_error(new) {
-                adopt(new, word);
-            }
-            new
-        }
-        eventfd::NR_DUP3 => {
-            let Some(source) = device_of(a) else {
-                // Another number replaces a device number.
-                let ret = if eventfd::owns(nr, a, b, c) {
-                    eventfd::call(nr, a, b, c)
-                } else {
-                    let ret = svc6(nr, a, b, c, 0, 0, 0);
-                    if !is_error(ret) {
-                        super::epoll::copy_number(a, b);
-                    }
-                    ret
-                };
-                if !is_error(ret) {
-                    forget(b);
-                }
-                return ret;
-            };
-            eventfd::make_room(b);
-            let ret = svc6(nr, a, b, c, 0, 0, 0);
-            if !is_error(ret) {
-                eventfd::forget_number(b);
-                super::epoll::forget_number(b);
-                adopt(b as i64, source);
-            }
-            ret
+            duplicate(new, word)
         }
         eventfd::NR_FCNTL => match b {
             F_GETFL => status_flags(a, word),
-            F_SETFL => {
-                let ret = svc6(nr, a, b, c, 0, 0, 0);
-                if !is_error(ret) {
-                    let keep = O_APPEND | O_NONBLOCK;
-                    let next = flags & !keep | c as u32 & keep;
-                    DEVICE_OF[a as usize].store(word & !FLAGS | next, Ordering::Release);
-                }
-                ret
-            }
             F_DUPFD | F_DUPFD_CLOEXEC => {
                 let new = svc6(nr, a, b, c, 0, 0, 0);
-                if !is_error(new) {
-                    adopt(new, word);
-                }
-                new
+                duplicate(new, word)
             }
             _ => svc6(nr, a, b, c, 0, 0, 0),
         },
@@ -498,14 +518,28 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64
     }
 }
 
-/// F_GETFL of a device number: the Kernel's check, then the device's flags.
+/// Combine the device access mode with status from the shared description.
 pub(super) fn status_flags(fd: u64, word: u32) -> i64 {
     let ret = svc6(eventfd::NR_FCNTL, fd, F_GETFL, 0, 0, 0, 0);
     if is_error(ret) {
         ret
     } else {
-        i64::from(word & FLAGS)
+        i64::from(abi::linux_descriptor::set_word(word & FLAGS, ret as u32))
     }
+}
+
+/// statx has already been lowered to newfstatat by the common dispatch.
+/// Check the original call against the child's actual descriptor before
+/// replacing the placeholder's metadata, just as for fstat.
+pub(super) fn child_stat(fd: u64, name: u64, buf: u64, flags: u64, word: u32, judged: bool) -> i64 {
+    if !judged {
+        return super::patch::judged_call(NR_NEWFSTATAT, fd, name, buf, flags, 0, 0);
+    }
+    let ret = super::descriptor::kernel(NR_NEWFSTATAT, fd, name, buf, flags, 0, 0, true);
+    if ret == 0 {
+        write_metadata(NR_NEWFSTATAT, buf, minor_of(word));
+    }
+    ret
 }
 
 /// fstat of a device number: the placeholder's, then the device's metadata.
@@ -592,21 +626,17 @@ pub(super) fn ioctl(a: u64, b: u64, c: u64, judged: bool) -> i64 {
 /// Device numbers to name in an exec hand-off note: (number, word) for each
 /// number without close-on-exec (in a vfork child, its own numbers).
 pub(super) fn surviving(view: Option<ChildView>, mut each: impl FnMut(i32, u32)) {
-    if !any() {
+    if view.is_none() && !any() {
         return;
     }
-    for n in 0..eventfd::MAX_NUMBER as u64 {
-        let shared_number = match view {
-            Some(view) => view.resolve(n),
-            None => Some(n),
-        };
-        let Some(word) = shared_number.and_then(device_of) else {
-            continue;
-        };
-        if eventfd::survives_exec(n) {
+    let visit = |n| {
+        if let Some(word) = visible(view, n)
+            && eventfd::survives_exec(n)
+        {
             each(n as i32, word);
         }
-    }
+    };
+    eventfd::each_number(view, &HIGH, visit);
 }
 
 /// Marker page magic for a device number sent with SCM_RIGHTS.
@@ -620,8 +650,7 @@ const MAP_SHARED: u64 = 1;
 /// pair (the shape of an eventfd triple's second member; its first end is
 /// closed at once, nothing rings it) and a page naming the device, sent
 /// after it (`rights.rs`); the sender closes both once the message is sent.
-pub(super) fn marker(fd: u64) -> Option<(i32, i32)> {
-    let word = device_of(fd)?;
+pub(super) fn marker(word: u32) -> Option<(i32, i32)> {
     let bell = eventfd::bell_pair().ok()?;
     svc6(eventfd::NR_CLOSE, bell[0] as u64, 0, 0, 0, 0, 0);
     static NAME: [u8; 12] = *b"kgos-rmark\0\0";

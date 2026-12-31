@@ -17,7 +17,7 @@ impl Desktop {
         Self {
             panes: ui.panes,
             // A save/discard decision took effect before the trip began.
-            settings: ui.settings.filter(|s| s.leaving().is_none()),
+            settings: ui.settings,
             parts: ui.parts,
             // Register only the view being covered, never a hidden page.
             task: (ui.view == ShellViewV1::Task).then(|| Retained::capture(ui.task)),

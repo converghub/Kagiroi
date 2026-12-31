@@ -1,6 +1,7 @@
 //! Notices as cards: a notice that arrives also stands for a while on a
 //! card just above the bottom bar, at its right end, with a way to the
-//! place that says more ("開く") and a way to put it away ("あとで").
+//! place that says more ("開く") and a way to put it away ("あとで"). A desk
+//! has no bottom bar: there they hang under the top one (`hung`).
 //!
 //! A card rises in `motion::SHOW_MS` on the spring and holds a line of the
 //! accent along its lower edge that runs out to the left in
@@ -17,6 +18,10 @@
 //! press beside the cards goes to what lies under them.
 
 extern crate alloc;
+
+mod hung;
+
+pub use hung::{SHELL_HUNG_EDGE, ShellHungV1};
 
 use super::carry::{self, ShellCarryImageV1};
 use super::layout::ShellRect;
@@ -46,10 +51,13 @@ const STEP_INSET: i32 = 6;
 /// to.
 const RISE: i32 = 60;
 /// From the card to the bar under it, and to the right edge.
-pub const SHELL_TOAST_MARGIN: i32 = 12;
+pub const SHELL_TOAST_MARGIN: i32 = 10;
 /// Room the image keeps around the cards for their shadow.
-const SIDE: i32 = 12;
+const SIDE: i32 = 16;
 const ABOVE: i32 = 8;
+/// The same below them, where the shadow falls: it reaches over the edge of
+/// the bar and ends there in nothing.
+const BELOW: i32 = SIDE;
 /// Inside a card.
 const PAD: i32 = 10;
 const TEXT_PX: u16 = super::theme::SHELL_TEXT_BODY;
@@ -141,25 +149,27 @@ impl ShellToastV1 {
         )
     }
 
-    /// Its buttons from left to right on a card in `r`: what each is, what
-    /// it says and where it stands. None without a place to open.
-    fn buttons(
-        &self,
-        th: &ShellThemeV1,
-        r: ShellRect,
-    ) -> impl Iterator<Item = (ButtonOf, &'static str, ShellRect)> {
+    /// What its buttons are and say. None without a place to open.
+    fn offers(&self) -> [Option<(ButtonOf, &'static str)>; 3] {
         let shown = self.has_buttons();
-        let y = r.bottom() - 1 - PAD - BUTTON_H;
-        let mut x = r.x + PAD;
         [
             shown.then_some((ButtonOf::Open, self.first_button())),
             self.goes_back()
                 .then_some((ButtonOf::Back, SHELL_TOAST_BACK)),
             shown.then_some((ButtonOf::Later, SHELL_TOAST_LATER)),
         ]
-        .into_iter()
-        .flatten()
-        .map({
+    }
+
+    /// Its buttons from left to right on a card in `r`: what each is, what
+    /// it says and where it stands.
+    fn buttons(
+        &self,
+        th: &ShellThemeV1,
+        r: ShellRect,
+    ) -> impl Iterator<Item = (ButtonOf, &'static str, ShellRect)> {
+        let y = r.bottom() - 1 - PAD - BUTTON_H;
+        let mut x = r.x + PAD;
+        self.offers().into_iter().flatten().map({
             let th = *th;
             move |(which, label)| {
                 let w = widgets::button_width(&th, label);
@@ -438,20 +448,23 @@ impl ShellToastsV1 {
             .max()
             .unwrap_or(0);
         let steps = (self.len().min(SHELL_TOASTS_SHOWN) as i32 - 1).max(0);
-        (SHELL_TOAST_W + SIDE * 2, ABOVE + STEP_Y * steps + tallest)
+        (
+            SHELL_TOAST_W + SIDE * 2,
+            ABOVE + STEP_Y * steps + tallest + BELOW,
+        )
     }
 
     /// Where the image's top left goes on a screen whose bottom bar has its
     /// top at `bar_top` and whose right edge is `right`: the cards end
     /// `SHELL_TOAST_MARGIN` above the bar and as far from the edge. The
-    /// image ends where the cards do, so that a card rising from below
+    /// image ends where their shadow does, so that a card rising from below
     /// comes out of the bar.
     pub fn place(&self, th: &ShellThemeV1, bar_top: i32, right: i32) -> (i32, i32) {
         // The bar and the edge come in device pixels, and so does the place.
         let (w, h) = self.size(th);
         (
             right - to_px(SHELL_TOAST_MARGIN) - w + to_px(SIDE),
-            bar_top - to_px(SHELL_TOAST_MARGIN) - h,
+            bar_top - to_px(SHELL_TOAST_MARGIN) - h + to_px(BELOW),
         )
     }
 
@@ -472,7 +485,7 @@ impl ShellToastsV1 {
             return None;
         }
         let inset = libm::roundf(STEP_INSET as f32 * rank) as i32;
-        let mut y = image_h - h - libm::roundf(STEP_Y as f32 * rank) as i32;
+        let mut y = image_h - BELOW - h - libm::roundf(STEP_Y as f32 * rank) as i32;
         let mut alpha = (255.0 - STEP_FADE as f32 * rank).clamp(0.0, 255.0);
         if moves {
             let came = motion::progress(now_ms.saturating_sub(card.shown_ms), motion::SHOW_MS);
@@ -717,10 +730,17 @@ fn over(out: &mut ShellCarryImageV1, layer: &ShellCarryImageV1, x: i32, y: i32) 
 }
 
 /// `text` in lines no wider than `w` in the look `th`, at most two; a
-/// second line that does not fit ends with "…" (`ellipsized`). Returns the
-/// byte where the second line starts, and how many lines there are.
+/// second line that does not fit ends with "…" (`ellipsized`). Two sentences
+/// stand on a line each when they can, and no two or three characters are
+/// left alone on the second. Returns the byte where the second line starts,
+/// and how many lines there are.
 fn wrap(th: &ShellThemeV1, text: &str, w: i32) -> (usize, usize) {
-    let style = th.text(TEXT_PX, [0; 3]);
+    wrapped(th, TEXT_PX, text, w)
+}
+
+/// `wrap` for letters of another size.
+pub(super) fn wrapped(th: &ShellThemeV1, px: u16, text: &str, w: i32) -> (usize, usize) {
+    let style = th.text(px, [0; 3]);
     if paint::measure(text, style) <= w {
         return (text.len(), 1);
     }
@@ -752,12 +772,61 @@ fn wrap(th: &ShellThemeV1, text: &str, w: i32) -> (usize, usize) {
     {
         cut = space + 1;
     }
+    let rest = |at: usize| paint::measure(&text[at..], style);
+    // Not inside a word of Japanese either: back to where one ends, in the
+    // second half, when the rest has room on the second line.
+    if !is_between_words(text, cut) {
+        let ends = text[..cut]
+            .char_indices()
+            .rev()
+            .map(|(at, _)| at)
+            .take_while(|at| paint::measure(&text[..*at], style) >= w / 2 && rest(*at) <= w)
+            .find(|at| is_between_words(text, *at));
+        cut = ends.unwrap_or(cut);
+    }
+    let sentence = text[..cut]
+        .rfind('。')
+        .map(|at| at + '。'.len_utf8())
+        .filter(|at| paint::measure(&text[..*at], style) >= w / 5 && rest(*at) <= w);
+    if let Some(at) = sentence {
+        cut = at;
+    } else if rest(cut) < w / 5 {
+        // Back to the end of a phrase that leaves the second line enough.
+        let ends = |ch: char| "、はがをにでとへも ".contains(ch);
+        cut = text[..cut]
+            .char_indices()
+            .rev()
+            .map(|(at, ch)| (at + ch.len_utf8(), ch))
+            .find(|(at, ch)| ends(*ch) && rest(*at) >= w / 5)
+            .map_or(cut, |(at, _)| at);
+    }
     (cut.max(1).min(text.len()), 2)
+}
+
+/// Whether one word of `text` ends at the byte `at` and another begins.
+/// Japanese has no blanks: a word begins with a sign of another kind after
+/// the hiragana that end the one before it, or after a mark.
+fn is_between_words(text: &str, at: usize) -> bool {
+    let (Some(before), Some(after)) = (text[..at].chars().next_back(), text[at..].chars().next())
+    else {
+        return true;
+    };
+    let hiragana = |ch: char| ('ぁ'..='ゟ').contains(&ch);
+    if "、。，．,.)）」』！？!?ー々".contains(after) {
+        return false;
+    }
+    if "、。！？ ".contains(before) || after == ' ' {
+        return true;
+    }
+    if hiragana(after) || "「『（(".contains(before) {
+        return false;
+    }
+    hiragana(before) || "）」』".contains(before) || "「『（(".contains(after)
 }
 
 /// `text` as far as it fits into `w` in `style`, ended with "…" when it
 /// does not.
-fn ellipsized(
+pub(super) fn ellipsized(
     text: &str,
     style: crate::ui::text::vector::VectorTextStyle,
     w: i32,
@@ -765,6 +834,8 @@ fn ellipsized(
     if paint::measure(text, style) <= w {
         return text.into();
     }
+    #[cfg(test)]
+    paint::note_short(text);
     let mut out = alloc::string::String::from("…");
     for (at, ch) in text.char_indices() {
         let next = alloc::format!("{}…", &text[..at + ch.len_utf8()]);

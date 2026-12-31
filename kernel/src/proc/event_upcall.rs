@@ -2,7 +2,7 @@
 use super::execution_address_identity::ProcExecutionAddressIdentityV1;
 use super::svc_redirect::{self, SignalUpcallV1};
 use super::task_resources::{Registry, Task, TaskAdmission};
-use super::task_signals::{Notice, Offer, PendingSignal, TaskSignals};
+use super::task_signals::{Notice, Offer, PendingSignal, PendingSlot, TaskSignals};
 use crate::arch::aarch64::usermode::{TrapFrame, validate_user_range};
 use crate::memory::io_copy;
 use crate::sync::Mutex;
@@ -22,6 +22,13 @@ struct Held {
 
 static HELD: Mutex<BTreeMap<u32, Held>> = Mutex::new(BTreeMap::new());
 
+/// Keep the addressing class when a group has selected a single receiver.
+#[derive(Clone, Copy)]
+pub(crate) struct Destination {
+    pub(crate) tid: u32,
+    pub(crate) group_offer: bool,
+}
+
 /// An event can be offered only to a current execution. The process-table
 /// lock is never nested inside a task-registry lock.
 pub(crate) fn live(tid: u32) -> bool {
@@ -37,12 +44,27 @@ pub(crate) fn bit(number: u32) -> Result<u64, isize> {
 
 fn publish_event(tid: u32) {
     arm(tid);
+    wake_waiter(tid);
+}
+
+/// Tell an exact thread that a signal wait of it may be over. The caller
+/// holds no registry or queue guard.
+///
+/// The ready bit alone reaches only a thread its core still holds: once that
+/// core has taken other work the waiter has no run-queue row, and nothing
+/// looks at the bit before its own deadline. A thread that ended since is
+/// refused by both steps, and one woken without need only looks again.
+pub(crate) fn wake_waiter(tid: u32) {
     crate::sched::waitset::signal(tid, abi::waitset::WAITSET_SIGNAL);
+    // The running caller looks at its own events when it returns.
+    if crate::proc::current_pid() != Some(tid) {
+        crate::sched::wake_pid(tid);
+    }
 }
 
 impl<R, G> Registry<R, G> {
     /// Take one roster snapshot for a process-directed event. The lowest-numbered
-    /// live member is preferred. If all block it, keep it on that member.
+    /// live member is preferred. A queued group offer belongs to their bank.
     pub(crate) fn receiver(&self, group: u32, mask: u64) -> Option<u32> {
         if !live(group) {
             return None;
@@ -79,13 +101,20 @@ impl<R, G> Registry<R, G> {
     /// Observe or update only a live row. No notification or descriptor
     /// operation may recreate an execution after the last close.
     fn with_signals<T>(&self, tid: u32, apply: impl FnOnce(&mut Signals) -> T) -> Option<T> {
-        self.lock()
-            .get_mut(&tid)
-            .map(|state| apply(&mut state.signals))
+        self.lock().get_mut(&tid).map(|state| {
+            state
+                .signals
+                .observe(if super::task_signals::counters_active() {
+                    crate::arch::aarch64::timer::read_cntvct()
+                } else {
+                    0
+                });
+            apply(&mut state.signals)
+        })
     }
 
     pub(crate) fn queue_event(&self, tid: u32, bit: u64) -> Result<(), isize> {
-        self.with_signals(tid, |signals| signals.queue(bit))
+        self.with_signals(tid, |signals| signals.raise(bit))
             .ok_or(-abi::errno::ESRCH)?;
         publish_event(tid);
         Ok(())
@@ -110,14 +139,15 @@ impl<R, G> Registry<R, G> {
                 return None;
             }
             let uid = self.lock().get(&parent)?.user_ns.ids(creds).uid.real;
-            Some(Arc::new(Notice::new(record, uid)))
+            Some(Notice::new(record, uid))
         });
+        let notice = Arc::new(notice.unwrap_or_else(Notice::unrecorded));
         super::task_resources::notify_parent(child, parent, |target| {
             self.lock()
                 .entry(target)
                 .or_insert_with(|| Task::<R, G>::new(target))
                 .signals
-                .queue_notice(CHILD_BIT, notice.as_ref());
+                .queue_notice(CHILD_BIT, &notice);
             publish_event(target);
         });
     }
@@ -128,7 +158,7 @@ impl<R, G> Registry<R, G> {
     pub(crate) fn offer_event(
         &self,
         caller: u32,
-        tid: u32,
+        destination: Destination,
         number: u32,
         is_service: impl Fn(u32) -> bool,
         forced: bool,
@@ -136,6 +166,7 @@ impl<R, G> Registry<R, G> {
         admit_init: impl FnOnce(bool, bool) -> Result<(), isize>,
     ) -> Result<Offer, isize> {
         use super::thread_membership::leader;
+        let tid = destination.tid;
         if !live(tid) {
             return Err(-abi::errno::ESRCH);
         }
@@ -150,13 +181,26 @@ impl<R, G> Registry<R, G> {
             return Ok(Offer::Discarded);
         }
         let bit = bit(number)?;
-        let outcome = {
+        let (outcome, shared) = {
             let mut states = self.lock();
             let domain = states.get(&caller).map(|state| state.pid_ns.domain_id());
+            // Bind the sending generation while both rows are live. Use
+            // the receiver's view, including 0 for an invisible group.
+            let sender = if states
+                .get(&tid)
+                .is_some_and(|t| t.signals.captures_origins())
+            {
+                states
+                    .get(&caller)
+                    .map(|s| (s.pid_ns.group_numbers(s.leader(caller)), s.creds))
+            } else {
+                None
+            };
             let target = states.get_mut(&tid).ok_or(-abi::errno::ESRCH)?;
             let init = target.pid_ns.init() == Some(group);
             let same = domain == Some(target.pid_ns.domain_id());
-            target
+            let existed = target.signals.ordinary_pending(bit);
+            let outcome = target
                 .signals
                 .offer(bit, forced, default_fatal, |handled| {
                     if init {
@@ -164,29 +208,99 @@ impl<R, G> Registry<R, G> {
                     } else {
                         Ok(())
                     }
-                })?
+                })?;
+            let mut shared = false;
+            if outcome == Offer::Queued {
+                // A deadline and a later direct offer must be compared
+                // against the same sample, under the admission guard.
+                let now = crate::arch::aarch64::timer::read_cntvct();
+                if destination.group_offer && !existed && super::task_signals::counters_active() {
+                    target.signals.fold_group_offer(bit, now);
+                }
+                let visible = if let Some((groups, creds)) = sender {
+                    let pid = groups.visible(target.pid_ns.domain_id());
+                    let uid = target.user_ns.ids(creds).uid.real;
+                    Some((pid, uid))
+                } else {
+                    None
+                };
+                target.signals.record_origin(
+                    bit,
+                    existed,
+                    !destination.group_offer,
+                    visible,
+                    now,
+                )?;
+                shared = destination.group_offer;
+            }
+            (outcome, shared)
         };
         if outcome == Offer::Queued {
             publish_event(tid);
+            if shared {
+                self.wake_peers(tid, true);
+            }
         }
         Ok(outcome)
     }
 
-    fn discard_peers(&self, pid: u32) {
-        self.update_group_events(pid, false, |state| state.discard_unrecorded(CHILD_BIT));
+    // Peers may be waiting with later bounds. Snapshot full live IDs
+    // in bounded chunks and never take a waitset lock under the registry.
+    // A new child sees the current bank before it can enter any wait.
+    fn wake_peers(&self, pid: u32, delivery: bool) {
+        let mut from = 0;
+        loop {
+            let mut peers = [0; 16];
+            let mut n = 0;
+            {
+                let states = self.lock();
+                let Some(owner) = states.get(&pid) else {
+                    break;
+                };
+                for (&tid, task) in states.range(from..) {
+                    if tid != pid && owner.signals.same_counters(&task.signals) {
+                        peers[n] = tid;
+                        n += 1;
+                        if n == peers.len() {
+                            break;
+                        }
+                    }
+                }
+            }
+            for &tid in &peers[..n] {
+                if delivery {
+                    publish_event(tid);
+                } else {
+                    wake_waiter(tid);
+                }
+            }
+            if n < peers.len() {
+                break;
+            }
+            let Some(next) = peers[n - 1].checked_add(1) else {
+                break;
+            };
+            from = next;
+        }
     }
 
     fn set_disposition(&self, pid: u32, signal: u32, class: u64) {
         let bit = 1u64 << (signal - 1);
         let action = wire::disposition_v1(signal, class);
+        let mut observation = None;
         self.update_group_events(pid, true, |state| {
-            state.set_disposition(
-                bit,
-                action.handled,
-                action.ignored,
-                action.discard,
-                bit == CHILD_BIT,
-            );
+            if action.discard {
+                // Sample once under the registry guard. Do not cancel an
+                // arm that was still in the future at this transition.
+                state.observe(*observation.get_or_insert_with(|| {
+                    if super::task_signals::counters_active() {
+                        crate::arch::aarch64::timer::read_cntvct()
+                    } else {
+                        0
+                    }
+                }));
+            }
+            state.set_disposition(bit, action.handled, action.ignored, action.discard);
         });
     }
 
@@ -416,7 +530,7 @@ fn default_fatal(sig: u32) -> bool {
 
 /// A namespace leader accepts handled events and a forced termination
 /// from an ancestor. The stop operation is not implemented.
-pub(crate) fn needs_termination(caller: u32, target: u32, sig: u32) -> Result<bool, isize> {
+pub(crate) fn needs_termination(caller: u32, target: Destination, sig: u32) -> Result<bool, isize> {
     let forced = sig == wire::SIGKILL;
     let outcome = TASKS.offer_event(
         caller,
@@ -534,7 +648,7 @@ pub(crate) fn interrupt(pid: u32, restore: Option<u64>) -> Option<bool> {
 
 /// `OP_TAKE_V1` of the calling thread (stage B2-3): rt_sigtimedwait and
 /// signalfd are the libOS's; the Kernel takes a pending signal of `set` and
-/// reports what it holds of it. A record the copy refuses is pending again,
+/// reports what it holds of it. A record the copy refuses stays pending,
 /// and a child record a peer thread claimed meanwhile is skipped.
 fn take_in_set(pid: u32, set: u64, out: u64, flags: u64) -> isize {
     use abi::errno::{EINTR, EINVAL, ESRCH};
@@ -548,32 +662,29 @@ fn take_in_set(pid: u32, set: u64, out: u64, flags: u64) -> isize {
             .map_or(-ESRCH, |signal| signal.map_or(0, |signal| signal as isize));
     }
     for _ in 0..4 {
-        let Some(found) = TASKS.with_signals(pid, |signals| signals.take(set, wire::SIGCHLD))
+        let Some(found) = TASKS.with_signals(pid, |signals| signals.begin_copy(set, wire::SIGCHLD))
         else {
             return -ESRCH;
         };
-        let Some((sig, notice)) = found else {
+        let Some(read) = found else {
             break;
         };
-        let taken = notice.as_ref().map_or_else(
-            || wire::TakenV1 {
-                signo: sig,
-                code: wire::SI_USER,
-                ..Default::default()
-            },
-            |notice| notice.info(),
-        );
-        let bytes = taken.to_bytes();
+        let sig = read.sig;
+        let bytes = read.info().to_bytes();
         if let Err(errno) = io_copy::write_current(NR, out, &bytes) {
-            TASKS.with_signals(pid, |signals| signals.restore(sig, notice));
+            // The group bit was hidden while reserved. Wake peers only
+            // after releasing it, with no registry or bank lock held.
+            if read.slot == PendingSlot::Group {
+                drop(read);
+                TASKS.wake_peers(pid, true);
+            }
             return errno;
         }
-        match notice {
-            Some(notice) if !notice.claim() => continue,
-            None if sig == wire::SIGCHLD => TASKS.discard_peers(pid),
-            _ => {}
+        match TASKS.with_signals(pid, |signals| signals.commit_copy(read)) {
+            Some(true) => return sig as isize,
+            Some(false) => continue,
+            None => return -ESRCH,
         }
-        return sig as isize;
     }
     if flags == wire::TAKE_INTERRUPT_V1 && interrupt(pid, None) == Some(true) {
         return -EINTR;
@@ -587,6 +698,13 @@ fn take_in_set(pid: u32, set: u64, out: u64, flags: u64) -> isize {
 /// started: the entry gets the stack `reserve` below the interrupted one
 /// and nothing else; no user memory is touched here.
 pub(crate) fn before_return(pid: u32, tf: &mut TrapFrame, pstate: u64) -> bool {
+    // Also runs at the return from an IRQ to a computation making no
+    // syscalls. No registry or scheduler lock is held by this caller.
+    if super::task_signals::counters_active()
+        && TASKS.with_signals(pid, |signals| signals.counter_due()) == Some(true)
+    {
+        arm(pid);
+    }
     let Some(delivery) = Delivery::asynchronous(pid, pstate) else {
         return false;
     };
@@ -602,11 +720,9 @@ pub(crate) fn before_return(pid: u32, tf: &mut TrapFrame, pstate: u64) -> bool {
                 mark_fatal(pid, wire::SIGSEGV as u8);
                 return true;
             };
-            // One process-directed signal, even when every peer was armed.
-            let lone_child_signal = record.signo == wire::SIGCHLD && record.pid == 0;
-            if delivery.enter(tf, stack, record) && lone_child_signal {
-                TASKS.discard_peers(pid);
-            }
+            // Group offers, including unrecorded child notifications,
+            // were already claimed at the single shared address.
+            delivery.enter(tf, stack, record);
             false
         }
     }
@@ -667,6 +783,25 @@ pub(crate) fn synchronous(
     delivery.enter(tf, stack, record)
 }
 
+fn replace_counter(pid: u32, a: [u64; 6]) -> Result<isize, isize> {
+    // Only this execution's own registered upcall. Do not retain an
+    // address-space pointer or an external destination.
+    match crate::proc::svc_redirect::signal_upcall(pid) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(-abi::errno::EOPNOTSUPP),
+        Err(()) => return Err(-abi::errno::EAGAIN),
+    }
+    let retained = TASKS
+        .with_signals(pid, |state| {
+            state.counter_event(a[1], a[2], a[3], a[4], a[5])
+        })
+        .ok_or(-abi::errno::ESRCH)??;
+    if a[2] != 0 {
+        TASKS.wake_peers(pid, false);
+    }
+    Ok(retained)
+}
+
 /// `SYS_EXO_SIGNAL_V1` of the calling thread `pid`.
 pub(crate) fn syscall(pid: Option<u32>, a: [u64; 6]) -> isize {
     let Some(pid) = pid.filter(|pid| *pid != 0) else {
@@ -695,6 +830,34 @@ pub(crate) fn syscall(pid: Option<u32>, a: [u64; 6]) -> isize {
         }
         wire::OP_FETCH_V1 if a[3..].iter().all(|word| *word == 0) => fetch_to_user(pid, a[1], a[2]),
         wire::OP_SIGSUSPEND_V1 if a[4] | a[5] == 0 => suspend(pid, a).unwrap_or_else(|errno| errno),
+        wire::OP_COUNTER_DISCARDED_V1 | wire::OP_COUNTER_JOINED_V1
+            if a[1] < wire::COUNTER_SLOTS_V1 as u64 && a[2] != 0 && a[3] | a[4] | a[5] == 0 =>
+        {
+            TASKS
+                .with_signals(pid, |state| {
+                    isize::from(if a[0] == wire::OP_COUNTER_JOINED_V1 {
+                        state.counter_joined(a[1] as usize, a[2])
+                    } else {
+                        state.counter_discarded(a[1] as usize, a[2])
+                    })
+                })
+                .unwrap_or(-abi::errno::ESRCH)
+        }
+        wire::OP_COUNTER_EVENT_V1 => replace_counter(pid, a).unwrap_or_else(|rc| rc),
+        wire::OP_CAPTURE_ORIGIN_V1 | wire::OP_CAPTURE_ORIGIN_V2
+            if a[2..].iter().all(|word| *word == 0) && a[1] & !wire::SIGNAL_MASK_V1 == 0 =>
+        {
+            match crate::proc::svc_redirect::signal_upcall(pid) {
+                Ok(Some(_)) => TASKS
+                    .with_signals(pid, |state| {
+                        state.capture_origins_for(a[1], a[0] == wire::OP_CAPTURE_ORIGIN_V2)
+                    })
+                    .unwrap_or(Err(-abi::errno::ESRCH))
+                    .map_or_else(|rc| rc, |()| 0),
+                Ok(None) => -abi::errno::EOPNOTSUPP,
+                Err(()) => -abi::errno::EAGAIN,
+            }
+        }
         wire::OP_TAKE_V1 if a[4] | a[5] == 0 => take_in_set(pid, a[1], a[2], a[3]),
         wire::OP_DISPOSITION_V1
             if a[3..].iter().all(|word| *word == 0) && wire::disposition_valid_v1(a[1], a[2]) =>

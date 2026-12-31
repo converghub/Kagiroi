@@ -1,0 +1,1246 @@
+{
+  "excluded": {
+    "-5": [
+      "gcalccmd"
+    ],
+    "-7": [
+      "yforth"
+    ],
+    "1": [
+      "latex2rtf",
+      "jpegoptim",
+      "ocp-indent",
+      "go-org",
+      "xtokid",
+      "pcal",
+      "pngtogd",
+      "sng",
+      "untex",
+      "checkit_tiff",
+      "peg",
+      "markdown-unlit",
+      "twolame",
+      "unterm",
+      "frobby",
+      "giftrans",
+      "identify-im6.q16",
+      "afio"
+    ],
+    "2": [
+      "caml2html",
+      "ical2html",
+      "sgrep"
+    ],
+    "4": [
+      "mp3guessenc"
+    ],
+    "5": [
+      "complexity"
+    ],
+    "empty": [
+      "cc65",
+      "braillefont",
+      "fitspng",
+      "aec",
+      "mcxload"
+    ],
+    "unstable": [
+      "pnginfo",
+      "ginsh",
+      "lrs"
+    ]
+  },
+  "order": [
+    {
+      "earlier_elf": false,
+      "rank": "0170f1f7044e5cbcbe816daa258c797dd1f3a63873feaefff6fc8d04007acbb7",
+      "source": "src2tex"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "01aa93faa0d588f1a57e5892eb62f10fb6f58dcc5ed9aa33bc7a6c88dded1e89",
+      "source": "tiff"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0281bc34e02222d90263834a6dc7f6bdf6315024d83eacba36a5060b9f551ac6",
+      "source": "id3"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "03a286ed6a9ddd5edbdfe9febf3d4b774c214f9f58bb52d85b71acfda460bcb9",
+      "source": "go-qrcode"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "03c00c8401be6ab5a40601d6147e0ad64ad563f84f730d4ebbadffdfd2a79465",
+      "source": "qpdf"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "051108da63c0087a840ba40a017c61081612ea55ac94dcb5e0bde2f3b918ff1f",
+      "source": "gpp"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "058f466412cf2724c4314708852d72f5adf17cbe8b46dd0796d5b18b4cd370a4",
+      "source": "bibclean"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "05b65a42d0dd2e2a0ed95f4e35f8bb44d5fea4e702693f4eb8ec0f7cbcfee06f",
+      "source": "funtools"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "05e7a1f0dea7499f92d0d61d3cb429a6c61a4c1b382c7ceaec71da37d597aaae",
+      "source": "itools"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0612fd797485be5e5fa7d0ddea739c840f15f08481054e3b1e601ee1694a28ba",
+      "source": "potool"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "068509218f0a7f15916ee4be6ab34c0dfed1526a4dbe27b04241b27bd61b6495",
+      "source": "vilistextum"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "07a6687a6aca3c8ac55b13cff2761f654fe45fe1a63bc42acefc14277e9c5220",
+      "source": "iec16022"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0855550d229177f55c2e2aa9fd5ace052708a162f3007ce48010ec1928928c13",
+      "source": "blahtexml"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0ac7f413c54861fb42ab19083bae51cffdf6c5ca7acfbe568a60900a328862b2",
+      "source": "netcdf"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0bdf1a4cdabd5b1eb75563e37eff9a6d768a2c6cbe4c5dcb0a5c45c86932b43c",
+      "source": "make-dfsg"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "0cbafac4f0b654053c9bdc5dfa509e93e168ae9b9cab3d7d5656d0f6ea1f4314",
+      "source": "coreutils"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "0cfd1703ada369ebbf39fedc6b46589384b8a6886cd35874924099d88ab3b495",
+      "source": "diction"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "0d0754ee3c85e36531df74c16557b51c3e6145e11cf8c0d966ec680c079f91ab",
+      "source": "rust-fd-find"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "10761a9b20fc7165112932a27860d9bd97a196efb3a1f2fbfc02fb56232ad3d4",
+      "source": "qfits"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "1187cb2049499f43ceb4578345d371ac858e5d37eb1311780aefba8f7093900a",
+      "source": "lzlib"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "14167c949f9837bd222bd373fca685d21774a2fc76368252efb483a208a83fff",
+      "source": "glslang"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "15f4911e7e969500987f2e9cc35270640b0b3aba190ee92080cf28eecd5f5895",
+      "source": "beef"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "1640688954ac2882754f6529db00714b732e43f2842d0fe08e1d7fff2785016a",
+      "source": "ecl"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "16debfb0c9ea6df91168c2afad2f8976dd8e91a568b540a777be5b81b04db58a",
+      "source": "file"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "177ae279b170290b02d148deb427b509eac8a711816a5ae05d7776b40e82e2c8",
+      "source": "sed"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "18a617af7b25067c980b360e4056a65fe6595973c01f8943a369dec2943d363b",
+      "source": "xalan"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "1925204d40baadb823b406bca7126f9e501e9d11b4bcac08b7c9e0ced1732fb0",
+      "source": "bibtool"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "1bcf34861e2b278fdc383494ffaf791bfb9c3571cfa3abb528037c8f4026d2dc",
+      "source": "bindechexascii"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "1c69ee5d14a4df99269f5c7c2f02c0da0bb3b613af005070343218934a8b99b2",
+      "source": "sassc"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "1d4131f13791c99eeec201093bca3b1840ffaf80d999d414d0674d03a0ec24d1",
+      "source": "jp"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "1d453cffc0624f6950d28eb448c1b238115e8ddccf2644b5bfd7614dbe1209bf",
+      "source": "cutils"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "1e7bc319a5c30dbddcfc0795e9f95f1207215564a5d2b82b8aa96e02a7d796e0",
+      "source": "re2c"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "1f22a08064c952afd7d5274bd089a885299a80e877aae3bb176b129649cd8895",
+      "source": "pngmeta"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "1f916531b2006e88c276ef0b956e891b10f4d9b18b579ca4ecbb5ffffc591098",
+      "source": "csv2latex"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "2014e91971a1c7137cdc07322b5b95cfa790e1e00aede7e8412d002e64591f0e",
+      "source": "netpbm-free"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "2203627d4dbb9ec1572c2fee519cd83405b1244507441585156f8f2dd5ef10ac",
+      "source": "hp2xx"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "221fe20f51beeec39496a1f1b71a749fd295a3df1f5ca0883f86b326ae57ea93",
+      "source": "libgeotiff"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "22a1bb6862b4e07061dfcf0e5c8ffa7cec79493dfec17bd1e35e95fca7a4608a",
+      "source": "libxslt"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "233484fd5f2e2a571ea81e77dc70260bb83629c39ae87425ea109fb0a028526b",
+      "source": "bdfresize"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "2490f5bbaf2cb7af3f099812f99ea977b7c55e5661bed40bd5b600cae9a6ed82",
+      "source": "bar"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "24d255d6ad46787492a5d8e788d49b8d7bcd0945a84c11cffe3b743244e3d9eb",
+      "source": "cflow"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "26183e9f16c347e997e686cd7b09b28d6b8b63d2747880061f6f410c5c3108e4",
+      "source": "mmark"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "275e8d9b5335fe7b3ce2775f511238afab0139f30b27e11c6e1b74a80db5ef9d",
+      "source": "yasm"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "28031ed301a2456c2c06410e38f1b8b9860477238fe6b9310bdb811244285394",
+      "source": "libpodofo"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "29ceda5f1363b6299970215a45c54c7fba1a80798d7519e30a629c41ad20bc5f",
+      "source": "posh"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "2a4b6a615d8747bea02fdad0c961d73ac9d988563c1e22a924996efd80f9370d",
+      "source": "units"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "2b209559eb2ddfc61f0c4b0b4e7ca013a132b2e0b050c5de440c3f473eb0e58e",
+      "source": "libqalculate"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "2c6f76caf28d9c626c3e57cf9d33782bf3e3907d92e7c483be90f86f7198f164",
+      "source": "primesieve"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "2c932ecb7ea354578c18cf146f18894cc26c81508c7eff0adfa311448732705a",
+      "source": "exifprobe"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "2ee02c438cb0d45defd7b04cc921ed3f68d2fedfa0122065457b08b6612bb792",
+      "source": "wayland"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "2fefa621d9472d7e17b2705ea7030e3338dd1f855dbae3ae5b5b40825cf987d2",
+      "source": "eukleides"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "316f1d2981e5cbb3374739089695c354c70b4191d89e12ffe7082c2349a714d0",
+      "source": "pforth"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "33fc9a604e636c86f6adbcddf8d3710105de6ce884e10fa7de7add780f4ea5a8",
+      "source": "zint"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "3431874b45b8c8d0aca946947da51fdec0c266326aa07782a8e1ac9ba4bac824",
+      "source": "wcalc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "36818fc0d3bc3fc3e7c7d3e78b70ba62b67aaa68353f6d03e1a71be2322b30ad",
+      "source": "fig2dev"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "37851d46ab9fdbbc5c1e5f9470758997907b69ea79026861cce6efed486a1534",
+      "source": "rust-ripgrep"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "39eafac3a390de3ea042455e10b1220a4945c73e9a9e0293fc20740eeeb45a82",
+      "source": "libswe"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "39f367e6ceb3fb3f143c3ac4fcf24ea15821fbe0ee1210c1b79ca0b4e0fc1683",
+      "source": "lrcalc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3aa049cbb0a893bdfeb90c0bd8dbadb425328338b7ef78facb285e37899b2887",
+      "source": "gocr"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "3aa62421aa04fa000a7fe0a59d5a60cdf5ae648dceca5e77afc04ec17fe4c1af",
+      "source": "libwebp"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3abadc9f6b2f4b8bfedd73ddf964fd07f107c5abd86572c20d0fdf4e852a3399",
+      "source": "file-kanji"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3b25fabad86fb5503781b74790f8cfcf96e4953ff383a0b96fd5f1afd66c0d88",
+      "source": "qdbm"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3ba1f1826e6d6d5e693235c1799682266947ede8b66eee5fc4d8a18e9d03a4f2",
+      "source": "mpg123"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3bbaf5afdaea82f2e3c53c19599322ab2dbb81b5142e3e8e066ca4710185b28f",
+      "source": "athena-jot"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3d27a7e36f6a2e53e7a2b61de90b3d556ccf24a96d07ecce2ddd603407689e8a",
+      "source": "mboxgrep"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3dc115c92ba86afd0055b4da721e597ddd08f50e06b79875e2c1173e84d13ea2",
+      "source": "mpsolve"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "3f435c3e8d2d017b193f5248c5abf4e1680f750c92872925cbdbe1442997d752",
+      "source": "aribas"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "40e0c753fc9b9a4403fe39efd5fa064cbceb94c0ed44be474876adb1e15b8acf",
+      "source": "mblaze"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "431218ce1f6ea5a2c662a92758a62fa2bc064a03c62ca4c1eb61f1cd774bb2ee",
+      "source": "zsh"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "43b226ffa8cb255966d307905816a6bbf8238133b11e130468fa9ffe3ccbd90d",
+      "source": "dpic"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "43c00cf0645a9fc8500d68a77f87dd42882f43950a4fea08edadf39e8de49878",
+      "source": "rust-sd"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "440c79f13589e843f5142f5dbdd121af173a1caa03998cebe0c01e666ec5228f",
+      "source": "cmark-gfm"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "441767c6ede478784dd0e62e2a8a7d3863105ea2aad2b265b52609f2ac4e93f1",
+      "source": "mksh"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "45423b064d5180060c98424aea5eca804b1f77b7e6f4bcf06a5fb26b15bafdc5",
+      "source": "mdocml"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "4819b1d55ac8f47d93dc70e7841a93b8a820e8b4a749b863298bc7d807fe7032",
+      "source": "wwl"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "48412aa4c7783fb74613a902ee8ea72376b4c0dc837e7d28d617c262ada1b1ad",
+      "source": "clzip"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "487d0b410bc9ab9b89891f642b6d803b4c6bd79c1bfe19451cd7ad125637c419",
+      "source": "rust-markdown"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "489a3ca32f7926cde6109f4b0b8d24d1ce1d56b2ff5bbbd27ac712184964c0e6",
+      "source": "opus-tools"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "48e75e173d28b211a11d2466e2902a29ff9f345c898f462c74448380a192c0f8",
+      "source": "unzip"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "4ce9b62092bee432f22624f40aa8ca2887d7a4d494c17a2962045623555e1b61",
+      "source": "mailtextbody"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "4f39e567e7288771478e217127dea45e4c0bed528dee04b6be13173f15d7bd23",
+      "source": "fpzip"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "5070c578c00b4431796109bc2452f9d731e31d1773b33eb8e2d7bfe743cc599d",
+      "source": "tidy-html5"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "50c4f097d0bbda70ce3d9a7a138a068d17c3175f984fa398916c860868bd7850",
+      "source": "audiofile"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "52b49fb5a0e2a5ec13ded4387b47a94531a441acfc93239ec02700577b6eaed8",
+      "source": "chafa"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "58fef0ca5b2789e93f91ddae8cdaccef2e198d562f0f67dee2a32504bc2fb132",
+      "source": "jpeginfo"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "5985b4831621714795da7613e270fd0cc90b0079947bb5c46c741cb08fce3743",
+      "source": "clips"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "5ad835e067650b3aa092a0a643dbabe2d1dcaac3ae823ea080686744a82e4b32",
+      "source": "farbfeld"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "5cc9c75ffea22867723a40b0310ca72de69a16e6c0b4a1df2a38d5769d816b2f",
+      "source": "xotcl"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "60033ac9d56b67958733530c8cd61de5a13343179543f859f2b41f1bfbac7eab",
+      "source": "ocrad"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "603c5da3790d998fbea4188eeb39121b2862a46a93ff8c264f2e3c5e3b9c26b7",
+      "source": "lzma"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "60d9426574c6c8ef2384838993e4f6f4d8c19a7d31c13e7c4506be21a6ec4826",
+      "source": "7zip"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "6295175d6a6c51688f5168ee69b3ac93c517dadb395877e4e504da8655753fb0",
+      "source": "foma"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "62eccb73fbe538096c0c6af7f6c6b8015eb9ac7422dd91cad85851dbbf3448f2",
+      "source": "xloadimage"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "62ff151b9097f908a44d959cab4669d8a3a9a6cba935b85c0a4a2bafb0a22f11",
+      "source": "lame"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "634cf0115df823c93fbfbafd47717fc52164325a96eb89c8217dd5fb005e8263",
+      "source": "gifsicle"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "6486d86a1dc1248f0c3bbacd1045a8d21482697962948d8cc715d5bf953ac6d8",
+      "source": "fish"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "652330f07cc29937b3dfc16b75bf976430eec6ada4226c418ddda75680fc11d4",
+      "source": "lr"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "68c16f3a5209b4724ffc36ce1317833e01cf396e8ac88f1c904ba9cefe6a20b0",
+      "source": "libpng1.6"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "6976b0314edffbc6476f14ade68c9dbe6dac60c2ede55cf7819fea9f9c959580",
+      "source": "libarchive"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "6c56de6ed5a5641fbb74b4d5946325814109b67c0ef13881743543345fbbacdc",
+      "source": "pdlzip"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "6eed865724bab2421d1b033c764ea59ae8c1a62dd82941f308ca702833f0ce60",
+      "source": "aha"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "6f1a128944dfe5010428903e6d66bf89684642e6007fabe41cb86500981e771e",
+      "source": "mimetex"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "70e8e521db96cd602830d3cbdfd6c6348e528306adf3b59d2d0501ba2dc34830",
+      "source": "tar"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "710338540c95e3fb17056bfd3bbf08644738457552caedae599a45c5c0cd3749",
+      "source": "jaula"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "74e94defdf801cd54affa857216d0cafc912e86cd921aa1694cd7d70af0f1853",
+      "source": "f2c"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "75d0626308573fc792c7d6569582fbc1b1486900cd26e5c36335bf800b2b5ead",
+      "source": "findent"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "769686b0b963d1e0b2fec6c07f7db413f0da9b6aa9c49a4f52562966fc47f253",
+      "source": "wcstools"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7874631dbeb95c3f27d08b7f7c853027b70ac72a039f59f630d47e3509296e01",
+      "source": "tth"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7ac001d13fbfc7912bd64990d7c15723803bd6251d21463021d8f7ebc1fc1c92",
+      "source": "aspic"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7d1c8b4ef3a2071cd2e299910c35543b9d87552dfb4286e0829b23a0bb99cdcd",
+      "source": "units-filter"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7d2223f30ac25dec4d3bbfee036c5bd4422b129a5fef99efee4d04044980f6ed",
+      "source": "libsvm"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7f72723e838d5c8633692f1f86f39ff2586f12fd7e9caa3ccf4eebe3d96fe52f",
+      "source": "remind"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "7fb3a16e2c04cbb2116afc807a7700b45c330635b7242ca7b2ba8ee872fa5b23",
+      "source": "libodsstream"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "80dab9056b35f2f6c44964203df1ad07c4686bd80e3706ca5f3c03cb3dd1b1f7",
+      "source": "x265"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "81880cc40df19f5a9f62ee3629ec8fd4d851cffa07fe432121a70c8d03d5d9f5",
+      "source": "pgdbf"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "81d3f2d88192f922f39eb73034414e4458780c8d607b0f2cbfdae2ec35e55640",
+      "source": "rustc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "820360bfdea75b7b5bc5897e1aaedcf8f19cfd5dc27d88e9f967f4c020dbdad9",
+      "source": "cfitsio"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "829674fc6c1ce1f776f7a032ff5dad422ba94309b3ea06de69567a3d4d93993d",
+      "source": "cpio"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "845a866f2ed5c5b7e9294e52e31a742853791adaf3640d55c1e3d71732993b1e",
+      "source": "go-md2man-v2"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "87561edaecceeb268d8defd0d51e770fd916231b921e096b0f066989bbe43e21",
+      "source": "mujs"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "89886e5102d008850cb46e8d3b0485138c89e0102ac8b5ca07839ff646e002ae",
+      "source": "glpk"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "89d22deed35d5fb8fcf18508ba253e05b83829ff68c2f07de751e10d587b0419",
+      "source": "fitsverify"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "8ad0df752cf365a69ad42afa7365742c376217e929cf501e6578daf36cc511ec",
+      "source": "exuberant-ctags"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "8c0d3d653b6cbb9748981c3c6ba5a1583a9c90d510b05a07db0b28c94a602ed9",
+      "source": "ctpl"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "8e1ff39469a032b4add1826806f068a3bbfab5912c1f9c916cfc8b20dda545f9",
+      "source": "64tass"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "8e24f948c9681fd408d446113e58ab7de2bbffb2ec19f01737d4c508ea216851",
+      "source": "utf8gen"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "8f2525c4e48e2cddf193752d911b6009fcbfef2367dbb6f93c69456d03657492",
+      "source": "urdfdom"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "902bf436ecf9063d7456260c598218b41c8c8f0c592a1bd64f363221c0984a1e",
+      "source": "zst"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "903149c824125e96613e17f679d8a92e3c3d9ce7b1b7fec7431acf7704d81be0",
+      "source": "multitee"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "91918346f3622bac56796996a0410d393ad9cde29106ecb092c4f598f4f1f4fc",
+      "source": "db5.3"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "926db810e848f403f371d0aa990f7a983fcdb8f003fb8674503e7e65ab7a1629",
+      "source": "mediainfo"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9360e6fe5a8efb4355d5b080280c75355e75beed8facf08776ce3d453a83e3d9",
+      "source": "pax"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "93a2f6ccd7537737d4c629d6a6a3db66309f7612e69e563dce58e734a2a77396",
+      "source": "zziplib"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "93c67a7931aa9532d3de14bb052d968cb41daf12d07c0842aaa4a8f3316870d7",
+      "source": "glib2.0"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "93f128af9c02ad25be91af4371167ea991ed3c96b93394127e85456fa33d3eef",
+      "source": "ksh93u+m"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "945a90bd8fc6785f791ca2fecfb27d59e472424383c7e6b2d9096e800de6ebbd",
+      "source": "uncrustify"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "95602634ac92754f3b115b20b86a8b772bad6615f1810c211829b635cd5211bb",
+      "source": "pngcheck"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "957633d2cc1a8db7dd928a219d7e106cc9cd039d55817cf3d404bd611a4d2b5f",
+      "source": "mp3info"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "98e14f4718ab07ad50c8cfcd0bd02683c7fe2a3b2b715103adc6a005c49e26e4",
+      "source": "dbview"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9950112eda2d752f73615351433db4f5dd45555e5640620a44710b280be4d3c9",
+      "source": "jpegjudge"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "99bd95f442ff769985e555514fe4f71bbd5bdc252470d7a50e7dfc469291ffd7",
+      "source": "midicsv"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "99c3204a9fdd105a94581663891988cf91e3efb48556b4bfe14bb86452ac8f0d",
+      "source": "mruby"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9a69fe8c7b0453c97f407408fa1e0f4f609cf840c0bcaa4458078019f38a22da",
+      "source": "golang-github-tdewolff-minify"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9ba65669f6db9cba81bc19d36a493478bcebe95e6980a3fc0cb22111ebac4840",
+      "source": "cppo"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9d77435c54b13780e7dbc920f92789fa89b8db63a61d722bc6d8925bc1f7ab95",
+      "source": "procmail"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "9e1530d1bd2d1a385e1efb8b74ef58be7af1d1e5b08681d981458e21c153c96d",
+      "source": "dash"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9e919a76501208eb1b181a799b4901090a692cba2849d763b2d1182abddc2761",
+      "source": "tcc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9f678a8642d6fbca84059e0fb26c2897dcc0ce3b98a2eec134385a778c94ea71",
+      "source": "mapcode"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "9f7b7846eaadaa5ff50b3f6920cba5e492cc6bd6773abb8b8e69a0bf94edeb4d",
+      "source": "nasm"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "9fac2b82bdcd70f4bec81b14a4671736e6862d84433e6b11933d6a73f5efe083",
+      "source": "edge-addition-planarity-suite"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "a03e707251341a6c61572c83cd00a314c225cc965c85e026876e8039bcb84100",
+      "source": "universal-ctags"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "a0645650dc82fd78ba3604161141897deaed21ecfb34e8bc16aa11a7594b0283",
+      "source": "proj"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "a17cc3f74a9495bbf76651d406fddc9b81d5701bf9889f91c3c1b4e72346f9f5",
+      "source": "aom"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "a1bfd699d8a353aef8316bcb6614cfb483ccf06d951e8c100db6246597ae1e38",
+      "source": "mp3val"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "a1ffd26d658fda589f60c2da43185e5d4f8263c4e4a94a39fca617ed46963ad5",
+      "source": "bzip2"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "a69e22a1021c65e47c9475ba48ff4614c1994ad9b5f95899e053d7b0de2747c6",
+      "source": "metacam"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "a7a82249ae7be40e1201f0571e44d2064162a2cffa75fd0623c274123bb11c43",
+      "source": "bmake"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "a7fd302c9fbbad6a38a3a77d8704e98e6e14baba49e6dbc5aa21ae16a5c3f090",
+      "source": "sox"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "a85d0f03de9ac4f24d704e20070cede6182f9b6875fc9b9dd908bd755bff9a97",
+      "source": "golang-mvdan-sh"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "a9c6df8d282ec89cfb815f457bd44fb93d8cfbad1bc52befda23d7c18acf3e25",
+      "source": "jp2a"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "aa1687a9ab34fc7192ff77bb85fd111f7365543788ba5cd9451bfb9eb01e3cd3",
+      "source": "liwc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ac602ccced827c2a8db1b866e9c12b5bc3ca25e857067eed1e2d56bf59588e47",
+      "source": "bdf2sfd"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ad6dc523ac0fb8c77d360489359437524e3cd7bf5c59f098d94d18c6fe524a71",
+      "source": "otcl"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "adfb1d14a41f901ee9d1d7586b71d21d07fae1daa1457b73d2913039a5476b18",
+      "source": "lltsv"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "b08a94632c9e3cdaa4bfdc446b7dff45f4b8ca6b616bd6da69b39fd9717227a6",
+      "source": "kcc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "b2dd27822cd8a89f3824f2ee9a08f42359c5459dc0c3b272c1f12dd1f7c44869",
+      "source": "shaderc"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "b4e7dc91f45e7cea6da881f55b55b0d8aadfd08399bb612b6be90e77cfc4009d",
+      "source": "zfp"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "b895ebdf834d80201c5856705d0d4fd79872b5c3a679da53dc7619b8056827b0",
+      "source": "algol68g"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "bb4cf9c3730b362eeed03bd9d04e1e2ababea4f848b4549c614e3bc13dcac5d8",
+      "source": "opentype-sanitizer"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "bc7b9215756241ca7ab21314655106364f4bb7150c75c4cd95e8bedd0e40c1cd",
+      "source": "jsonnet"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "bde10f9c0c4fdd16cec4444506138452e586dad5d4886186fe083b98214fcce0",
+      "source": "id3v2"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "be08a9b86a15921aed1a88d336a3086cf19ad3f72a6457ebf200a9c81a83bf0e",
+      "source": "exiv2"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "bfe3caa22c602141172e12cc4dcd65b0c20633c9cbaa82b9d655ca599aba3ae6",
+      "source": "exiftags"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "bfe972fad6b77dbec60298820fb1b53e09852574469a339777fa05b0ed070140",
+      "source": "gperf"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "c06673260b986e6974c72f56eae532487c1cb92cf538670bbda07bb84c275e27",
+      "source": "json-glib"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c0b219107a11d163af3a14abf3b2f61ba37a9cc8c5dab1fb5c560030ac5827b7",
+      "source": "libxcvt"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "c25c38e7146e37fbddeb0c98e29d6388e4d72d5e7479eff05273afed68cb9196",
+      "source": "uniutils"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "c3207cfb69193c686655f58664ae1e4d76dc5d1cd63461d7e3e3bde4567ea1d3",
+      "source": "flac"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c4850be6ea95e61818bf47aff32f97bc49bfa21966c2abbe576a504db3e7031a",
+      "source": "sptk"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c61a20ed9823d7d2d0b78cc229c076798ccf4753ed37d4bd0e11c74ad101a261",
+      "source": "elvish"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c6c16d3bfce643942a00329e34a8c081f0673c955a4e4a5502b2c0bb53c60da7",
+      "source": "form"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c6da5acd92935d771cb9fdce3c602226cd8f990858a26fc4dd976b013dc1e693",
+      "source": "wabt"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c91025f03ecdb4617be1a60761686ae755c34c2bea3b49820593e1e6b6118afe",
+      "source": "bliss"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "c9ae6bd7a067ff2310a7c3ef217d4f816e325999ffd6baae54db8a56131041f0",
+      "source": "plzip"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ccd0ca5fa5574f7b3a306f3951dad9e5304a0b1393c1686023e9fcf89f784661",
+      "source": "tcsh"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "cd6ba154caef42d58f50df813558797615eae8643d38eaf4e2a016d2661e1b47",
+      "source": "libsndfile"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ce4dbecfe1fc672700c1382a26e037a7c14c2140f4bea9ca1598376a581b782d",
+      "source": "yodl"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "cfee797c0490defa2164cd5444dc916d13cbe4440114ce46b4a522bd03bc0062",
+      "source": "geos"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d05ca880ba7369485ced61046aba657738cbcfd84ea5966381b83c3b2589549c",
+      "source": "csh"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d06647e334f45ebe22634583d30927b132aa674e786a384f6f5911bb73a84cba",
+      "source": "yosys"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d06d608698af6051d83a90b937f7226c86cd5121e22baaa39e77909e846cab78",
+      "source": "gfan"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d0fb88f46e3170ac4aafe394bf5456103d81ce82b660db09e65a30dc6a64e213",
+      "source": "jhead"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d18fb67fcfb47483adbbe4c8145aa19f15a90217bd77895c2b148a3249b1e61f",
+      "source": "xfonts-utils"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d29ff3d0c48eddfb958bd2aec73f0f8d8ee556a0f7c6f3fd55fa2dae2b7420da",
+      "source": "ruby3.1"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "d2b28d260b9468e38d9aadc4c559698804558e04c9588b2d664c5dd24e27e308",
+      "source": "pipebench"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d3f65810870799c79bc3f4674a19a8d7afd620963f66e021146dec1a0739c492",
+      "source": "fontconfig"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "d5618dbc13563cce4d7612bf16fd374c7e1785cc5b80e94853134af99a9d1288",
+      "source": "patchutils"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "d83f6ad4a527e108100e8498b53c31209f0ef9c26add5f8cbae6e69ee65edd4c",
+      "source": "buthead"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "da184bd0d9359f96ea35ca2c98a576f03aa66e964281e89f95c6834f268d2c4b",
+      "source": "pngnq"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "da3b48bf45fbeed50720970032046744a0a0cc43487755df4f17094768d2b1fb",
+      "source": "gbutils"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "db1afce27d6f388bb2c287036ed314d90a627eb4298714203bbab827617b4a15",
+      "source": "graphviz"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "dc6e82f502bbbf9d023549ab6aa45f994bbbea740db669138210b899e1e9d371",
+      "source": "libfyaml"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "dd651c774bbef39db3f60ad8fda9c81605ec7a2f80b26772816fa2ad09eeeb95",
+      "source": "genius"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "ddd0a7f01648719c3c779ac627450f22a8f9db3828d7e212fab0585410545b9a",
+      "source": "ninja-build"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "def5463c36fce911455c24775b7ea9972656b919d15a403a8ab57e16e777398f",
+      "source": "mpg321"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "df642b67fb7c7698c353bb53e593100cb6f08440cc7fac23a01643fac60ff6f8",
+      "source": "arduino-ctags"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e02866ca189419a387b70032a06b29898a042ac882f9908c34e796d85cae4a5f",
+      "source": "lzip"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e073f428c7581a4cf6bf044c48eb053f2465e0044e4d214bbc8897baee6eba3f",
+      "source": "primecount"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "e17663cad7c84140c8b06cd688c649b6ca6954f6a76c323580f30ca136af3341",
+      "source": "wavpack"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "e2ad5b3f623af7262af832c81a8b6b582564b17e29291aa74afd321bce02e7b2",
+      "source": "only"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "e34b8c82a43dffc06bcc4bd7d36cafa957932e1376c20c55cf3efaa0a7070bd9",
+      "source": "zip"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e3d7ee55f8324d783ff3272f4f083c97a15649ff1ad0510e3a868ed9a410e875",
+      "source": "graphicsmagick"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e5203b031ba941ea7852d0bdabd7c92446c8f09f434c4707e61b2faaf24af1b4",
+      "source": "madplay"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e6d70616f0a89aaea7e932aad4b3235eaaeb1fd37c6b1e78ff3762f5f2c6283c",
+      "source": "man2html"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e70ee1f8f87edc4890b506c01e8ac1c4dac2b08ad93c0d8c5c400f9e5c96ed72",
+      "source": "libsixel"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "e9c70784891ee2112ed214106fba7f790f6edf713ad2c5a38e6ac104cd94c525",
+      "source": "vips"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "eaef8c9b96cc767a4a1143f1652965434dfb246747989446712cfab796375e72",
+      "source": "librsvg"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "eaf06b31e6b878252e937f5f4c6f9967b6e63b95dcb6e927a65d211292ea2d0c",
+      "source": "mscompress"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "eaf0cc48fc7ac43bba256e3ea57adcde9c1e68741d5df7ed1d89f5e016ad8b55",
+      "source": "exif"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "eb8825f76f1d97ad5798ef6499d585daf250ba8c46454cac32a18ddb1d0ecc40",
+      "source": "vorbis-tools"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ec1ea806ea2ceb27d3e72670268c8441a3f5af2b8b47e264c8d047c985040f94",
+      "source": "textql"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "ec26c68eec0088cc2e82280a7e3cc8702d4228a98964bb8be795349c5b9f9a22",
+      "source": "pngquant"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "ece4d53f1b140f8f86f26dcaf6076d2748192f9af0894152081189f86798b95b",
+      "source": "gron"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ee78684b9a8c2c68cc35d4315730495cee8f568803883cf0fc29c084f4bf678e",
+      "source": "snowball"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ee92fe4bf45e610ad2b2c854ebde87c044e161504903526d1bd6a9a67d33c93c",
+      "source": "psutils"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ef7056c9fe587e867e4054b8d85bd9bc1f57d06ff02e7a1caf51e10f756e3c1c",
+      "source": "yash"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ef74fef5620a39c4a393d78a89e0f3af951898f83ab202e5ee8a91e2c14a9f3b",
+      "source": "mjpegtools"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "f02df6e0c4cacfd6c8a921e191995a7f5654ec9da50a68e6a15adc6c23f56282",
+      "source": "jcal"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "f046f984f59a133eeff46c990f303a57ebd24d026955bbd390983ed8149e42cb",
+      "source": "gecode"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "f0676f184955c0e85c2eef71469d697ee2812c03a618a6ef8192afb12189e025",
+      "source": "gcal"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "f527f14fd2898ad765bb9833ac674e0d0364ab27a9fbf8eca3217e7765fb26ca",
+      "source": "bzip3"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "f5725b7605ee5151f2e783d7888e5ea637ac94e5851afffda89cb0b65c0c8d5d",
+      "source": "maildrop"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "f5e0ebbd66a5c234b7ba9bed459a01cf181f3e80509fb2b7dc361714d5300a2a",
+      "source": "dmtx-utils"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "f80221dad87ec8f22481cc022b228c98e01e7e1b1b26bc8c9b3ae75d7e745173",
+      "source": "id3tool"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "fb371af1bf6310996a92011327857cfceb03c77634aa8113d6755896ebc7bd66",
+      "source": "spline"
+    },
+    {
+      "earlier_elf": true,
+      "rank": "fc51bffa5ff153419a16b9291f7d52d4e935b35283d2792a8e0be6bd7eccf437",
+      "source": "gnuplot"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "fe10663c80007359445bc94ebdfb25da289989207148c17bfbde3cb9f07a9fd6",
+      "source": "edid-decode"
+    },
+    {
+      "earlier_elf": false,
+      "rank": "ff972859375d23a8f4a9e94733fa05c80aea1e379b9fb83920815d14de7f01c8",
+      "source": "spirv-tools"
+    }
+  ],
+  "rule": "rank = SHA256(arm64-evolve-v2/ + Debian source). Hold out first 100 reproducible with source absent from earlier ELF search. First 100 of remainder for learning. Reserve all others. No Kagiroi results in selection."
+}

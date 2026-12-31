@@ -452,8 +452,8 @@ fn visible_size_of(client: &WaylandClient, wl_surface_id: u32) -> Option<(i32, i
     )
 }
 
-/// Where a window opens: over the window it belongs to, or in the middle of
-/// the work area, a step further for each window that already stands there.
+/// Where a window opens: over the window it belongs to, or in the work area
+/// beside those that stand there.
 fn opening_rect(client: &WaylandClient, toplevel_id: u32) -> Rect {
     use crate::ui::{compositor, window::client_frame::opening_origin};
     let Some(top) = client.toplevels.get(&toplevel_id) else {
@@ -489,14 +489,10 @@ fn opening_rect(client: &WaylandClient, toplevel_id: u32) -> Rect {
         .and_then(|p| compositor::client_window_state(p.window?))
         .map(|w| w.shown)
         .filter(|r| r.w >= size.0 && r.h >= size.1);
-    let (area, step) = match over {
-        Some(parent) => (parent, 0),
-        None => {
-            let area = compositor::client_work_area();
-            (area, compositor::opening_step(area, size, top.window_id()))
-        }
+    let (x, y) = match over {
+        Some(parent) => opening_origin(parent, size),
+        None => compositor::opening_place(size, top.window_id()),
     };
-    let (x, y) = opening_origin(area, size, step);
     Rect {
         x,
         y,

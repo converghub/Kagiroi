@@ -58,6 +58,9 @@ pub(crate) struct LaneRun {
     pub(crate) request: CreateTaskRequestV1,
     /// The server's stop: the lane's retirement in the run stops with it.
     pub(crate) stop: Arc<AtomicBool>,
+    /// The run the owner allowed after reading the change: its lane runs the
+    /// cycle on the host and boots the OS.
+    pub(crate) outside_isolation: bool,
 }
 
 impl LaneRun {

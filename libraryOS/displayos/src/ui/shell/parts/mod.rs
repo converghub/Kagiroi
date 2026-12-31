@@ -591,6 +591,8 @@ const GROUPS: [(ShellPartGroupV1, &[&PartV1]); 8] = [
     (ShellPartGroupV1::Effects, effects::PARTS),
 ];
 
+/// The face and the switch the settings are changed with, too.
+pub(super) use base::{segmented_control as segments, switch};
 /// The checklist's names by group and the parts made of them, for checks.
 pub(super) use checklist::CHECKLIST;
 

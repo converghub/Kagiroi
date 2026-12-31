@@ -5,8 +5,8 @@
 //! F6 begins with the focused window, the palette and the menus of the tabs
 //! and title bars with any. From then on the keys are this mode's until
 //! Enter keeps the window where it is shown, Esc puts it back, or the window
-//! or the keyboard goes elsewhere. A size is shown as the pointer shows it
-//! (`set_resize_preview`) and committed once.
+//! or the keyboard goes elsewhere. A size is shown as a preview and
+//! committed once. Clients draw at the old size under the proposed outline.
 
 use crate::drivers::keyboard::KeyEvent;
 use crate::ui::compositor;
@@ -53,10 +53,10 @@ fn say(mode: Mode) {
         ShellNoticeKindV1::Info,
         match mode {
             Mode::Move => {
-                "矢印で動かす・Tab で大きさ・T タイル・M しまう・X 閉じる・Enter 決める・Esc 戻す"
+                "矢印で窓を動かします。Tab で大きさ・T タイル・M しまう・X 閉じる・Enter 決める・Esc 戻す"
             }
             Mode::Size => {
-                "矢印で大きさ・Tab で動かす・T タイル・M しまう・X 閉じる・Enter 決める・Esc 戻す"
+                "矢印で大きさを変えます。Tab で動かす・T タイル・M しまう・X 閉じる・Enter 決める・Esc 戻す"
             }
         },
     );
@@ -70,13 +70,64 @@ fn end() {
     }
 }
 
-/// What a resize shows becomes the window's own size.
+/// The client keeps its own buffer until it answers a single configure.
+/// Tab only changes mode, so Esc can still withdraw the whole proposal.
 fn commit(state: &Arranging) {
-    if let Some(frame) = compositor::resize_preview_rect(state.window) {
-        if compositor::get_window_rect(state.window) != Some(frame) {
-            let _ = compositor::set_window_rect(state.window, frame);
-        }
+    clear_outline();
+    let id = state.window;
+    commit_server(id);
+    let Some(frame) = state.client_preview() else {
+        return;
+    };
+    if compositor::window_has_server_chrome(id)
+        || compositor::is_tile(id)
+        || compositor::focused_id() != Some(id)
+        || compositor::window_minimized(id)
+    {
+        return;
+    }
+    let Some(need) = compositor::client_resize_pages(id, frame) else {
+        return;
+    };
+    if crate::runtime::launch_report::resource_facts()
+        .is_some_and(|facts| facts.user_pages_free < need)
+    {
+        notify(
+            ShellNoticeKindV1::Attention,
+            "空きメモリが足りないため、窓の大きさを変えられません。ほかの窓を閉じてください",
+        );
+        return;
+    }
+    if matches!(
+        crate::runtime::tasks::wayland_request_toplevel_resize(id, frame.w, frame.h),
+        crate::runtime::tasks::WaylandResizeOutcome::Requested
+    ) {
+        place_client(id, frame);
+    } else {
+        notify(ShellNoticeKindV1::Info, "窓の大きさを変更できませんでした");
+    }
+}
+
+/// Also called when a client retires. Focus can change from within the
+/// Wayland runtime, so drop a stale preview without calling back into it.
+pub(crate) fn focus_changed(next: Option<u16>) {
+    let cancelled = ARRANGING.lock().take_if(|state| Some(state.window) != next);
+    if let Some(state) = cancelled {
+        clear_outline();
         compositor::set_resize_preview(state.window, None);
+    }
+}
+
+fn clear_outline() {
+    compositor::set_carry_piece(compositor::CARRY_RESIZE, None, None);
+}
+
+fn commit_server(id: u16) {
+    if let Some(frame) = compositor::resize_preview_rect(id) {
+        if compositor::get_window_rect(id) != Some(frame) {
+            let _ = compositor::set_window_rect(id, frame);
+        }
+        compositor::set_resize_preview(id, None);
     }
 }
 
@@ -96,7 +147,7 @@ pub fn key(event: &KeyEvent) -> bool {
         || compositor::focused_id() != Some(id)
     {
         // It went, or the keyboard did: the key is someone else's.
-        end();
+        focus_changed(None);
         return false;
     }
     let key = match event {
@@ -108,8 +159,12 @@ pub fn key(event: &KeyEvent) -> bool {
         KeyEvent::Enter | KeyEvent::F6 => ArrangeKey::Enter,
         KeyEvent::Esc | KeyEvent::CtrlC => ArrangeKey::Esc,
         KeyEvent::Char(ch) => ArrangeKey::Char(*ch),
+        KeyEvent::AltF4 => {
+            focus_changed(None);
+            return false;
+        }
         // Another command of the desktop: what was arranged stays.
-        KeyEvent::AltTab | KeyEvent::AltDigit(_) | KeyEvent::AltF4 | KeyEvent::CtrlP => {
+        KeyEvent::AltTab | KeyEvent::AltShiftTab | KeyEvent::AltDigit(_) | KeyEvent::CtrlP => {
             end();
             return false;
         }
@@ -117,40 +172,49 @@ pub fn key(event: &KeyEvent) -> bool {
     };
     let tile = compositor::is_tile(id);
     let bounds = compositor::desktop_work_area().unwrap_or(state.start);
-    let before = state;
     let step = state.key(key, tile, bounds);
     *ARRANGING.lock() = Some(state);
     match step {
-        Step::Show(rect) => show(&before, rect),
+        Step::Show(rect) => show(&state, rect),
         Step::Put(side) => put(id, side),
         Step::Share(side, by) => share(id, side, by),
         Step::Switched(mode) => {
-            commit(&before);
+            commit_server(id);
             say(mode);
         }
         Step::Tile => {
-            commit(&before);
+            clear_outline();
+            commit_server(id);
             let _ = compositor::set_window_tiled(id, !tile);
-            let now = compositor::get_window_rect(id).unwrap_or(state.now);
-            if let Some(state) = ARRANGING.lock().as_mut() {
+            let client = !compositor::window_has_server_chrome(id);
+            if let Some(now) = compositor::get_window_rect(id)
+                && let Some(state) = ARRANGING.lock().as_mut()
+            {
+                if client {
+                    // Tiling has its own size negotiation.
+                    state.start = now;
+                }
                 state.now = now;
             }
             crate::ui::shell_feed::request_refresh();
         }
         Step::Minimize => {
-            end();
+            focus_changed(None);
             let _ = compositor::minimize_window(id);
         }
         Step::Close => {
-            end();
+            focus_changed(None);
             crate::ui::shell_palette::close_window(id);
         }
         Step::Keep => end(),
         Step::Back => {
-            *ARRANGING.lock() = None;
-            compositor::set_resize_preview(id, None);
+            focus_changed(None);
             if !tile && compositor::get_window_rect(id) != Some(state.start) {
-                let _ = compositor::set_window_rect(id, state.start);
+                if compositor::window_has_server_chrome(id) {
+                    let _ = compositor::set_window_rect(id, state.start);
+                } else {
+                    let _ = compositor::set_window_pos(id, state.start.x, state.start.y);
+                }
             }
         }
         Step::Nothing => {}
@@ -158,21 +222,42 @@ pub fn key(event: &KeyEvent) -> bool {
     true
 }
 
-/// Shows the arranged window at `rect`: moved at once, sized as a preview.
-fn show(before: &Arranging, rect: Rect) {
-    let id = before.window;
-    match before.mode {
-        Mode::Move => {
+fn place_client(id: u16, frame: Rect) {
+    if compositor::get_window_rect(id).is_some_and(|r| (r.x, r.y) != (frame.x, frame.y)) {
+        let _ = compositor::set_window_pos(id, frame.x, frame.y);
+    }
+}
+
+/// Move the window or the size outline being arranged.
+fn show(state: &Arranging, rect: Rect) {
+    let id = state.window;
+    if compositor::window_has_server_chrome(id) {
+        if state.mode == Mode::Move {
             let _ = compositor::set_window_pos(id, rect.x, rect.y);
+        } else {
+            compositor::set_resize_preview(id, Some(rect));
         }
-        Mode::Size => {
-            if compositor::window_has_server_chrome(id) {
-                compositor::set_resize_preview(id, Some(rect));
-            } else {
-                // A client draws itself: it is asked for the size.
-                let _ = crate::runtime::tasks::wayland_request_toplevel_resize(id, rect.w, rect.h);
-            }
-        }
+        return;
+    }
+    // The visible part of a client-drawn window is defined by its last
+    // committed buffer. Show the proposed edges as a small nine-slice.
+    // While shrinking, only the proposed rectangle might fit where it
+    // was moved. Leave the real window in bounds if the resize is denied.
+    let Some(frame) = state.client_preview() else {
+        clear_outline();
+        place_client(id, rect);
+        return;
+    };
+    if let Some(layout) = crate::ui::window::shell_shown_layout()
+        && let Some(image) = shell::render_carry_zone(&layout, frame.w, frame.h)
+    {
+        compositor::set_carry_piece(
+            compositor::CARRY_RESIZE,
+            Some((frame.x, frame.y)),
+            Some(image),
+        );
+    } else {
+        clear_outline();
     }
 }
 

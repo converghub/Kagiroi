@@ -349,11 +349,36 @@ fn the_table_of_parts_names_every_checklist_name_once_and_agrees_with_what_is_ma
     }
 }
 
+/// Runs `check` for each of `all` on a few threads. The parts have nothing
+/// to do with each other, and the longest test decides how long the whole
+/// run takes.
+fn side_by_side<T: Sync>(all: &[T], check: impl Fn(&T) + Sync) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let work = || {
+            while let Some(one) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                check(one);
+            }
+        };
+        let workers: Vec<_> = (0..4).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            if let Err(why) = worker.join() {
+                std::panic::resume_unwind(why);
+            }
+        }
+    });
+}
+
 #[test]
 fn every_part_draws_inside_its_rectangle_in_every_state_look_and_moment() {
-    for preset in ShellThemePresetV1::ALL {
+    let registered = shell::shell_parts_registered();
+    let parts = registered.iter().enumerate();
+    let all: Vec<_> = parts
+        .flat_map(|part| ShellThemePresetV1::ALL.map(|preset| (preset, part)))
+        .collect();
+    side_by_side(&all, |&(preset, (index, part))| {
         let th = preset.theme();
-        for (index, part) in shell::shell_parts_registered().iter().enumerate() {
+        {
             let mut probes: Vec<(bool, ShellPartProbeV1)> = Vec::new();
             for state in part.states {
                 probes.push((false, probe(*state, None)));
@@ -389,7 +414,7 @@ fn every_part_draws_inside_its_rectangle_in_every_state_look_and_moment() {
                 }
             }
         }
-    }
+    });
 }
 
 #[test]
@@ -600,10 +625,10 @@ pub(super) fn group_draws_again_at(group: ShellPartGroupV1, times: &[u64], press
     let w = l0.w as usize;
     let mut view = [false; shell::SHELL_REGION_COUNT];
     view[shell::SHELL_REGION_VIEW] = true;
-    for (index, part) in shell::shell_parts_registered().iter().enumerate() {
-        if part.group != group {
-            continue;
-        }
+    let registered = shell::shell_parts_registered();
+    let parts = registered.iter().enumerate();
+    let own: Vec<_> = parts.filter(|(_, part)| part.group == group).collect();
+    side_by_side(&own, |&(index, part)| {
         let (l, snap) = viewing_parts(l0, 10_000);
         let ground = super::base(&l);
         let mut prev = choosing(&l, snap, part.id);
@@ -636,7 +661,7 @@ pub(super) fn group_draws_again_at(group: ShellPartGroupV1, times: &[u64], press
             }
             prev = next;
         }
-    }
+    });
 }
 
 /// `group_draws_again_at` with two presses close together, as a quick hand
@@ -1397,6 +1422,11 @@ const SWINGS: &[(&str, &str, &str)] = &[
         "chat-composer",
         "control 3 press 1",
         "the tag that comes in, on ease_spring",
+    ),
+    (
+        "decision-card",
+        "control 3 press 0",
+        "the band on its spring",
     ),
     ("agent-checkpoints", "Running", "the band on its spring"),
     (

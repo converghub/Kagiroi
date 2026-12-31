@@ -32,6 +32,10 @@ pub fn shell_active() -> bool {
 const PROCESS_ENTRIES: usize = 256;
 /// How often the process table is asked whether NetworkOS is in it.
 const NETWORK_LOOK_MS: u64 = 5_000;
+/// How often the processors' work is noted: `cpu_usage` measures it by the
+/// second. A little less, so that no second is passed over for a sample that
+/// came early.
+const WORK_EVERY_MS: u64 = 900;
 /// Before this, an orchestrator that does not answer is still starting.
 const ORCH_NEWS_AFTER_MS: u64 = 10_000;
 
@@ -46,6 +50,8 @@ struct FeedState {
     orch_lost: bool,
     first_sample_ms: u64,
     dedicated_terminal_window: bool,
+    /// From when on the next second of `ShellWorkV1` can be taken.
+    work_due_ms: u64,
 }
 
 static FEED: Mutex<FeedState> = Mutex::new(FeedState {
@@ -57,6 +63,7 @@ static FEED: Mutex<FeedState> = Mutex::new(FeedState {
     orch_lost: false,
     first_sample_ms: 0,
     dedicated_terminal_window: false,
+    work_due_ms: 0,
 });
 
 /// Window facts gathered by the compositor under its own lock.
@@ -124,12 +131,14 @@ pub fn snapshot() -> ShellSnapshotV1 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputOwner {
     Terminal,
+    /// The desk while no text has the keyboard: how the search will be read.
+    Desk,
     Memo,
     Client,
     Palette,
 }
 
-static INPUT: Mutex<[Option<ShellInputV1>; 4]> = Mutex::new([None, None, None, None]);
+static INPUT: Mutex<[Option<ShellInputV1>; 5]> = Mutex::new([None, None, None, None, None]);
 
 /// What the frontmost of the texts says.
 fn input() -> ShellInputV1 {
@@ -149,6 +158,11 @@ pub fn set_input(owner: InputOwner, said: Option<ShellInputV1>) {
     if input() != before {
         crate::ui::compositor::refresh_shell_pointer();
     }
+}
+
+/// Whether Japanese goes in where the next key goes, as the bar says it.
+pub fn reads_kana() -> bool {
+    input().kana
 }
 
 /// What a composer has to say: its mode, and the candidates of a conversion.
@@ -422,7 +436,14 @@ fn sample_processes() -> Option<u32> {
             group: entry.linux_tgid,
             waiting: entry.state == abi::proc::ProcStateV1::Dormant,
             kind: shell_sources::proc_kind(entry.pid),
-            name: shell_sources::proc_label(entry.pid).unwrap_or(shell::ShellNameV1::EMPTY),
+            name: shell_sources::proc_label(entry.pid)
+                .or_else(|| {
+                    let own = crate::runtime::launch_report::name_of(entry.pid)?;
+                    shell::ShellNameV1::titled(&own)
+                })
+                .unwrap_or(shell::ShellNameV1::EMPTY),
+            stamp: crate::runtime::launch_report::line_of_pid(entry.pid)
+                .and_then(|line| crate::ui::shell_dock::stamp_of(&line)),
             cpu_permille: shares
                 .as_ref()
                 .and_then(|rows| rows.get(index).copied().flatten()),
@@ -450,6 +471,16 @@ fn network(now_ms: u64) -> ShellNetV1 {
         crate::runtime::tasks::bootinfo_has_virtio_net(),
         ALIVE.load(Ordering::Acquire),
     )
+}
+
+/// The wall clock in whole seconds; 0 while it has not been set and reads
+/// near the epoch: uptime is shown then.
+pub fn wall_clock_s() -> u64 {
+    kagiroi_compat_rt::clock_realtime()
+        .ok()
+        .map(|(secs, _)| secs)
+        .filter(|secs| *secs >= WALL_CLOCK_MIN_PLAUSIBLE_S)
+        .unwrap_or(0)
 }
 
 /// Take one sample. `fps` is the compositor's present rate; frame cost is the
@@ -521,9 +552,9 @@ pub fn sample(now_ms: u64, windows: ShellWindowInput, fps: u32) {
             }
         },
     );
-    let process_list = (ui.view == ShellViewV1::Processes || orbits)
-        .then(sample_processes)
-        .flatten();
+    let looked_at = shell::ShellSystemPageV1::of(&ui).is_some()
+        || ui.bar.open == Some(shell::ShellBarSignV1::Work);
+    let process_list = (looked_at || orbits).then(sample_processes).flatten();
     if orbits && process_list.is_none() {
         // Discard the old targets for keyboard navigation as well.
         shell::set_shell_processes(ShellProcessListV1::EMPTY);
@@ -531,15 +562,9 @@ pub fn sample(now_ms: u64, windows: ShellWindowInput, fps: u32) {
     let input_devices = crate::drivers::virtio_input::debug_snapshot()
         .dev_count
         .min(u8::MAX as u32) as u8;
-    // A clock that has not been set reads near the epoch; show uptime then.
-    let wall_clock_s = kagiroi_compat_rt::clock_realtime()
-        .map(|(secs, _)| secs)
-        .unwrap_or(0);
-    let wall_clock_s = if wall_clock_s >= WALL_CLOCK_MIN_PLAUSIBLE_S {
-        wall_clock_s
-    } else {
-        0
-    };
+    let wall_clock_s = wall_clock_s();
+    let machine = shell_sources::machine();
+    let busy = shell_sources::busy();
 
     let mut feed = FEED.lock();
     let elapsed = if feed.last_sample_ms == 0 {
@@ -576,16 +601,17 @@ pub fn sample(now_ms: u64, windows: ShellWindowInput, fps: u32) {
     let FeedState {
         snapshot: snap,
         rates,
+        work_due_ms,
         ..
     } = &mut *feed;
     if lost && !was_lost {
-        let text = "OrchestratorOS が応答しません。いまはプログラムを起動できません";
+        let text = "アプリの起動が止まっています。開いているアプリはそのまま使えます";
         announce(
             snap,
             ShellNoticeV1::new(ShellNoticeKindV1::Attention, text, now_ms),
         );
     } else if was_lost && !lost {
-        let text = "OrchestratorOS がまた応答しています";
+        let text = "アプリをまた開けるようになりました";
         announce(
             snap,
             ShellNoticeV1::new(ShellNoticeKindV1::Ok, text, now_ms),
@@ -596,6 +622,17 @@ pub fn sample(now_ms: u64, windows: ShellWindowInput, fps: u32) {
     snap.uptime_ms = now_ms;
     snap.boot_ms = crate::ui::startup_phase::boot_base_ms();
     snap.wall_clock_s = wall_clock_s;
+    snap.work.started(wall_clock_s, snap.since_boot_ms());
+    if let Some((cores, memory_mib, free_mib)) = machine {
+        snap.work.cores = cores;
+        snap.work.memory_mib = memory_mib;
+        snap.work.free_mib = free_mib;
+    }
+    // A sample asked for out of turn stands for no second of its own.
+    if let Some(busy) = busy.filter(|_| snap.work.cores > 0 && now_ms >= *work_due_ms) {
+        *work_due_ms = now_ms.saturating_add(WORK_EVERY_MS);
+        snap.work.push(busy);
+    }
     snap.orch_label = orch.label();
     snap.orch_age_ms = orch_age_ms;
     // The storage the desktop saves to: the named-file channel when this
@@ -663,7 +700,8 @@ pub fn sample(now_ms: u64, windows: ShellWindowInput, fps: u32) {
     snap.wayland_toplevels = wl.total_toplevels;
     // Windows that came or went since the last sample are announced. The
     // first sample has nothing to compare with: what is open then is not news.
-    if sampled_before {
+    // On a desk it never is: the dock shows what is open where it was opened.
+    if sampled_before && !ui.desk {
         let before = &snap.windows[..(snap.window_count as usize).min(SHELL_MAX_WINDOWS)];
         let after = &windows.windows[..windows.count.min(SHELL_MAX_WINDOWS)];
         for notice in crate::ui::shell::shell_window_notices(before, after, now_ms) {

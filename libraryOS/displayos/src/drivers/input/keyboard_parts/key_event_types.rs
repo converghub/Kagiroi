@@ -4,6 +4,8 @@ pub enum KeyEvent {
     Char(char),
     Tab,
     AltTab,
+    /// Alt+Shift+Tab: the other way round, decided while Shift is held.
+    AltShiftTab,
     AltDigit(u8),
     Enter,
     Esc,
@@ -138,6 +140,7 @@ impl KeyEvent {
         matches!(
             self,
             Self::AltTab
+                | Self::AltShiftTab
                 | Self::AltDigit(_)
                 | Self::AltF4
                 | Self::CtrlF5
@@ -165,6 +168,7 @@ impl KeyEvent {
                 | Self::CtrlUp
                 | Self::CtrlDown
                 | Self::AltTab
+                | Self::AltShiftTab
                 | Self::AltDigit(_)
                 | Self::AltF4
                 | Self::PrintScreen { .. }

@@ -64,6 +64,16 @@ pub(crate) fn checked_relative(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A bounded, disjoint class for directory accounting only. The shape
+/// of the name is never evidence of authenticity or successful publication.
+pub fn is_preparation_node_name(name: &str) -> bool {
+    name.strip_prefix(NODE_PREFIX)
+        .and_then(|tail| tail.strip_suffix(".json"))
+        .is_some_and(|id| {
+            id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 pub(crate) fn node_name(path: &Path) -> io::Result<String> {
     checked_relative(path)?;
     Ok(format!(

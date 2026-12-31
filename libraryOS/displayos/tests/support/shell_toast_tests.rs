@@ -4,9 +4,11 @@
 //! model and its image; the compositor's placement above the windows is
 //! the guest's.
 
+use super::render;
 use super::shell::{
-    self, SHELL_TOAST_ASK_LIFE_MS, SHELL_TOAST_LIFE_MS, SHELL_TOAST_W, ShellNoticeKindV1,
-    ShellNoticeOpenV1, ShellNoticeV1, ShellThemeV1, ShellToastHitV1, ShellToastsV1,
+    self, Image, SHELL_TOAST_ASK_LIFE_MS, SHELL_TOAST_LIFE_MS, SHELL_TOAST_W, ShellConfigV1,
+    ShellHungV1, ShellNoticeKindV1, ShellNoticeOpenV1, ShellNoticeV1, ShellThemePresetV1,
+    ShellThemeV1, ShellToastHitV1, ShellToastsV1, ShellViewV1,
 };
 
 const TH: ShellThemeV1 = ShellThemeV1::MIDNIGHT;
@@ -246,6 +248,34 @@ fn a_line_breaks_where_it_is_full_but_not_before_a_closing_mark_or_inside_a_lati
         assert!(first.ends_with(' ') || rest.starts_with(' '), "{first:?}");
         assert_eq!(second, rest.trim_start());
     }
+    // Japanese breaks between two words when the rest has room.
+    for (text, first) in [
+        (
+            "新しい見出しを付けて、長い文も折りたためるようになりました",
+            "新しい見出しを付けて、長い文も",
+        ),
+        (
+            "前回開いていた「メモ」「電卓」「ファイル」を開き直せます",
+            "前回開いていた「メモ」「電卓」「ファイル」を",
+        ),
+    ] {
+        let broken = shell::shell_toast_lines(&TH, text, w * 3 / 4);
+        assert_eq!(broken.0, first);
+        assert_eq!(broken.1.as_deref(), Some(&text[first.len()..]));
+    }
+    // Two sentences stand on a line each when both fit.
+    let two = "ドックを隠しました。ホームの何もない所を右クリックすると戻せます";
+    let at = two.find("ホーム").unwrap();
+    assert_eq!(lines(two), (two[..at].into(), Some(two[at..].into())));
+    // Two or three characters are not left alone on the second line.
+    let long = "画面の端にマウスを寄せるとドックが出てくるように";
+    for more in ["変えた", "変えました", "変えてあります"] {
+        let text = format!("{long}{more}");
+        if let (first, Some(second)) = lines(&text) {
+            assert!(second.chars().count() >= 5, "{first} / {second}");
+            assert_eq!(format!("{first}{second}"), text);
+        }
+    }
     // More than two lines: the second ends with "…" within the width.
     let (_, second) = lines(&"長い文が続きます。".repeat(8));
     assert!(second.unwrap().ends_with('…'));
@@ -323,4 +353,99 @@ fn a_window_that_came_can_be_opened_from_its_card_and_one_that_went_cannot() {
     assert_eq!(came[0].open, ShellNoticeOpenV1::Window(7));
     let went = shell::shell_window_notices(&[window(7, "browser")], &[], 0);
     assert_eq!(went[0].open, ShellNoticeOpenV1::Nothing);
+}
+
+/// Pictures to look at: `KAGIROI_SHELL_PREVIEW_OUT=<prefix>`.
+#[test]
+fn hung_preview_dump() {
+    let Ok(prefix) = std::env::var("KAGIROI_SHELL_PREVIEW_OUT") else {
+        return;
+    };
+    let _alone = super::shell_system_tests::PUBLISHING.lock().unwrap();
+    shell::set_shell_scale_for_tests(shell::DisplayScale::from_quarters(8));
+    use ShellNoticeKindV1::{Attention, Info, Ok as Fine};
+    use ShellNoticeOpenV1 as Open;
+    let fell = (
+        Attention,
+        "メモ 1.5.0 が止まりました（使えないメモリに触れた）",
+        Open::Again {
+            launch: 3,
+            back: Some((true, 4)),
+        },
+    );
+    let came = (
+        Info,
+        "更新が届きました: メモ 1.5.0（見出しを付けて、折りたためるようになりました）",
+        Open::UpdateApply(7),
+    );
+    let saved = (Fine, "選んだ文字をコピーしました", Open::Nothing);
+    let hidden = (
+        Info,
+        "ドックを隠しました。ホームの何もない所を右クリックすると戻せます",
+        Open::Nothing,
+    );
+    let again = (
+        Info,
+        "前回開いていた「メモ」「電卓」「ファイル」を開き直せます",
+        Open::Reopen,
+    );
+    type Told = (ShellNoticeKindV1, &'static str, ShellNoticeOpenV1);
+    // Which notices, how long after the last of them, and whether the
+    // pointer is on them.
+    let looks: [(&str, &[Told], u64, bool); 7] = [
+        ("fell", &[fell], 1_600, false),
+        ("came", &[came], 9_000, false),
+        ("saved", &[saved], 2_000, false),
+        ("hidden", &[hidden], 1_000, false),
+        ("behind", &[saved, again, came], 1_800, false),
+        ("apart", &[saved, again, came], 1_800, true),
+        ("comes", &[again, came], 70, false),
+    ];
+    for preset in [
+        ShellThemePresetV1::Midnight,
+        ShellThemePresetV1::Graphite,
+        ShellThemePresetV1::Paper,
+        ShellThemePresetV1::Contrast,
+    ] {
+        let mut cfg = ShellConfigV1::DEFAULT.with_theme_kept(preset);
+        cfg.utc_offset_min = 540;
+        for (name, told, after, apart) in looks {
+            let snap = super::shell_home_tests::on_desk(ShellViewV1::Home);
+            let layout = super::shell_home_tests::desk(
+                2560,
+                1440,
+                &cfg,
+                ShellViewV1::Home,
+                snap.wall_clock_s,
+            );
+            let mut under = render(&layout, &snap);
+            let (mut hung, mut cards) = (ShellHungV1::new(), ShellToastsV1::EMPTY);
+            for (kind, text, open) in told {
+                let notice = ShellNoticeV1::new(*kind, text, 1).opening(*open);
+                cards = cards.pushed(notice, 1_000, true);
+                hung.arrange(&cards, &layout.theme, 1_000, true);
+            }
+            let mut now = 1_000 + after;
+            if apart {
+                cards = cards.held(true, now);
+                cards.hover = Some((ShellToastHitV1::Open(0), now));
+                hung.arrange(&cards, &layout.theme, now, true);
+                now += 1_000;
+            }
+            let mut out = Image::new(1, 1);
+            let corner = hung
+                .draw(&cards, &layout.theme, layout.accent, now, true, &mut out)
+                .expect("drawn");
+            let x = layout.w - (shell::SHELL_HUNG_EDGE + hung.extent().0) * 2;
+            let y = ShellHungV1::resting_top(false, false);
+            super::shell_bar_tests::lay(&mut under, &layout, &out, (x + corner.0, y + corner.1));
+            let mut file = format!("P6\n{} {}\n255\n", layout.w, layout.h).into_bytes();
+            for px in under {
+                file.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, px as u8]);
+            }
+            let look = format!("{preset:?}").to_lowercase();
+            std::fs::write(format!("{prefix}_hung_{look}_{name}.ppm"), file).expect("a preview");
+        }
+    }
+    shell::set_shell_scale_for_tests(None);
 }

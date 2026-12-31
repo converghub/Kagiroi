@@ -251,6 +251,65 @@ pub(crate) fn prepare_local_registered_syscall_context(
     })
 }
 
+/// The state the running thread trapped with: its trap frame and its EL0
+/// system registers.
+fn copy_running_state(tf: &TrapFrame, ctx: &mut UserContext) {
+    ctx.regs.copy_from_slice(tf.regs());
+    unsafe {
+        asm!(
+            "mrs {sp}, sp_el0",
+            "mrs {pc}, elr_el1",
+            "mrs {psr}, spsr_el1",
+            "mrs {tp}, tpidr_el0",
+            sp = out(reg) ctx.sp_el0,
+            pc = out(reg) ctx.elr_el1,
+            psr = out(reg) ctx.spsr_el1,
+            tp = out(reg) ctx.tpidr_el0,
+            options(nostack, preserves_flags)
+        );
+    }
+    copy_fp_state_from_trapframe(tf, ctx);
+}
+
+/// That state again, for the ordinary return of the thread that runs now.
+#[cfg(any(test, kagiroi_linux_personality_active))]
+fn enter_saved_state(context: &UserContext, tf: &mut TrapFrame) {
+    tf.set_regs(&context.regs);
+    unsafe {
+        asm!(
+            "msr sp_el0, {sp}",
+            "msr elr_el1, {pc}",
+            "msr spsr_el1, {psr}",
+            "msr tpidr_el0, {tp}",
+            sp = in(reg) context.sp_el0,
+            pc = in(reg) context.elr_el1,
+            psr = in(reg) context.spsr_el1,
+            tp = in(reg) context.tpidr_el0,
+            options(nostack, preserves_flags)
+        );
+    }
+    stage_fp_state_to_trapframe(tf, context);
+}
+
+/// The state one thread trapped with, for another to go on in
+/// (`crate::proc::succession`). It is nobody's saved context: the thread
+/// that enters it does so in its own trap.
+#[cfg(kagiroi_linux_personality_active)]
+pub(crate) struct CarriedFrame(UserContext);
+
+#[cfg(kagiroi_linux_personality_active)]
+impl CarriedFrame {
+    pub(crate) fn of(tf: &TrapFrame) -> Self {
+        let mut context = UserContext::empty();
+        copy_running_state(tf, &mut context);
+        Self(context)
+    }
+
+    pub(crate) fn enter(&self, tf: &mut TrapFrame) {
+        enter_saved_state(&self.0, tf);
+    }
+}
+
 fn save_user_context_guarded(
     pid: u32,
     tf: &TrapFrame,
@@ -268,21 +327,7 @@ fn save_user_context_guarded(
     if !ctx.bind_exact(pid) {
         return false;
     }
-    ctx.regs.copy_from_slice(tf.regs());
-    unsafe {
-        asm!(
-            "mrs {sp}, sp_el0",
-            "mrs {pc}, elr_el1",
-            "mrs {psr}, spsr_el1",
-            "mrs {tp}, tpidr_el0",
-            sp = out(reg) ctx.sp_el0,
-            pc = out(reg) ctx.elr_el1,
-            psr = out(reg) ctx.spsr_el1,
-            tp = out(reg) ctx.tpidr_el0,
-            options(nostack, preserves_flags)
-        );
-    }
-    copy_fp_state_from_trapframe(tf, &mut ctx);
+    copy_running_state(tf, &mut ctx);
     ctx.valid = true;
     ctxs[idx] = ctx;
     revision_writer.commit();
@@ -414,21 +459,7 @@ pub(crate) fn load_own_swapped_context(pid: u32, tf: &mut TrapFrame) -> bool {
     if !context.is_valid_for(pid) || context.spsr_el1 & 0xf != 0 || !pin.revalidate() {
         return false;
     }
-    tf.set_regs(&context.regs);
-    unsafe {
-        asm!(
-            "msr sp_el0, {sp}",
-            "msr elr_el1, {pc}",
-            "msr spsr_el1, {psr}",
-            "msr tpidr_el0, {tp}",
-            sp = in(reg) context.sp_el0,
-            pc = in(reg) context.elr_el1,
-            psr = in(reg) context.spsr_el1,
-            tp = in(reg) context.tpidr_el0,
-            options(nostack, preserves_flags)
-        );
-    }
-    stage_fp_state_to_trapframe(tf, &context);
+    enter_saved_state(&context, tf);
     drop(pin);
     true
 }
@@ -3350,6 +3381,28 @@ pub(crate) fn retirement_safe_point_before_exception_return(core: usize, tf: &mu
         {
             continue;
         }
+        // An execution can select a different CPU while it is running,
+        // or continue another thread's frame on its behalf. Preserve the
+        // precise EL0 return registers, publish a real runnable source, and
+        // leave this core before executing another user instruction.
+        #[cfg(kagiroi_linux_personality_active)]
+        if spsr & 0x1f == 0
+            && current != 0
+            && crate::sched::config::selection_excludes_core(current, core)
+        {
+            if !super::super::exception::withdraw_unexecuted_return(current)
+                || !save_user_context(current, tf)
+                || matches!(
+                    crate::sched::arch::wake_pid_with_outcome(current),
+                    crate::sched::timer_wake_core::WakePublicationV1::Rejected(_)
+                )
+            {
+                wait_for_interrupt_preserving_exception_return();
+                continue;
+            }
+            park_core_with_saved_context(core);
+            return;
+        }
         break;
     }
     let _ = crate::sched::execution_retirement::record_current_core_quiescence();
@@ -3366,6 +3419,12 @@ pub(crate) fn park_core_for_revoked_current(core: usize, pid: u32, tf: &mut Trap
     if crate::proc::current_pid_for_core(core) != Some(pid) || !save_user_context(pid, tf) {
         direct_dispatch_fail_stop();
     }
+    park_core_with_saved_context(core);
+}
+
+/// The outgoing context is saved and its resume source is durable.
+/// Clearing current publishes the release to other eligible cores.
+fn park_core_with_saved_context(core: usize) {
     crate::proc::clear_current_pid();
     if !crate::arch::aarch64::paging::install_parked_ttbr0_for_idle_core() {
         direct_dispatch_fail_stop();

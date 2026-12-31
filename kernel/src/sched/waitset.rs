@@ -5102,6 +5102,7 @@ mod tests {
     #[test]
     #[cfg(feature = "host-registered-wait-contract")]
     fn registered_empty_wait_rechecks_real_reservation_core_and_throttle() {
+        let _topology = crate::sched::arch::two_online_cores();
         use crate::sched::reservation::{
             RegisteredWaitResourceEligibilityV1 as Eligibility,
             registered_wait_resource_eligibility as eligible,
@@ -5119,8 +5120,45 @@ mod tests {
             deadline_ns: 20_000_000,
             core_mask: 1,
         };
+        let choice = abi::sched::ProcSchedAffinityV1 {
+            version: abi::sched::AFFINITY_VERSION_V1,
+            reserved: 0,
+            mask: 3,
+        };
+        crate::sched::config::set_affinity(pid, &choice).unwrap();
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(3));
         let cap = crate::sched::reservation::create(pid, &spec).unwrap();
         crate::sched::reservation::attach(pid, &cap, pid).unwrap();
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(1));
+        assert_eq!(crate::sched::reservation::cpu_mask(pid), 1);
+        let other_generation = pid + (1 << abi::proc::PID_INDEX_BITS_V1);
+        assert_eq!(crate::sched::reservation::cpu_mask(other_generation), 0);
+        // Neither order of configuration may strand the execution.
+        let assign = |mask| {
+            crate::sched::config::set_affinity(
+                pid,
+                &abi::sched::ProcSchedAffinityV1 { mask, ..choice },
+            )
+        };
+        assert_eq!(assign(2), Err(crate::sched::config::Error::InvalidMask));
+        let alternate = abi::sched::SchedReservationV1 {
+            core_mask: 2,
+            ..spec
+        };
+        let try_move = || crate::sched::reservation::update(pid, &cap, &alternate);
+        let blocked = Err(crate::sched::reservation::Error::Busy);
+        assign(1).unwrap();
+        assert_eq!(try_move(), blocked);
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(1));
+        assign(3).unwrap();
+        crate::sched::config::select_cpus(pid, 1).unwrap();
+        assert_eq!(try_move(), blocked);
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(1));
+        assign(3).unwrap();
+        try_move().unwrap();
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(2));
+        crate::sched::reservation::update(pid, &cap, &spec).unwrap();
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(1));
         assert_eq!(eligible(&registration, pid, 0), Ok(Eligibility::Eligible));
         assert_eq!(eligible(&registration, pid, 1), Ok(Eligibility::Ineligible));
         // Change the actual reservation after the first loop's query; the
@@ -5128,6 +5166,8 @@ mod tests {
         crate::sched::reservation::account_run_ticks(pid, 0, 5);
         assert_eq!(eligible(&registration, pid, 0), Ok(Eligibility::Ineligible));
         assert!(!crate::sched::reservation::can_run(pid, 0));
+        // Throttling is temporary; the CPU allocation is unchanged.
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(1));
         let res = crate::cap::resid::ResId::new(cap.res_id);
         let authority = crate::RES_TABLE.authority_snapshot_of(res).unwrap();
         let guard = crate::RES_TABLE.reserve_authority(res, authority).unwrap();
@@ -5135,6 +5175,7 @@ mod tests {
             crate::sched::reservation::destroy_with_resource_guard(res, pid, authority, guard)
                 .unwrap(),
         );
+        assert_eq!(crate::sched::config::current_affinity(pid), Some(3));
     }
 
     #[test]

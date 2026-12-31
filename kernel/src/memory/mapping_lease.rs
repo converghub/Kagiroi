@@ -3145,6 +3145,11 @@ pub(crate) fn root_shared_with_another_member(pid: u32, root: u64) -> Option<boo
 }
 
 #[cfg(any(test, kagiroi_linux_personality_active))]
+pub(crate) fn root_held_only_by(root: u64, group: &[u32]) -> bool {
+    MAPPING_LEASE_REGISTRY.lock().root_held_only_by(root, group)
+}
+
+#[cfg(any(test, kagiroi_linux_personality_active))]
 pub(crate) fn prepare_single_root_member_exclusion(
     pid: u32,
     root: u64,

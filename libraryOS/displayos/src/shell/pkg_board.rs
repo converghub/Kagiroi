@@ -11,8 +11,8 @@ use super::core_code::Part;
 use super::live::{self, last_changed, mark};
 use super::{DiskView, Proposal, Refusal, SUPERVISOR_JOB, View as _, propose, shelf};
 use crate::ui::shell::{
-    ShellMomentV1, ShellPackageStateV1, ShellPackageV1, ShellReachV1, ShellShelfItemV1,
-    ShellStoreyV1, ShellUpdateChangeV1, ShellUpdateWaitingV1, ShellUpdateWayV1,
+    ShellInstalledV1, ShellMomentV1, ShellPackageStateV1, ShellPackageV1, ShellReachV1,
+    ShellShelfItemV1, ShellStoreyV1, ShellUpdateChangeV1, ShellUpdateWaitingV1, ShellUpdateWayV1,
 };
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -96,19 +96,25 @@ pub(super) fn seat(manifest: &Manifest) -> Seat {
     }
 }
 
-/// The programs of the store that can be opened: what each is called, and
-/// the line that opens it. The person's own come first.
-pub(super) fn programs(view: &mut DiskView<'_>) -> Result<Vec<(String, String)>, Refusal> {
-    let mut out: Vec<(String, String)> = Vec::new();
+/// The programs of the store that can be opened. The person's own come
+/// first.
+pub(super) fn programs(view: &mut DiskView<'_>) -> Result<Vec<ShellInstalledV1>, Refusal> {
+    let mut out: Vec<ShellInstalledV1> = Vec::new();
     for profile in [Profile::User, Profile::System] {
         let (now, _) = view.current(profile)?;
         for package in &now.packages {
-            let seat = seat(&view.manifest(&package.id)?);
+            let manifest = view.manifest(&package.id)?;
+            let Seat { name, opens, .. } = seat(&manifest);
             // `pkg run` takes the person's own of two with one name.
-            if let Some(line) = seat.opens
-                && !out.iter().any(|(_, known)| *known == line)
+            if let Some(line) = opens
+                && !out.iter().any(|known| known.line == line)
             {
-                out.push((seat.name, line));
+                out.push(ShellInstalledV1 {
+                    line,
+                    sign: shelf::sign(view, &manifest),
+                    picture: shelf::picture(view, &package.id, &manifest, &name),
+                    title: name,
+                });
             }
         }
     }
@@ -188,6 +194,18 @@ impl Seats {
             }
         }
         Ok(out)
+    }
+
+    /// What a person calls everything in `generation`.
+    fn names(
+        &mut self,
+        view: &mut DiskView<'_>,
+        generation: &Generation,
+    ) -> Result<Vec<String>, Refusal> {
+        let packages = generation.packages.iter();
+        packages
+            .map(|package| Ok(self.of(view, package)?.name))
+            .collect()
     }
 
     /// What `generation` brought that the one before it did not have.
@@ -341,6 +359,7 @@ pub(super) fn read(view: &mut DiskView<'_>) -> Result<Stored, Refusal> {
                     .any(|mark| mark.profile == profile && mark.from_generation == number),
                 brought: seats.brought(view, &generation)?,
                 turns: seats.turns(view, &now, &generation)?,
+                holds: seats.names(view, &generation)?,
             });
         }
     }

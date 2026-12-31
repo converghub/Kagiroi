@@ -1,20 +1,19 @@
 //! What the shell offers beside the terminal: the rail at the left edge
 //! that changes what the work area shows, the tabs in the top bar that name
 //! the terminal and the open windows, and the views that take the terminal's
-//! place — the open windows, the system's measurements and the processes.
+//! place.
 //!
 //! Geometry, hit testing and drawing are pure functions of the layout and
 //! the snapshot, and share their rectangles.
 
-use super::boot;
 use super::dots;
 use super::format::{self, ShellText};
 use super::layout::{ShellLayoutV1, ShellRect, TOP_H};
 use super::paint::{self, Rgb, Surface};
+use super::palette;
 use super::panels;
 use super::pointer::{ShellHitV1, ShellViewV1};
-use super::processes::{self, ShellProcessV1};
-use super::snapshot::{ShellSnapshotV1, ShellStartupV1, ShellWindowV1};
+use super::snapshot::{ShellSnapshotV1, ShellWindowV1};
 use super::widgets::{self, Icon, Touch};
 
 const RAIL_BUTTON: i32 = 36;
@@ -24,9 +23,9 @@ const RAIL_STEP: i32 = 44;
 /// there is room for it.
 const WINDOW_TABS: usize = super::snapshot::SHELL_MAX_WINDOWS;
 const TAB_H: i32 = 26;
-const VIEW_PAD: i32 = 22;
+const VIEW_PAD: i32 = 24;
 const CARD_H: i32 = 92;
-const CARD_GAP: i32 = 12;
+const CARD_GAP: i32 = 10;
 
 // ---- rail ---------------------------------------------------------------------
 
@@ -66,6 +65,7 @@ const fn view_icon(view: ShellViewV1) -> Icon {
         ShellViewV1::Updates => Icon::Parcel,
         ShellViewV1::Parts => Icon::Tiles,
         ShellViewV1::City => Icon::City,
+        ShellViewV1::Home => Icon::Home,
     }
 }
 
@@ -251,7 +251,7 @@ pub(super) fn draw_tab_ghost(
 ) {
     let th = surface.th;
     paint::fill_round_rect(surface, r, 7, paint::mix(th.bar, th.line, 0.08), 240);
-    paint::stroke_round_rect(surface, r, 7, th.line, 64);
+    widgets::outline(surface, r, 7);
     let cy = r.y + r.h / 2;
     let shown = tab.is_none_or(|id| {
         windows(snap)
@@ -346,6 +346,15 @@ const LIGHT_Y: i32 = TOP_H - 6;
 /// The strip of the top bar the tabs stand in: after the mark, before the
 /// state tag.
 pub(super) fn tabs_rect(layout: &ShellLayoutV1) -> ShellRect {
+    if layout.desk.is_some() {
+        // A desk's windows are in its dock: only the title stands here.
+        return ShellRect {
+            x: super::bar::MARK_SEAT.right() + 3,
+            y: (TOP_H - TAB_H) / 2,
+            w: DESK_TITLE_W.min(layout.w / 4),
+            h: TAB_H,
+        };
+    }
     // Right after the mark: the top bar carries no name.
     let x = panels::region_rect(layout, panels::REGION_MARK).right() + 14;
     let end = panels::region_rect(layout, panels::REGION_MAC).x - 12;
@@ -355,6 +364,48 @@ pub(super) fn tabs_rect(layout: &ShellLayoutV1) -> ShellRect {
         w: (end - x).max(0),
         h: TAB_H,
     }
+}
+
+/// Room for the title of a desk's bar.
+const DESK_TITLE_W: i32 = 280;
+
+/// What a desk's bar is titled: the window that has the keyboard, else what
+/// the work area shows.
+pub(super) fn desk_title(snap: &ShellSnapshotV1) -> &str {
+    let shown = match snap.ui.view {
+        // A page of the same sheet.
+        ShellViewV1::Processes => ShellViewV1::System,
+        shown => shown,
+    };
+    windows(snap)
+        .iter()
+        .find(|window| window.focused && !shown.fills_work_area())
+        .map_or(palette::view_title(shown), |window| window.title)
+}
+
+pub(super) fn draw_desk_title(surface: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1) {
+    let th = surface.th;
+    let touch = snap.ui.touch(ShellHitV1::View(ShellViewV1::Home));
+    let title = desk_title(snap);
+    let style = th.text(13, th.ink).semibold();
+    let w = paint::measure(title, style).min(r.w - 16);
+    if touch != Touch::Rest {
+        let seat = ShellRect {
+            w: w + 16,
+            h: TAB_H,
+            y: r.y + (r.h - TAB_H) / 2,
+            ..r
+        };
+        paint::fill_round_rect(surface, seat, 8, th.line, touch.wash());
+    }
+    let _ = paint::text(
+        surface,
+        r.x + 8,
+        th.text_top(r.y + r.h / 2, 13),
+        style,
+        title,
+        r.w - 16,
+    );
 }
 
 /// What the tabs draw in: their strip and the row of dots under it.
@@ -453,32 +504,32 @@ pub(super) fn window_mark(
 ) {
     match mark {
         ShellWindowMarkV1::Minimize => {
-            paint::line(surface, (x - 3.5, y), (x + 3.5, y), 1.3, ink, alpha);
+            paint::line(surface, (x - 4.0, y), (x + 4.0, y), 1.3, ink, alpha);
         }
         ShellWindowMarkV1::Maximize => {
-            // Six pixels across, centered where the cross is, with the
-            // small rounded corners of the shell's cards.
+            // Eight across, centered where the cross is, with the small
+            // rounded corners of the shell's cards.
             let square = ShellRect {
-                x: libm::floorf(x) as i32 - 3,
-                y: libm::floorf(y) as i32 - 3,
-                w: 6,
-                h: 6,
+                x: libm::floorf(x) as i32 - 4,
+                y: libm::floorf(y) as i32 - 4,
+                w: 8,
+                h: 8,
             };
             paint::stroke_round_rect(surface, square, 2, ink, alpha);
         }
         ShellWindowMarkV1::Close => {
             paint::line(
                 surface,
-                (x - 3.0, y - 3.0),
-                (x + 3.0, y + 3.0),
+                (x - 3.5, y - 3.5),
+                (x + 3.5, y + 3.5),
                 1.3,
                 ink,
                 alpha,
             );
             paint::line(
                 surface,
-                (x + 3.0, y - 3.0),
-                (x - 3.0, y + 3.0),
+                (x + 3.5, y - 3.5),
+                (x - 3.5, y + 3.5),
                 1.3,
                 ink,
                 alpha,
@@ -894,7 +945,11 @@ fn window_cards<'a>(
 /// What the view in the work area shows of the pointer.
 pub(super) fn view_state(snap: &ShellSnapshotV1) -> (ShellHitV1, ShellHitV1) {
     let own = |hit: ShellHitV1| match hit {
-        ShellHitV1::WindowCard(_) | ShellHitV1::Spatial(_) => hit,
+        ShellHitV1::WindowCard(_)
+        | ShellHitV1::Spatial(_)
+        | ShellHitV1::SystemPage(_)
+        | ShellHitV1::SystemSecond(_)
+        | ShellHitV1::Leave => hit,
         #[cfg(all(
             debug_assertions,
             feature = "reader-restart",
@@ -981,12 +1036,11 @@ fn draw_windows_view(
         if touch != Touch::Rest {
             paint::fill_round_rect(surface, r, th.radius(), th.line, touch.wash());
         }
-        let (edge, alpha) = if focused {
-            (live, 150)
+        if focused {
+            paint::stroke_round_rect(surface, r, th.radius(), live, 150);
         } else {
-            (th.line, th.line_alpha.max(28))
-        };
-        paint::stroke_round_rect(surface, r, th.radius(), edge, alpha);
+            widgets::outline(surface, r, th.radius());
+        }
         let _ = paint::text(
             surface,
             r.x + 16,
@@ -1033,462 +1087,49 @@ fn draw_windows_view(
     }
 }
 
-/// A card of the system view: its body, its outline and its title.
-fn view_part(surface: &mut Surface<'_>, r: ShellRect, title: &str) {
-    let th = surface.th;
-    paint::fill_round_rect(surface, r, th.radius(), th.card, 255);
-    paint::stroke_round_rect(surface, r, th.radius(), th.line, th.line_alpha);
-    let _ = paint::text(
-        surface,
-        r.x + th.card_pad(),
-        th.text_top(r.y + PART_HEAD_H / 2, 12),
-        th.text(12, th.ink_soft),
-        title,
-        r.w / 2,
-    );
-}
-
-/// Where the parts of the system view stand in a work area: the services
-/// and the frame side by side (or one under the other where there is no
-/// room beside), then the counts, then the boot. A part that does not fit
-/// is empty and not drawn.
-fn system_parts(main: ShellRect) -> [ShellRect; 4] {
-    let inner = ShellRect {
-        x: main.x + VIEW_PAD,
-        y: main.y + 62,
-        w: main.w - VIEW_PAD * 2,
-        h: main.h - 62 - VIEW_PAD,
+/// Where a page of a desk is closed with the pointer: at its top right, as a
+/// window is. `None` for what is not a page there: the home itself, a tile,
+/// the city, and the terminal while it is a pane.
+pub(super) fn leave_rect(layout: &ShellLayoutV1) -> Option<ShellRect> {
+    use ShellViewV1 as V;
+    layout.desk?;
+    let main = layout.main;
+    let (size, inset) = match layout.view {
+        V::Home | V::Tile | V::City => return None,
+        V::Terminal if layout.term.is_none() || layout.paned() => return None,
+        V::Terminal => (20, 4),
+        _ => (28, 12),
     };
-    let services_h = PART_HEAD_H + panels::SERVICE_COUNT as i32 * PART_ROW_H + 10;
-    let startup_h = PART_HEAD_H + panels::STARTUP_ROWS as i32 * panels::STARTUP_ROW_H + 8;
-    let beside = inner.w >= 620;
-    let left_w = if beside {
-        (inner.w - CARD_GAP) * 45 / 100
-    } else {
-        inner.w
-    };
-    let mut parts = [ShellRect::EMPTY; 4];
-    let mut y = inner.y;
-    parts[0] = ShellRect {
-        x: inner.x,
-        y,
-        w: left_w,
-        h: services_h,
-    };
-    if beside {
-        parts[1] = ShellRect {
-            x: inner.x + left_w + CARD_GAP,
-            y,
-            w: inner.w - left_w - CARD_GAP,
-            h: services_h,
-        };
-        y += services_h + CARD_GAP;
-    } else {
-        y += services_h + CARD_GAP;
-        parts[1] = ShellRect {
-            x: inner.x,
-            y,
-            w: inner.w,
-            h: services_h,
-        };
-        y += services_h + CARD_GAP;
-    }
-    for (part, h) in [(2, COUNTS_H), (3, startup_h)] {
-        parts[part] = ShellRect {
-            x: inner.x,
-            y,
-            w: inner.w,
-            h,
-        };
-        y += h + CARD_GAP;
-    }
-    parts.map(|part| {
-        if part.bottom() <= inner.bottom() {
-            part
-        } else {
-            ShellRect::EMPTY
-        }
+    Some(ShellRect {
+        x: main.right() - inset - size - if size < 28 { 4 } else { 0 },
+        y: main.y + inset,
+        w: size,
+        h: size,
     })
 }
 
-const PART_HEAD_H: i32 = 34;
-const PART_ROW_H: i32 = 24;
-const COUNTS_H: i32 = 88;
-
-/// A captioned number in a row of `count`: the caption on top, the value
-/// and its unit under it.
-fn view_value(
-    surface: &mut Surface<'_>,
-    r: ShellRect,
-    y: i32,
-    (count, at): (usize, usize),
-    (label, value, unit): (&str, &str, &str),
-) {
+/// Draws the sign at `leave_rect`: a cross, on a disk while the pointer is
+/// on it.
+pub(super) fn draw_leave(surface: &mut Surface<'_>, r: ShellRect, touch: Touch) {
     let th = surface.th;
-    let w = (r.w - th.card_pad() * 2) / count as i32;
-    let x = r.x + th.card_pad() + at as i32 * w;
-    let _ = paint::text(
-        surface,
-        x,
-        th.text_top(y, 12),
-        th.text(12, th.ink_faint),
-        label,
-        w - 8,
-    );
-    let value_w = paint::text(
-        surface,
-        x,
-        th.text_top(y + 22, 18),
-        th.text(18, th.ink).semibold(),
-        value,
-        w - 8,
-    );
-    let _ = paint::text(
-        surface,
-        x + value_w + 5,
-        th.text_top(y + 24, 12),
-        th.text(12, th.ink_faint),
-        unit,
-        w - value_w - 10,
-    );
-}
-
-fn draw_system_view(
-    surface: &mut Surface<'_>,
-    layout: &ShellLayoutV1,
-    snap: &ShellSnapshotV1,
-    live: Rgb,
-) {
-    let th = surface.th;
-    let main = layout.main;
-    let sum = panels::summary(snap);
-    view_title(surface, layout, "システム", sum.message.as_str());
-    // The date stands here: the top bar has room for the minute only.
-    if snap.wall_clock_s != 0 {
-        let local = format::local_seconds(snap.wall_clock_s, layout.utc_offset_min);
-        let mut now = format::date(local);
-        let _ = core::fmt::Write::write_fmt(
-            &mut now,
-            format_args!(
-                "   {} {}",
-                format::clock_hm(local).as_str(),
-                format::zone(layout.utc_offset_min).as_str()
-            ),
-        );
-        let _ = paint::text_right(
-            surface,
-            main.right() - VIEW_PAD,
-            th.text_top(main.y + 35, 13),
-            th.text(13, th.ink_soft),
-            now.as_str(),
-            main.w / 3,
-        );
+    if touch != Touch::Rest {
+        paint::fill_round_rect(surface, r, r.w / 2, th.line, 12 + touch.wash());
     }
-    let [services, frame, counts, startup] = system_parts(main);
-    if !services.is_empty() {
-        view_part(surface, services, "サービス");
-        for (at, row) in panels::service_rows(snap).iter().enumerate() {
-            let cy = services.y + PART_HEAD_H + at as i32 * PART_ROW_H + PART_ROW_H / 2;
-            paint::fill_circle(
-                surface,
-                (services.x + th.card_pad() + 3) as f32,
-                cy as f32,
-                3.0,
-                row.class.dot(&th, live),
-                255,
-            );
-            let name_w = paint::text(
-                surface,
-                services.x + th.card_pad() + 16,
-                th.text_top(cy, 13),
-                th.text(13, th.ink),
-                row.name,
-                130,
-            );
-            let _ = paint::text_right(
-                surface,
-                services.right() - th.card_pad(),
-                th.text_top(cy, 12),
-                th.text(12, row.class.detail(&th, live)),
-                row.detail.as_str(),
-                services.w - th.card_pad() * 2 - 16 - name_w - 12,
-            );
-        }
-    }
-    if !frame.is_empty() {
-        draw_frame_part(surface, frame, snap, live);
-    }
-    if !counts.is_empty() {
-        view_part(surface, counts, "主な数値");
-        let [faults, doorbells] = panels::rates(snap);
-        let value = |v: u64| {
-            if snap.live {
-                format::compact(v)
-            } else {
-                format::plain("--")
-            }
-        };
-        let cells = [
-            ("プロセス", value(u64::from(snap.process_count)), ""),
-            ("表示", value(u64::from(snap.fps)), "fps"),
-            ("ページフォールト", faults, "/s"),
-            ("ドアベル", doorbells, "/s"),
-            ("自身の権限", value(u64::from(snap.caps_total)), ""),
-        ];
-        for (at, (label, value, unit)) in cells.iter().enumerate() {
-            view_value(
-                surface,
-                counts,
-                counts.y + PART_HEAD_H + 8,
-                (cells.len(), at),
-                (label, value.as_str(), unit),
-            );
-        }
-    }
-    if !startup.is_empty() {
-        view_part(surface, startup, "起動時間");
-        if let Some(ready) = snap.startup.ready_ms() {
-            let mut took = ShellText::EMPTY;
-            let _ = core::fmt::Write::write_fmt(
-                &mut took,
-                format_args!("電源から {}", format::seconds(ready).as_str()),
-            );
-            let _ = paint::text_right(
-                surface,
-                startup.right() - th.card_pad(),
-                th.text_top(startup.y + PART_HEAD_H / 2, 12),
-                th.text(12, th.ink_faint),
-                took.as_str(),
-                startup.w / 2,
-            );
-        }
-        let now = snap.uptime_ms;
-        let span = boot::span_ms(&snap.startup, now);
-        let steps = boot::steps(&snap.startup, now, span);
-        let table = panels::startup_table(&th, startup);
-        for (at, label) in ShellStartupV1::LABELS.iter().enumerate() {
-            let time = boot::row_time(&snap.startup, at, steps[at], now);
-            boot::row(
-                surface,
-                &boot::Table {
-                    y: startup.y + PART_HEAD_H,
-                    ..table
-                },
-                startup.y + PART_HEAD_H + at as i32 * panels::STARTUP_ROW_H,
-                (*label, steps[at], time.as_ref().map(|time| time.as_str())),
-                0,
-                (0.0, 1.0),
-                th.card,
-            );
-        }
-    }
-}
-
-/// What a frame costs, over everything the history holds, and how long
-/// input took to show in one.
-fn draw_frame_part(surface: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1, live: Rgb) {
-    let th = surface.th;
-    view_part(surface, r, "フレーム");
-    let _ = paint::text_right(
-        surface,
-        r.right() - th.card_pad(),
-        th.text_top(r.y + PART_HEAD_H / 2, 11),
-        th.text(11, th.attention),
-        "入力の目安 4.0 ms",
-        r.w / 2,
-    );
-    let (value, unit) = panels::frame_cost(snap);
-    let cy = r.y + PART_HEAD_H + 16;
-    let x = r.x + th.card_pad();
-    let value_w = paint::text(
-        surface,
-        x,
-        th.text_top(cy, 30),
-        th.text(30, th.ink).semibold(),
-        value.as_str(),
-        160,
-    );
-    let _ = paint::text(
-        surface,
-        x + value_w + 7,
-        th.text_top(cy + 6, 13),
-        th.text(13, th.ink_faint),
-        unit,
-        40,
-    );
-    let _ = paint::text_right(
-        surface,
-        r.right() - th.card_pad(),
-        th.text_top(cy + 6, 12),
-        th.text(12, th.ink_faint),
-        "直前のフレームの描画",
-        r.w / 2,
-    );
-    let history = snap.history(&snap.frame_us_hist);
-    let values_y = r.bottom() - 64;
-    paint::sparkline(
-        surface,
-        ShellRect {
-            x,
-            y: r.y + PART_HEAD_H + 42,
-            w: r.w - th.card_pad() * 2,
-            h: (values_y - 12 - (r.y + PART_HEAD_H + 42)).max(20),
-        },
-        history,
-        panels::frame_scale(history),
-        live,
-        // What the dashed line is stands in the head of the part: over the
-        // curve it would hide it.
-        Some((panels::INPUT_BUDGET_US, th.attention, "")),
-        None,
-    );
-    let [p95, worst, samples] = panels::input_latency(snap);
-    let cells = [
-        ("入力から描画 p95", p95.0, p95.1),
-        ("最悪", worst.0, worst.1),
-        ("直近の入力", samples.0, "回"),
-    ];
-    for (at, (label, value, unit)) in cells.iter().enumerate() {
-        let unit = if value.as_str() == "--" { "" } else { unit };
-        view_value(
-            surface,
-            r,
-            values_y + 8,
-            (cells.len(), at),
-            (label, value.as_str(), unit),
-        );
-    }
-}
-
-/// The columns of the process list: what stands over each, and how far from
-/// the left edge it begins, in parts of a hundred of the width.
-const PROCESS_COLUMNS: [(&str, i32); 6] = [
-    ("名前", 0),
-    ("PID", 30),
-    ("種類", 44),
-    ("スレッド", 66),
-    ("状態", 79),
-    ("CPU", 93),
-];
-
-fn draw_processes_view(surface: &mut Surface<'_>, layout: &ShellLayoutV1, snap: &ShellSnapshotV1) {
-    let th = surface.th;
-    let main = layout.main;
-    let (x0, w) = (main.x + VIEW_PAD, main.w - VIEW_PAD * 2);
-    let column = |at: usize| x0 + w * PROCESS_COLUMNS[at].1 / 100;
-    let width = |at: usize| {
-        let end = PROCESS_COLUMNS.get(at + 1).map_or(100, |next| next.1);
-        w * (end - PROCESS_COLUMNS[at].1) / 100 - 8
-    };
-    let note = if snap.live && snap.process_list != 0 {
-        format::text(format_args!("システム全体で {}", snap.process_count))
+    let ink = if touch == Touch::Rest {
+        th.ink_soft
     } else {
-        format::plain("--")
+        th.ink
     };
-    view_title(surface, layout, "プロセス", note.as_str());
-    let head_cy = main.y + 72;
-    for (at, (label, _)) in PROCESS_COLUMNS.iter().enumerate() {
-        let _ = paint::text(
+    let (cx, cy) = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+    let reach = r.w as f32 * 0.16;
+    for up in [-1.0, 1.0] {
+        paint::line(
             surface,
-            column(at),
-            th.text_top(head_cy, 12),
-            th.text(12, th.ink_faint),
-            label,
-            width(at) + 8,
-        );
-    }
-    paint::blend_rect(
-        surface,
-        ShellRect {
-            x: x0,
-            y: head_cy + 12,
-            w,
-            h: 1,
-        },
-        th.line,
-        th.line_alpha.max(24),
-    );
-    if snap.process_list == 0 {
-        let _ = paint::text(
-            surface,
-            x0,
-            th.text_top(head_cy + 28, 13),
-            th.text(13, th.ink_faint),
-            "プロセスの一覧はまだありません",
-            w,
-        );
-        return;
-    }
-    let first_cy = head_cy + 28;
-    let foot_cy = main.bottom() - VIEW_PAD - 6;
-    let fitting = ((foot_cy - 16 - first_cy) / PART_ROW_H + 1).max(0) as usize;
-    processes::with_processes(|list| {
-        for (line, row) in list.rows().take(fitting).enumerate() {
-            let cy = first_cy + line as i32 * PART_ROW_H;
-            draw_process(surface, row, cy, &column, &width);
-        }
-        let unseen = list.len().saturating_sub(fitting) as u32 + list.more();
-        let measured = list.rows().any(|row| row.cpu_permille.is_some());
-        let mut foot = ShellText::EMPTY;
-        if unseen > 0 {
-            let _ = core::fmt::Write::write_fmt(&mut foot, format_args!("ほか {unseen} 件　"));
-        }
-        if !measured {
-            let _ = core::fmt::Write::write_str(&mut foot, "CPU の使用率はまだ測っていません");
-        }
-        let _ = paint::text(
-            surface,
-            x0,
-            th.text_top(foot_cy, 12),
-            th.text(12, th.ink_faint),
-            foot.as_str(),
-            w,
-        );
-    });
-}
-
-fn draw_process(
-    surface: &mut Surface<'_>,
-    row: &ShellProcessV1,
-    cy: i32,
-    column: &impl Fn(usize) -> i32,
-    width: &impl Fn(usize) -> i32,
-) {
-    let th = surface.th;
-    let name = if row.name.is_empty() {
-        "名前は不明"
-    } else {
-        row.name.as_str()
-    };
-    let cells = [
-        format::plain(name),
-        format::text(format_args!("{}", row.pid)),
-        format::plain(row.kind.name()),
-        format::text(format_args!("{}", row.threads)),
-        format::plain(if row.waiting {
-            "待機"
-        } else {
-            "準備完了"
-        }),
-        match row.cpu_permille {
-            Some(share) => format::text(format_args!("{}.{}%", share / 10, share % 10)),
-            None => format::plain("\u{2014}"),
-        },
-    ];
-    for (at, cell) in cells.iter().enumerate() {
-        let ink = match at {
-            0 if row.name.is_empty() => th.ink_faint,
-            0 => th.ink,
-            4 if !row.waiting => th.ink,
-            _ => th.ink_soft,
-        };
-        let _ = paint::text(
-            surface,
-            column(at),
-            th.text_top(cy, 13),
-            th.text(13, ink),
-            cell.as_str(),
-            width(at) + 6,
+            (cx - reach, cy - reach * up),
+            (cx + reach, cy + reach * up),
+            1.5,
+            ink,
+            255,
         );
     }
 }
@@ -1501,11 +1142,20 @@ pub(super) fn draw_view(
     snap: &ShellSnapshotV1,
     live: Rgb,
 ) {
+    draw_page(surface, layout, snap, live);
+    if let Some(r) = leave_rect(layout) {
+        draw_leave(surface, r, snap.ui.touch(ShellHitV1::Leave));
+    }
+}
+
+fn draw_page(surface: &mut Surface<'_>, layout: &ShellLayoutV1, snap: &ShellSnapshotV1, live: Rgb) {
     match layout.view {
-        ShellViewV1::Terminal | ShellViewV1::Tile => {}
+        // The home draws itself on the sky (`panels::draw_region_values`).
+        ShellViewV1::Terminal | ShellViewV1::Tile | ShellViewV1::Home => {}
         ShellViewV1::Windows => draw_windows_view(surface, layout, snap, live),
-        ShellViewV1::System => draw_system_view(surface, layout, snap, live),
-        ShellViewV1::Processes => draw_processes_view(surface, layout, snap),
+        ShellViewV1::System | ShellViewV1::Processes => {
+            super::system::draw(surface, layout, snap, live);
+        }
         ShellViewV1::Task => super::task::draw(surface, layout, snap),
         #[cfg(all(
             debug_assertions,
@@ -1546,7 +1196,24 @@ pub(super) fn hit(
         }
         return None;
     }
-    if tabs_rect(layout).contains(x, y) {
+    if layout.desk.is_some() {
+        if leave_rect(layout).is_some_and(|r| r.contains(x, y)) {
+            return Some(ShellHitV1::Leave);
+        }
+        // The title leads home, as the mark does.
+        let title = paint::measure(desk_title(snap), layout.theme.text(13, [0; 3]).semibold());
+        let bar = tabs_rect(layout);
+        if (0..TOP_H).contains(&y) && x >= 0 && x < bar.x + (title + 16).min(bar.w) {
+            return Some(ShellHitV1::View(ShellViewV1::Home));
+        }
+        if layout.view == ShellViewV1::Home && y >= TOP_H {
+            return Some(if super::home::field_rect(layout).contains(x, y) {
+                super::home::FIELD
+            } else {
+                ShellHitV1::Sheet
+            });
+        }
+    } else if tabs_rect(layout).contains(x, y) {
         if plus_rect(layout, snap).contains(x, y) {
             return Some(ShellHitV1::NewTab);
         }
@@ -1587,6 +1254,11 @@ pub(super) fn hit(
         }
         if layout.view == ShellViewV1::Settings
             && let Some(hit) = super::settings::hit(layout, snap, x, y)
+        {
+            return Some(hit);
+        }
+        if matches!(layout.view, ShellViewV1::System | ShellViewV1::Processes)
+            && let Some(hit) = super::system::hit(layout, snap, x, y)
         {
             return Some(hit);
         }

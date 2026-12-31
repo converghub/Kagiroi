@@ -48,6 +48,10 @@ fn waiting_terminal_at(x: i32, y: i32) -> Option<u16> {
     use crate::ui::terminal;
     if crate::ui::shell_palette::is_open()
         || crate::ui::shell_menu::is_open()
+        || crate::ui::shell_overview::is_open()
+        || crate::ui::shell_welcome::is_open()
+        || crate::ui::shell_bar::covers(x, y)
+        || crate::ui::shell_dock::covers(x, y)
         || crate::ui::dispatch::frame_edge_at(x, y).is_some()
     {
         return None;
@@ -156,7 +160,11 @@ fn cursor_shape(x: i32, y: i32, owner: Owner) -> crate::drivers::framebuffer::Cu
     }
     if crate::ui::shell_palette::is_open()
         || crate::ui::shell_menu::covers(x, y)
+        || crate::ui::shell_overview::is_open()
+        || crate::ui::shell_welcome::is_open()
+        || crate::ui::shell_bar::covers(x, y)
         || crate::ui::shell_toast::covers(x, y)
+        || crate::ui::shell_dock::covers(x, y)
     {
         return CursorShape::Arrow;
     }
@@ -190,6 +198,9 @@ pub fn route() -> Routed {
         *OWNER.lock() = Owner::Nobody;
         client_seat::lost();
         crate::ui::shell_menu::close();
+        crate::ui::shell_overview::close();
+        crate::ui::shell_welcome::lost();
+        crate::ui::shell_bar::close();
         return Routed {
             lost: true,
             ..Default::default()
@@ -202,7 +213,7 @@ pub fn route() -> Routed {
         let _ = others.push_back(edge);
     }
     // What an entry of the menu does runs without a lock of the router's.
-    let edges = menu_takes(edges);
+    let edges = taken_above(edges);
     let mut asks = None;
     let mut waits = |x: i32, y: i32| {
         if !waited && asks.is_none() {
@@ -229,10 +240,30 @@ pub fn route() -> Routed {
     }
     let (x, y) = crate::drivers::framebuffer::cursor_xy_px();
     crate::ui::shell_menu::hover(x as i32, y as i32);
-    crate::ui::shell_menu::tick(crate::orchestrator::monotonic_ms());
+    crate::ui::shell_overview::hover(x as i32, y as i32);
+    crate::ui::shell_overview::tick(crate::orchestrator::monotonic_ms());
+    crate::ui::shell_welcome::tick(crate::orchestrator::monotonic_ms(), (x as i32, y as i32));
+    // A drag that began elsewhere passes over the bar and the dock and wakes
+    // nothing there; nor does the pointer while the first guide has it.
+    let free = *OWNER.lock() == Owner::Nobody
+        && !crate::ui::shell_welcome::is_open()
+        && client_seat::edges().is_none()
+        && crate::ui::dispatch::carry_shape().is_none();
+    crate::ui::shell_bar::tick(
+        crate::orchestrator::monotonic_ms(),
+        (x as i32, y as i32),
+        free,
+    );
     crate::ui::shell_toast::hover(x as i32, y as i32);
     crate::ui::shell_toast::tick(crate::orchestrator::monotonic_ms());
+    crate::ui::shell_dock::tick(
+        crate::orchestrator::monotonic_ms(),
+        (x as i32, y as i32),
+        free,
+    );
     crate::ui::shell_palette::slide_tick(crate::orchestrator::monotonic_ms());
+    crate::ui::shell_palette::frame_tick();
+    crate::ui::shell_search::tick(crate::orchestrator::monotonic_ms());
     routed
 }
 
@@ -246,22 +277,58 @@ fn keyboard_to_active_terminal() {
     }
 }
 
-/// The edges an open menu does not take. It has every gesture that begins
-/// while it is open, through the release.
-fn menu_takes(edges: Edges) -> Edges {
-    static TAKING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    use core::sync::atomic::Ordering;
+/// The edges that nothing over the windows takes. An open menu has every
+/// gesture that begins while it is open, through the release, and so have
+/// the sheet of what is open and the first guide; a card of the bar, those
+/// of the notices and the dock have those that begin on them.
+fn taken_above(edges: Edges) -> Edges {
+    use crate::ui::{
+        shell_bar, shell_dock, shell_menu, shell_overview, shell_toast, shell_welcome,
+    };
+    #[derive(Clone, Copy)]
+    enum Taker {
+        Nobody,
+        Menu,
+        Overview,
+        Welcome,
+    }
+    static TAKER: Mutex<Taker> = Mutex::new(Taker::Nobody);
     let mut left = Edges::new();
     for (x, y, down) in edges {
         if down {
-            TAKING.store(crate::ui::shell_menu::is_open(), Ordering::Relaxed);
+            let taker = if shell_menu::is_open() {
+                Taker::Menu
+            } else if shell_welcome::is_open()
+                && !shell_toast::covers(x, y)
+                && shell_welcome::takes_press(x, y)
+            {
+                Taker::Welcome
+            } else if !shell_overview::is_open() || shell_toast::covers(x, y) {
+                Taker::Nobody
+            } else if shell_dock::covers(x, y) && !shell_overview::covers(x, y) {
+                // The dock stays in reach beside the sheet.
+                shell_overview::close();
+                Taker::Nobody
+            } else {
+                Taker::Overview
+            };
+            *TAKER.lock() = taker;
         }
-        if TAKING.load(Ordering::Relaxed) {
-            crate::ui::shell_menu::button(x, y, down);
-        } else if !crate::ui::shell_toast::button(x, y, down) {
-            // A card of a notice has the presses on it; beside the cards
-            // they go where they would have gone.
-            let _ = left.push_back((x, y, down));
+        let taker = *TAKER.lock();
+        match taker {
+            Taker::Menu => shell_menu::button(x, y, down),
+            Taker::Overview => shell_overview::button(x, y, down),
+            Taker::Welcome => shell_welcome::button(x, y, down),
+            Taker::Nobody => {
+                // Beside the cards and the dock a press goes where it would
+                // have gone.
+                if !shell_bar::button(x, y, down)
+                    && !shell_toast::button(x, y, down)
+                    && !shell_dock::button(x, y, down)
+                {
+                    let _ = left.push_back((x, y, down));
+                }
+            }
         }
     }
     left
@@ -272,6 +339,14 @@ fn menu_takes(edges: Edges) -> Edges {
 fn other_buttons(edges: OtherEdges, waits: &mut dyn FnMut(i32, i32) -> bool) -> OtherEdges {
     let mut held = OtherEdges::new();
     for (button, x, y, down) in edges {
+        if crate::ui::shell_welcome::other_button(down)
+            || crate::ui::shell_overview::other_button(down)
+            || button == RIGHT
+                && (crate::ui::shell_bar::right_button(x, y, down)
+                    || crate::ui::shell_dock::right_button(x, y, down))
+        {
+            continue;
+        }
         if !held.is_empty() || waits(x, y) {
             let _ = held.push_back((button, x, y, down));
             continue;

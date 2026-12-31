@@ -1,0 +1,267 @@
+prelude
+import Init.Core
+import Init.Data.Nat.Basic
+import Init.NotationExtra
+
+/- Unsigned arithmetic and the effect of a successful update to a single live
+   descriptor. Inputs to arithmetic may be any natural numbers. The concrete
+   coefficients and the two Boolean results are rendered by the generator.
+   This model assumes that dispatch, descriptor lifetime, permissions, memory
+   accesses and the binding to generated code have been checked separately. -/
+namespace Projection
+
+/- Synchronized division recursors from TimerArithmetic.lean. These proofs
+   deliberately avoid extensionality-dependent simplification lemmas. -/
+private theorem gap {a b : Nat} (h : a ≤ b) : a + (b - a) = b := by
+  induction a generalizing b with
+  | zero => exact Nat.zero_add b
+  | succ a ih =>
+    cases b with
+    | zero => exact False.elim (Nat.not_lt_zero a h)
+    | succ b =>
+      rw [Nat.succ_sub_succ_eq_sub, Nat.succ_add]
+      exact congrArg Nat.succ (ih (Nat.le_of_succ_le_succ h))
+
+private theorem divisionSteps (p : Nat) (hp : 0 < p) (fuel : Nat) :
+    ∀ x (hx : x < fuel),
+      p * Nat.div.go p hp fuel x hx + Nat.modCore.go p hp fuel x hx = x := by
+  induction fuel with
+  | zero => exact fun x hx => False.elim (Nat.not_lt_zero x hx)
+  | succ fuel ih =>
+    intro x hx
+    rw [Nat.div.go, Nat.modCore.go]
+    cases Nat.lt_or_ge x p with
+    | inl small =>
+      rw [dif_neg (Nat.not_le_of_gt small), dif_neg (Nat.not_le_of_gt small)]
+      exact Nat.zero_add x
+    | inr enough =>
+      rw [dif_pos enough, dif_pos enough, Nat.mul_add_one, Nat.add_right_comm,
+          ih, Nat.add_comm, gap enough]
+
+private theorem coreValue (x p : Nat) (hp : 0 < p) :
+    Nat.modCore x p = Nat.modCore.go p hp (Nat.succ x) x (Nat.lt_succ_self x) := by
+  unfold Nat.modCore
+  exact dif_pos hp
+
+private theorem coreSmall (x p : Nat) (hp : 0 < p) (small : x < p) :
+    Nat.modCore x p = x := by
+  rw [coreValue x p hp, Nat.modCore.go, dif_neg (Nat.not_le_of_gt small)]
+
+private theorem divide (x p : Nat) (hp : 0 < p) : p * (x / p) + x % p = x := by
+  have q : x / p = Nat.div.go p hp (Nat.succ x) x (Nat.lt_succ_self x) := by
+    change Nat.div x p = _
+    unfold Nat.div
+    exact dif_pos hp
+  have r : x % p = Nat.modCore x p := by
+    cases x with
+    | zero => exact (coreSmall 0 p hp hp).symm
+    | succ a =>
+      change (if p ≤ Nat.succ a then Nat.modCore (Nat.succ a) p else Nat.succ a) = _
+      cases Nat.lt_or_ge (Nat.succ a) p with
+      | inl small =>
+        rw [if_neg (Nat.not_le_of_gt small)]
+        exact (coreSmall _ p hp small).symm
+      | inr enough => exact if_pos enough
+  rw [q, r, coreValue x p hp]
+  exact divisionSteps p hp (Nat.succ x) x (Nat.lt_succ_self x)
+
+/- The quotient of a decomposition with a bounded remainder is unique.
+   Keep the modulus symbolic so even a large word size needs no enumeration. -/
+private theorem cancel {x y z : Nat} (h : x + z = y + z) : x = y := by
+  induction z with
+  | zero => exact h
+  | succ z ih => exact ih (congrArg Nat.pred h)
+
+private theorem distribute (p q k : Nat) : p * (q + k) = p * q + p * k := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    rw [Nat.add_succ, Nat.mul_succ, ih, Nat.mul_succ p k, Nat.add_assoc]
+
+private theorem scaleLe (p : Nat) {q t : Nat} (h : q ≤ t) : p * q ≤ p * t := by
+  cases Nat.le.dest h with
+  | intro k hk =>
+    exact Nat.le.intro ((distribute p q k).symm.trans (congrArg (fun i => p * i) hk))
+
+private theorem ordered {p q t r s : Nat} (small : r < p)
+    (h : p * q + r = p * t + s) : t ≤ q := by
+  apply Nat.le_of_not_lt
+  intro bad
+  have lt : p * q + r < p * Nat.succ q := Nat.add_lt_add_left small (p * q)
+  have le : p * Nat.succ q ≤ p * t := scaleLe p bad
+  exact Nat.ne_of_lt (Nat.lt_of_lt_of_le lt (Nat.le_trans le (Nat.le_add_right _ _))) h
+
+private theorem residue {p q t r s : Nat} (hr : r < p) (hs : s < p)
+    (h : p * q + r = p * t + s) : r = s := by
+  have same := Nat.le_antisymm (ordered hs h.symm) (ordered hr h)
+  rw [same, Nat.add_comm (p * t) r, Nat.add_comm (p * t) s] at h
+  exact cancel h
+
+private theorem origin {p a b c r q t : Nat} (ha : a < p) (hb : b < p)
+    (left : p * q + r = a + c) (right : p * t + r = b + c) : a = b := by
+  apply residue (q := t) (t := q) ha hb
+  apply cancel (z := c)
+  rw [Nat.add_assoc, Nat.add_assoc, ← left, ← right, Nat.add_left_comm]
+
+private theorem cancelMod {p a b c : Nat} (ha : a < p) (hb : b < p)
+    (eq : (a + c) % p = (b + c) % p) : a = b := by
+  have hp := Nat.lt_of_le_of_lt (Nat.zero_le a) ha
+  have left := divide (a + c) p hp
+  rw [eq] at left
+  exact origin ha hb left (divide (b + c) p hp)
+
+def word : Nat := 4294967296
+
+private theorem positive : 0 < word := Nat.zero_lt_succ 4294967295
+
+private theorem small {x : Nat} (h : x < word) : x % word = x := by
+  apply residue (q := x / word) (t := 0) (Nat.mod_lt x positive) h
+  exact (divide x word positive).trans (Nat.zero_add x).symm
+
+private theorem shift (x k : Nat) : (x + word * k) % word = x % word := by
+  apply residue (q := (x + word * k) / word) (t := x / word + k)
+    (Nat.mod_lt _ positive) (Nat.mod_lt _ positive)
+  rw [divide _ _ positive, distribute, Nat.add_right_comm, divide _ _ positive]
+
+private theorem trimLeft (x y : Nat) : (x % word + y) % word = (x + y) % word := by
+  have raised : x % word + y + word * (x / word) = x + y := by
+    rw [Nat.add_comm (x % word + y), ← Nat.add_assoc, divide _ _ positive]
+  exact (shift (x % word + y) (x / word)).symm.trans (congrArg (fun n => n % word) raised)
+
+private theorem trimRight (x y : Nat) : (x + y % word) % word = (x + y) % word := by
+  rw [Nat.add_comm x (y % word), trimLeft, Nat.add_comm y x]
+
+private theorem trimBoth (x y : Nat) :
+    (x % word + y % word) % word = (x + y) % word := by
+  rw [trimLeft, trimRight]
+
+structure Affine where
+  a : Nat
+  b : Nat
+  c : Nat
+
+def normalized (p : Affine) : Prop := p.a < word ∧ p.b < word ∧ p.c < word
+
+def evaluate (p : Affine) (x y : Nat) : Nat := (p.a * x + p.b * y + p.c) % word
+
+def calibrated (p q : Affine) : Prop :=
+  evaluate p 0 0 = evaluate q 0 0 ∧
+  evaluate p 1 0 = evaluate q 1 0 ∧
+  evaluate p 0 1 = evaluate q 0 1
+
+private theorem bias (p : Affine) (h : normalized p) : evaluate p 0 0 = p.c := by
+  change (0 + p.c) % word = p.c
+  rw [Nat.zero_add]
+  exact small h.2.2
+
+private theorem xPoint (p : Affine) : evaluate p 1 0 = (p.a + p.c) % word := by
+  change (p.a * 1 + p.c) % word = _
+  rw [Nat.mul_one]
+
+private theorem yPoint (p : Affine) : evaluate p 0 1 = (p.b + p.c) % word := by
+  change (0 + p.b * 1 + p.c) % word = _
+  rw [Nat.zero_add, Nat.mul_one]
+
+/- Equality on the three calibration points identifies every normalized
+   coefficient. This conclusion is specific to the affine grammar. -/
+theorem unique {p q : Affine} (hp : normalized p) (hq : normalized q)
+    (samples : calibrated p q) : p.a = q.a ∧ p.b = q.b ∧ p.c = q.c := by
+  have c := (bias p hp).symm.trans (samples.1.trans (bias q hq))
+  have a := (xPoint p).symm.trans (samples.2.1.trans (xPoint q))
+  have b := (yPoint p).symm.trans (samples.2.2.trans (yPoint q))
+  rw [c] at a
+  rw [c] at b
+  exact ⟨cancelMod hp.1 hq.1 a, cancelMod hp.2.1 hq.2.1 b, c⟩
+
+theorem agreement {p q : Affine} (hp : normalized p) (hq : normalized q)
+    (samples : calibrated p q) (x y : Nat) : evaluate p x y = evaluate q x y := by
+  have h := unique hp hq samples
+  unfold evaluate
+  rw [h.1, h.2.1, h.2.2]
+
+/- Casting both operands to u32, two wrapping multiplications and two
+   wrapping additions. The result denotes the 32 output bits, including
+   negative signed results when the offset has passed the end. -/
+def wrapped (p : Affine) (x y : Nat) : Nat :=
+  (((p.a * (x % word)) % word + (p.b * (y % word)) % word) % word + p.c) % word
+
+theorem stages (p : Affine) (x y : Nat) :
+    wrapped p x y = evaluate p (x % word) (y % word) := by
+  unfold wrapped evaluate
+  rw [trimBoth, trimLeft]
+
+def generated : Affine := ⟨__A__, __B__, __C__⟩
+def difference (x y : Nat) : Nat := (x % word + (word - y % word)) % word
+
+theorem coefficients : generated = ⟨1, 4294967295, 0⟩ := rfl
+
+private theorem complement (y : Nat) : 4294967295 * y + y = word * y :=
+  (Nat.succ_mul 4294967295 y).symm
+
+private theorem subtracts (x y : Nat) :
+    (evaluate generated x y + y % word) % word = x % word := by
+  rw [coefficients]
+  change ((1 * x + 4294967295 * y) % word + y % word) % word = _
+  rw [trimBoth, Nat.one_mul, Nat.add_assoc, complement]
+  exact shift x y
+
+private theorem restores (x y : Nat) :
+    (difference x y + y % word) % word = x % word := by
+  unfold difference
+  rw [trimLeft, Nat.add_assoc, Nat.add_comm (word - y % word),
+      gap (Nat.le_of_lt (Nat.mod_lt y positive)), trimLeft]
+  have h := shift x 1
+  rw [Nat.mul_one] at h
+  exact h
+
+theorem readDifference (x y : Nat) : evaluate generated x y = difference x y :=
+  cancelMod (c := y % word) (Nat.mod_lt _ positive) (Nat.mod_lt _ positive)
+    ((subtracts x y).trans (restores x y).symm)
+
+theorem wrappedDifference (x y : Nat) : wrapped generated x y = difference x y := by
+  rw [stages, readDifference]
+  unfold difference
+  rw [small (Nat.mod_lt x positive), small (Nat.mod_lt y positive)]
+
+/- The flag is attached to an already validated public slot. A shared
+   description remains unchanged, even when several slots share it. -/
+structure Slot where
+  description : Nat
+  marked : Bool
+
+def selected : Bool → Bool
+  | true => __ON__
+  | false => __OFF__
+
+def update (slots : Nat → Slot) (fd : Nat) (want : Bool) (i : Nat) : Slot :=
+  if i = fd then { slots i with marked := selected want } else slots i
+
+theorem target (slots : Nat → Slot) (fd : Nat) (want : Bool) :
+    (update slots fd want fd).marked = want := by
+  unfold update
+  rw [if_pos rfl]
+  cases want with
+  | false => rfl
+  | true => rfl
+
+theorem preserveOther (slots : Nat → Slot) (fd i : Nat) (want : Bool) (ne : i ≠ fd) :
+    update slots fd want i = slots i := if_neg ne
+
+theorem preserveDescription (slots : Nat → Slot) (fd i : Nat) (want : Bool) :
+    (update slots fd want i).description = (slots i).description := by
+  cases Nat.decEq i fd with
+  | isTrue h =>
+    unfold update
+    rw [if_pos h]
+  | isFalse h => rw [preserveOther slots fd i want h]
+
+#print axioms unique
+#print axioms agreement
+#print axioms stages
+#print axioms coefficients
+#print axioms readDifference
+#print axioms wrappedDifference
+#print axioms target
+#print axioms preserveOther
+#print axioms preserveDescription
+end Projection

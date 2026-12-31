@@ -6,12 +6,14 @@ use abi::input as abi_input;
 
 pub(crate) mod pending;
 
-/// The palette, an open menu and a window being arranged have every key for
-/// a while. The focus stays where it is, so that closing them returns the
-/// keyboard to the same window.
+/// The palette, an open menu, the first guide, the sheet of what is open and
+/// a window being arranged have every key for a while. The focus stays where
+/// it is, so that closing them returns the keyboard to the same window.
 pub fn desktop_has_keys() -> bool {
     crate::ui::shell_palette::is_open()
         || crate::ui::shell_menu::is_open()
+        || crate::ui::shell_overview::is_open()
+        || crate::ui::shell_welcome::is_open()
         || crate::ui::window_keys::is_active()
 }
 
@@ -38,6 +40,7 @@ fn is_global_key(key: KeyEvent) -> bool {
         key,
         KeyEvent::CtrlP
             | KeyEvent::AltTab
+            | KeyEvent::AltShiftTab
             | KeyEvent::AltDigit(_)
             | KeyEvent::AltF4
             | KeyEvent::PrintScreen { .. }
@@ -255,7 +258,8 @@ fn encode_key_event(key: KeyEvent) -> Option<abi_input::InputEventV1> {
             ev.a = 0x7f;
         }
         // Keys the client's ring has no code for.
-        KeyEvent::Home
+        KeyEvent::AltShiftTab
+        | KeyEvent::Home
         | KeyEvent::End
         | KeyEvent::PageUp
         | KeyEvent::PageDown

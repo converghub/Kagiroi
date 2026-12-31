@@ -91,12 +91,10 @@ class CallbackRelay:
 
 
 def guestshell(sock, command):
-    from kagiroi_dawn_record import Qmp, text_events
+    from kagiroi_dawn_record import Qmp, type_line
     q = Qmp(sock)
     try:
-        for event in text_events(command + "\n"):
-            q.send(event)
-            time.sleep(.045)
+        type_line(q, command, gap=.045)
     finally:
         q.stream.close()
         q.socket.close()

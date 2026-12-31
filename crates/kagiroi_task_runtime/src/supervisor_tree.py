@@ -66,6 +66,10 @@ if admission_nonce is not None and (not isinstance(admission_nonce, str)
     raise ValueError('host_admission_nonce_invalid')
 deadline = time.monotonic() + spec['timeout_ms'] / 1000
 memory_threshold = int(spec['limits']['memory_stop_bytes'])
+# Only the owner's approved Mac boot cycle uses this. The ordinary command,
+# isolated gate and agent paths still inherit their kernel CPU limit.
+watch_cpu = spec.get('owner_boot_cpu_watch') is True
+peak_cpu_ns = 0
 roots = [os.path.join(root, '') for root in spec['scan_roots']]
 marked_roots = [os.path.join(root, '') for root in spec['marked_roots']]
 MARKER_ENV = 'KAGIROI_TREE_MARKER'
@@ -249,12 +253,34 @@ def enroll(identity):
     tracked.add(identity)
 
 
+def timebase():
+    # Darwin reports ri_user_time and ri_system_time in Mach ticks.
+    ratio = (ctypes.c_uint32 * 2)()
+    if libc.mach_timebase_info(ctypes.byref(ratio)) or not all(ratio):
+        raise OSError('CPU timebase unavailable')
+    return tuple(ratio)
+
+
+def cpu_ns(raw, scale):
+    user, system = struct.unpack_from('QQ', raw, 16)
+    return (user + system) * scale[0] // scale[1]
+
+
+def cpu_exhausted():
+    return watch_cpu and peak_cpu_ns >= applied['cpu_seconds'] * 1_000_000_000
+
+
 def resident_bytes(pid):
-    # RUSAGE_INFO_V2: ri_resident_size. An observed threshold, not a hard memory limit.
+    global peak_cpu_ns
+    # RUSAGE_INFO_V2: user and system, then ri_resident_size at byte 64.
+    # The CPU threshold is per process, never a sum over concurrent compilers.
     usage = ctypes.create_string_buffer(1024)
     if libproc.proc_pid_rusage(pid, 2, ctypes.byref(usage)) != 0:
         raise OSError(ctypes.get_errno(), 'process memory observation unavailable')
-    return struct.unpack_from('Q', usage.raw, 64)[0]
+    raw = usage.raw
+    if watch_cpu:
+        peak_cpu_ns = max(peak_cpu_ns, cpu_ns(raw, cpu_scale))
+    return struct.unpack_from('Q', raw, 64)[0]
 
 
 def alive(identity):
@@ -479,6 +505,12 @@ def apply_limits():
                        ('fsize_bytes', resource.RLIMIT_FSIZE),
                        ('core_bytes', resource.RLIMIT_CORE),
                        ('nofile', resource.RLIMIT_NOFILE)]:
+        if watch_cpu and kind == resource.RLIMIT_CPU:
+            # A finite inherited CPU timer prevents HVF from retiring even
+            # the guest's first instruction. Never raise an existing limit.
+            if resource.getrlimit(kind) != (resource.RLIM_INFINITY, resource.RLIM_INFINITY):
+                raise OSError('owner_boot_inherited_cpu_limit')
+            continue
         resource.setrlimit(kind, (applied[name], applied[name]))
 
 
@@ -628,9 +660,12 @@ def input_grant_fds(env):
 
 
 def main():
-    global applied, live, tracked, run_start_us, child, pgid
+    global applied, live, tracked, run_start_us, child, pgid, cpu_scale, peak_cpu_ns
+    if watch_cpu:
+        cpu_scale = timebase()
     # Fail before launching if any observation this supervisor relies on is unavailable.
     resident_bytes(os.getpid())
+    peak_cpu_ns = 0  # The observation probe is not part of the supervised tree.
     if bsdinfo(os.getpid()) is None or cwd_of(os.getpid()) is None:
         raise OSError('process identity observation unavailable')
     # The sysctl path is used only when proc_pidinfo refuses a descendant. It must give
@@ -692,6 +727,8 @@ def main():
             outcome = 'cancelled'
         elif time.monotonic() >= deadline:
             outcome = 'timed_out'
+        elif cpu_exhausted():
+            outcome = 'cpu_budget_exceeded'
         elif resident > memory_threshold:
             outcome = 'memory_budget_exceeded'
         else:
@@ -752,6 +789,11 @@ def main():
                'marker_attribution': marker is not None,
                'marker_unreadable_count': len(marker_unreadable),
                'acceptance_eligible': False, 'release_proof': False}
+    if watch_cpu:
+        receipt['cpu_watch'] = {
+            'mode': 'sampled_per_process', 'hard_cpu_limit_claim': False,
+            'threshold_seconds': applied['cpu_seconds'], 'peak_observed_ns': peak_cpu_ns,
+            'unobserved_descendants': len(memory_unobserved & tracked)}
     if admission_nonce is not None:
         receipt['host_admission_nonce'] = admission_nonce
     if pass_fds:

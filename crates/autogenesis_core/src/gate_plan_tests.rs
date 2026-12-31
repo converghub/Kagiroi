@@ -921,6 +921,25 @@ fn orchestration_test_edits_run_their_exact_member_and_keep_shared_or_unobserved
             ],
         ),
         (
+            "tools/kagiroi_resident_client/team.py",
+            ["team_test", "guest_team_test"],
+        ),
+        (
+            "tools/kagiroi_resident_client/guest_learning.py",
+            ["guest_learning_test", "guest_team_test"],
+        ),
+        (
+            "scripts/kagiroi_assemblium.py",
+            ["test_kagiroi_assemblium", "test_kagiroi_update"],
+        ),
+        (
+            "scripts/kagiroi_shelf_trial.py",
+            [
+                "test_kagiroi_shelf_trial",
+                "kagiroi_development_commands_test",
+            ],
+        ),
+        (
             "scripts/kagiroi_update.py",
             ["test_kagiroi_update", "kagiroi_development_commands_test"],
         ),
@@ -940,6 +959,18 @@ fn orchestration_test_edits_run_their_exact_member_and_keep_shared_or_unobserved
             "tools/kagiroi_resident_client/resident_client.py",
             "resident_client_test",
         ),
+        (
+            "tools/kagiroi_resident_client/guest_team.py",
+            "guest_team_test",
+        ),
+        (
+            "tools/kagiroi_resident_client/guest_worker.py",
+            "guest_team_test",
+        ),
+        (
+            "tools/kagiroi_resident_client/team_model.py",
+            "team_model_test",
+        ),
         ("tools/kagiroi_resident_relay/relay_server.py", "relay_test"),
         ("tools/kagiroi_resident_relay/relay_client.py", "relay_test"),
         (
@@ -951,6 +982,55 @@ fn orchestration_test_edits_run_their_exact_member_and_keep_shared_or_unobserved
         let gates = planned(&[source], &[source], false);
         assert!(gates.iter().any(|g| g.gate_id == expected), "{source}");
         assert!(!gates.iter().any(|g| g.gate_id == "build-orchestration"));
+    }
+    let infer: &[&str] = &["lab_infer_test", "lab_pack_test", "guest_lab_test"];
+    let checks: &[&str] = &["lab_checks_test", "lab_session_test", "guest_lab_test"];
+    let pack: &[&str] = &["lab_pack_test", "guest_lab_test"];
+    let session: &[&str] = &["lab_session_test", "guest_lab_test"];
+    let codec: &[&str] = &[
+        "lab_codec_test",
+        "lab_pack_test",
+        "lab_session_test",
+        "guest_lab_test",
+    ];
+    for (file, expected) in [
+        ("lab_infer.c", infer),
+        ("lab_weights.py", infer),
+        ("lab_codec.py", codec),
+        ("lab_checks.py", checks),
+        ("lab_pack.py", pack),
+        ("lab_runtime.py", session),
+        ("lab_session.py", session),
+        ("lab_guest.py", session),
+        ("guest_lab.py", session),
+        ("lab_example.json", session),
+    ] {
+        let path = format!("tools/kagiroi_resident_client/{file}");
+        let source = path.as_str();
+        let gates = planned(&[source], &[source], false);
+        let actual: Vec<_> = gates
+            .iter()
+            .map(|gate| gate.gate_id.as_str())
+            .filter(|id| crate::orchestration_suites::script(id).is_some())
+            .collect();
+        assert_eq!(actual.len(), expected.len(), "{file}");
+        for id in expected {
+            assert!(actual.contains(id), "{file}: {id}");
+        }
+        assert!(!gates.iter().any(|g| g.gate_id == "build-orchestration"));
+        let added = with_kinds(&[source], &[], &[source], false);
+        assert!(added.iter().any(|g| g.gate_id == "build-orchestration"));
+    }
+    for shared in [
+        "apps/abi_resolver/journal.py",
+        "apps/abi_resolver/probe.py",
+        "apps/abi_resolver/bundle.py",
+        "apps/abi_resolver/evolution/image.py",
+        "scripts/kagiroi_dawn_record.py",
+    ] {
+        let paths = [shared, "tools/kagiroi_resident_client/lab_codec.py"];
+        let gates = planned(&paths, &paths, false);
+        assert!(gates.iter().any(|g| g.gate_id == "build-orchestration"));
     }
     let script_changes = [
         "scripts/kagiroi_dev_cycle.py",
@@ -1061,6 +1141,113 @@ fn unchanged_matrix_skips_only_the_manifest_obligation() {
             count(&select(&paths, digest, full)),
             FAULT_MATRIX_GATES.len()
         );
+    }
+}
+
+#[test]
+fn a_joint_forecast_recomputes_document_policy_instead_of_adding_individual_counts() {
+    let manifest = current_manifest();
+    let paths = ["docs/goal.md", "libraryOS/displayos/src/browser_words.rs"];
+    let rows =
+        paths.map(|p| crate::impact_manifest::manifest_classification_for_path(p, &manifest));
+    let mixed = forecast_tracked_edits(&rows).unwrap();
+    let doc = forecast_tracked_edit(&rows[0]).unwrap();
+    assert!(doc.iter().all(|g| g.isolated));
+    assert!(mixed.iter().any(|g| !g.isolated));
+    assert!(
+        doc.iter()
+            .all(|old| mixed.iter().all(|new| old.id != new.id))
+    );
+    let impact = json!({"classifications": rows, "changed_paths": paths,
+        "diff_source":{"acceptance_eligible":true,"generation_before":"g","generation_after":"g",
+          "stable_source_generation":"g","source_generation_stable":true,
+          "tracked_diff":{"source":crate::impact_manifest::TRACKED_DIFF_SOURCE,
+              "acceptance_eligible":true,"modified_regular_paths":paths,"added_regular_paths":[],"path_count":2}}});
+    let real = invalidated_gate_specs_for_execution(&args(), &impact, true);
+    assert_eq!(
+        mixed.iter().map(|g| &g.id).collect::<Vec<_>>(),
+        real.iter().map(|g| &g.gate_id).collect::<Vec<_>>()
+    );
+    assert!(forecast_tracked_edits(&[]).is_none());
+    assert!(forecast_tracked_edits(&[rows[0].clone(), rows[0].clone()]).is_none());
+    assert!(
+        forecast_tracked_edits(
+            &(0..33)
+                .map(|n| json!({"path":n.to_string()}))
+                .collect::<Vec<_>>()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn forecast_matches_observed_single_edits_without_affecting_an_unobserved_plan() {
+    let manifest = current_manifest();
+    for path in [
+        "docs/goal.md",
+        "scripts/build_compat_rootfs.py",
+        "kernel/tests/bell.rs",
+        "libraryOS/displayos/src/browser_words.rs",
+        "apps/codex_app_server/src/host.rs",
+        "crates/kagiroi_task_runtime/tests/agent_task.rs",
+    ] {
+        let row = crate::impact_manifest::manifest_classification_for_path(path, &manifest);
+        let mut impact = json!({"classifications": [row], "changed_paths": [path]});
+        let before = invalidated_gate_specs_for_execution(&args(), &impact, true);
+        let forecast = forecast_tracked_edit(&row).expect("nonempty forecast");
+        if path == "docs/goal.md" {
+            assert!(!before.iter().any(|g| g.command == ISOLATED_DOC_GOVERNANCE));
+        }
+        impact["diff_source"] = json!({"acceptance_eligible":true,"generation_before":"g","generation_after":"g",
+          "stable_source_generation":"g","source_generation_stable":true,
+          "tracked_diff":{"source":crate::impact_manifest::TRACKED_DIFF_SOURCE,
+              "acceptance_eligible":true,"modified_regular_paths":[path],"added_regular_paths":[],"path_count":1}});
+        let gates = invalidated_gate_specs_for_execution(&args(), &impact, true);
+        let inside = gates
+            .iter()
+            .filter(|g| crate::gate_executor::seatbelt_cargo_args(&g.command).is_some())
+            .count();
+        let predicted = forecast.iter().filter(|g| g.isolated).count();
+        assert_eq!(
+            (predicted, forecast.len() - predicted),
+            (inside, gates.len() - inside),
+            "{path}"
+        );
+        for (hint, gate) in forecast.iter().zip(&gates) {
+            assert_eq!(hint.id, gate.gate_id, "{path}");
+            assert_eq!(
+                hint.isolated,
+                crate::gate_executor::seatbelt_cargo_args(&gate.command).is_some(),
+                "{path}"
+            );
+        }
+    }
+    assert_eq!(forecast_tracked_edit(&json!({})), None);
+    assert_eq!(
+        forecast_tracked_edit(&xtask_test_classification("a.txt", "preflight-only")),
+        None
+    );
+}
+
+#[test]
+fn forecast_package_exposes_only_a_bounded_cargo_test_or_check_name() {
+    let name = "a-9_".repeat(16);
+    for verb in ["test", "check"] {
+        let cmd = format!("cargo {verb} --package {name} --lib");
+        assert_eq!(forecast_package(&cmd).as_deref(), Some(name.as_str()));
+    }
+    for command in [
+        "cargo run --package xtask",
+        "cargo test --package",
+        "cargo test --package ",
+        "cargo test --package pkg/name",
+        "cargo test --package name.other",
+        "cargo check --package 名前",
+        "cargo check --workspace",
+        "cargo test -- --package hidden",
+        &format!("cargo test --package {name}X"),
+    ] {
+        assert_eq!(forecast_package(command), None, "{command}");
     }
 }
 
@@ -1278,4 +1465,189 @@ fn cargo_test_filter_rejects_unfiltered_and_harness_only_arguments() {
         cargo_test_filter("cargo test -p xtask autogenesis"),
         Some("autogenesis")
     );
+}
+
+#[test]
+fn an_isolated_run_leaves_the_tests_that_need_the_machine_by_name() {
+    check_isolation_split(
+        "libraryOS/displayos/src/browser_words.rs",
+        "cargo test --package displayos --tests",
+    );
+    check_isolation_split(
+        "web/dawn-wasm/tests/full-boot-fixture.py",
+        "cargo test --package xtask browser_full_boot",
+    );
+}
+
+#[test]
+fn isolated_xtask_filters_are_not_absorbed_by_the_host_only_full_suite() {
+    use crate::gate_executor::seatbelt_cargo_args;
+    let manifest = current_manifest();
+    let script = "scripts/build_compat_rootfs.py";
+    let fixture = "web/dawn-wasm/tests/full-boot-fixture.py";
+    let row = |path| crate::impact_manifest::manifest_classification_for_path(path, &manifest);
+    let impact = json!({"classifications": [row(script), row(fixture)]});
+    let plan = |isolated| {
+        invalidated_gate_specs_for_execution(&args(), &impact, isolated)
+            .into_iter()
+            .map(|gate| (gate.command.clone(), gate))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let native = plan(false);
+    let lane = plan(true);
+    let filter = "cargo test --package xtask browser_full_boot";
+    assert!(!native.contains_key(filter));
+    assert_eq!(
+        native[FULL_XTASK_TEST_COMMAND].changed_paths,
+        [script, fixture]
+    );
+    assert_eq!(lane[FULL_XTASK_TEST_COMMAND].changed_paths, [script]);
+    assert!(lane[FULL_XTASK_TEST_COMMAND].invalidated);
+    assert!(seatbelt_cargo_args(FULL_XTASK_TEST_COMMAND).is_none());
+    for (suffix, starts) in [
+        ("--skip outside_isolation", true),
+        ("outside_isolation", false),
+    ] {
+        let command = format!("{filter} -- {suffix}");
+        assert_eq!(lane[&command].changed_paths, [fixture]);
+        assert!(lane[&command].invalidated);
+        assert_eq!(seatbelt_cargo_args(&command).is_some(), starts);
+    }
+    assert!(lane.contains_key(FULL_CONTRACT_CHECKS_TEST_COMMAND));
+    let forecast = forecast_tracked_edit(&row(script)).unwrap();
+    assert!(forecast.contains(&ForecastGate {
+        id: gate_id_for_command(FULL_XTASK_TEST_COMMAND),
+        isolated: false,
+        package: Some("xtask".into()),
+    }));
+    assert!(forecast.contains(&ForecastGate {
+        id: gate_id_for_command(FULL_CONTRACT_CHECKS_TEST_COMMAND),
+        isolated: true,
+        package: Some("kagiroi_contract_checks".into()),
+    }));
+}
+
+#[test]
+fn a_host_only_xtask_filter_does_not_subsume_an_isolated_subset() {
+    let broad = "cargo test --package xtask autogenesis";
+    let narrow =
+        "cargo test --package xtask cmd::autogenesis::development_cycle::failed_archive::tests";
+    let impact = json!({"classifications": [
+        xtask_test_classification("first.txt", broad),
+        xtask_test_classification("second.txt", narrow),
+    ]});
+    let commands = |isolated| {
+        invalidated_gate_specs_for_execution(&args(), &impact, isolated)
+            .into_iter()
+            .map(|gate| gate.command)
+            .collect::<BTreeSet<_>>()
+    };
+    let native = commands(false);
+    let lane = commands(true);
+    assert!(native.contains(broad));
+    assert!(!native.contains(narrow));
+    assert!(lane.contains(broad));
+    assert!(lane.contains(narrow));
+}
+
+#[test]
+fn isolation_keeps_all_server_targets_and_both_halves_of_the_library() {
+    use crate::gate_executor::seatbelt_cargo_args;
+    let impact = json!({"classifications": [
+        crate::impact_manifest::manifest_classification_for_path(
+            "apps/codex_app_server/src/host.rs", &current_manifest())
+    ]});
+    let commands = |isolated| {
+        invalidated_gate_specs_for_execution(&args(), &impact, isolated)
+            .into_iter()
+            .map(|gate| (gate.command.clone(), gate))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let prefix = "cargo test --package codex_app_server --features host-runtime";
+    let http = "--test host_api --test resident_http";
+    let whole = format!("{prefix} --lib {http}");
+    let native = commands(false);
+    let isolated = commands(true);
+    assert!(native.contains_key(&whole));
+    assert!(!isolated.contains_key(&whole));
+    assert_eq!(isolated.len(), native.len() + 2);
+    for (command, starts) in [
+        (format!("{prefix} --lib -- --skip outside_isolation"), true),
+        (format!("{prefix} --lib -- outside_isolation"), false),
+        (format!("{prefix} {http}"), false),
+    ] {
+        assert_eq!(seatbelt_cargo_args(&command).is_some(), starts);
+        assert_eq!(
+            isolated[&command].changed_paths,
+            native[&whole].changed_paths
+        );
+        assert_eq!(isolated[&command].invalidated, native[&whole].invalidated);
+        assert_eq!(isolated[&command].gate_id, gate_id_for_command(&command));
+    }
+    assert!(seatbelt_cargo_args(&format!("{prefix} {http} --quiet")).is_some());
+}
+
+fn check_isolation_split(path: &str, whole: &str) {
+    use crate::gate_executor::cargo_gate_args;
+    let impact = json!({"classifications": [
+        crate::impact_manifest::manifest_classification_for_path(path, &current_manifest())
+    ]});
+    let commands = |isolated| {
+        invalidated_gate_specs_for_execution(&args(), &impact, isolated)
+            .into_iter()
+            .map(|gate| (gate.command.clone(), gate))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (host, lane) = (commands(false), commands(true));
+    let (others, module) = (
+        format!("{whole} -- --skip outside_isolation"),
+        format!("{whole} -- outside_isolation"),
+    );
+    // On the host nothing changes: one gate with all of them.
+    assert!(host.contains_key(whole));
+    assert!(
+        !host
+            .keys()
+            .any(|command| command.contains("outside_isolation"))
+    );
+    // In the lane both parts are gates of the plan, and only one can start.
+    assert!(!lane.contains_key(whole));
+    assert_eq!(lane.len(), host.len() + 1);
+    for part in [&others, &module] {
+        assert_eq!(lane[part].changed_paths, host[whole].changed_paths);
+        assert_eq!(lane[part].invalidated, host[whole].invalidated);
+        assert_eq!(lane[part].gate_id, gate_id_for_command(part));
+    }
+    assert!(cargo_gate_args(&others).is_some());
+    assert_eq!(cargo_gate_args(&module), None);
+    for command in host.keys().filter(|command| *command != whole) {
+        assert!(lane.contains_key(command), "{command}");
+    }
+}
+
+#[test]
+fn only_what_was_left_outside_the_isolation_is_told_apart_from_a_failure() {
+    let passed = json!({"acceptance_eligible": true, "process_executed": true, "blocking_reason": "not_applicable"});
+    let left = json!({"acceptance_eligible": false, "process_executed": false,
+        "blocking_reason": CANDIDATE_EXECUTION_NOT_ISOLATABLE_REASON});
+    let failed = json!({"acceptance_eligible": false, "process_executed": true,
+        "blocking_reason": "CHILD_PROCESS_EXIT_FAILED"});
+    let mut started = left.clone();
+    started["process_executed"] = json!(true);
+    let only = |all: &[&Value]| {
+        let all = all.iter().copied().cloned().collect::<Vec<_>>();
+        only_gates_left_outside_isolation(&all, |m| m["acceptance_eligible"] == true)
+    };
+    assert!(only(&[&passed, &left]));
+    assert!(only(&[&left, &passed, &left]));
+    for other in [
+        vec![],
+        vec![&passed],
+        vec![&left],
+        vec![&passed, &left, &failed],
+        vec![&passed, &failed],
+        vec![&passed, &started],
+    ] {
+        assert!(!only(&other), "{other:?}");
+    }
 }

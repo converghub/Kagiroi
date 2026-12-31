@@ -141,8 +141,8 @@ fn a_window_out_of_view_is_closed_only_when_nothing_keeps_it() {
 }
 
 #[test]
-fn the_keyboard_visits_every_window_once_per_lap() {
-    use presence::{next_window, nth_window};
+fn the_tabs_are_counted_from_the_first_terminal() {
+    use presence::nth_window;
     const DESKTOP: u16 = 6;
     for order in [
         &[][..],
@@ -155,24 +155,44 @@ fn the_keyboard_visits_every_window_once_per_lap() {
         let windows: Vec<u16> = core::iter::once(DESKTOP)
             .chain(order.iter().copied().filter(|id| *id != 0 && *id != 6))
             .collect();
-        let mut seen = Vec::new();
-        let mut at = DESKTOP;
-        for _ in 0..windows.len() {
-            seen.push(at);
-            at = next_window(order, Some(at), DESKTOP);
-        }
-        // The same order every lap, from the first terminal back to it.
-        assert_eq!(seen, windows);
-        assert_eq!(at, DESKTOP);
-        // A window that has no tab, or none at all, starts with the desktop.
-        assert_eq!(next_window(order, Some(999), DESKTOP), DESKTOP);
-        assert_eq!(next_window(order, None, DESKTOP), DESKTOP);
         for (at, id) in windows.iter().enumerate() {
             assert_eq!(nth_window(order, DESKTOP, at + 1), Some(*id));
         }
         assert_eq!(nth_window(order, DESKTOP, windows.len() + 1), None);
         assert_eq!(nth_window(order, DESKTOP, 0), None);
     }
+}
+
+/// What a lap of Alt+Tab goes over, in its order.
+fn lap(open: &[(Option<u16>, bool)], recent: &[Option<u16>]) -> Vec<Option<u16>> {
+    let mut lap = open.to_vec();
+    lap.sort_by_key(|(id, away)| presence::place_on_lap(*id, *away, recent));
+    lap.into_iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn a_lap_starts_with_what_was_used_last() {
+    let (memo, sums, files, page) = (Some(40), Some(41), Some(42), None);
+    let open = [(page, false), (memo, false), (sums, false), (files, false)];
+    // The one in use, the one before it, and what was never used in the
+    // order it is listed in.
+    assert_eq!(lap(&open, &[sums, memo]), [sums, memo, page, files]);
+    // One press goes to the one before, and the next one back.
+    let mut recent = vec![sums, memo];
+    for expected in [memo, sums, memo] {
+        let to = lap(&open, &recent)[1];
+        assert_eq!(to, expected);
+        recent.retain(|was| *was != to);
+        recent.insert(0, to);
+    }
+    // The page takes its turn like a window.
+    assert_eq!(lap(&open, &[page, files])[..2], [page, files]);
+    // What was put away comes last, the one used last of them first.
+    let some_away = [(memo, true), (sums, false), (files, true)];
+    let recent = [files, memo, sums];
+    assert_eq!(lap(&some_away, &recent), [sums, files, memo]);
+    // One that closed is not on it, whatever was used.
+    assert_eq!(lap(&[(memo, false)], &[Some(999), memo]), [memo]);
 }
 
 #[test]
@@ -237,6 +257,68 @@ fn the_arrow_keys_move_and_size_a_window_inside_the_work_area() {
     tile.key(Key::Tab, true, bounds);
     assert_eq!(tile.key(Key::Up, true, bounds), Step::Share(Side::Top, -50));
     assert_eq!(tile.now, bounds);
+}
+
+#[test]
+fn a_client_resize_stays_a_preview_across_arrows_and_mode_changes() {
+    use arrange::{ArrangeKey as Key, Arranging, Mode, STEP, Step};
+    use geometry::Rect;
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        w: 3840,
+        h: 2160,
+    };
+    let start = Rect {
+        x: 800,
+        y: 400,
+        w: 1720,
+        h: 1200,
+    };
+    let mut on = Arranging::new(44, start);
+    assert_eq!(on.client_preview(), None);
+    assert_eq!(on.key(Key::Tab, false, bounds), Step::Switched(Mode::Size));
+    for n in 1..=3 {
+        let frame = Rect {
+            w: start.w + n * STEP,
+            ..start
+        };
+        assert_eq!(on.key(Key::Right, false, bounds), Step::Show(frame));
+        assert_eq!(on.client_preview(), Some(frame));
+    }
+    let frame = on.now;
+    assert_eq!(on.key(Key::Tab, false, bounds), Step::Switched(Mode::Move));
+    on.key(Key::Left, false, bounds);
+    assert_eq!(
+        on.client_preview(),
+        Some(Rect {
+            x: start.x - STEP,
+            ..frame
+        })
+    );
+    assert_eq!(on.key(Key::Esc, false, bounds), Step::Back);
+    assert_eq!(on.start, start);
+    assert_eq!(on.key(Key::Enter, false, bounds), Step::Keep);
+
+    let client = client_frame::ClientFrame::of(
+        1976,
+        1456,
+        Some(Rect {
+            x: 128,
+            y: 128,
+            ..start
+        }),
+        None,
+    );
+    assert_eq!(
+        client.resize_pages(frame),
+        3 * (2024_u64 * 1456).div_ceil(1024)
+    );
+    on.key(Key::Tab, false, bounds);
+    for _ in 0..3 {
+        on.key(Key::Left, false, bounds);
+    }
+    assert_eq!(on.client_preview(), None);
 }
 
 #[test]

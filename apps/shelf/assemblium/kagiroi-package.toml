@@ -1,0 +1,22 @@
+format = "kagiroi-package-v1"
+name = "assemblium"
+version = "0.10.1"
+kind = "elf"
+arch = "aarch64"
+runtime = "linux"
+apply = "next-launch"
+layout = "prefix"
+about = "手元のHTMLをプレビュー。本文やリンクも抽出"
+
+[source]
+type = "local-dev"
+
+[[entry]]
+path = "bin/assemblium"
+command = "assemblium"
+app = "Assemblium"
+icon = "share/icon.png"
+
+[caps]
+display = true
+fs = ["home:ro", "work:ro"]

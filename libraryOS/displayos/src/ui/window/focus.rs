@@ -742,6 +742,17 @@ pub(crate) fn restore_spatial_pixels(win: &Window) -> bool {
     state.restore_city(dest, &layout)
 }
 
+/// The desk the shell is now: its sky follows the desktop's clock.
+fn desk_now(ui: &shell::ShellUiV1) -> Option<shell::ShellDeskV1> {
+    ui.desk.then(|| {
+        shell::ShellDeskV1::at(
+            crate::ui::shell_feed::wall_clock_s(),
+            shell::shell_config().utc_offset_min,
+            shell::shell_dock_room(&shell::shell_config().dock),
+        )
+    })
+}
+
 fn dawn_shell_layout(w: usize, h: usize) -> Option<ShellLayoutV1> {
     let console = crate::ui::terminal::surface_console_visible()
         && !crate::ui::shell_feed::dedicated_terminal_window();
@@ -751,6 +762,7 @@ fn dawn_shell_layout(w: usize, h: usize) -> Option<ShellLayoutV1> {
     crate::ui::terminal::dawn_shell_layout(w, h, console).map(|layout| {
         layout
             .with_chrome(window_chrome())
+            .with_desk(desk_now(&ui))
             .with_panes(ui.panes)
             .with_view(ui.view)
             .with_cinema(ui.spatial.cinema && !ui.edit)
@@ -770,6 +782,7 @@ pub fn shell_panes_fit(panes: shell::ShellPanesV1) -> bool {
         |layout| {
             layout
                 .with_chrome(window_chrome())
+                .with_desk(desk_now(&shell::shell_ui()))
                 .with_panes(Some(panes))
                 .paned()
         },
@@ -837,7 +850,12 @@ fn shell_contact_at(
             | shell::ShellHitV1::Scroll
             | shell::ShellHitV1::Header(_)
     );
-    if !carrying && crate::ui::compositor::topmost_at(x, y) != Some(6) {
+    // An open sheet has every press, also where windows lie in view under it.
+    let covered = ui.palette.is_none()
+        && (crate::ui::compositor::topmost_at(x, y) != Some(6)
+            || crate::ui::shell_welcome::is_open()
+            || crate::ui::shell_bar::covers(x, y));
+    if !carrying && covered {
         return (hit, None);
     }
     // What the surface shows, in the pointer state asked about.
@@ -887,7 +905,7 @@ fn shell_contact_at(
 }
 
 /// Where the screen's (`x`, `y`) lies on the shell's surface.
-fn shell_surface_point(x: i32, y: i32) -> Option<(i32, i32)> {
+pub fn shell_surface_point(x: i32, y: i32) -> Option<(i32, i32)> {
     let mut at = None;
     crate::ui::compositor::with_window_mut(6, |w| {
         let cr = w.client_rect();
@@ -943,6 +961,7 @@ pub fn shell_panel_pointer(edges: &crate::ui::pointer::Edges, lost: bool) -> boo
     // While the palette is open the shell owns every press.
     let mut consumed = ui.pressed != ShellHitV1::None;
     let mut composed = false;
+    let mut signed = None;
     let acted = !edges.is_empty();
     for &(x, y, down) in edges {
         if !down && ui.pressed == ShellHitV1::None {
@@ -973,6 +992,11 @@ pub fn shell_panel_pointer(edges: &crate::ui::pointer::Edges, lost: bool) -> boo
         let cfg = shell::shell_config();
         // Where the press came up, for a sample that takes a drag.
         ui = parts_pointed(ui, x, y);
+        if let ShellHitV1::Sign(sign) = hit
+            && ui.pressed == hit
+        {
+            signed = Some(sign);
+        }
         let outcome = shell::shell_release(cfg, ui, hit);
         ui = outcome.ui;
         // Picking an entry of the open palette is the palette's doing,
@@ -980,7 +1004,9 @@ pub fn shell_panel_pointer(edges: &crate::ui::pointer::Edges, lost: bool) -> boo
         let source = match hit {
             ShellHitV1::PaletteRow(_) => shell::ShellChangeSourceV1::Palette,
             ShellHitV1::SettingsSection(_)
+            | ShellHitV1::SettingsFound(_)
             | ShellHitV1::SettingsRow(_)
+            | ShellHitV1::SettingsPick(..)
             | ShellHitV1::SettingsStep(..)
             | ShellHitV1::SettingsButton(_) => shell::ShellChangeSourceV1::Settings,
             _ => shell::ShellChangeSourceV1::Pointer,
@@ -1004,6 +1030,21 @@ pub fn shell_panel_pointer(edges: &crate::ui::pointer::Edges, lost: bool) -> boo
     {
         crate::ui::terminal::surface_scroll_history_to(usize::from(back));
     }
+    // A number held in the settings is what the pointer stands at, from the
+    // press on.
+    if (moved || acted)
+        && matches!(ui.pressed, ShellHitV1::SettingsPick(..))
+        && let Some(layout) = shell_shown_layout()
+        && let Some((x, _)) = shell_surface_point(cx, cy)
+    {
+        let cfg = shell::shell_config();
+        if let Some(outcome) = shell::shell_settings_dragged(&layout, cfg, ui, x) {
+            ui = outcome.ui;
+            let source = shell::ShellChangeSourceV1::Settings;
+            composed |= crate::ui::shell_palette::carry_out(cfg, &outcome, source);
+            PRESS_GENERATION.store(shell::shell_config_generation(), Ordering::Relaxed);
+        }
+    }
     // What happened to a panel's grip, for its dots to move from.
     ui = shell::shell_grip_moment(
         &before,
@@ -1017,6 +1058,9 @@ pub fn shell_panel_pointer(edges: &crate::ui::pointer::Edges, lost: bool) -> boo
         let mut after = shell::shell_ui();
         after.hover = shell_hit_at(cx, cy, &after);
         crate::ui::shell_palette::settle(shell::shell_ui(), after, false);
+    }
+    if let Some(sign) = signed {
+        crate::ui::shell_bar::pressed(sign);
     }
     consumed
 }
@@ -1177,9 +1221,10 @@ pub fn end_shell_animation() {
 
 /// Lets the terminal draw again, unless something still lies over it,
 /// moves it or stands in its place: the open palette, a layout on its way
-/// to the next one, or another view in the work area. A tile is one for the
-/// first terminal, which has its place there; a terminal in a window of its
-/// own draws in that window, and a tile may be it.
+/// to the next one, or another view in the work area. A tile and the home
+/// are such views for the first terminal, which has its place there; a
+/// terminal in a window of its own draws in that window, and a tile may be
+/// it.
 pub fn shell_release_terminal() {
     let ui = shell::shell_ui();
     let in_view = match ui.view {
@@ -1190,7 +1235,9 @@ pub fn shell_release_terminal() {
             not(target_arch = "wasm32")
         ))]
         shell::ShellViewV1::Reader => false,
-        shell::ShellViewV1::Tile => crate::ui::terminal::active_session() != 0,
+        shell::ShellViewV1::Tile | shell::ShellViewV1::Home => {
+            crate::ui::terminal::active_session() != 0
+        }
         shell::ShellViewV1::Windows
         | shell::ShellViewV1::System
         | shell::ShellViewV1::Processes
@@ -1213,10 +1260,12 @@ pub fn shell_release_terminal() {
 }
 
 /// Another terminal became the active one: whether it may draw is decided
-/// anew, as under a tile only the first one may not.
+/// anew, as under a tile and at home only the first one may not.
 pub fn shell_terminal_switched() {
-    if shell::shell_ui().view == shell::ShellViewV1::Tile
-        && crate::ui::terminal::active_session() == 0
+    if matches!(
+        shell::shell_ui().view,
+        shell::ShellViewV1::Tile | shell::ShellViewV1::Home
+    ) && crate::ui::terminal::active_session() == 0
     {
         crate::ui::terminal::surface_hold(true);
     } else {
@@ -1261,6 +1310,7 @@ struct ShellInkCache {
     motion: Option<(u64, u32)>,
     backdrop: u64,
     frame: crate::drivers::virtio_gpu::DawnInkFrame,
+    sky: Option<shell::ShellDrawList>,
     resident: bool,
 }
 static INK_CACHE: crate::util::sync::Mutex<Option<alloc::boxed::Box<ShellInkCache>>> =
@@ -1332,10 +1382,19 @@ pub(crate) fn shell_ink_frame(win: &Window) -> Option<crate::drivers::virtio_gpu
     } else {
         shell::ShellFrameMotion::REST
     };
-    let mut list = shell::ShellDrawList::new(
-        usize::try_from(layout.w).ok()?,
-        usize::try_from(layout.h).ok()?,
-    );
+    // The ink owner also owns the static brushes, so a live code change
+    // drops both. Record reference frames from scratch.
+    let sky = cache
+        .as_mut()
+        .filter(|v| !reference_needed && v.layout == *layout && v.backdrop == generation)
+        .and_then(|v| v.sky.take());
+    let mut list = match sky {
+        Some(list) => list,
+        None => shell::ShellDrawList::new(
+            usize::try_from(layout.w).ok()?,
+            usize::try_from(layout.h).ok()?,
+        ),
+    };
     list.resident_world = resident;
     let mut list =
         shell::shell_draw_list_onto(list, layout, snapshot, source, motion, None, |_| true)?;
@@ -1386,6 +1445,11 @@ pub(crate) fn shell_ink_frame(win: &Window) -> Option<crate::drivers::virtio_gpu
         Some(q) => list.passage_vertices(q)?,
         None => list.native_vertices()?,
     });
+    let sky = if reference_needed {
+        None
+    } else {
+        list.take_sky()
+    };
     // Only the day camera needs the atlas extension. A missing tier leaves
     // the ordinary ink material intact and the sky shader draws the horizon.
     let extension = if world.is_some_and(|view| view.layer == 4) {
@@ -1417,6 +1481,7 @@ pub(crate) fn shell_ink_frame(win: &Window) -> Option<crate::drivers::virtio_gpu
         clouds,
         passage,
         vertices,
+        trail: alloc::vec::Vec::new(),
         hole: layout
             .term
             .filter(|_| !crate::ui::terminal::surface_held())
@@ -1437,6 +1502,7 @@ pub(crate) fn shell_ink_frame(win: &Window) -> Option<crate::drivers::virtio_gpu
         motion: clock,
         backdrop: generation,
         resident,
+        sky,
         frame: frame.clone(),
     }));
     Some(frame)
@@ -2324,10 +2390,7 @@ pub fn shell_boot_tick(win: &mut Window) -> Option<DawnDirtySetV1> {
 /// step. A key ends it at once.
 pub fn shell_boot_replay() -> bool {
     let ui = shell::shell_ui();
-    if !shell::shell_config().motion
-        || ui.palette.is_some()
-        || ui.view != shell::ShellViewV1::Terminal
-    {
+    if !shell::shell_config().motion || ui.palette.is_some() || ui.view != ui.stage() {
         return false;
     }
     let startup = crate::ui::shell_feed::startup();
@@ -2785,9 +2848,7 @@ pub fn shell_ambient_interval_ms(now_ms: u64) -> Option<u64> {
         .newest()
         .is_some_and(|n| now_ms.saturating_sub(n.at_ms) < shell::SHELL_NOTICE_ARRIVE_MS + 200);
     let ui = shell::shell_ui();
-    let wave = ui
-        .ripple
-        .is_some_and(|p| now_ms.saturating_sub(p.at_ms) < shell::SHELL_RIPPLE_MS + 100);
+    let wave = ui.ripple.is_some_and(|press| press.runs(now_ms));
     let grip = shell::shell_grip_moving(&ui, now_ms);
     // A point of a seat lights up, or what waits comes up.
     let seats = shell::shell_mac_stirs(&shown.mac, now_ms);
@@ -2801,17 +2862,29 @@ pub fn shell_ambient_interval_ms(now_ms: u64) -> Option<u64> {
     let flight = ui.view == shell::ShellViewV1::City
         && ui.palette.is_none()
         && (ui.spatial.moving(now_ms) || ui.spatial.moving(shown.anim_ms));
-    Some(if arriving || wave || grip || seats || parts || flight {
-        16
-    } else if matches!(
-        ui.view,
-        shell::ShellViewV1::Updates | shell::ShellViewV1::City
-    ) && shell::shell_updates_stir(shown)
-    {
-        33
-    } else {
-        160
-    })
+    // What was chosen in the updates view comes onto its stage, and the
+    // pieces of the settings go over to what was chosen there.
+    let chosen = {
+        let mut now = *shown;
+        now.anim_ms = now_ms.max(1);
+        now.ui = ui;
+        shell::shell_updates_moving(&now)
+            || shell::shell_settings_moving(&now)
+            || shell::shell_system_moving(&now)
+    };
+    Some(
+        if arriving || wave || grip || seats || parts || flight || chosen {
+            16
+        } else if matches!(
+            ui.view,
+            shell::ShellViewV1::Updates | shell::ShellViewV1::City
+        ) && shell::shell_updates_stir(shown)
+        {
+            33
+        } else {
+            160
+        },
+    )
 }
 
 /// True while a window is arriving or leaving on the shell's surface.
@@ -2863,7 +2936,10 @@ pub fn shell_fx_begin(
         let (cx, cy) = crate::ui::terminal::surface_caret_px();
         (term.x + cx.min(term.w), term.y + cy.min(term.h))
     });
-    let origin = shell::shell_fx_origin(&layout, state.frame(), id, caret);
+    // From the sign it was started from, where there is a dock, and back
+    // into it.
+    let origin = crate::ui::shell_dock::origin_of(id)
+        .unwrap_or_else(|| shell::shell_fx_origin(&layout, state.frame(), id, caret));
     let look = window_chrome();
     let fx = shell::ShellFxV1 {
         kind: if enter {

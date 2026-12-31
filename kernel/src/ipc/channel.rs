@@ -277,6 +277,23 @@ impl Drop for Charge {
 /// one has 0, which a personality may show as 1).
 static NUMBERS: AtomicU64 = AtomicU64::new(2);
 
+/// The number may still name a retained range. Never wrap into a live
+/// identity, even when its last descriptor is being detached.
+fn next_number(numbers: &AtomicU64) -> Result<u64, Refusal> {
+    numbers
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| Refusal::Quota)
+}
+
+#[test]
+fn an_exhausted_channel_counter_never_reissues_a_number() {
+    let numbers = AtomicU64::new(u64::MAX - 1);
+    assert_eq!(next_number(&numbers), Ok(u64::MAX - 1));
+    assert_eq!(next_number(&numbers), Err(Refusal::Quota));
+    assert_eq!(next_number(&numbers), Err(Refusal::Quota));
+    assert_eq!(numbers.load(Ordering::Relaxed), u64::MAX);
+}
+
 pub(crate) struct Channel<O = (), S = ()> {
     /// Its own number since the start, the same at both ends: only the
     /// Kernel can tell whether two descriptors name one channel.
@@ -298,6 +315,9 @@ pub(crate) struct Channel<O = (), S = ()> {
     /// the server's process.
     #[allow(dead_code, reason = "read by the Kernel's adapter, not the host tests")]
     pub(crate) service: Option<u32>,
+    /// The domain of an unrestricted maker of a one-way byte stream: its
+    /// user may open either direction again there.
+    maker: Option<u64>,
     /// An entry of the table of names is owned by each end.
     named: [AtomicBool; 2],
     _charge: Option<Charge>,
@@ -350,9 +370,9 @@ impl<O: Clone, S: Clone> Channel<O, S> {
         creators: [Option<S>; 2],
         private: Option<(u32, u32)>,
         charge: Option<Charge>,
-    ) -> Self {
-        Self {
-            number: NUMBERS.fetch_add(1, Ordering::Relaxed),
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            number: next_number(&NUMBERS)?,
             into: [
                 Arc::new(Mutex::new(Pipe::new())),
                 Arc::new(Mutex::new(Pipe::new())),
@@ -364,14 +384,20 @@ impl<O: Clone, S: Clone> Channel<O, S> {
             creators,
             private,
             service: None,
+            maker: None,
             named: [AtomicBool::new(false), AtomicBool::new(false)],
             _charge: charge,
-        }
+        })
     }
 
     /// The channel a confined caller made to the service it was nominated.
     pub(crate) fn reaching(mut self, server: Option<u32>) -> Self {
         self.service = server;
+        self
+    }
+
+    pub(crate) fn made_in(mut self, domain: Option<u64>) -> Self {
+        self.maker = domain;
         self
     }
 
@@ -386,6 +412,42 @@ impl<O: Clone, S: Clone> Channel<O, S> {
 
     pub(crate) fn rights_of(&self, end: End) -> u8 {
         self.rights[index(end)].load(Ordering::Acquire)
+    }
+
+    /// One byte queue, no record stream. Both endpoints name it even
+    /// after narrowing. Only the direction backed by that queue and the
+    /// endpoint's current rights is available for new claims.
+    pub(crate) fn byte_stream(&self, end: End) -> Option<(u64, bool, bool)> {
+        let receives = self.capacity[index(end)] != 0;
+        let sends = self.capacity[index(end.peer())] != 0;
+        if receives == sends || self.takes_records() {
+            return None;
+        }
+        let rights = self.rights_of(end);
+        Some((
+            self.number,
+            receives && rights & RECV != 0,
+            sends && rights & SEND != 0,
+        ))
+    }
+
+    /// The end of this byte stream that a new description with a word
+    /// `serves` answers for uses, for a holder of `end` in `domain`: its own
+    /// end, or the other one where the maker's user holds it too.
+    pub(crate) fn reopened(
+        &self,
+        end: End,
+        domain: u64,
+        serves: impl Fn(bool, bool) -> bool,
+    ) -> Option<End> {
+        let fits = |end| {
+            self.byte_stream(end)
+                .is_some_and(|(_, receives, sends)| serves(receives, sends))
+        };
+        if fits(end) {
+            return Some(end);
+        }
+        (self.maker == Some(domain) && fits(end.peer())).then(|| end.peer())
     }
 
     /// Whether a holder keeps `end` (a table entry, a record, an entry of
@@ -801,7 +863,7 @@ impl<O: Clone, S: Clone> Channel<O, S> {
 
     #[cfg(test)]
     pub(crate) fn new(capacity: [usize; 2], rights: [u8; 2]) -> Self {
-        Self::with_records(capacity, rights, 0, [None, None], None, None)
+        Self::with_records(capacity, rights, 0, [None, None], None, None).unwrap()
     }
 
     #[cfg(test)]

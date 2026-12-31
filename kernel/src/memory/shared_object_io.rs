@@ -1,27 +1,29 @@
 //! Bounded copies for a retained memory object. User memory is never
 //! accessed under the backing object's lock.
 use super::{io_copy, shared_object::SharedObject};
-use crate::sync::Mutex;
-use alloc::vec::Vec;
+use crate::{storage::read_cursor::ReadCursor, sync::Mutex};
+use alloc::{borrow::Cow, vec::Vec};
 
 pub(crate) fn read<F>(
     object: &Mutex<SharedObject<F>>,
-    call: usize,
-    position: usize,
+    cursor: &ReadCursor,
+    offset: Option<usize>,
     destination: u64,
     limit: usize,
-) -> Result<usize, isize> {
-    let data = object.lock().read_at(position, limit)?;
-    if !data.is_empty() {
-        io_copy::write_current(call, destination, &data)?;
-    }
-    Ok(data.len())
+) -> Result<isize, isize> {
+    cursor.transfer(destination, offset, |start| {
+        let data = object.lock().read_at(start, limit)?;
+        let end = start + data.len();
+        Ok((Cow::Owned(data), end))
+    })
 }
 
 pub(crate) fn write<F>(
     object: &Mutex<SharedObject<F>>,
+    cursor: &ReadCursor,
+    offset: Option<usize>,
+    append: bool,
     call: usize,
-    position: usize,
     source: u64,
     count: usize,
 ) -> Result<usize, isize> {
@@ -34,6 +36,11 @@ pub(crate) fn write<F>(
         .map_err(|_| -abi::errno::ENOMEM)?;
     bytes.resize(count, 0);
     io_copy::read_current(call, source, &mut bytes)?;
-    object.lock().write_at(position, &bytes)?;
+    cursor.advance_write(offset, |position| {
+        let mut locked = object.lock();
+        let start = if append { locked.len() } else { position };
+        locked.write_at(start, &bytes)?;
+        Ok(start + count)
+    })?;
     Ok(count)
 }

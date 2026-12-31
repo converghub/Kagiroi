@@ -84,6 +84,7 @@ fn tab_offers_the_fixed_words_further_into_the_line() {
     );
     assert_eq!(words("shell theme pa", &none), ["paper"]);
     assert_eq!(words("shell side ", &none), ["left", "right", "hidden"]);
+    assert_eq!(words("shell frame ", &none), ["auto", "desk", "bench"]);
     assert_eq!(words("shell tool light ", &none), ["on", "off"]);
     assert_eq!(
         words("shell panel frame ", &none),

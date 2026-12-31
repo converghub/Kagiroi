@@ -22,10 +22,12 @@
 use crate::model::{
     ArtifactRefV1, ExecuteProfileV1, MAX_REQUEST_BYTES, TaskError, TaskEventV1, TaskSnapshotV1,
     TaskState, TaskWorkV1, VerificationProfileV1, absolute_path, cli_identifier, event_kind_name,
-    safe_relative_path, sha256, validate_task_id,
+    safe_relative_path, sha256, validate_paths, validate_task_id,
 };
 pub use crate::presence::OWNER_PRESENCE_SCHEMA;
-use crate::presence::{AdmitResidentBinding, AssignWriterBinding, GrantV1, PresenceBinding};
+use crate::presence::{
+    AdmitResidentBinding, AssignWriterBinding, GrantV1, PresenceBinding, RunBootCheckBinding,
+};
 use crate::store::{FileTaskStore, MAX_EVENTS};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -420,22 +422,45 @@ pub struct ExecuteInputV1 {
 #[serde(rename_all = "snake_case")]
 pub enum InteractPanelV1 {
     Progress,
+    /// What the resident thinks should be done next: the owner reads it and
+    /// may make a Task of it.
+    NextWork,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InteractActionV1 {
     Message,
+    Propose,
 }
 
-/// A message on a shared panel: the progress panel only, at most 2 KiB. It is
-/// shown, never read as an instruction or a grant (A28).
+/// A message on a shared panel, at most 2 KiB: progress, or a proposal of the
+/// next work with the places it would change. It is shown, never read as an
+/// instruction or a grant (A28): a proposal makes no Task, and nothing of the
+/// repository is looked up for it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InteractInputV1 {
     pub panel: InteractPanelV1,
     pub action: InteractActionV1,
     pub text: String,
+    /// `next_work` only: paths a create v4 would take as its `path_scope`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_scope: Option<Vec<String>>,
+}
+
+impl InteractInputV1 {
+    fn valid(&self) -> bool {
+        prose_valid(&self.text, MAX_INTERACT_TEXT_BYTES)
+            && match (self.panel, self.action) {
+                (InteractPanelV1::Progress, InteractActionV1::Message) => self.path_scope.is_none(),
+                (InteractPanelV1::NextWork, InteractActionV1::Propose) => self
+                    .path_scope
+                    .as_deref()
+                    .is_some_and(|paths| validate_paths(paths, 32).is_ok()),
+                _ => false,
+            }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -577,7 +602,7 @@ impl OperationInputV1 {
             Self::Execute(input) => (1..=3_600_000).contains(&input.max_wall_time_ms),
             Self::Consult(input) | Self::ConsultCodex(input) => input.valid(),
             Self::ReportMeasurement(input) => input.valid(),
-            Self::Interact(input) => prose_valid(&input.text, MAX_INTERACT_TEXT_BYTES),
+            Self::Interact(input) => input.valid(),
             Self::Handoff(input) => {
                 subject_id_valid(&input.to_subject)
                     && prose_valid(&input.summary_utf8, MAX_HANDOFF_SUMMARY_BYTES)
@@ -930,6 +955,7 @@ pub enum PresencePurposeV1 {
     AdmitResident,
     AssignWriter,
     ExpandGrant,
+    RunBootCheck,
     RememberConnection,
     RegisterPresenceCredential,
 }
@@ -1129,6 +1155,24 @@ pub fn writer_binding_sha256(
     sha256(&writer_binding(task_id, subject_id, writer_epoch, operations).digest_input())
 }
 
+/// The binding of the owner's boot check of one fixed candidate: exactly the
+/// diff the owner read, on the Task's base commit, and which run of the check
+/// it is, so a record never starts another run.
+pub fn boot_check_binding(
+    task_id: &str,
+    fixed: &FixedCandidateV1,
+    source_commit: &str,
+) -> PresenceBinding {
+    PresenceBinding::RunBootCheck(RunBootCheckBinding {
+        task_id: task_id.into(),
+        fix_id: fixed.fix_id.clone(),
+        verification_id: fixed.verification_id.clone(),
+        diff_sha256: fixed.diff_sha256.clone(),
+        source_commit: source_commit.into(),
+        run: fixed.next_boot_run(),
+    })
+}
+
 // ---- The Task's resident state (contract 4.1, 5).
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1260,10 +1304,40 @@ pub enum VerificationOutcomeV1 {
     Unknown,
     /// The candidate changes what decides its verdict (A25): it cannot pass.
     EvaluatorChanged,
+    /// Every check the server may run on its own passed, and the change also
+    /// needs the OS booted: not passed. Only the owner starts that check
+    /// (`resident_boot_check_progressed`), and its result replaces this one.
+    BootCheckRemaining,
+    /// The host gates passed, but the boot target could not be established.
+    /// There is no verdict on the change and a fresh owner grant is needed.
+    BootInconclusive,
     /// The server generation ended while it ran (contract 10): not passed,
     /// not verified. The next generation runs it again once, under the same
     /// fix and verification IDs; its result replaces this one.
     CancelledGenerationEnd,
+}
+
+/// Where the owner's boot check of a fixed candidate stands. Its result is
+/// the fix's own (`resident_verification_finished`), which ends it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BootCheckStageV1 {
+    /// The owner read the change and allowed one run, with presence.
+    Granted,
+    Started,
+    /// The owner asked a started run to stop.
+    StopRequested,
+    /// It ended without a result: the fix is as it was, and the owner may
+    /// allow another run.
+    Stopped,
+    /// It ended with a result, the fix's verification.
+    Finished,
+}
+
+impl BootCheckStageV1 {
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Granted | Self::Started | Self::StopRequested)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1334,6 +1408,55 @@ pub struct FixedCandidateV1 {
     pub diff_sha256: String,
     pub verification_id: String,
     pub verification: Option<CandidateVerificationV1>,
+    /// Bounded public diagnostic for this result only, not the host logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_report: Option<ArtifactRefV1>,
+    /// The owner's boot check of it, once one was allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_check: Option<BootCheckStateV1>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BootCheckStateV1 {
+    /// Which allowed run this is, from 1.
+    pub run: u32,
+    pub stage: BootCheckStageV1,
+}
+
+impl FixedCandidateV1 {
+    /// The number of the next run the owner may allow.
+    pub fn next_boot_run(&self) -> u32 {
+        self.boot_check
+            .map_or(1, |check| check.run.saturating_add(1))
+    }
+
+    pub fn boot_check_open(&self) -> bool {
+        self.boot_check.is_some_and(|check| check.stage.is_open())
+    }
+
+    /// Whether the owner may allow a run now: every check the server runs on
+    /// its own passed, and the owner's run has not: never run, stopped, or
+    /// run and failed (that run boots an OS on a shared Mac: the owner may
+    /// see whether it fails again).
+    pub fn boot_check_due(&self) -> bool {
+        !self.boot_check_open()
+            && self
+                .verification
+                .is_some_and(|result| self.boot_check_missing(result))
+    }
+
+    /// Whether `result`, this fix's standing one, lacks only a boot check
+    /// that passes. A fix gets a boot check only when it was due.
+    fn boot_check_missing(&self, result: CandidateVerificationV1) -> bool {
+        match result.outcome {
+            VerificationOutcomeV1::BootCheckRemaining => true,
+            VerificationOutcomeV1::Failed | VerificationOutcomeV1::BootInconclusive => {
+                self.boot_check.is_some()
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1424,6 +1547,11 @@ impl ExternalResidentStateV1 {
 
     fn has_open_operation(&self) -> bool {
         self.operations.iter().any(|entry| entry.state.is_open())
+    }
+
+    /// The fix whose boot check is allowed or runs, if any: one at a time.
+    pub fn open_boot_check(&self) -> Option<&FixedCandidateV1> {
+        self.fixed.iter().find(|fixed| fixed.boot_check_open())
     }
 }
 
@@ -1757,6 +1885,20 @@ pub struct ResidentVerificationFinishedV1 {
     pub evidence_refs: Vec<ArtifactRefV1>,
 }
 
+/// A step of the owner's boot check of one fixed candidate. `granted`
+/// carries the owner's presence, bound to exactly that candidate's diff and
+/// this run; `stopped` says why; nothing else carries either.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentBootCheckProgressedV1 {
+    pub fix_id: String,
+    pub verification_id: String,
+    pub run: u32,
+    pub stage: BootCheckStageV1,
+    pub reason: Option<String>,
+    pub presence: Option<OwnerPresenceRecordV1>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ResidentHandoffProgressedV1 {
@@ -1935,7 +2077,10 @@ pub(crate) fn apply_event(
         }
         TaskEventV1::CancellationRequested => next.cancel_requested = true,
         TaskEventV1::TaskCancelled => {
-            if previous.active_step.is_some() || state.has_open_operation() {
+            if previous.active_step.is_some()
+                || state.has_open_operation()
+                || state.open_boot_check().is_some()
+            {
                 return Err(refused("cancel_with_open_effect"));
             }
             next.cancel_requested = true;
@@ -2036,11 +2181,15 @@ pub(crate) fn apply_event(
                 diff_sha256: fixed.diff_sha256.clone(),
                 verification_id: fixed.verification_id.clone(),
                 verification: None,
+                failure_report: None,
+                boot_check: None,
             });
         }
         TaskEventV1::ResidentVerificationFinished(finished) => {
             // A result while the fix's validate runs: its first, or the one
-            // of its run again after a generation end (contract 10).
+            // of its run again after a generation end (contract 10). Later
+            // only the result of the boot check the owner allowed, once it
+            // started, where that check was all that was missing.
             let running = state.operations.iter().any(|entry| {
                 entry.operation == OperationKindV1::Validate
                     && entry.state == OperationStateV1::Started
@@ -2052,25 +2201,54 @@ pub(crate) fn apply_event(
                     && fixed.verification_id == finished.verification_id
                     && match fixed.verification {
                         None => true,
+                        Some(result)
+                            if result.outcome == VerificationOutcomeV1::CancelledGenerationEnd =>
+                        {
+                            running
+                        }
                         Some(result) => {
-                            result.outcome == VerificationOutcomeV1::CancelledGenerationEnd
-                                && running
+                            fixed.boot_check_missing(result)
+                                && fixed.boot_check.is_some_and(|check| {
+                                    matches!(
+                                        check.stage,
+                                        BootCheckStageV1::Started | BootCheckStageV1::StopRequested
+                                    )
+                                })
+                                && matches!(
+                                    finished.outcome,
+                                    VerificationOutcomeV1::Completed
+                                        | VerificationOutcomeV1::Failed
+                                        | VerificationOutcomeV1::BootInconclusive
+                                )
                         }
                     }
             }) else {
                 return Err(refused("verification_target"));
             };
             if (finished.passed && finished.outcome != VerificationOutcomeV1::Completed)
+                || (finished.outcome == VerificationOutcomeV1::BootInconclusive
+                    && !fixed.boot_check_open())
                 || (finished.outcome == VerificationOutcomeV1::CancelledGenerationEnd && !running)
                 || finished.evidence_refs.len() > MAX_RESULT_REFS
                 || !finished.evidence_refs.iter().all(artifact_ref_valid)
             {
                 return Err(refused("verification_result"));
             }
+            fixed.failure_report = finished
+                .evidence_refs
+                .iter()
+                .find(|item| !finished.passed && item.name.ends_with("-cycle-failure.json"))
+                .cloned();
             fixed.verification = Some(CandidateVerificationV1 {
                 passed: finished.passed,
                 outcome: finished.outcome,
             });
+            if let Some(check) = fixed.boot_check.as_mut() {
+                check.stage = BootCheckStageV1::Finished;
+            }
+        }
+        TaskEventV1::ResidentBootCheckProgressed(progressed) => {
+            boot_check_state(previous, &mut state, progressed, ending, digest)?
         }
         TaskEventV1::ResidentHandoffProgressed(progressed) => {
             handoff_state(previous, &mut state, progressed, ending)?
@@ -2112,6 +2290,10 @@ fn grows(event: &TaskEventV1) -> bool {
         | TaskEventV1::ResidentReviewWithdrawn
         | TaskEventV1::ApprovalRequested { .. }
         | TaskEventV1::ApprovalGranted { .. } => true,
+        TaskEventV1::ResidentBootCheckProgressed(progressed) => matches!(
+            progressed.stage,
+            BootCheckStageV1::Granted | BootCheckStageV1::Started | BootCheckStageV1::StopRequested
+        ),
         TaskEventV1::ResidentWriterAssigned(assigned) => assigned.subject_id.is_some(),
         TaskEventV1::ResidentHandoffProgressed(progressed) => {
             progressed.stage != HandoffStageV1::Aborted
@@ -2121,8 +2303,8 @@ fn grows(event: &TaskEventV1) -> bool {
 }
 
 /// Events a v4 Task may still need to end from where it is: its
-/// cancellation request, its expiry, the end of each open operation, the
-/// owner's resolution of each unknown result (7.3) and `task_cancelled` (or
+/// cancellation request, its expiry, the end of each open operation and of an
+/// open boot check, the owner's resolution of each unknown result (7.3) and `task_cancelled` (or
 /// `task_quarantined`). Owner changes, new operations and other growth are
 /// taken only while these still fit under the store's event limit, so a
 /// cancellation, an expiry, closing what is open and resolving what is
@@ -2139,7 +2321,8 @@ fn closing_events(task: &TaskSnapshotV1, state: &ExternalResidentStateV1) -> u64
         .map(|entry| entry.operation.closing_events())
         .sum();
     let unknown = state.blocked_by_unknown.len() as u64;
-    requests + open + unknown + 1
+    let boot_check = u64::from(state.open_boot_check().is_some());
+    requests + open + unknown + boot_check + 1
 }
 
 /// Whether `extra` events of growth still leave room for the Task's end.
@@ -2160,7 +2343,11 @@ fn status_of(task: &TaskSnapshotV1, state: &ExternalResidentStateV1) -> External
         TaskState::AwaitingApproval | TaskState::Applying | TaskState::Executing
     ) {
         ExternalStatusV1::AwaitingReview
-    } else if state.fixed.iter().any(|fixed| fixed.verification.is_none()) {
+    } else if state
+        .fixed
+        .iter()
+        .any(|fixed| fixed.verification.is_none() || fixed.boot_check_open())
+    {
         ExternalStatusV1::Verifying
     } else if state.has_open_operation() {
         ExternalStatusV1::Operating
@@ -2267,6 +2454,69 @@ fn change_grant_state(
     }
     resident.grant_epoch = change.grant_epoch;
     state.grant_epoch = change.grant_epoch;
+    Ok(())
+}
+
+/// One step of a boot check. Only the owner's presence allows a run, of the
+/// one fixed candidate it is bound to, while that check is all its
+/// verification lacks and the candidate is still at that revision; each
+/// further step follows the one before it in the same run.
+fn boot_check_state(
+    previous: &TaskSnapshotV1,
+    state: &mut ExternalResidentStateV1,
+    progressed: &ResidentBootCheckProgressedV1,
+    ending: bool,
+    digest: &mut impl FnMut(&[u8]) -> Result<String, TaskError>,
+) -> Result<(), TaskError> {
+    use BootCheckStageV1::{Finished, Granted, Started, StopRequested, Stopped};
+    let one_open = state.open_boot_check().is_some();
+    let revision = state.workspace_revision;
+    let Some(fixed) = state.fixed.iter_mut().find(|fixed| {
+        fixed.fix_id == progressed.fix_id && fixed.verification_id == progressed.verification_id
+    }) else {
+        return Err(refused("boot_check_target"));
+    };
+    let at = fixed
+        .boot_check
+        .filter(|check| check.run == progressed.run)
+        .map(|check| check.stage);
+    let allowed = match progressed.stage {
+        Granted => {
+            let binding = digest(
+                &boot_check_binding(&previous.task_id, fixed, &previous.request.source.commit)
+                    .digest_input(),
+            )?;
+            !ending
+                && previous.state == TaskState::Ready
+                && !one_open
+                && fixed.boot_check_due()
+                && fixed.workspace_revision == revision
+                && progressed.run == fixed.next_boot_run()
+                && progressed.presence.as_ref().is_some_and(|presence| {
+                    presence
+                        .check_bound(PresencePurposeV1::RunBootCheck, &binding)
+                        .is_ok()
+                })
+        }
+        Started => !ending && previous.state == TaskState::Ready && at == Some(Granted),
+        StopRequested => at == Some(Started),
+        Stopped => at.is_some_and(BootCheckStageV1::is_open),
+        Finished => false,
+    };
+    if !allowed
+        || progressed.presence.is_some() != (progressed.stage == Granted)
+        || progressed.reason.is_some() != (progressed.stage == Stopped)
+        || progressed
+            .reason
+            .as_deref()
+            .is_some_and(|reason| !event_kind_name(reason))
+    {
+        return Err(refused("boot_check"));
+    }
+    fixed.boot_check = Some(BootCheckStateV1 {
+        run: progressed.run,
+        stage: progressed.stage,
+    });
     Ok(())
 }
 
@@ -3112,10 +3362,6 @@ pub fn generation_admits(
     Ok(())
 }
 
-/// The budget contract 10 gives an operation: 5 s for write, interact, leave
-/// and cancel; the requested time for execute; for validate its profile's
-/// bound ([`validate_budget_ms`]) within what is left of the Task's wall
-/// budget; for handoff a fixed bound covering the old writer's stop.
 /// How long one verification of a profile may run (contract 10, "validate
 /// がプロファイルの上限"): `cargo test` of the Task's crate, or the
 /// repository's development cycle.
@@ -3126,27 +3372,57 @@ pub fn validate_budget_ms(profile: VerificationProfileV1) -> u64 {
     }
 }
 
+/// How long an accepted run may wait for its start beside its own budget
+/// (contract 10): one whole generation. Its deadline is its acceptance, this
+/// and its budget, so waiting behind other Tasks' runs costs it none of the
+/// time it asked for, and it still never waits without an end.
+pub const RUN_WAIT_MS: u64 = 3_600_000;
+
+/// The budget of an operation the host's dispatcher runs; `None` for the
+/// ones that are settled without a run.
+fn run_budget_ms(task: &TaskSnapshotV1, input: &OperationInputV1) -> Option<u64> {
+    match input {
+        OperationInputV1::Execute(execute) => Some(execute.max_wall_time_ms),
+        OperationInputV1::Validate(_) => Some(validate_budget_ms(match &task.request.work {
+            TaskWorkV1::ExternalResident { profile, .. } => *profile,
+            _ => VerificationProfileV1::RustCargoTest,
+        })),
+        OperationInputV1::Consult(_) | OperationInputV1::ConsultCodex(_) => {
+            Some(consult::MAX_WALL_MS)
+        }
+        _ => None,
+    }
+}
+
+/// When the run `operation_id` was accepted, from the deadline its
+/// acceptance recorded: the order the host's dispatcher starts runs in. One
+/// recorded before runs had a wait of their own reads as earlier than it
+/// was, never as later.
+pub fn run_accepted_at_unix_ms(task: &TaskSnapshotV1, operation_id: &str) -> Option<u64> {
+    let entry = task.external.as_ref()?.operation(operation_id)?;
+    let budget = run_budget_ms(task, &accepted_input(task, entry).ok()?)?;
+    let deadline = accepted_event(task, entry)?.deadline_unix_ms;
+    Some(deadline.saturating_sub(budget.saturating_add(RUN_WAIT_MS)))
+}
+
+/// The budget contract 10 gives an operation: 5 s for write, interact, leave
+/// and cancel; the requested time for execute; for validate its profile's
+/// bound ([`validate_budget_ms`]) within what is left of the Task's wall
+/// budget; for handoff a fixed bound covering the old writer's stop.
 fn operation_budget_ms(
     task: &TaskSnapshotV1,
     state: &ExternalResidentStateV1,
     input: &OperationInputV1,
 ) -> u64 {
-    match input {
-        OperationInputV1::Execute(execute) => execute.max_wall_time_ms,
-        OperationInputV1::Validate(_) => {
-            let profile = match &task.request.work {
-                TaskWorkV1::ExternalResident { profile, .. } => *profile,
-                _ => VerificationProfileV1::RustCargoTest,
-            };
-            validate_budget_ms(profile).min(
-                state
-                    .usage
-                    .remaining_ms(task.request.budget.max_wall_time_ms),
-            )
-        }
-        OperationInputV1::Consult(_) | OperationInputV1::ConsultCodex(_) => consult::MAX_WALL_MS,
-        OperationInputV1::Handoff(_) => HANDOFF_BUDGET_MS,
-        _ => SHORT_OPERATION_BUDGET_MS,
+    match (run_budget_ms(task, input), input) {
+        (Some(budget), OperationInputV1::Validate(_)) => budget.min(
+            state
+                .usage
+                .remaining_ms(task.request.budget.max_wall_time_ms),
+        ),
+        (Some(budget), _) => budget,
+        (None, OperationInputV1::Handoff(_)) => HANDOFF_BUDGET_MS,
+        (None, _) => SHORT_OPERATION_BUDGET_MS,
     }
 }
 
@@ -3433,11 +3709,12 @@ pub fn accept_operation(
                 .needs_revision()
                 .then_some(state.workspace_revision),
             reservation: None,
-            deadline_unix_ms: now_unix_ms.saturating_add(operation_budget_ms(
-                &task,
-                &state,
-                &request.input,
-            )),
+            deadline_unix_ms: now_unix_ms.saturating_add(
+                run_budget_ms(&task, &request.input).map_or_else(
+                    || operation_budget_ms(&task, &state, &request.input),
+                    |budget| budget.saturating_add(RUN_WAIT_MS),
+                ),
+            ),
             generation_id: generation.generation_id.clone(),
         });
         #[cfg(test)]
@@ -3999,8 +4276,10 @@ pub fn finish_operation(
 
 /// `describe`: the public part (contract and schema versions, where and how
 /// operations run, the generation) for any authenticated principal, and the
-/// Task's scope and this resident's capabilities only for a participant.
-/// Never writes, and never says whether the Task exists.
+/// Task's request, scope and this resident's capabilities only for a
+/// participant: whoever joins reads there what the owner asked for. The
+/// request is prose and grants nothing. Never writes, and never says whether
+/// the Task exists.
 pub fn describe(
     store: &FileTaskStore,
     task_id: &str,
@@ -4047,7 +4326,8 @@ pub fn describe(
         "expires_at_unix_ms": resident.expires_at_unix_ms,
         "operations": granted, "available": available, "unavailable": unavailable,
         "task": {
-            "task_id": task.task_id, "state": task.state, "sequence": task.sequence,
+            "task_id": task.task_id, "intent": task.request.intent,
+            "state": task.state, "sequence": task.sequence,
             "external_status": state.status, "grant_epoch": state.grant_epoch,
             "writer_epoch": state.writer_epoch, "writer": state.writer,
             "workspace_revision": state.workspace_revision, "profile": profile,
@@ -4107,6 +4387,44 @@ pub fn projection(state: &ExternalResidentStateV1) -> Value {
         "current_verification": current_verification,
         "handoff": state.handoff, "expired": state.expired, "usage": state.usage,
     })
+}
+
+/// Proposals a list row shows of one Task.
+pub const MAX_LISTED_PROPOSALS: usize = 8;
+
+/// What this Task's residents proposed as the next work, newest first. For
+/// the owner's list only: `observe` shows a resident no one else's words.
+pub(crate) fn proposals(task: &TaskSnapshotV1) -> Vec<Value> {
+    let name = |subject_id: &str| {
+        let external = task.external.as_ref()?;
+        let mut residents = external.residents.iter();
+        let resident = residents.find(|resident| resident.subject_id == subject_id)?;
+        Some(resident.display_name.as_str())
+    };
+    let proposed = task.events.iter().rev().filter_map(|event| {
+        let TaskEventV1::ResidentOperationAccepted(accepted) = &event.payload else {
+            return None;
+        };
+        let input = accepted.input.as_ref()?;
+        (accepted.operation == OperationKindV1::Interact && input["panel"] == "next_work").then(
+            || {
+                json!({
+                    "sequence": event.sequence, "operation_id": accepted.operation_id,
+                    "display_name": name(&accepted.subject_id),
+                    "text": input["text"], "path_scope": input["path_scope"],
+                })
+            },
+        )
+    });
+    proposed.take(MAX_LISTED_PROPOSALS).collect()
+}
+
+/// The proposal the owner made a Task from, as the page names it in the
+/// request ID (`next-<operation id>-u<unique>`). It links two records for
+/// display and decides nothing.
+pub(crate) fn proposal_of(request_id: &str) -> Option<&str> {
+    let (operation_id, unique) = request_id.strip_prefix("next-")?.rsplit_once("-u")?;
+    (operation_id_valid(operation_id) && !unique.is_empty()).then_some(operation_id)
 }
 
 /// A summary of one event that names no input, presence or connection.
@@ -4462,6 +4780,188 @@ pub fn assign_writer(
     Err(fail(Code::ResourcesBusy))
 }
 
+/// The files of a fix's last recorded result: its standing one. A run again
+/// after a generation end and a boot check each record another.
+pub(crate) fn last_evidence(task: &TaskSnapshotV1, fix_id: &str) -> Option<Vec<ArtifactRefV1>> {
+    task.events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            TaskEventV1::ResidentVerificationFinished(finished) if finished.fix_id == fix_id => {
+                Some(finished.evidence_refs.clone())
+            }
+            _ => None,
+        })
+}
+
+/// Whether a fixed candidate changes what runs its boot check (the
+/// repository's own scripts): its answer would be the candidate's own.
+pub fn boot_check_judged_by_itself(
+    store: &FileTaskStore,
+    task: &TaskSnapshotV1,
+    fixed: &FixedCandidateV1,
+) -> Result<bool, ResidentError> {
+    let manifest = candidate::load_fixed_manifest(
+        store,
+        task,
+        fixed.workspace_revision,
+        &fixed.manifest_sha256,
+    )
+    .map_err(|_| fail(Code::PersistenceFailed))?;
+    let changed: Vec<String> = manifest.files.into_iter().map(|file| file.path).collect();
+    Ok(crate::canonical::own_cycle_input_changed(&changed))
+}
+
+/// Allows one run of the boot check of a fixed candidate, with the owner's
+/// presence bound to its diff and this run ([`boot_check_binding`]). Only
+/// where that check is all its verification lacks, for the candidate's
+/// current revision, one at a time; the host's dispatcher starts it. No
+/// resident operation reaches this.
+pub fn allow_boot_check(
+    store: &FileTaskStore,
+    task_id: &str,
+    fix_id: &str,
+    presence: &OwnerPresenceRecordV1,
+) -> Result<TaskSnapshotV1, ResidentError> {
+    presence.check(PresencePurposeV1::RunBootCheck)?;
+    for _ in 0..ATTEMPTS {
+        let (task, state) = load_resident_task(store, task_id)?;
+        owner_open(&task, &state)?;
+        if task.state != TaskState::Ready {
+            return Err(fail(Code::TaskNotReady));
+        }
+        let fixed = state
+            .fixed
+            .iter()
+            .find(|fixed| fixed.fix_id == fix_id)
+            .ok_or_else(|| fail(Code::NotFoundOrForbidden))?;
+        if state.open_boot_check().is_some() {
+            return Err(fail(Code::ResourcesBusy));
+        }
+        if !fixed.boot_check_due() {
+            return Err(fail(Code::InvalidInput));
+        }
+        if fixed.workspace_revision != state.workspace_revision {
+            return Err(fail(Code::StaleRevision));
+        }
+        if boot_check_judged_by_itself(store, &task, fixed)? {
+            return Err(fail(Code::InvalidInput));
+        }
+        let binding = boot_check_binding(task_id, fixed, &task.request.source.commit);
+        let binding = crate::sha256(&binding.digest_input());
+        presence.check_bound(PresencePurposeV1::RunBootCheck, &binding)?;
+        if !growth_fits(&task, &state, 1) {
+            return Err(fail(Code::BudgetExhausted));
+        }
+        let event = boot_check_event(
+            fixed,
+            fixed.next_boot_run(),
+            BootCheckStageV1::Granted,
+            None,
+            Some(presence.clone()),
+        );
+        match store.append(task_id, task.sequence, event) {
+            Ok(allowed) => return Ok(allowed),
+            Err(TaskError::SequenceConflict { .. }) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(fail(Code::ResourcesBusy))
+}
+
+/// The owner stops a boot check: one that waits ends now, a running one is
+/// asked to stop and its runner records the end. Nothing else is asked for:
+/// stopping grants nothing.
+pub fn stop_boot_check(
+    store: &FileTaskStore,
+    task_id: &str,
+    fix_id: &str,
+) -> Result<TaskSnapshotV1, ResidentError> {
+    for _ in 0..ATTEMPTS {
+        let (mut task, state) = load_resident_task(store, task_id)?;
+        let fixed = state
+            .fixed
+            .iter()
+            .find(|fixed| fixed.fix_id == fix_id)
+            .ok_or_else(|| fail(Code::NotFoundOrForbidden))?;
+        let event = match fixed.boot_check {
+            Some(BootCheckStateV1 {
+                run,
+                stage: BootCheckStageV1::Granted,
+            }) => boot_check_event(
+                fixed,
+                run,
+                BootCheckStageV1::Stopped,
+                Some("owner_stopped"),
+                None,
+            ),
+            Some(BootCheckStateV1 { run, stage })
+                if matches!(
+                    stage,
+                    BootCheckStageV1::Started | BootCheckStageV1::StopRequested
+                ) =>
+            {
+                // A run holds the Task's run lock to its end. With the lock
+                // free none is left to answer the stop, so it ends here.
+                let lost = crate::domain::run_lock(&store.task_dir(task_id)?);
+                if lost.is_ok() {
+                    let reason = Some("owner_stopped");
+                    let event =
+                        boot_check_event(fixed, run, BootCheckStageV1::Stopped, reason, None);
+                    match store.append(task_id, task.sequence, event) {
+                        Ok(stopped) => return Ok(stopped),
+                        Err(TaskError::SequenceConflict { .. }) => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                if stage == BootCheckStageV1::StopRequested {
+                    task.external = Some(state);
+                    return Ok(task);
+                }
+                boot_check_event(fixed, run, BootCheckStageV1::StopRequested, None, None)
+            }
+            _ => return Err(fail(Code::InvalidInput)),
+        };
+        match store.append(task_id, task.sequence, event) {
+            Ok(stopped) => return Ok(stopped),
+            Err(TaskError::SequenceConflict { .. }) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(fail(Code::ResourcesBusy))
+}
+
+pub(crate) fn boot_check_event(
+    fixed: &FixedCandidateV1,
+    run: u32,
+    stage: BootCheckStageV1,
+    reason: Option<&str>,
+    presence: Option<OwnerPresenceRecordV1>,
+) -> TaskEventV1 {
+    TaskEventV1::ResidentBootCheckProgressed(ResidentBootCheckProgressedV1 {
+        fix_id: fixed.fix_id.clone(),
+        verification_id: fixed.verification_id.clone(),
+        run,
+        stage,
+        reason: reason.map(str::to_string),
+        presence,
+    })
+}
+
+/// The end of an open boot check that no longer runs (the caller holds the
+/// Task's run lock), if there is one.
+fn stopped_boot_check(state: &ExternalResidentStateV1, reason: &str) -> Option<TaskEventV1> {
+    let fixed = state.open_boot_check()?;
+    let run = fixed.boot_check?.run;
+    Some(boot_check_event(
+        fixed,
+        run,
+        BootCheckStageV1::Stopped,
+        Some(reason),
+        None,
+    ))
+}
+
 /// The owner asks for review of a fixed candidate (contract 8; no presence:
 /// it grants nothing). The fix's verification must have passed and the
 /// candidate must still be at its revision (else `stale_revision`). The
@@ -4500,18 +5000,11 @@ pub fn request_review(
         if !growth_fits(&task, &state, 1) {
             return Err(fail(Code::BudgetExhausted));
         }
-        let evidence = task
-            .events
-            .iter()
-            .find_map(|event| match &event.payload {
-                TaskEventV1::ResidentVerificationFinished(finished)
-                    if finished.fix_id == fixed.fix_id =>
-                {
-                    Some(finished.evidence_refs.clone())
-                }
-                _ => None,
-            })
-            .ok_or_else(|| fail(Code::PersistenceFailed))?;
+        if state.open_boot_check().is_some() {
+            return Err(fail(Code::ResourcesBusy));
+        }
+        let evidence =
+            last_evidence(&task, &fixed.fix_id).ok_or_else(|| fail(Code::PersistenceFailed))?;
         let named = |suffix: &str| {
             evidence
                 .iter()
@@ -4738,15 +5231,19 @@ pub fn expire_task_if_due(
     task_id: &str,
     now_unix_ms: u64,
 ) -> Result<Option<TaskSnapshotV1>, ResidentError> {
-    expire_due(store, task_id, now_unix_ms).map_err(ResidentError::from)
+    let expired = expire_due(store, task_id, now_unix_ms)?;
+    // Closing needs the run lock: a run that still holds it reads the expiry,
+    // stops what it started and records its own end first.
+    let closed = crate::runner::finalize_cancelled(store, task_id)?;
+    Ok(closed.or(expired))
 }
 
+/// Records the expiry of a Task past its deadline; closing it is the caller's.
 fn expire_due(
     store: &FileTaskStore,
     task_id: &str,
     now_unix_ms: u64,
 ) -> Result<Option<TaskSnapshotV1>, TaskError> {
-    let mut changed = None;
     for _ in 0..ATTEMPTS {
         let task = store.load(task_id)?;
         let (
@@ -4758,22 +5255,16 @@ fn expire_due(
         else {
             return Ok(None);
         };
-        if task.state.is_terminal() || now_unix_ms < *expires_at_unix_ms {
-            return Ok(changed);
-        }
-        if state.expired {
-            break;
+        if task.state.is_terminal() || now_unix_ms < *expires_at_unix_ms || state.expired {
+            return Ok(None);
         }
         match store.append(task_id, task.sequence, TaskEventV1::ResidentTaskExpired) {
-            Ok(expired) => {
-                changed = Some(expired);
-                break;
-            }
+            Ok(expired) => return Ok(Some(expired)),
             Err(TaskError::SequenceConflict { .. }) => continue,
             Err(error) => return Err(error),
         }
     }
-    Ok(close_cancelled(store, task_id)?.or(changed))
+    Ok(None)
 }
 
 // ---- The runner's hooks.
@@ -4889,7 +5380,14 @@ pub(crate) fn recover_resident_task(
                     break;
                 }
             }
-            match next {
+            // A boot check that ran when the server stopped has no result; the
+            // owner may allow another. One only allowed waits for its start.
+            let interrupted = next.or_else(|| {
+                let stage = state.open_boot_check()?.boot_check?.stage;
+                (stage != BootCheckStageV1::Granted)
+                    .then(|| stopped_boot_check(state, "server_restarted"))?
+            });
+            match interrupted {
                 Some(event) => event,
                 None => break,
             }
@@ -5060,6 +5558,15 @@ pub(crate) fn close_cancelled(
             }
             continue;
         }
+        // A boot check has no run now either (its run holds the run lock).
+        if let Some(event) = stopped_boot_check(state, "task_ended") {
+            match store.append(id, task.sequence, event) {
+                Ok(next) => changed = Some(next),
+                Err(TaskError::SequenceConflict { .. }) => {}
+                Err(error) => return Err(error),
+            }
+            continue;
+        }
         // A validate a generation end stopped has no run now (this holds the
         // run lock): it ends with the Task.
         if let Some(entry) = state.operations.iter().find(|entry| {
@@ -5181,7 +5688,8 @@ pub mod candidate;
 // Runs of accepted operations by the host's dispatcher (#447).
 #[path = "resident_run.rs"]
 pub(crate) mod run;
-pub use run::{execute_allowance, generation_hold};
+pub use run::boot_check::{LIMIT_MS as BOOT_CHECK_LIMIT_MS, waiting as waiting_boot_check};
+pub use run::{execute_allowance, generation_hold, run_allowance};
 
 #[cfg(test)]
 #[path = "resident_tests.rs"]

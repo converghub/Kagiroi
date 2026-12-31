@@ -23,18 +23,23 @@ use alloc::vec::Vec;
 use super::apps::ShellCommandV1;
 use super::config::ShellConfigV1;
 use super::dots;
+use super::format::Named;
 use super::layout::{ShellLayoutV1, ShellRect};
+use super::motion;
 use super::paint::{self, Rgb, Surface};
 use super::palette::{ShellFocusV1, ShellIoV1, ShellOutcomeV1};
 use super::pointer::{ShellHitV1, ShellUiV1, ShellViewV1};
 use super::snapshot::ShellSnapshotV1;
 use super::theme::ShellThemeV1;
 use super::update_board::{
-    ShellPackageStateV1, ShellPackageV1, ShellReachV1, ShellStoreyV1, ShellUpdateChangeV1,
-    ShellUpdateMakingV1, ShellUpdateWaitingV1, ShellUpdateWayV1, ShellUpdatesV1,
+    ShellPackageStateV1, ShellPackageV1, ShellReachV1, ShellShelfItemV1, ShellShelfStandV1,
+    ShellStoreyV1, ShellUpdateChangeV1, ShellUpdateMakingV1, ShellUpdateWaitingV1,
+    ShellUpdateWayV1, ShellUpdatesV1,
 };
 use super::widgets::{self, ButtonLevel, Icon, Touch};
 
+#[path = "update_points.rs"]
+mod points;
 #[path = "update_shelf.rs"]
 mod shelf;
 
@@ -54,7 +59,7 @@ impl ShellStoreyV1 {
 
     const fn icon(self) -> Icon {
         match self {
-            Self::Programs => Icon::Launch,
+            Self::Programs => Icon::App,
             Self::Services => Icon::Processes,
             Self::Desktop => Icon::Windows,
             Self::Kernel => Icon::Core,
@@ -65,19 +70,31 @@ impl ShellStoreyV1 {
 struct Kept {
     board: ShellUpdatesV1,
     number: u32,
+    /// The one of the shelf that went in or out last, and when that was
+    /// first seen, on the motion clock.
+    turned: Option<(String, u64)>,
 }
 
 static UPDATES: spin::Mutex<Kept> = spin::Mutex::new(Kept {
     board: ShellUpdatesV1::EMPTY,
     number: 0,
+    turned: None,
 });
 
-/// Puts `board` in place. Gives its number, which goes into
-/// `ShellSnapshotV1::updates`, when it shows anything new.
-pub fn set_shell_updates(board: ShellUpdatesV1) -> Option<u32> {
+/// Puts `board` in place, which was read at `now_ms` of the motion clock.
+/// Gives its number, which goes into `ShellSnapshotV1::updates`, when it
+/// shows anything new.
+pub fn set_shell_updates(board: ShellUpdatesV1, now_ms: u64) -> Option<u32> {
     let mut kept = UPDATES.lock();
     if kept.number != 0 && kept.board == board {
         return None;
+    }
+    let turned = board.shelf.iter().find(|offer| {
+        let before = kept.board.shelf.iter().find(|old| old.name == offer.name);
+        before.is_some_and(|old| old.here() != offer.here())
+    });
+    if let Some(offer) = turned {
+        kept.turned = Some((offer.name.clone(), now_ms));
     }
     kept.board = board;
     kept.number = kept.number.wrapping_add(1).max(1);
@@ -88,10 +105,48 @@ pub(super) fn with_board<R>(read: impl FnOnce(&ShellUpdatesV1) -> R) -> R {
     read(&UPDATES.lock().board)
 }
 
+/// How long the view goes on being drawn after a motion of it ended, so that
+/// the last frame shows it at rest.
+const SETTLE_MS: u64 = 120;
+
 /// True while something of the board moves by itself, in this view or in the
 /// city, which shows it too.
 pub fn shell_updates_stir(snap: &ShellSnapshotV1) -> bool {
-    snap.ui.palette.is_none() && with_board(ShellUpdatesV1::stirs)
+    let shelf = snap.ui.view == ShellViewV1::Updates && snap.ui.updates.shelf;
+    let stirs = |board: &ShellUpdatesV1| if shelf { board.working } else { board.stirs() };
+    snap.ui.palette.is_none() && (shell_updates_moving(snap) || with_board(stirs))
+}
+
+/// True while the view answers to what was chosen, or to what went in or
+/// out: it is drawn every frame then.
+pub fn shell_updates_moving(snap: &ShellSnapshotV1) -> bool {
+    if snap.anim_ms == 0 || snap.ui.view != ShellViewV1::Updates {
+        return false;
+    }
+    let runs = |since: u64, length: u64| {
+        since != 0 && snap.anim_ms.saturating_sub(since) < length + SETTLE_MS
+    };
+    runs(snap.ui.updates.moved_ms, motion::PICTURE_MS)
+        || UPDATES
+            .lock()
+            .turned
+            .as_ref()
+            .is_some_and(|(_, at)| runs(*at, motion::TURN_MS))
+}
+
+/// Notes in `ui` what the view showed in `before`, and that it goes over from
+/// there at `now_ms`, when something else was chosen.
+pub fn shell_updates_chosen(before: &ShellUiV1, ui: &mut ShellUiV1, now_ms: u64) {
+    let shown = |of: &ShellUpdatesUiV1| Shown {
+        pick: of.pick,
+        leaf: of.leaf,
+        at: of.at,
+    };
+    let (was, is) = (&before.updates, &mut ui.updates);
+    if was.shelf == is.shelf && shown(was) != shown(is) {
+        is.was = shown(was);
+        is.moved_ms = now_ms.max(1);
+    }
 }
 
 // ---- presses ------------------------------------------------------------------
@@ -115,6 +170,8 @@ pub enum ShellUpdatesPressV1 {
     Page(bool),
     /// Turns to this leaf of the shelf.
     Leaf(u8),
+    /// Puts the one at this place of the shelf on the stage.
+    Pick(u16),
     /// The package of the shelf that this names goes in.
     Put(u64),
     /// The package in use that this names goes out.
@@ -131,8 +188,21 @@ pub struct ShellUpdatesUiV1 {
     /// Where the keyboard is, once a key was used.
     focus: Option<ShellUpdatesPressV1>,
     /// The shelf is shown, and this leaf of it.
-    shelf: bool,
+    pub shelf: bool,
     leaf: u8,
+    /// The one of the shelf that was chosen.
+    pick: Option<u16>,
+    /// What was shown before, and since when it goes over from there.
+    was: Shown,
+    moved_ms: u64,
+}
+
+/// What of the person's choices the pictures of the view show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Shown {
+    pick: Option<u16>,
+    leaf: u8,
+    at: Option<(bool, u64)>,
 }
 
 impl ShellUpdatesUiV1 {
@@ -141,6 +211,13 @@ impl ShellUpdatesUiV1 {
         focus: None,
         shelf: false,
         leaf: 0,
+        pick: None,
+        was: Shown {
+            pick: None,
+            leaf: 0,
+            at: None,
+        },
+        moved_ms: 0,
     };
 
     /// Whether the shelf is shown, and not what is in use now.
@@ -172,7 +249,7 @@ pub(super) fn pressed(
     mut ui: ShellUiV1,
     press: ShellUpdatesPressV1,
 ) -> ShellOutcomeV1 {
-    use ShellUpdatesPressV1::{Go, Leaf, Moment, Open, Page, Start};
+    use ShellUpdatesPressV1::{Go, Leaf, Moment, Open, Page, Pick, Put, Start, Take};
     if let Open(at) | Start(at) = press {
         let run = with_board(|board| {
             let at = usize::from(at);
@@ -182,20 +259,25 @@ pub(super) fn pressed(
             };
             ShellCommandV1::new(opens.as_ref()?)
         });
-        if run.is_some() {
-            ui.view = ShellViewV1::Terminal;
+        if let Some(command) = &run {
+            ui.view = ui.stage_of(command);
         }
         return ShellOutcomeV1 {
             run,
-            focus: run.map(|_| ShellFocusV1::Terminal),
+            // On a desk the window that opens takes the keyboard.
+            focus: run
+                .filter(|_| ui.view == ShellViewV1::Terminal)
+                .map(|_| ShellFocusV1::Terminal),
             ..ShellOutcomeV1::of(cfg, ui)
         };
     }
-    if let Page(_) | Leaf(_) = press {
+    if let Page(_) | Leaf(_) | Pick(_) = press {
         ui.updates.at = None;
         match press {
-            Page(shelf) => (ui.updates.shelf, ui.updates.leaf) = (shelf, 0),
-            Leaf(leaf) => ui.updates.leaf = leaf,
+            // The shelf is found again as it was left.
+            Page(shelf) => ui.updates.shelf = shelf,
+            Leaf(leaf) => (ui.updates.leaf, ui.updates.pick) = (leaf, None),
+            Pick(at) => ui.updates.pick = Some(at),
             _ => {}
         }
         return ShellOutcomeV1::of(cfg, ui);
@@ -204,9 +286,29 @@ pub(super) fn pressed(
         ui.updates.at = (ui.updates.at != Some((own, number))).then_some((own, number));
         return ShellOutcomeV1::of(cfg, ui);
     }
-    if matches!(press, Go(..)) {
-        ui.updates.at = None;
-        ui.updates.focus = ui.updates.focus.map(|_| Moment(true, 0));
+    match press {
+        Go(..) => {
+            ui.updates.at = None;
+            ui.updates.focus = ui.updates.focus.map(|_| Moment(true, 0));
+        }
+        // The button goes with what it did: the keyboard stays with the one
+        // it did it to.
+        Put(mark) | Take(mark) => {
+            let of = |offer: &ShellShelfItemV1| {
+                let here = match &offer.stands {
+                    ShellShelfStandV1::Offered => None,
+                    ShellShelfStandV1::InUse(mark) => Some(*mark),
+                    ShellShelfStandV1::Other { mark, .. } => Some(*mark),
+                };
+                offer.mark == mark || here == Some(mark)
+            };
+            let at = with_board(|board| board.shelf.iter().position(of));
+            if let Some(at) = at.map(|at| at as u16) {
+                ui.updates.pick = Some(at);
+                ui.updates.focus = ui.updates.focus.map(|_| Pick(at));
+            }
+        }
+        _ => {}
     }
     ShellOutcomeV1 {
         io: Some(ShellIoV1::Update(press)),
@@ -228,17 +330,38 @@ pub fn shell_updates_key(
         if ui.updates.at.take().is_some() {
             return ShellOutcomeV1::of(cfg, ui);
         }
-        ui.view = ShellViewV1::Terminal;
+        ui.view = ui.stage();
         return ShellOutcomeV1 {
             focus: Some(ShellFocusV1::Terminal),
             ..ShellOutcomeV1::of(cfg, ui)
         };
     }
-    let parts = with_board(|board| presses(layout, board, &ui.updates, 0));
-    let at = ui
+    let (parts, on_stage) = with_board(|board| {
+        let chosen = ui
+            .updates
+            .shelf
+            .then(|| shelf::chosen(&layout.theme, layout.main, board, &ui.updates));
+        (
+            presses(layout, board, &ui.updates, 0),
+            chosen.flatten().map(|at| P::Pick(at as u16)),
+        )
+    });
+    let mut at = ui
         .updates
         .focus
         .and_then(|focus| parts.iter().position(|(_, press)| *press == focus));
+    // On the shelf the keys start from the one on the stage; Enter shows
+    // first that they do.
+    if at.is_none()
+        && let Some(stands) = on_stage
+        && !matches!(key, K::Next | K::Back)
+    {
+        at = parts.iter().position(|(_, press)| *press == stands);
+        if key == K::Enter {
+            ui.updates.focus = Some(stands);
+            return ShellOutcomeV1::of(cfg, ui);
+        }
+    }
     let next = match (key, at) {
         (K::Enter, at) => {
             let press = match at.map(|at| parts[at].1) {
@@ -252,6 +375,7 @@ pub fn shell_updates_key(
                 {
                     Some(P::Go(own, number))
                 }
+                Some(P::Pick(at)) => with_board(|b| shelf::foremost(b, usize::from(at))),
                 press => press.filter(|press| !matches!(press, P::Moment(..))),
             };
             return match press {
@@ -259,16 +383,66 @@ pub fn shell_updates_key(
                 None => ShellOutcomeV1::of(cfg, ui),
             };
         }
-        (_, None) => (!parts.is_empty()).then_some(0),
-        (K::Next, Some(at)) => Some((at + 1) % parts.len()),
-        (K::Back, Some(at)) => Some((at + parts.len() - 1) % parts.len()),
-        (key, Some(at)) => beside(&parts, at, key).or(Some(at)),
+        (_, None) => parts
+            .iter()
+            .position(|(_, press)| Some(*press) == on_stage)
+            .or((!parts.is_empty()).then_some(0)),
+        // The cards of the shelf are one stop, the arrows go along them: Tab
+        // leads on to what can be done with the chosen one.
+        (K::Next | K::Back, Some(at)) => {
+            let count = parts.len();
+            let stop = |at: &usize| {
+                let press = parts[*at].1;
+                !matches!(press, P::Pick(_)) || Some(press) == on_stage
+            };
+            let on = |by: usize| {
+                if key == K::Next {
+                    at + by
+                } else {
+                    at + count - by
+                }
+            };
+            (1..=count).map(|by| on(by) % count).find(stop)
+        }
+        (key, Some(at)) => beside(&parts, at, key).or_else(|| {
+            // Past the last card of a leaf lies the next leaf.
+            let turn = |(_, press): &(ShellRect, P)| match (key, press) {
+                (K::Right, P::Leaf(leaf)) => *leaf > ui.updates.leaf,
+                (K::Left, P::Leaf(leaf)) => *leaf < ui.updates.leaf,
+                _ => false,
+            };
+            matches!(parts[at].1, P::Pick(_))
+                .then(|| parts.iter().position(turn))
+                .flatten()
+                .or(Some(at))
+        }),
     };
-    ui.updates.focus = next.map(|at| parts[at].1);
-    if let Some(P::Moment(own, number)) = ui.updates.focus {
-        ui.updates.at = Some((own, number));
+    let next = next.map(|at| parts[at].1);
+    ui.updates.focus = next;
+    match next {
+        Some(P::Moment(own, number)) => ui.updates.at = Some((own, number)),
+        Some(P::Pick(at)) => (ui.updates.pick, ui.updates.at) = (Some(at), None),
+        // Turned with an arrow, the next leaf begins with its first card.
+        Some(P::Leaf(_)) if matches!(key, K::Left | K::Right) => {
+            let from = at.map(|at| parts[at].1);
+            if matches!(from, Some(P::Pick(_))) {
+                ui = pressed(cfg, ui, P::Leaf(leaf_of(next))).ui;
+                ui.updates.focus = with_board(|board| {
+                    shelf::chosen(&layout.theme, layout.main, board, &ui.updates)
+                })
+                .map(|at| P::Pick(at as u16));
+            }
+        }
+        _ => {}
     }
     ShellOutcomeV1::of(cfg, ui)
+}
+
+const fn leaf_of(press: Option<ShellUpdatesPressV1>) -> u8 {
+    match press {
+        Some(ShellUpdatesPressV1::Leaf(leaf)) => leaf,
+        _ => 0,
+    }
 }
 
 /// The part next to part `at` in the direction of an arrow key.
@@ -311,22 +485,24 @@ pub(super) fn hit(
 
 // ---- geometry -------------------------------------------------------------------
 
-const PAD: i32 = 22;
-const GAP: i32 = 12;
-/// The card at the top, and the room of its sign.
+const PAD: i32 = 24;
+const GAP: i32 = 18;
+/// Where the tabs beside the title end, from the top of the work area.
+const TABS_BOTTOM: i32 = 49;
+/// The card at the top, as low and as high as it gets.
 const CARD_H: i32 = 104;
-const SIGN_W: i32 = 88;
-const BUTTON_H: i32 = 32;
-/// The storeys, and their names at the left.
+const CARD_MAX_H: i32 = 156;
+const BUTTON_H: i32 = 40;
+/// The storeys, as low and as high as they get.
 const STOREY_H: i32 = 42;
-const STOREY_GAP: i32 = 3;
-const NAME_W: i32 = 132;
+const STOREY_MAX_H: i32 = 108;
+/// Above the uppermost storey and below the lowest, inside their sheet.
+const STOREYS_PAD: i32 = 10;
+/// The name of a storey, beside its slab.
+const NAME_W: i32 = 92;
 const CHIP_H: i32 = 28;
-/// The generations.
+/// What happened: its heading, and a line of it.
 const HEAD_H: i32 = 40;
-const LANE_H: i32 = 46;
-const STEP_MIN: i32 = 92;
-const STEP_MAX: i32 = 190;
 const LINE_H: i32 = 20;
 
 struct Places {
@@ -338,10 +514,24 @@ struct Places {
 }
 
 /// Where the parts stand in the work area. One that has no room is empty.
-fn places(th: &ShellThemeV1, main: ShellRect) -> Places {
+/// Where the head ends at the right: before the sign that closes the page on a
+/// desk.
+fn head_right(layout: &ShellLayoutV1) -> i32 {
+    super::views::leave_rect(layout).map_or(layout.main.right() - PAD, |r| r.x - 12)
+}
+
+fn places(th: &ShellThemeV1, layout: &ShellLayoutV1) -> Places {
+    let main = layout.main;
     let (x, w) = (main.x + PAD, main.w - PAD * 2);
-    let bottom = main.bottom() - 14;
-    let mut y = main.y + 62;
+    let bottom = main.bottom() - PAD;
+    // As far below the tabs as the parts are apart.
+    let mut y = main.y + TABS_BOTTOM + GAP;
+    // What is left over goes to the card and the storeys, once the past has
+    // its lines.
+    let least = CARD_H + STOREY_H * 4 + STOREYS_PAD * 2 + points::height(true) + GAP * 3;
+    let spare = (bottom - y - least - HEAD_H - LINE_H * 5).max(0);
+    let card_h = (CARD_H + spare * 26 / 100).min(CARD_MAX_H);
+    let storey_h = (STOREY_H + (spare - (card_h - CARD_H)) / 4).min(STOREY_MAX_H);
     let mut take = |h: i32| {
         let r = ShellRect { x, y, w, h };
         if h <= 0 || r.bottom() > bottom {
@@ -350,9 +540,9 @@ fn places(th: &ShellThemeV1, main: ShellRect) -> Places {
         y += h + GAP;
         r
     };
-    let card = take(CARD_H);
-    let building = take(STOREY_H * 4 + STOREY_GAP * 3);
-    let moments = take(HEAD_H + LANE_H * 2 + 6);
+    let card = take(card_h);
+    let building = take(storey_h * 4 + STOREYS_PAD * 2);
+    let moments = take(points::height(true));
     // The rest is the past's, when a few lines have room.
     let past = ShellRect {
         x,
@@ -363,7 +553,7 @@ fn places(th: &ShellThemeV1, main: ShellRect) -> Places {
     let auto_w = paint::measure(AUTO, th.text(13, th.ink)) + 46;
     Places {
         auto: ShellRect {
-            x: x + w - auto_w,
+            x: head_right(layout) - auto_w,
             y: main.y + 22,
             w: auto_w,
             h: 26,
@@ -380,41 +570,22 @@ fn places(th: &ShellThemeV1, main: ShellRect) -> Places {
 }
 
 fn storey(building: ShellRect, at: usize) -> ShellRect {
+    let h = (building.h - STOREYS_PAD * 2) / 4;
     ShellRect {
-        y: building.y + at as i32 * (STOREY_H + STOREY_GAP),
-        h: STOREY_H,
+        y: building.y + STOREYS_PAD + at as i32 * h,
+        h,
         ..building
     }
 }
 
-fn lane(moments: ShellRect, own: bool) -> ShellRect {
-    ShellRect {
-        x: moments.x + NAME_W,
-        y: moments.y + HEAD_H + if own { 0 } else { LANE_H },
-        w: moments.w - NAME_W - 14,
-        h: LANE_H,
-    }
+/// The room of a storey's slab at the left of its row.
+fn slab_w(row: ShellRect) -> i32 {
+    (row.h * 21 / 10).min(row.w * 16 / 100).max(76)
 }
 
-/// The generations of a lane that have room, oldest first, and where each
-/// stands. The newest ones and the one in use are always among them.
-fn lane_moments(r: ShellRect, board: &ShellUpdatesV1, own: bool) -> Vec<(ShellRect, usize)> {
-    let of_lane: Vec<usize> = (0..board.moments.len())
-        .filter(|at| board.moments[*at].own == own)
-        .collect();
-    let room = (r.w / STEP_MIN).max(1) as usize;
-    let now = of_lane.iter().position(|at| board.moments[*at].now);
-    let first = of_lane.len().saturating_sub(room).min(now.unwrap_or(0));
-    let shown = &of_lane[first..(first + room).min(of_lane.len())];
-    let step = (r.w / shown.len().max(1) as i32).clamp(STEP_MIN, STEP_MAX);
-    shown
-        .iter()
-        .enumerate()
-        .map(|(place, at)| {
-            let x = r.x + place as i32 * step;
-            (ShellRect { x, w: step, ..r }, *at)
-        })
-        .collect()
+/// The room of the sign at the left of the card.
+fn sign_w(card: ShellRect) -> i32 {
+    card.h * 88 / CARD_H
 }
 
 /// Every part that acts at `now_ms`, in the order of the Tab key.
@@ -435,7 +606,7 @@ fn presses(
         out.extend(pages);
         return out;
     }
-    let places = places(th, layout.main);
+    let places = places(th, layout);
     if !places.card.is_empty() {
         out.extend(
             card_buttons(th, places.card, &headline(board, 0))
@@ -452,17 +623,7 @@ fn presses(
                 .filter_map(|(r, chip, ..)| Some((*r, chip.press()?))),
         );
     }
-    if !places.moments.is_empty() {
-        if let Some((r, press, _)) = go_button(th, places.moments, board, ui) {
-            out.push((r, press));
-        }
-        for own in [true, false] {
-            for (r, at) in lane_moments(lane(places.moments, own), board, own) {
-                let moment = &board.moments[at];
-                out.push((r, ShellUpdatesPressV1::Moment(own, moment.number)));
-            }
-        }
-    }
+    out.extend(points::presses(th, places.moments, board, ui));
     out.push((places.auto, ShellUpdatesPressV1::Auto(!board.auto)));
     out.extend(pages);
     out
@@ -475,11 +636,11 @@ fn pages(
     board: &ShellUpdatesV1,
 ) -> [(ShellRect, ShellUpdatesPressV1, String); 2] {
     let shelf = match board.shelf.len() {
-        0 => "棚".to_string(),
-        count => format!("棚 {count}"),
+        0 => "アプリ".to_string(),
+        count => format!("アプリ {count}"),
     };
     let mut x = main.x + PAD + paint::measure(TITLE, th.text(18, th.ink).semibold()) + 16;
-    [("いま".to_string(), false), (shelf, true)].map(|(label, page)| {
+    [(shelf, true), ("更新".to_string(), false)].map(|(label, page)| {
         // As wide chosen as not.
         let w = paint::measure(&label, th.text(13, th.ink).semibold()) + 28;
         let r = ShellRect {
@@ -493,34 +654,9 @@ fn pages(
     })
 }
 
-/// The button that goes to the generation looked at.
-fn go_button(
-    th: &ShellThemeV1,
-    moments: ShellRect,
-    board: &ShellUpdatesV1,
-    ui: &ShellUpdatesUiV1,
-) -> Option<(ShellRect, ShellUpdatesPressV1, &'static str)> {
-    let (own, number) = ui.at?;
-    let moment = board.moment(own, number).filter(|moment| !moment.now)?;
-    let now = board.moments.iter().find(|m| m.own == own && m.now)?;
-    let label = if moment.number < now.number {
-        "この時点に戻す"
-    } else {
-        "この時点に進む"
-    };
-    let w = widgets::button_width(th, label);
-    let r = ShellRect {
-        x: moments.right() - 14 - w,
-        y: moments.y + (HEAD_H - 26) / 2,
-        w,
-        h: 26,
-    };
-    Some((r, ShellUpdatesPressV1::Go(own, number), label))
-}
-
 // ---- the card -------------------------------------------------------------------
 
-const TITLE: &str = "更新";
+const TITLE: &str = "棚";
 const AUTO: &str = "届いたらそのまま入れる";
 const UNDO: &str = "一つ前に戻す";
 
@@ -536,17 +672,17 @@ enum Sign {
     Attention,
 }
 
-struct Headline {
+pub(super) struct Headline {
     sign: Sign,
-    title: String,
+    pub(super) title: String,
     /// The versions of the one package it is about.
-    versions: Option<(String, String)>,
+    pub(super) versions: Option<(String, String)>,
     untested: bool,
     /// What is new, in the words of who made it.
-    news: Vec<String>,
-    lines: Vec<String>,
-    cautions: Vec<String>,
-    buttons: Vec<(ShellUpdatesPressV1, &'static str, ButtonLevel)>,
+    pub(super) news: Vec<String>,
+    pub(super) lines: Vec<String>,
+    pub(super) cautions: Vec<String>,
+    pub(super) buttons: Vec<(ShellUpdatesPressV1, &'static str, ButtonLevel)>,
 }
 
 impl Headline {
@@ -664,7 +800,7 @@ fn headline(board: &ShellUpdatesV1, now_ms: u64) -> Headline {
             buttons: undo.into_iter().collect(),
             ..Headline::of(
                 Sign::Attention,
-                format!("{} が止まっています", package.name),
+                format!("{}が止まっています", Named(&package.name)),
                 format!("{why}。"),
             )
         };
@@ -733,14 +869,14 @@ fn since(since_ms: u64, now_ms: u64) -> u64 {
     now_ms.saturating_sub(since_ms) / 1_000
 }
 
-fn waiting_headline(waiting: &ShellUpdateWaitingV1) -> Headline {
+pub(super) fn waiting_headline(waiting: &ShellUpdateWaitingV1) -> Headline {
     let new = "新しい".to_string();
     let (title, versions, line) = match waiting.changes.as_slice() {
         [one] => {
             let title = match (&one.from, &one.to) {
-                (_, None) => format!("{} を外す更新が届いています", one.name),
-                (None, Some(_)) => format!("{} を新しく入れられます", one.name),
-                (Some(_), Some(_)) => format!("{} を新しくできます", one.name),
+                (_, None) => format!("{}を外す更新が届いています", Named(&one.name)),
+                (None, Some(_)) => format!("{}を新しく入れられます", Named(&one.name)),
+                (Some(_), Some(_)) => format!("{}を新しくできます", Named(&one.name)),
             };
             let versions = one
                 .to
@@ -828,7 +964,12 @@ fn card_buttons(
         .buttons
         .iter()
         .map(|(press, label, level)| {
-            let w = (widgets::button_width(th, label) + 16).max(96);
+            let least = if *level == ButtonLevel::Primary {
+                132
+            } else {
+                0
+            };
+            let w = (paint::measure(label, th.text(15, th.ink).semibold()) + 36).max(least);
             let r = ShellRect {
                 x: right - w,
                 y: card.y + (card.h - BUTTON_H) / 2,
@@ -852,6 +993,10 @@ struct Look<'a> {
     ms: u64,
     /// The clock of `ShellPackageStateV1::Trial`.
     now_ms: u64,
+    /// How far the pictures have come from what was shown before, 0 to 1.
+    moved: f32,
+    /// The one of the shelf that just went in or out, and how far that is.
+    turned: Option<(&'a str, f32)>,
 }
 
 /// What the update that waits does in a storey.
@@ -896,6 +1041,14 @@ impl Look<'_> {
     }
 }
 
+/// How far a motion that began at `since` has come; all of it without motion.
+fn come(snap: &ShellSnapshotV1, since: u64, length: u64) -> f32 {
+    if snap.anim_ms == 0 || since == 0 {
+        return 1.0;
+    }
+    motion::progress(snap.anim_ms.saturating_sub(since), length)
+}
+
 pub(super) fn draw(
     surface: &mut Surface<'_>,
     layout: &ShellLayoutV1,
@@ -910,6 +1063,11 @@ pub(super) fn draw(
         live,
         ms: snap.anim_ms,
         now_ms: snap.anim_ms.max(snap.uptime_ms),
+        moved: come(snap, snap.ui.updates.moved_ms, motion::PICTURE_MS),
+        turned: kept.turned.as_ref().and_then(|(name, at)| {
+            let t = come(snap, *at, motion::TURN_MS);
+            (t < 1.0).then_some((name.as_str(), t))
+        }),
     };
     let th = surface.th;
     let mut notes = Vec::new();
@@ -930,18 +1088,17 @@ pub(super) fn draw(
     if board.store {
         note_x = draw_pages(surface, layout.main, &look) + 16;
     }
-    let note = match (ui.shelf && board.store, board.working) {
-        (false, _) => notes.join("・"),
-        (true, true) => "切り替えています…".to_string(),
-        (true, false) if board.shelf.is_empty() => String::new(),
-        (true, false) => "選ぶとすぐに入ります。いつでも外せます".to_string(),
+    let note = if ui.shelf && board.store {
+        String::new()
+    } else {
+        notes.join("・")
     };
     let right = if ui.shelf {
-        layout.main.right() - PAD
+        head_right(layout)
     } else {
-        places(&th, layout.main).auto.x - 16
+        places(&th, layout).auto.x - 16
     };
-    let note_w = paint::text(
+    let _ = paint::text(
         surface,
         note_x,
         th.text_top(layout.main.y + 35, 12),
@@ -950,13 +1107,10 @@ pub(super) fn draw(
         right - note_x,
     );
     if ui.shelf && board.store {
-        if board.shelf.iter().any(|offer| offer.reach.is_some()) {
-            draw_reach_key(surface, note_x + note_w, right, layout.main.y + 35);
-        }
         shelf::draw(surface, layout.main, &look);
         return;
     }
-    let places = places(&th, layout.main);
+    let places = places(&th, layout);
     if board.store {
         draw_auto(surface, places.auto, &look);
     }
@@ -967,14 +1121,15 @@ pub(super) fn draw(
         return;
     }
     if !places.building.is_empty() {
+        // The storeys are one building, not four cards.
+        paint::fill_round_rect(surface, places.building, th.radius(), th.card, 255);
+        widgets::outline(surface, places.building, th.radius());
         for (at, which) in ShellStoreyV1::ALL.into_iter().enumerate() {
             draw_storey(surface, storey(places.building, at), which, &look);
         }
         draw_route(surface, places.card, places.building, &look);
     }
-    if !places.moments.is_empty() {
-        draw_moments(surface, places.moments, &look);
-    }
+    points::draw(surface, places.moments, &look);
     if !places.past.is_empty() && !board.past.is_empty() {
         draw_past(surface, places.past, board);
     }
@@ -989,8 +1144,8 @@ fn draw_pages(surface: &mut Surface<'_>, main: ShellRect, look: &Look<'_>) -> i3
         w: pages[1].0.right() - pages[0].0.x,
         ..pages[0].0
     };
-    paint::fill_round_rect(surface, whole, 9, th.tile, 255);
-    paint::stroke_round_rect(surface, whole, 9, th.line, th.line_alpha.max(28));
+    paint::fill_round_rect(surface, whole, 9, th.line, 14);
+    widgets::outline(surface, whole, 9);
     let waits = look
         .board
         .waiting
@@ -1007,8 +1162,8 @@ fn draw_pages(surface: &mut Surface<'_>, main: ShellRect, look: &Look<'_>) -> i3
             h: r.h - 4,
         };
         if chosen {
-            paint::fill_round_rect(surface, face, 7, th.card, 255);
-            paint::stroke_round_rect(surface, face, 7, look.live, 150);
+            paint::fill_round_rect(surface, face, 7, th.line, 30);
+            widgets::outline(surface, face, 7);
         } else if touch != Touch::Rest {
             paint::fill_round_rect(surface, face, 7, th.line, touch.wash());
         }
@@ -1056,8 +1211,7 @@ fn draw_auto(surface: &mut Surface<'_>, r: ShellRect, look: &Look<'_>) {
     if on {
         paint::fill_round_rect(surface, track, 9, look.live, 235);
     } else {
-        paint::fill_round_rect(surface, track, 9, th.line, 22 + touch.wash());
-        paint::stroke_round_rect(surface, track, 9, th.ink_faint, 160);
+        paint::fill_round_rect(surface, track, 9, th.line, 46 + touch.wash());
     }
     let knob = if on { track.right() - 9 } else { track.x + 9 };
     paint::fill_circle(
@@ -1076,36 +1230,51 @@ fn draw_card(surface: &mut Surface<'_>, r: ShellRect, look: &Look<'_>) {
     let headline = headline(look.board, look.now_ms);
     let calls = matches!(headline.sign, Sign::Parcel(true) | Sign::Ring(_));
     paint::fill_round_rect(surface, r, th.radius(), th.card, 255);
-    let (edge, alpha) = match headline.sign {
-        Sign::Attention => (th.attention, 170),
-        _ if calls => (look.live, 150),
-        _ => (th.line, th.line_alpha.max(28)),
+    let tone = match headline.sign {
+        Sign::Attention => th.attention,
+        _ if calls => look.live,
+        _ => th.ok,
     };
-    paint::stroke_round_rect(surface, r, th.radius(), edge, alpha);
+    let sign = ((r.x + sign_w(r) / 2) as f32, (r.y + r.h / 2) as f32);
+    let shine = if th.dark() { 0.30 } else { 0.18 };
+    let shine = if calls { shine } else { shine * 0.6 };
+    // Gone out before it comes to a corner.
+    let reach = libm::hypotf(sign.0 - r.x as f32, r.h as f32 / 2.0) - 3.0;
+    dots::glow(surface, r, sign.0, sign.1, reach, tone, shine);
+    widgets::outline(surface, r, th.radius());
     draw_sign(
         surface,
-        ((r.x + SIGN_W / 2) as f32, (r.y + r.h / 2) as f32),
+        sign,
+        r.h as f32 / CARD_H as f32,
         headline.sign,
         look,
     );
     let buttons = card_buttons(&th, r, &headline);
-    let x = r.x + SIGN_W;
+    let x = r.x + sign_w(r);
     let right = buttons.last().map_or(r.right() - 18, |(b, ..)| b.x - 16);
     let rows = headline.news.len() + headline.lines.len() + headline.cautions.len().min(2);
     let rows = 1 + i32::from(headline.versions.is_some()) + rows as i32;
     // As far apart as the card has room for.
-    let pitch = if rows > 3 { 21 } else { 24 };
-    let mut cy = r.y + r.h / 2 - (rows - 1) * pitch / 2;
+    let pitch = if rows > 3 && r.h < 130 { 21 } else { 24 };
+    let mut title_px = if r.h >= 130 { 26 } else { 18 };
+    while title_px > 18
+        && paint::measure(&headline.title, th.text(title_px, th.ink).semibold()) > right - x
+    {
+        title_px -= 2;
+    }
+    let below = if title_px > 18 { 6 } else { 0 };
+    let mut cy = r.y + r.h / 2 - ((rows - 1) * pitch + below) / 2;
     let _ = paint::text(
         surface,
         x,
-        th.text_top(cy, 18),
-        th.text(18, th.ink).semibold(),
+        th.text_top(cy, title_px),
+        th.text(title_px, th.ink).semibold(),
         &headline.title,
         right - x,
     );
+    cy += below;
     if let Some((from, to)) = &headline.versions {
-        cy += 25;
+        cy += pitch.max(25);
         let from_w = version(surface, x, cy, from, th.ink_soft, None);
         let end = arrow(surface, x + from_w + 8, cy, 58, look);
         let to_w = version(surface, end + 8, cy, to, th.ink, Some(look.live));
@@ -1135,17 +1304,8 @@ fn draw_card(surface: &mut Surface<'_>, r: ShellRect, look: &Look<'_>) {
             right - x,
         );
     }
-    for (b, press, label, level) in buttons {
-        let touch = look.touch(press);
-        widgets::button(
-            surface,
-            b,
-            label,
-            level,
-            widgets::touch_amount(touch, None, false),
-            touch == Touch::Pressed,
-        );
-        look.focus(surface, b, press);
+    for button in &buttons {
+        shelf::draw_button(surface, button, tone, look);
     }
 }
 
@@ -1169,10 +1329,13 @@ fn version(
     };
     match glow {
         Some(color) => {
-            paint::fill_round_rect(surface, r, 6, color, 34);
-            paint::stroke_round_rect(surface, r, 6, color, 190);
+            paint::fill_round_rect(surface, r, 6, color, 52);
+            widgets::outline(surface, r, 6);
         }
-        None => paint::stroke_round_rect(surface, r, 6, th.line, th.line_alpha.max(44)),
+        None => {
+            paint::fill_round_rect(surface, r, 6, th.line, 20);
+            widgets::outline(surface, r, 6);
+        }
     }
     let _ = paint::text(surface, x + 9, th.text_top(cy, 13), style, text, w - 16);
     w
@@ -1206,42 +1369,38 @@ fn arrow(surface: &mut Surface<'_>, x: i32, cy: i32, w: i32, look: &Look<'_>) ->
     x + w
 }
 
-fn draw_sign(surface: &mut Surface<'_>, (cx, cy): (f32, f32), sign: Sign, look: &Look<'_>) {
+/// The sign of the card, `k` times its usual size.
+fn draw_sign(surface: &mut Surface<'_>, (cx, cy): (f32, f32), k: f32, sign: Sign, look: &Look<'_>) {
     let th = surface.th;
     match sign {
         Sign::Calm => {
-            paint::ring(surface, cx, cy, 19.0, 1.6, th.ok, 210);
+            paint::ring(surface, cx, cy, 19.0 * k, 1.6 * k, th.ok, 210);
             for (a, b) in [((-8.0, 0.5), (-2.5, 6.0)), ((-2.5, 6.0), (8.5, -6.0))] {
                 paint::line(
                     surface,
-                    (cx + a.0, cy + a.1),
-                    (cx + b.0, cy + b.1),
-                    2.4,
+                    (cx + a.0 * k, cy + a.1 * k),
+                    (cx + b.0 * k, cy + b.1 * k),
+                    2.4 * k,
                     th.ok,
                     255,
                 );
             }
         }
         Sign::Attention => {
-            paint::ring(surface, cx, cy, 19.0, 1.6, th.attention, 230);
-            paint::line(
-                surface,
-                (cx, cy - 9.0),
-                (cx, cy + 3.0),
-                2.6,
-                th.attention,
-                255,
-            );
-            paint::fill_circle(surface, cx, cy + 9.0, 1.8, th.attention, 255);
+            paint::ring(surface, cx, cy, 19.0 * k, 1.6 * k, th.attention, 230);
+            let ends = ((cx, cy - 9.0 * k), (cx, cy + 3.0 * k));
+            paint::line(surface, ends.0, ends.1, 2.6 * k, th.attention, 255);
+            paint::fill_circle(surface, cx, cy + 9.0 * k, 1.8 * k, th.attention, 255);
         }
         Sign::Ring(share) => {
-            const DOTS: i32 = 24;
+            const DOTS: i32 = 30;
             let lit = i32::from(share) * DOTS / 1000;
             // Without a share to show, a light goes round.
             let turn = (look.ms % 1_200) as i32 * DOTS / 1_200;
             for at in 0..DOTS {
                 let angle = at as f32 / DOTS as f32 * core::f32::consts::TAU;
-                let (x, y) = (cx + libm::sinf(angle) * 20.0, cy - libm::cosf(angle) * 20.0);
+                let far = 22.0 * k;
+                let (x, y) = (cx + libm::sinf(angle) * far, cy - libm::cosf(angle) * far);
                 let strength = if share == 0 {
                     1.0 - ((turn - at).rem_euclid(DOTS) as f32 / 10.0).min(0.85)
                 } else if at < lit.max(1) {
@@ -1249,19 +1408,14 @@ fn draw_sign(surface: &mut Surface<'_>, (cx, cy): (f32, f32), sign: Sign, look: 
                 } else {
                     0.15
                 };
-                dots::dot(
-                    surface,
-                    x,
-                    y,
-                    1.3 + strength,
-                    paint::mix(th.ink_faint, look.live, strength),
-                    0.3 + strength * 0.7,
-                );
+                let color = paint::mix(th.ink_faint, look.live, strength);
+                let show = ((0.3 + strength * 0.7) * 255.0) as u8;
+                paint::fill_circle(surface, x, y, (1.1 + strength * 0.8) * k, color, show);
             }
         }
         Sign::Parcel(_) => {
             // A box seen from above its edge, and light falling into it.
-            let p = |x: f32, y: f32| (cx + x, cy + 7.0 + y);
+            let p = |x: f32, y: f32| (cx + x * k, cy + (7.0 + y) * k);
             for (a, b) in [
                 (p(-17.0, -7.0), p(0.0, 1.0)),
                 (p(17.0, -7.0), p(0.0, 1.0)),
@@ -1273,15 +1427,16 @@ fn draw_sign(surface: &mut Surface<'_>, (cx, cy): (f32, f32), sign: Sign, look: 
                 (p(-17.0, -7.0), p(-25.0, -12.0)),
                 (p(17.0, -7.0), p(25.0, -12.0)),
             ] {
-                paint::line(surface, a, b, 1.7, look.live, 245);
+                paint::line(surface, a, b, 1.7 * k, look.live, 245);
             }
             for at in 0..5 {
                 let fall = ((look.ms / 2 + at * 260) % 1_300) as f32 / 1_300.0;
-                let x = cx + [0.0, -7.0, 6.0, -3.0, 9.0][at as usize] * (1.0 - fall * 0.7);
-                let y = cy - 27.0 + fall * 30.0;
+                let x = cx + [0.0, -7.0, 6.0, -3.0, 9.0][at as usize] * (1.0 - fall * 0.7) * k;
+                let y = cy + (fall * 30.0 - 27.0) * k;
                 let show =
                     (1.0 - (fall * 2.0 - 1.0).abs()).max(if look.ms == 0 { 0.6 } else { 0. });
-                dots::dot(surface, x, y, 1.8, look.live, show);
+                let show = (show.clamp(0.0, 1.0) * 255.0) as u8;
+                paint::fill_circle(surface, x, y, 1.6 * k, look.live, show);
             }
         }
     }
@@ -1395,7 +1550,7 @@ fn draw_reach(
         ShellReachV1::Look => (th.ink_soft, 5),
         ShellReachV1::Change => (th.ink, 11),
     };
-    widgets::icon(surface, icon, cx, cy - 1, ink);
+    widgets::icon_small(surface, icon, cx, cy - 1, ink);
     let (fx, fy) = (cx as f32, cy as f32);
     if bar == 0 {
         paint::line(
@@ -1429,7 +1584,7 @@ fn draw_reach_key(surface: &mut Surface<'_>, x: i32, right: i32, cy: i32) {
     }
     let mut x = right - whole + 12;
     for ((icon, name), w) in PLACES.into_iter().zip(widths) {
-        widgets::icon(surface, icon, x + 6, cy - 1, th.ink_faint);
+        widgets::icon_small(surface, icon, x + 6, cy - 1, th.ink_faint);
         let _ = paint::text(
             surface,
             x + REACH_W,
@@ -1495,7 +1650,7 @@ fn placed<'a>(
     let mut row = Row {
         chips: Vec::new(),
         more: 0,
-        end: r.x + NAME_W,
+        end: r.x + slab_w(r) + NAME_W,
     };
     let count = chips.len();
     for (at, chip) in chips.into_iter().enumerate() {
@@ -1527,25 +1682,54 @@ fn draw_storey(surface: &mut Surface<'_>, r: ShellRect, which: ShellStoreyV1, lo
     let row = placed(&th, r, which, look.board, look.now_ms);
     // A storey an update goes to is lit.
     let lit = !changes(look.board, which).is_empty();
-    paint::fill_round_rect(surface, r, th.radius(), th.card, 255);
-    if lit {
-        paint::fill_round_rect(surface, r, th.radius(), look.live, 14);
-    }
-    let (edge, alpha) = if lit {
-        (look.live, 110)
-    } else {
-        (th.line, th.line_alpha)
+    let own = |p: &&ShellPackageV1| p.storey == which;
+    let troubled = look.board.packages.iter().filter(own).any(|p| {
+        matches!(
+            p.state,
+            ShellPackageStateV1::Refused { .. }
+                | ShellPackageStateV1::Stopped(_)
+                | ShellPackageStateV1::Fell(_)
+        )
+    });
+    let comes = look.board.packages.iter().filter(own).any(|p| {
+        matches!(
+            p.state,
+            ShellPackageStateV1::Arrives(_) | ShellPackageStateV1::Trial(_)
+        )
+    });
+    let there = look.board.packages.iter().any(|p| own(&p));
+    let tone = match (troubled, lit || comes) {
+        (true, _) => th.attention,
+        (_, true) => look.live,
+        _ if there => th.ok,
+        _ => th.ink_faint,
     };
-    paint::stroke_round_rect(surface, r, th.radius(), edge, alpha);
+    let slab = ShellRect { w: slab_w(r), ..r };
+    let glows = if th.dark() { 0.22 } else { 0.14 };
+    let glows = if there { glows } else { 0.0 };
+    let middle = ((slab.x + slab.w / 2) as f32, (r.y + r.h / 2) as f32);
+    dots::glow(
+        surface,
+        r,
+        middle.0,
+        middle.1,
+        r.h as f32 * 0.5,
+        tone,
+        glows,
+    );
+    if lit {
+        let bright = shelf::inner(r, 5);
+        paint::fill_round_rect(surface, bright, th.radius() - 5, look.live, 26);
+    }
+    draw_slab(surface, slab, tone, (there, lit || comes), look);
     let cy = r.y + r.h / 2;
-    widgets::icon(surface, which.icon(), r.x + 22, cy, th.ink_soft);
     let _ = paint::text(
         surface,
-        r.x + 40,
+        slab.right() + 6,
         th.text_top(cy, 13),
-        th.text(13, th.ink_soft),
+        th.text(13, if there { th.ink } else { th.ink_soft }),
         which.name(),
-        NAME_W - 46,
+        NAME_W - 12,
     );
     for (place, chip, words, name_w) in &row.chips {
         draw_chip(surface, *place, chip, words, *name_w, look);
@@ -1573,8 +1757,71 @@ fn draw_storey(surface: &mut Surface<'_>, r: ShellRect, which: ShellStoreyV1, lo
             } else {
                 "まだありません"
             },
-            r.w - NAME_W,
+            r.right() - 12 - row.end,
         );
+    }
+}
+
+/// A storey as a slab of grains, seen from above one of its corners. While
+/// something comes into it, a light runs across.
+fn draw_slab(
+    surface: &mut Surface<'_>,
+    r: ShellRect,
+    tone: Rgb,
+    (there, comes): (bool, bool),
+    look: &Look<'_>,
+) {
+    let th = surface.th;
+    let (cx, cy) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    let high = r.h as f32 * 0.10;
+    let half_h = (r.h as f32 / 2.0 - 7.0 - high / 2.0).min((r.w as f32 / 2.0 - 10.0) / 2.0);
+    let half_w = half_h * 2.0;
+    let count = libm::roundf(half_w / 3.4).max(6.0) as i32;
+    let top = cy - high / 2.0;
+    let turn = (look.ms % 1_800) as f32 / 1_800.0 * 1.5 - 0.25;
+    let base = if there { 0.34 } else { 0.16 };
+    for row in 0..=count {
+        for col in 0..=count {
+            let (u, v) = (col as f32 / count as f32, row as f32 / count as f32);
+            let (x, y) = (cx + (u - v) * half_w, top + (u + v - 1.0) * half_h);
+            let edge = row == 0 || col == 0 || row == count || col == count;
+            // The light falls on it from the left, behind.
+            let mut light = base + (1.0 - (u + v) / 2.0) * 0.26;
+            if edge {
+                light += 0.34;
+            }
+            let mut near = 0.0;
+            if comes && look.ms != 0 {
+                near = (1.0 - libm::fabsf((u + v) / 2.0 - turn) * 6.0).max(0.0);
+                light += near * 0.6;
+            }
+            let color = paint::mix(tone, th.hot(), near * 0.7);
+            let color = if th.dark() {
+                color
+            } else {
+                paint::mix(color, th.ink, 0.12)
+            };
+            let radius = 0.75 + light.min(1.0) * 0.65;
+            let show = (light.clamp(0.0, 1.0) * 255.0) as u8;
+            paint::fill_circle(surface, x, y, radius, color, show);
+        }
+    }
+    // Its two faces towards the eye.
+    let layers = (high / 2.6) as i32;
+    for layer in 1..=layers {
+        let down = high * layer as f32 / layers as f32;
+        for at in 0..=count {
+            let along = at as f32 / count as f32;
+            for (side, light) in [(-1.0, 0.42), (1.0, 0.24)] {
+                if side > 0.0 && at == 0 {
+                    continue; // the corner belongs to the left face
+                }
+                let x = cx + side * along * half_w;
+                let y = top + half_h * (1.0 - along) + down;
+                let light = if there { light } else { light * 0.45 };
+                paint::fill_circle(surface, x, y, 0.9, tone, (light * 255.0) as u8);
+            }
+        }
     }
 }
 
@@ -1612,7 +1859,8 @@ fn draw_route(surface: &mut Surface<'_>, card: ShellRect, building: ShellRect, l
     let ends: Vec<i32> = (0..)
         .zip(ShellStoreyV1::ALL)
         .filter(|(_, which)| !changes(look.board, *which).is_empty())
-        .map(|(at, _)| storey(building, at).y + STOREY_H / 2)
+        .map(|(at, _)| storey(building, at))
+        .map(|r| r.y + r.h / 2)
         .collect();
     let Some(last) = ends.last() else {
         return;
@@ -1673,7 +1921,7 @@ fn draw_chip(
         (None, Some(state), None) => look.state_color(&th, state),
         (None, None, None) => th.ink_faint,
     };
-    paint::fill_round_rect(surface, r, 8, th.tile, 255);
+    paint::fill_round_rect(surface, r, 8, th.line, 16);
     if chip.package.is_none() {
         // Not there yet: a place that is kept for it.
         draw_kept(
@@ -1683,15 +1931,9 @@ fn draw_chip(
             if making == Some(true) { look.ms } else { 0 },
         );
     } else if chip.change.is_some() {
-        paint::fill_round_rect(surface, r, 8, look.live, 26);
-        paint::stroke_round_rect(surface, r, 8, look.live, 200);
-    } else {
-        let (edge, alpha) = match touch {
-            Touch::Rest => (th.line, th.line_alpha.max(30)),
-            _ => (look.live, 170),
-        };
-        paint::stroke_round_rect(surface, r, 8, edge, alpha);
+        paint::fill_round_rect(surface, r, 8, look.live, 56);
     }
+    widgets::outline(surface, r, 8);
     if touch != Touch::Rest {
         paint::fill_round_rect(surface, r, 8, th.line, touch.wash());
     }
@@ -1799,181 +2041,13 @@ fn draw_chip(
     );
 }
 
-fn draw_moments(surface: &mut Surface<'_>, r: ShellRect, look: &Look<'_>) {
-    let th = surface.th;
-    let ui = &look.snap.ui.updates;
-    paint::fill_round_rect(surface, r, th.radius(), th.card, 255);
-    paint::stroke_round_rect(surface, r, th.radius(), th.line, th.line_alpha);
-    let head_cy = r.y + HEAD_H / 2;
-    let title_w = paint::text(
-        surface,
-        r.x + 14,
-        th.text_top(head_cy, 13),
-        th.text(13, th.ink_soft),
-        "戻せる時点",
-        NAME_W,
-    );
-    let go = go_button(&th, r, look.board, ui);
-    let looked = ui
-        .at
-        .and_then(|(own, number)| look.board.moment(own, number));
-    let (text, ink) = match looked {
-        Some(moment) if moment.now => ("いまの状態です".to_string(), th.ink_faint),
-        Some(moment) if moment.turns.is_empty() => ("いまと同じ中身です".to_string(), th.ink_faint),
-        Some(moment) => {
-            let failed = if moment.failed {
-                "うまく動かなかった時点です。"
-            } else {
-                ""
-            };
-            (format!("{failed}{}", moment.turns.join("、")), th.ink)
-        }
-        None => (
-            "点を選ぶと、戻したときに変わる物が出ます".to_string(),
-            th.ink_faint,
-        ),
-    };
-    let x = r.x + 14 + title_w + 16;
-    let right = go.map_or(r.right() - 14, |(b, ..)| b.x - 12);
-    let _ = paint::text(
-        surface,
-        x,
-        th.text_top(head_cy, 12),
-        th.text(12, ink),
-        &text,
-        right - x,
-    );
-    if let Some((b, press, label)) = go {
-        let touch = look.touch(press);
-        widgets::button(
-            surface,
-            b,
-            label,
-            ButtonLevel::Primary,
-            widgets::touch_amount(touch, None, false),
-            touch == Touch::Pressed,
-        );
-        look.focus(surface, b, press);
-    }
-    for own in [true, false] {
-        let row = lane(r, own);
-        let _ = paint::text(
-            surface,
-            r.x + 14,
-            th.text_top(row.y + 14, 13),
-            th.text(13, th.ink_soft),
-            if own { "アプリ" } else { "システム" },
-            NAME_W - 20,
-        );
-        draw_lane(surface, row, own, look);
-    }
-}
-
-fn draw_lane(surface: &mut Surface<'_>, r: ShellRect, own: bool, look: &Look<'_>) {
-    let th = surface.th;
-    let ui = &look.snap.ui.updates;
-    let shown = lane_moments(r, look.board, own);
-    let y = r.y + 14;
-    let center = |cell: ShellRect| cell.x + 8;
-    let now = shown.iter().find(|(_, at)| look.board.moments[*at].now);
-    if let (Some((first, _)), Some((last, _))) = (shown.first(), shown.last()) {
-        // The way that was gone is drawn through; what lies ahead, after a
-        // step back, is dotted.
-        let split = now.map_or(center(*last), |(cell, _)| center(*cell));
-        paint::fill_rect(
-            surface,
-            ShellRect {
-                x: center(*first),
-                y: y - 1,
-                w: split - center(*first),
-                h: 2,
-            },
-            paint::mix(th.card, th.ink_faint, 0.7),
-        );
-        for x in (split..center(*last)).step_by(6) {
-            dots::dot(surface, x as f32, y as f32, 1.1, th.ink_faint, 0.7);
-        }
-    }
-    for (cell, at) in &shown {
-        let moment = &look.board.moments[*at];
-        let press = ShellUpdatesPressV1::Moment(own, moment.number);
-        let touch = look.touch(press);
-        let looked = ui.at == Some((own, moment.number));
-        let (cx, cy) = (center(*cell) as f32, y as f32);
-        let color = if moment.failed {
-            th.attention
-        } else if moment.now {
-            look.live
-        } else {
-            th.ink_soft
-        };
-        paint::fill_circle(surface, cx, cy, 8.5, th.card, 255);
-        if moment.now {
-            paint::fill_circle(surface, cx, cy, 5.5, color, 255);
-        } else {
-            paint::ring(surface, cx, cy, 4.2, 1.8, color, 255);
-        }
-        if looked || touch != Touch::Rest || ui.focus == Some(press) {
-            let alpha = if looked || ui.focus == Some(press) {
-                255
-            } else {
-                130
-            };
-            paint::ring(surface, cx, cy, 8.0, 1.4, look.live, alpha);
-        }
-        if moment.now {
-            let style = th.text(11, look.live);
-            let place = ShellRect {
-                x: cell.x + 20,
-                y: y - 7,
-                w: paint::measure("いま", style) + 6,
-                h: 14,
-            };
-            paint::fill_rect(surface, place, th.card);
-            let _ = paint::text(
-                surface,
-                place.x + 2,
-                th.text_top(y, 11),
-                style,
-                "いま",
-                place.w,
-            );
-        }
-        let ink = if looked || moment.now {
-            th.ink
-        } else {
-            th.ink_faint
-        };
-        let (style, room) = (th.text(12, ink), cell.w - 10);
-        let text = match &*moment.brought {
-            "" => "はじめ",
-            // What it is of can be left out sooner than which one it is.
-            whole if paint::measure(whole, style) > room => {
-                whole.split_once(' ').map_or(whole, |(_, version)| version)
-            }
-            whole => whole,
-        };
-        let _ = paint::text(surface, cell.x, th.text_top(y + 19, 12), style, text, room);
-    }
-    if shown.is_empty() {
-        let _ = paint::text(
-            surface,
-            r.x,
-            th.text_top(y, 12),
-            th.text(12, th.ink_faint),
-            "まだ何も入れていません",
-            r.w,
-        );
-    }
-}
-
 fn draw_past(surface: &mut Surface<'_>, r: ShellRect, board: &ShellUpdatesV1) {
     let th = surface.th;
     let _ = paint::text(
         surface,
-        r.x + 14,
+        r.x,
         th.text_top(r.y + 14, 13),
-        th.text(13, th.ink_soft),
+        th.text(13, th.ink).semibold(),
         "起動してからの動き",
         r.w / 2,
     );
@@ -1984,7 +2058,7 @@ fn draw_past(surface: &mut Surface<'_>, r: ShellRect, board: &ShellUpdatesV1) {
         let (time, what) = line.split_once(' ').unwrap_or(("", line));
         let _ = paint::text(
             surface,
-            r.x + 14,
+            r.x,
             th.text_top(cy, 12),
             th.text(12, th.ink_faint),
             time,
@@ -1992,11 +2066,11 @@ fn draw_past(surface: &mut Surface<'_>, r: ShellRect, board: &ShellUpdatesV1) {
         );
         let _ = paint::text(
             surface,
-            r.x + 64,
+            r.x + 50,
             th.text_top(cy, 12),
             th.text(12, th.ink_soft),
             what,
-            r.w - 78,
+            r.w - 50,
         );
     }
 }

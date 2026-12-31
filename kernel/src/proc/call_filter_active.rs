@@ -405,11 +405,11 @@ impl<C, G, const WORDS: usize> Registry<State<C, WORDS>, G> {
             .collect();
         drop(states);
         // A member acts on the mark when it next leaves the Kernel, which one
-        // asleep on its core does only when its wait ends. The wake is a bit
-        // of the slot this exact PID still holds: a member that ended since
-        // is not touched, and one woken twice only looks again.
+        // asleep does only when its wait ends. The wake is for this exact PID:
+        // a member that ended since is not touched, and one woken twice only
+        // looks again.
         for tid in marked {
-            crate::sched::waitset::signal(tid, abi::waitset::WAITSET_SIGNAL);
+            super::event_upcall::wake_waiter(tid);
         }
         false
     }
@@ -648,7 +648,8 @@ pub(crate) fn before_syscall(pid: Option<u32>, nr: usize, tf: &mut TrapFrame) ->
         return Some(true);
     }
     if u64::from(nr) == abi::image_replacement::NR_EXECVE_V1
-        && abi::image_replacement::is_swap_form_v1(&args)
+        && (abi::image_replacement::is_swap_form_v1(&args)
+            || abi::image_replacement::is_succession_form_v1(&args))
     {
         return if entry.permits_reissue(Reissue::Image, || ip) {
             Some(true)

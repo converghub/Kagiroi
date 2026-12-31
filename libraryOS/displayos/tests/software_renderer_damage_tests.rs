@@ -178,6 +178,18 @@ pub mod ui {
             OPEN.get()
         }
     }
+    pub mod shell_overview {
+        std::thread_local! { pub static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        pub fn is_open() -> bool {
+            OPEN.get()
+        }
+    }
+    pub mod shell_welcome {
+        std::thread_local! { pub static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        pub fn is_open() -> bool {
+            OPEN.get()
+        }
+    }
     pub mod window_keys {
         std::thread_local! { pub static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
         pub fn is_active() -> bool {

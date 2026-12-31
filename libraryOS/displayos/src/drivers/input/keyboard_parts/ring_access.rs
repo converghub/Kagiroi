@@ -79,7 +79,7 @@ fn key_event_log_class(event: Option<KeyEvent>) -> &'static str {
     match event {
         Some(KeyEvent::Char(_)) => "char",
         Some(KeyEvent::Tab) => "tab",
-        Some(KeyEvent::AltTab) => "alt-tab",
+        Some(KeyEvent::AltTab | KeyEvent::AltShiftTab) => "alt-tab",
         Some(KeyEvent::AltDigit(_)) => "alt-digit",
         Some(KeyEvent::Enter) => "enter",
         Some(KeyEvent::Esc) => "escape",

@@ -1,6 +1,8 @@
 //! The descriptor table holds the native object and its retirement obligations.
 use super::descriptor_retirement;
-use super::descriptor_table::{DescriptorTable, DetachedBatch, DetachedEntry, TableEntry};
+use super::descriptor_table::{
+    DescriptorTable, DetachedBatch, DetachedEntry, TableEntry, Transfer,
+};
 use crate::arch::aarch64::fido_device::Handle;
 use crate::cap::credentials::Credentials;
 use crate::cap::user_domain::NamespaceDescription;
@@ -8,13 +10,18 @@ use crate::ipc::bell::End;
 use crate::ipc::{bell, channel as object};
 use crate::memory::shared_object::SharedObject;
 use crate::storage::boot_files::{FsNode, FsNodeData, FsNodeKind};
+use crate::storage::byte_range_lock::{FILE_LOCKS, File};
 use crate::storage::read_only_description::{
     Directory as PublicDirectory, Entries, File as PublicFile,
 };
 use crate::storage::service_file::{MappedDescription, ServiceFile};
 use crate::sync::Mutex;
-use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU64, Ordering};
+use alloc::{
+    string::String,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const O_CLOEXEC: u32 = abi::proc_self::O_CLOEXEC;
 static NEXT_FD_RESOURCE_ID: AtomicU64 = AtomicU64::new(1);
@@ -135,22 +142,117 @@ fn pipe_note_fd_table_remove(kind: &FdKind) -> Vec<u32> {
     }
 }
 
+/// A duplicate, a transferred handle and a copied table keep this identity.
+/// A fresh open gets a new state even if the underlying object is identical.
+#[derive(Debug)]
+pub(crate) struct OpenState {
+    /// Only present in a retained observation descriptor. The source
+    /// state follows duplicate numbers, transferred handles and copied
+    /// tables. Clones of the observer must never prolong that lifetime.
+    observed: Option<Weak<OpenState>>,
+    status: AtomicU32,
+    pub(crate) position: crate::storage::read_cursor::ReadCursor,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct FdEntry {
     pub(crate) kind: FdKind,
+    /// Immutable access bits and the per-slot exec mark.
     pub(crate) flags: u32,
+    pub(crate) shared: Arc<OpenState>,
+    /// Only the two original companion entries have this link. Neither
+    /// should prolong the public description or follow its number on reuse.
+    member_of: Option<Weak<OpenState>>,
+    /// Queue metadata, consumed before the receiver publishes this entry.
+    pub(crate) transfer: Transfer,
+    /// Private inputs use their generation-bound commit path.
     pub(crate) offset: usize,
     pub(crate) resource_id: u64,
 }
 
 impl FdEntry {
-    fn fresh(kind: FdKind, flags: u32) -> Self {
+    /// Test the immutable right on the held object. Device and channel
+    /// words have their own encodings and are not filesystem open flags.
+    pub(crate) fn name_only(&self) -> bool {
+        self.flags & abi::boot_view::O_PATH != 0
+            && matches!(
+                &self.kind,
+                FdKind::PublicFile { .. }
+                    | FdKind::PublicDirectory { .. }
+                    | FdKind::Workspace { .. }
+            )
+    }
+
+    pub(crate) fn word(&self) -> u32 {
+        self.flags | self.shared.status.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_word(&self, bits: u32) {
+        self.shared
+            .status
+            .store(abi::linux_descriptor::set_word(0, bits), Ordering::Release);
+    }
+
+    pub(crate) fn fresh(kind: FdKind, flags: u32) -> Self {
         Self {
             kind,
-            flags,
+            flags: flags & !abi::linux_descriptor::WRITABLE,
+            shared: Arc::new(OpenState {
+                observed: None,
+                status: AtomicU32::new(flags & abi::linux_descriptor::WRITABLE),
+                position: crate::storage::read_cursor::ReadCursor::new(),
+            }),
+            member_of: None,
+            transfer: Transfer::Single,
             offset: 0,
             resource_id: 0,
         }
+    }
+
+    /// Split only this new companion's state while its table is still
+    /// locked. Keeping a bell endpoint for enrollment must not keep an
+    /// application description alive. A weak reference follows identity
+    /// even when the same public number is immediately reused.
+    pub(crate) fn observe_source(&mut self) {
+        self.shared = Arc::new(OpenState {
+            observed: Some(Arc::downgrade(&self.shared)),
+            status: AtomicU32::new(self.shared.status.load(Ordering::Acquire)),
+            position: crate::storage::read_cursor::ReadCursor::new(),
+        });
+    }
+
+    /// Includes a handle retained in transit. A transient reference may
+    /// delay a negative reply, but after zero the source cannot reappear.
+    pub(crate) fn source_live(&self) -> Option<bool> {
+        self.shared
+            .observed
+            .as_ref()
+            .map(|source| source.strong_count() != 0)
+    }
+
+    pub(crate) fn private_member(&self) -> bool {
+        self.member_of.is_some() || self.shared.observed.is_some()
+    }
+
+    /// Exact original triple, including the storage identity. Merely
+    /// possessing three descriptors of the right kinds is insufficient.
+    pub(crate) fn native_group(reader: &Self, writer: &Self, storage: &Self) -> bool {
+        let source = Arc::downgrade(&reader.shared);
+        let linked = |member: &Self| {
+            member
+                .member_of
+                .as_ref()
+                .is_some_and(|link| Weak::ptr_eq(link, &source))
+        };
+        !reader.private_member()
+            && linked(writer)
+            && linked(storage)
+            && matches!(
+                (&reader.kind, &writer.kind, &storage.kind),
+                (FdKind::Bell { bell: a, end: End::First },
+                 FdKind::Bell { bell: b, end: End::Second },
+                 FdKind::Shm { .. }) if Arc::ptr_eq(a, b)
+            )
     }
 
     fn directory(&self) -> Option<&PublicDirectory> {
@@ -220,6 +322,9 @@ pub(crate) fn shared_fd_table(table: FdTable) -> SharedFdTable {
 }
 
 impl TableEntry for FdEntry {
+    fn bind_companion(&mut self, source: &Self) {
+        self.member_of = Some(Arc::downgrade(&source.shared));
+    }
     fn marked(&self) -> bool {
         self.flags & O_CLOEXEC != 0
     }
@@ -253,6 +358,9 @@ impl FdTable {
     /// table. Listing and cursor commit can then copy outside the lock.
     pub(crate) fn capture_directory(&self, fd: i32) -> Result<(u64, PublicDirectory), isize> {
         let entry = self.get(fd).ok_or(-abi::errno::EBADF)?;
+        if entry.name_only() {
+            return Err(-abi::errno::EBADF);
+        }
         let directory = entry.directory().ok_or(-abi::errno::ENOTDIR)?;
         Ok((entry.resource_id, directory.clone()))
     }
@@ -269,15 +377,33 @@ impl FdTable {
         pinned_file(&entry.kind).ok_or(-abi::errno::EACCES)
     }
 
-    /// A retained description shares its cursor across transfers. Other
-    /// descriptors keep the table entry's offset.
-    pub(crate) fn seek(&mut self, fd: i32, position: usize) -> Result<isize, isize> {
+    /// Select a single description in the locked table. The position is
+    /// shared even if another table now holds an alias of this entry.
+    pub(crate) fn seek(
+        &mut self,
+        fd: i32,
+        operation: abi::linux_descriptor::Seek,
+    ) -> Result<isize, isize> {
+        use abi::linux_descriptor::Seek;
         let entry = self.get_mut(fd).ok_or(-abi::errno::EBADF)?;
-        let previous = match pinned_file(&entry.kind) {
-            Some(file) => file.position.seek(position),
-            None => core::mem::replace(&mut entry.offset, position),
+        if entry.name_only() {
+            return Err(-abi::errno::EBADF);
+        }
+        let cursor = match pinned_file(&entry.kind) {
+            Some(file) => Some(file.position.as_ref()),
+            None if matches!(&entry.kind, FdKind::Shm { .. }) => Some(&entry.shared.position),
+            None => None,
         };
-        Ok(previous as isize)
+        match (operation, cursor) {
+            (Seek::Set(position), Some(cursor)) => Ok(cursor.seek(position) as isize),
+            (Seek::Current(delta), Some(cursor)) => cursor.shift(delta),
+            (Seek::Set(position), None) => {
+                Ok(core::mem::replace(&mut entry.offset, position) as isize)
+            }
+            (Seek::Current(delta), None) => {
+                crate::storage::read_cursor::shift_locked(&mut entry.offset, delta)
+            }
+        }
     }
 
     pub(crate) fn alloc(&mut self, entry: FdEntry) -> i32 {
@@ -314,6 +440,38 @@ impl FdTable {
         Ok(self.alloc(FdEntry::fresh(kind, flags)) as isize)
     }
 
+    /// Retain only an endpoint of the held stream, for a caller in `domain`.
+    /// The table pins the entry from lookup to insertion. The endpoint still
+    /// enforces any later narrowing. A new entry acquires its hold only on
+    /// successful publication.
+    pub(crate) fn reopen_stream(
+        &mut self,
+        fd: i32,
+        request: abi::proc_self::StreamV1,
+        domain: u64,
+    ) -> Result<isize, isize> {
+        let refused = -abi::errno::EOPNOTSUPP;
+        if self.is_companion(fd) {
+            return Err(refused);
+        }
+        let entry = self.get(fd).ok_or(-abi::errno::ENOENT)?;
+        let (channel, end) = channel_end(entry).ok_or(refused)?;
+        channel.byte_stream(end).ok_or(refused)?;
+        if channel.is_named(end) || channel.is_named(end.peer()) {
+            return Err(refused);
+        }
+        let end = channel
+            .reopened(end, domain, |receives, sends| {
+                request.serves(entry.flags, receives, sends)
+            })
+            .ok_or(-abi::errno::EACCES)?;
+        let kind = FdKind::Channel {
+            channel: channel.clone(),
+            end,
+        };
+        Ok(self.alloc(FdEntry::fresh(kind, request.word())) as isize)
+    }
+
     /// The table pins this exact object and its access mode through the
     /// seal check and mutation. A query does not require write permission.
     pub(crate) fn memory_seals(
@@ -346,9 +504,9 @@ impl FdTable {
         edit: impl FnOnce(&mut FdEntry) -> isize,
     ) -> Result<isize, isize> {
         let entry = self.get_mut(fd).ok_or(-abi::errno::EBADF)?;
-        let before = entry.flags;
+        let before = entry.word();
         let result = edit(entry);
-        if entry.flags != before {
+        if entry.word() != before {
             self.mark_changed();
         }
         Ok(result)
@@ -362,6 +520,12 @@ impl FdTable {
         mark: bool,
     ) -> Result<isize, isize> {
         self.get(fd).ok_or(-abi::errno::EBADF)?;
+        if self.is_companion(fd) {
+            return Err(-abi::errno::EBADF);
+        }
+        if floor.is_some_and(|n| !self.allows_number(n)) {
+            return Err(-abi::errno::EINVAL);
+        }
         let number = self
             .copy_lowest(fd, floor, mark)
             .ok_or(-abi::errno::EMFILE)?;
@@ -406,7 +570,8 @@ pub(crate) fn own_image_file_source(
     let FdKind::PublicFile { file } = &entry.kind else {
         return Err(-abi::errno::EACCES);
     };
-    if file.content
+    if entry.name_only()
+        || file.content
         || entry.flags & abi::linux_descriptor::ACCESS == 1
         || file.node.mode & 0o6000 != 0
     {
@@ -543,20 +708,38 @@ pub(crate) fn pinned_file(kind: &FdKind) -> Option<&PublicFile> {
     }
 }
 
-pub(crate) fn release_file_locks(owner: u32, entry: &FdEntry) {
-    let key = match &entry.kind {
+/// Identity, base and access are resolved together from a retained
+/// description. A byte stream has no cursor or file length: queued bytes
+/// and capacity have no bearing on its range coordinates. The endpoint
+/// rights, never the caller-supplied flags word, constrain new claims.
+fn range_binding(entry: &FdEntry, selector: u8) -> Option<(File, u64, bool, bool)> {
+    if entry.name_only() {
+        return None;
+    }
+    match &entry.kind {
         #[cfg(target_arch = "aarch64")]
-        FdKind::PublicFile { file } if !file.content => {
-            crate::storage::byte_range_lock::File::Kernel(abi::boot_view::path_inode(
-                file.path.as_bytes(),
-            ))
-        }
+        FdKind::PublicFile { file } if !file.content => Some((
+            File::Kernel(abi::boot_view::path_inode(file.path.as_bytes())),
+            match selector {
+                0 => 0,
+                1 => file.position.get() as u64,
+                _ => file.node.data.len() as u64,
+            },
+            abi::linux_descriptor::readable(entry.flags),
+            abi::linux_descriptor::writable(entry.flags),
+        )),
+        FdKind::Channel { channel, end } => channel
+            .byte_stream(*end)
+            .map(|(id, read, write)| (File::Channel(id), 0, read, write)),
         // A workspace description's locks are its server's (stage 5c-4).
-        _ => return,
-    };
-    crate::storage::byte_range_lock::BOOT_FILE_LOCKS
-        .lock()
-        .close(key, owner);
+        _ => None,
+    }
+}
+
+pub(crate) fn release_file_locks(owner: u32, entry: &FdEntry) {
+    if let Some((key, ..)) = range_binding(entry, 0) {
+        FILE_LOCKS.lock().close(key, owner);
+    }
 }
 
 /// A close and replacement both detach under the table lock, release
@@ -661,12 +844,20 @@ impl CloseMarked {
         })
     }
 
-    pub(crate) fn commit(&mut self, fds: &SharedFdTable) -> Vec<FdEntry> {
+    pub(crate) fn commit(&mut self, fds: &SharedFdTable, owner: u32) -> Vec<FdEntry> {
+        let mut table = fds.lock();
         if let Some(revision) = self.revision_after {
-            fds.lock()
-                .detach_prepared(&self.selected, revision, &mut self.detached, |entry| {
-                    entry.resource_id
-                });
+            table.detach_prepared(&self.selected, revision, &mut self.detached, |entry| {
+                entry.resource_id
+            });
+        }
+        // A new image chooses its own floor, even when no mark was set.
+        table.restore_floor();
+        drop(table);
+        // The selector committed. Release only the entries actually
+        // detached, before another operation can publish a new claim.
+        for entry in &self.detached {
+            release_file_locks(owner, entry);
         }
         core::mem::take(&mut self.detached)
     }
@@ -683,28 +874,10 @@ impl<R, G> super::task_resources::Task<R, G> {
     ) -> Result<bool, isize> {
         let fds = self.fds.lock();
         let entry = fds.get(number).ok_or(-abi::errno::EBADF)?;
-        let FdKind::PublicFile { file } = &entry.kind else {
-            return Err(-abi::errno::EOPNOTSUPP);
-        };
-        if file.content {
-            return Err(-abi::errno::EOPNOTSUPP);
-        }
-        let base = match raw[1] {
-            0 => 0,
-            1 => file.position.get() as u64,
-            _ => file.node.data.len() as u64,
-        };
-        crate::storage::byte_range_lock::BOOT_FILE_LOCKS
+        let (key, base, read, write) =
+            range_binding(entry, raw[1]).ok_or(-abi::errno::EOPNOTSUPP)?;
+        FILE_LOCKS
             .lock()
-            .apply(
-                crate::storage::byte_range_lock::File::Kernel(abi::boot_view::path_inode(
-                    file.path.as_bytes(),
-                )),
-                self.leader(pid),
-                base,
-                abi::linux_descriptor::readable(entry.flags),
-                abi::linux_descriptor::writable(entry.flags),
-                raw,
-            )
+            .apply(key, self.leader(pid), base, read, write, raw)
     }
 }

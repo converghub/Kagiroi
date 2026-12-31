@@ -106,7 +106,48 @@ pub(crate) fn capture_initial_export_diagnostic_window<
     runtime: &R,
     custody: super::reader::InitialExportRamReaderCustodyV1,
 ) -> Result<serde_json::Value> {
+    capture_initial_export_window_with_publication(
+        artifact_dir,
+        stop,
+        timeout,
+        runtime,
+        custody,
+        &mut serde_json::Value::Null,
+    )
+}
+
+/// Preserve the reader's last publication state only when that wait fails.
+/// A later failure (such as an unacknowledged chunk) is a different stage.
+#[cfg(unix)]
+fn wait_for_publication(
+    mut observe: impl FnMut() -> Result<super::reader::InitialExportAuthorityObservationV1>,
+    deadline: std::time::Instant,
+    stop: &std::sync::atomic::AtomicBool,
+    publication_failure: &mut serde_json::Value,
+) -> Result<()> {
     use super::reader::InitialExportAuthorityObservationV1 as Observation;
+    loop {
+        let observation = observe()?;
+        if matches!(observation, Observation::Observed(_)) {
+            return Ok(());
+        }
+        wait_capture_tick(deadline, stop, "export_publication").inspect_err(|_| {
+            *publication_failure = observation.diagnostic()["state"].clone();
+        })?;
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn capture_initial_export_window_with_publication<
+    R: kagiroi_artifact_stream_host::InitialExportRuntime,
+>(
+    artifact_dir: std::path::PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    timeout: std::time::Duration,
+    runtime: &R,
+    custody: super::reader::InitialExportRamReaderCustodyV1,
+    publication_failure: &mut serde_json::Value,
+) -> Result<serde_json::Value> {
     use kagiroi_artifact_stream_host::InitialExportExecution as _;
     use std::time::Instant;
 
@@ -123,14 +164,7 @@ pub(crate) fn capture_initial_export_diagnostic_window<
     let mut reader = custody
         .bind(started)?
         .context("INITIAL_EXPORT_KERNEL_CONTRACT_MISSING")?;
-    loop {
-        match reader.observe()? {
-            Observation::Observed(_) => break,
-            Observation::Unpublished | Observation::ClosedOrChanging => {
-                wait_capture_tick(deadline, &stop, "export_publication")?;
-            }
-        }
-    }
+    wait_for_publication(|| reader.observe(), deadline, &stop, publication_failure)?;
     let mut capture = reader.into_capture()?;
     let export_identity = capture.export().export_identity_digest;
     let mut collector = InitialExportStreamCollectorV1::new();
@@ -460,6 +494,32 @@ mod tests {
     use libos_common::artifact_stream::artifact_stream_descriptor_digest;
     use libos_common::trace::klog2::KlogPod;
     use libos_common::xchan2::XChan2LaneId;
+
+    #[cfg(unix)]
+    #[test]
+    fn initial_export_timeout_keeps_last_observation_without_changing_error() {
+        use super::super::reader::InitialExportAuthorityObservationV1 as Observation;
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        for (observation, expected) in [
+            (Observation::Unpublished, "unpublished"),
+            (Observation::ClosedOrChanging, "closed_or_changing"),
+        ] {
+            let mut state = serde_json::Value::Null;
+            let mut once = Some(observation);
+            let error = wait_for_publication(
+                || Ok(once.take().expect("only one observation")),
+                std::time::Instant::now(),
+                &stop,
+                &mut state,
+            )
+            .unwrap_err();
+            assert_eq!(state, expected);
+            assert_eq!(
+                error.to_string(),
+                "INITIAL_EXPORT_CAPTURE_INCOMPLETE: export_publication"
+            );
+        }
+    }
 
     fn fixture() -> (
         ArtifactStreamDescriptorV1,

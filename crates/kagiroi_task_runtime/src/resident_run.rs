@@ -27,6 +27,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "resident_boot_check.rs"]
+pub(crate) mod boot_check;
+
 pub const RECEIPT_SCHEMA: &str = "kagiroi.resident.execute_receipt.v1";
 pub const VERIFICATION_SCHEMA: &str = "kagiroi.resident.verification.v1";
 pub const HANDOFF_RECORD_SCHEMA: &str = "kagiroi.resident.handoff_record.v1";
@@ -347,8 +350,7 @@ pub(crate) fn dispatch(
 /// at `now`: its own limit, within what is left of the Task's wall budget,
 /// its deadline, the Task's expiry and its subject's grant; and the expiry
 /// its time ends with (`task_expired`, `grant_expired`), if any. `None`
-/// for any other operation. The dispatcher, the run and the owner's view of
-/// what waits all read it here.
+/// for any other operation.
 pub fn execute_allowance(
     task: &TaskSnapshotV1,
     operation_id: &str,
@@ -391,6 +393,55 @@ pub fn execute_allowance(
         None
     };
     Some((allowance, ends_with))
+}
+
+/// What a `validate` that starts at `now` may use: its profile's bound,
+/// within what is left of the Task's wall budget, its deadline and the
+/// Task's expiry (its subject's grant does not end it, 6.1.2).
+fn validate_allowance(
+    task: &TaskSnapshotV1,
+    state: &ExternalResidentStateV1,
+    accepted: &ResidentOperationAcceptedV1,
+    now: u64,
+) -> u64 {
+    let TaskWorkV1::ExternalResident {
+        profile,
+        expires_at_unix_ms,
+        ..
+    } = &task.request.work
+    else {
+        return 0;
+    };
+    validate_budget_ms(*profile)
+        .min(
+            state
+                .usage
+                .remaining_ms(task.request.budget.max_wall_time_ms),
+        )
+        .min(accepted.deadline_unix_ms.saturating_sub(now))
+        .min(expires_at_unix_ms.saturating_sub(now))
+}
+
+/// What the accepted run `operation_id` may use if it started at `now`;
+/// `None` for an operation that is not a run waiting for its start. The
+/// dispatcher, the runs and the owner's view of what waits all read it here.
+pub fn run_allowance(task: &TaskSnapshotV1, operation_id: &str, now: u64) -> Option<u64> {
+    let state = task.external.as_ref()?;
+    let entry = state.operation(operation_id)?;
+    if entry.state != OperationStateV1::Accepted {
+        return None;
+    }
+    let accepted = accepted_event(task, entry)?;
+    match entry.operation {
+        OperationKindV1::Execute => {
+            execute_allowance(task, operation_id, now).map(|(allowance, _)| allowance)
+        }
+        OperationKindV1::Validate => Some(validate_allowance(task, state, accepted, now)),
+        OperationKindV1::Consult | OperationKindV1::ConsultCodex => {
+            Some(consult::ends_at(task, state, entry, accepted, now).saturating_sub(now))
+        }
+        _ => None,
+    }
 }
 
 /// Whether a run of `allowance_ms` and the generation margin do not fit
@@ -1522,13 +1573,14 @@ pub(crate) fn recover_started(
 // ---- Validate (#452).
 
 /// What stops a verification: the server's shutdown, the Task's end or
-/// expiry, a cancel of the operation. A change of the writer, a leave or a
+/// expiry, and what the record asks of this run (a cancel of its operation,
+/// the owner's stop of a boot check). A change of the writer, a leave or a
 /// handoff does not: the verification is the Task's (contract 11). The record
 /// is read again only when it changed.
 struct VerifyStop<'a> {
     store: &'a FileTaskStore,
     task_id: &'a str,
-    operation_id: &'a str,
+    asked: &'a dyn Fn(&TaskSnapshotV1, &ExternalResidentStateV1) -> bool,
     expires_at_unix_ms: u64,
     shutdown: &'a AtomicBool,
     seen: Cell<Option<(crate::store::TaskFileStamp, bool)>>,
@@ -1559,7 +1611,7 @@ impl VerifyStop<'_> {
                     task.state.is_terminal()
                         || task.cancel_requested
                         || state.expired
-                        || cancel_requested_for(&task, state, self.operation_id)
+                        || (self.asked)(&task, state)
                 }
                 None => true,
             },
@@ -1579,6 +1631,20 @@ pub(crate) fn fix_ids(operation_id: &str) -> (String, String) {
     (format!("fix-{hex}"), format!("ver-{hex}"))
 }
 
+/// The fixed candidate written over the base copy a verification made.
+fn apply_fixed(
+    store: &FileTaskStore,
+    task: &TaskSnapshotV1,
+    manifest: &CandidateManifestV1,
+    workspace: &Path,
+) -> Result<(), TaskError> {
+    write_manifest_files(store, task, manifest, workspace).map_err(|prepared| match prepared {
+        Prepare::Stopped => rejected("resident_run_stop_requested"),
+        Prepare::Failed(reason) => rejected(reason),
+        Prepare::FailedWith(_, cause) => rejected(cause),
+    })
+}
+
 /// The verifier of a profile (A25): outside the candidate.
 fn verifier_of(task: &TaskSnapshotV1, profile: VerificationProfileV1) -> String {
     match profile {
@@ -1587,6 +1653,17 @@ fn verifier_of(task: &TaskSnapshotV1, profile: VerificationProfileV1) -> String 
             format!("base_xtask.{}", task.request.source.commit)
         }
     }
+}
+
+/// The verifier of the owner's run: the lane's own xtask, which the cycle
+/// builds from the base commit with the change applied, as it does for a
+/// person's change. Never the base's, unlike the isolated verification's.
+fn lane_verifier_of(task: &TaskSnapshotV1, fixed: &FixedCandidateV1) -> String {
+    format!(
+        "lane_xtask.{}+{}",
+        task.request.source.commit,
+        fixed.diff_sha256.get(..16).unwrap_or_default()
+    )
 }
 
 /// A `validate`'s run (#452): its candidate fixed and verified once by the
@@ -1643,13 +1720,13 @@ fn validate(
             .map(DispatchOutcome::Finished);
     }
     let allowance = match &again {
-        Some(again) => again.left_ms,
-        None => state
-            .usage
-            .remaining_ms(task.request.budget.max_wall_time_ms)
-            .min(accepted.deadline_unix_ms.saturating_sub(now)),
+        Some(again) => again.left_ms.min(expires_at_unix_ms.saturating_sub(now)),
+        None => validate_allowance(&task, &state, &accepted, now),
+    };
+    // Its first start waits, like an execute's, for a generation it fits in.
+    if again.is_none() && generation_hold(config, allowance, now) {
+        return Ok(DispatchOutcome::NotStarted(NotStarted::GenerationLifetime));
     }
-    .min(expires_at_unix_ms.saturating_sub(now));
     if stop.load(Ordering::SeqCst) {
         return Ok(DispatchOutcome::NotStarted(NotStarted::Shutdown));
     }
@@ -1732,22 +1809,19 @@ fn verify(
     let verifier = verifier_of(task, profile);
     let started_at = Instant::now();
     let deadline = started_at + Duration::from_millis(allowance);
+    let cancelled = |task: &TaskSnapshotV1, state: &ExternalResidentStateV1| {
+        cancel_requested_for(task, state, operation_id)
+    };
     let watch = VerifyStop {
         store,
         task_id,
-        operation_id,
+        asked: &cancelled,
         expires_at_unix_ms,
         shutdown: stop,
         seen: Cell::new(None),
         requested: Cell::new(false),
     };
-    let apply = |workspace: &Path| -> Result<(), TaskError> {
-        write_manifest_files(store, task, &manifest, workspace).map_err(|prepared| match prepared {
-            Prepare::Stopped => rejected("resident_run_stop_requested"),
-            Prepare::Failed(reason) => rejected(reason),
-            Prepare::FailedWith(_, cause) => rejected(cause),
-        })
-    };
+    let apply = |workspace: &Path| apply_fixed(store, task, &manifest, workspace);
     let hold: std::cell::RefCell<Option<&'static str>> = std::cell::RefCell::new(None);
     let fixed = TaskEventV1::ResidentCandidateFixed(ResidentCandidateFixedV1 {
         fix_id: fix_id.clone(),
@@ -1794,6 +1868,7 @@ fn verify(
             task_dir: dir.to_path_buf(),
             request: task.request.clone(),
             stop: stop.clone(),
+            outside_isolation: false,
         }
     });
     let (result, journal, lane) = match &config.resident_execute_stand_in {
@@ -1864,7 +1939,7 @@ fn verify(
         && stop.load(Ordering::SeqCst)
         && !watch.record_asks()
         && !matches!(&result, Err(TaskError::Rejected(reason)) if reason == "supervisor_cleanup_unknown");
-    let (passed, outcome, mut facts, error) = match &result {
+    let (passed, outcome, facts, error) = match &result {
         Ok(end) => (end.passed, end.outcome, end.record.clone(), None),
         Err(error) => {
             let unknown = matches!(error, TaskError::Rejected(reason) if reason == "supervisor_cleanup_unknown");
@@ -1891,45 +1966,24 @@ fn verify(
         ),
         None => format!("vr-{}", operation_id.get(4..20).unwrap_or_default()),
     };
-    let mut refs = Vec::new();
-    for name in [
-        "proposal.diff",
-        "review.diff",
-        "verify.stdout",
-        "verify.stderr",
-    ] {
-        if let Ok(bytes) = regular(&run_dir.join(name), MAX_EVIDENCE_BYTES)
-            && let Ok(item) = crate::runner::save(dir, &format!("{stem}-{name}"), &bytes)
-        {
-            refs.push(item);
-        }
-    }
-    // The canonical cycle's record, its timing report and its gates'
-    // verdicts, the gate lane's record and the lane's frozen record, as
-    // this verification's own artifacts (#452): the run's directory is
-    // reclaimed below, and what the facts and the owner's review name must
-    // stay readable. The facts then name them.
-    // Room is left for the verification record after them.
-    let room = MAX_RESULT_REFS.saturating_sub(refs.len() + 1);
-    let published = if profile == VerificationProfileV1::KagiroiDevelopmentCycle {
-        publish_cycle_evidence(dir, &stem, &run_dir, &journal, lane.as_ref(), room)
-    } else {
-        Published::default()
-    };
-    renamed(&mut facts, &published.renamed);
-    let lane = lane.map(|mut lane| {
-        renamed(&mut lane, &published.renamed);
-        lane
-    });
-    refs.extend(published.refs.iter().cloned());
+    let evidence = publish_run(
+        dir,
+        &stem,
+        &run_dir,
+        profile == VerificationProfileV1::KagiroiDevelopmentCycle,
+        &journal,
+        facts,
+        lane,
+    );
+    let mut refs = evidence.refs;
     let record = json!({
         "schema": VERIFICATION_SCHEMA, "task_id": task_id, "operation_id": operation_id,
         "fix_id": fix_id, "verification_id": verification_id, "verifier": verifier,
         "profile": profile, "workspace_revision": accepted.workspace_revision,
         "manifest_sha256": manifest_sha256, "passed": passed, "outcome": outcome,
         "wall_time_ms": wall_time_ms, "attempt": again.map_or(1, |again| again.attempt),
-        "facts": facts, "error": error, "evidence": refs, "lane": lane,
-        "evidence_unpublished": published.unpublished, "journal": journal,
+        "facts": evidence.facts, "error": error, "evidence": refs, "lane": evidence.lane,
+        "evidence_unpublished": evidence.unpublished, "journal": journal,
         "location": LOCATION, "scope": SCOPE,
         "acceptance_eligible": false, "release_proof": false,
     });
@@ -2040,6 +2094,63 @@ fn fixed_code(error: &TaskError) -> String {
             .unwrap_or("verification_not_started")
             .to_string(),
         other => code(other.code()),
+    }
+}
+
+/// A verification run's evidence in the Task's directory, with the facts and
+/// the lane's record that name it there.
+struct RunEvidence {
+    refs: Vec<ArtifactRefV1>,
+    unpublished: Vec<Value>,
+    facts: Value,
+    lane: Option<Value>,
+}
+
+/// Publishes a verification run's own files under its stem: its diffs and
+/// outputs, then the canonical cycle's record, its timing report and its
+/// gates' verdicts, the gate lane's record and the lane's frozen record
+/// (#452): the run's directory is reclaimed afterwards, and what the facts
+/// and the owner's review name must stay readable.
+fn publish_run(
+    dir: &Path,
+    stem: &str,
+    run_dir: &Path,
+    canonical: bool,
+    journal: &[Value],
+    mut facts: Value,
+    lane: Option<Value>,
+) -> RunEvidence {
+    let mut refs = Vec::new();
+    for name in [
+        "proposal.diff",
+        "review.diff",
+        "verify.stdout",
+        "verify.stderr",
+    ] {
+        if let Ok(bytes) = regular(&run_dir.join(name), MAX_EVIDENCE_BYTES)
+            && let Ok(item) = crate::runner::save(dir, &format!("{stem}-{name}"), &bytes)
+        {
+            refs.push(item);
+        }
+    }
+    // Room is left for the verification record after them.
+    let room = MAX_RESULT_REFS.saturating_sub(refs.len() + 1);
+    let published = if canonical {
+        publish_cycle_evidence(dir, stem, run_dir, journal, lane.as_ref(), room)
+    } else {
+        Published::default()
+    };
+    renamed(&mut facts, &published.renamed);
+    let lane = lane.map(|mut lane| {
+        renamed(&mut lane, &published.renamed);
+        lane
+    });
+    refs.extend(published.refs);
+    RunEvidence {
+        refs,
+        unpublished: published.unpublished,
+        facts,
+        lane,
     }
 }
 
@@ -2226,8 +2337,13 @@ fn again_after_generation_end(
     }))
 }
 
+/// The exit code with which a stand-in verdict says that every check but the
+/// boot check passed.
+const STAND_IN_BOOT_CHECK_REMAINS: i32 = 75;
+
 /// A host's stand-in verdict (#446): its child under the process-tree
-/// supervisor in the run's directory; exit 0 passes.
+/// supervisor in the run's directory; exit 0 passes, exit
+/// [`STAND_IN_BOOT_CHECK_REMAINS`] leaves only the boot check.
 fn stand_in_verdict(
     run_dir: &Path,
     script: &str,
@@ -2261,6 +2377,10 @@ fn stand_in_verdict(
         passed,
         outcome: if passed {
             VerificationOutcomeV1::Completed
+        } else if receipt.outcome == "exited"
+            && receipt.exit_code == Some(STAND_IN_BOOT_CHECK_REMAINS)
+        {
+            VerificationOutcomeV1::BootCheckRemaining
         } else {
             VerificationOutcomeV1::Failed
         },
@@ -2766,14 +2886,7 @@ fn handoff_record(
         .fixed
         .iter()
         .map(|fixed| {
-            let evidence = task.events.iter().find_map(|event| match &event.payload {
-                TaskEventV1::ResidentVerificationFinished(finished)
-                    if finished.fix_id == fixed.fix_id =>
-                {
-                    Some(finished.evidence_refs.clone())
-                }
-                _ => None,
-            });
+            let evidence = super::last_evidence(task, &fixed.fix_id);
             json!({"fix_id": fixed.fix_id, "verification_id": fixed.verification_id,
                    "workspace_revision": fixed.workspace_revision,
                    "manifest_sha256": fixed.manifest_sha256, "diff_sha256": fixed.diff_sha256,
@@ -2803,19 +2916,11 @@ fn handoff_record(
         .iter()
         .rev()
         .find(|fixed| fixed.workspace_revision == state.workspace_revision)
-        .and_then(|fixed| {
-            task.events.iter().find_map(|event| match &event.payload {
-                TaskEventV1::ResidentVerificationFinished(finished)
-                    if finished.fix_id == fixed.fix_id =>
-                {
-                    finished
-                        .evidence_refs
-                        .iter()
-                        .find(|item| item.name.ends_with("-proposal.diff"))
-                        .cloned()
-                }
-                _ => None,
-            })
+        .and_then(|fixed| super::last_evidence(task, &fixed.fix_id))
+        .and_then(|evidence| {
+            evidence
+                .into_iter()
+                .find(|item| item.name.ends_with("-proposal.diff"))
         });
     let described = |text: &str| {
         json!({"text": text, "origin": "resident_description", "subject_id": entry.subject_id,

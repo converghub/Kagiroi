@@ -20,6 +20,8 @@ pub(crate) trait UnpublishedImageMutationTargetV1 {
     /// Bind pages to a readable file in the owner's descriptor table.
     /// The target validates source authority.
     fn map_fd(&mut self, span: OwnFileSpanV1) -> Result<(), Self::Error>;
+    /// Reserve a private read-write range for demand-zero faults.
+    fn map_zero(&mut self, address: u64, len: u64) -> Result<(), Self::Error>;
     fn map_prefix(
         &mut self,
         address: u64,
@@ -96,6 +98,9 @@ pub(crate) fn apply_unpublished_image_batch_v1<T: UnpublishedImageMutationTarget
                     len,
                 })?;
             }
+            abi::image_replacement::ImageMutationV1::MapZero { address, len } => {
+                target.map_zero(address, len)?;
+            }
         }
     }
     Ok(())
@@ -114,6 +119,9 @@ mod tests {
         impl UnpublishedImageMutationTargetV1 for Target {
             type Error = ();
             fn map_fd(&mut self, _: super::OwnFileSpanV1) -> Result<(), ()> {
+                Err(())
+            }
+            fn map_zero(&mut self, _: u64, _: u64) -> Result<(), ()> {
                 Err(())
             }
             fn validate_range(&self, _: u64, _: usize) -> Result<(), ()> {
@@ -192,6 +200,13 @@ mod tests {
             type Error = u16;
             fn map_fd(&mut self, _: super::OwnFileSpanV1) -> Result<(), u16> {
                 Err(22)
+            }
+            fn map_zero(&mut self, address: u64, len: u64) -> Result<(), u16> {
+                if self.fail_span {
+                    return Err(16);
+                }
+                self.effects.push(('z', address, len as usize));
+                Ok(())
             }
             fn validate_range(&self, address: u64, len: usize) -> Result<(), u16> {
                 self.checked.borrow_mut().push((address, len));
@@ -292,5 +307,56 @@ mod tests {
             Err(13)
         );
         assert_eq!(failing.effects, [('m', PAGE, 4096)]);
+
+        // Even a large reservation must be checked in full before the first
+        // effect, preserved as one span and never fused with a write.
+        let mut encoder = ImageBatchEncoderV1::new(&mut storage).unwrap();
+        const ZERO: u64 = 0x3_0010_0000;
+        const LEN: usize = 0x2800_0000;
+        for mutation in [
+            ImageMutationV1::Map {
+                address: ZERO - 4096,
+                permissions: 3,
+            },
+            ImageMutationV1::MapZero {
+                address: ZERO,
+                len: LEN as u64,
+            },
+            ImageMutationV1::Write {
+                address: ZERO,
+                bytes: b"test",
+            },
+        ] {
+            encoder.push(&mut storage, mutation).unwrap();
+        }
+        let batch = ImageBatchViewV1::decode(encoder.bytes(&storage).unwrap()).unwrap();
+        let mut refused = Target {
+            refused: Some(ZERO),
+            ..Target::default()
+        };
+        assert_eq!(
+            apply_unpublished_image_batch_v1(&mut refused, batch),
+            Err(22)
+        );
+        assert_eq!(
+            *refused.checked.borrow(),
+            [(ZERO - 4096, 4096), (ZERO, LEN)]
+        );
+        assert!(refused.effects.is_empty());
+        let mut accepted = Target::default();
+        apply_unpublished_image_batch_v1(&mut accepted, batch).unwrap();
+        assert_eq!(
+            accepted.effects,
+            [('m', ZERO - 4096, 4096), ('z', ZERO, LEN), ('w', ZERO, 4)]
+        );
+        let mut failed = Target {
+            fail_span: true,
+            ..Target::default()
+        };
+        assert_eq!(
+            apply_unpublished_image_batch_v1(&mut failed, batch),
+            Err(16)
+        );
+        assert_eq!(failed.effects, [('m', ZERO - 4096, 4096)]);
     }
 }

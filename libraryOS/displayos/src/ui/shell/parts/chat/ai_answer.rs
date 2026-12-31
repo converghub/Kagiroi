@@ -543,6 +543,8 @@ pub(in super::super) fn fit(s: &str, style: VectorTextStyle, w: i32) -> alloc::s
     if paint::measure(s, style) <= w {
         return alloc::string::String::from(s);
     }
+    #[cfg(test)]
+    paint::note_short(s);
     let mut end = 0;
     for (at, ch) in s.char_indices() {
         let next = at + ch.len_utf8();

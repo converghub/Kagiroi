@@ -326,8 +326,12 @@ const PKG_PREFIX: &str = "/opt/kagiroi/pkg/";
 /// Starts the program of a `run` line. With `--emit <tag>`, a refusal is
 /// also written to the serial log for the host tool (`emit_refusal`).
 fn run_program(rest: &str) -> Result<Began, Refusal> {
+    run_with_window_args(rest, &[])
+}
+
+fn run_with_window_args(rest: &str, args: &[&str]) -> Result<Began, Refusal> {
     let mut tag = None;
-    let started = start_program(rest, &mut tag);
+    let started = start_program(rest, &mut tag, args);
     if let Err(refusal) = &started {
         emit_refusal(tag.as_deref(), refusal);
     }
@@ -335,7 +339,11 @@ fn run_program(rest: &str) -> Result<Began, Refusal> {
 }
 
 /// `tag` receives the `--emit` tag as soon as it is read.
-fn start_program(rest: &str, tag: &mut Option<String>) -> Result<Began, Refusal> {
+fn start_program(
+    rest: &str,
+    tag: &mut Option<String>,
+    window_args: &[&str],
+) -> Result<Began, Refusal> {
     use crate::shell::program_catalog::{self, Kind};
     let mut words = crate::runtime::run_job_core::split_words(rest)
         .map_err(|why| Refusal::Misused(why.into()))?;
@@ -465,6 +473,15 @@ fn start_program(rest: &str, tag: &mut Option<String>) -> Result<Began, Refusal>
     let Some(name) = words.first().cloned() else {
         return Err(Refusal::Misused("プログラムの名前がありません".into()));
     };
+    // Add the desktop's literal arguments only after parsing the launch
+    // options and recording how to reopen the app. Search text never
+    // becomes a command, a package option or part of the reopen line.
+    if !window_args.is_empty() {
+        if !window {
+            return Err(Refusal::Failed("窓のあるプログラムが必要です".into()));
+        }
+        words.extend(window_args.iter().copied().map(String::from));
+    }
     let asker = String::from(crate::runtime::panel_ask_core::asker(&name, &words));
     let asks = panels.then_some(asker.as_str());
     if !window {
@@ -584,7 +601,7 @@ fn start_program(rest: &str, tag: &mut Option<String>) -> Result<Began, Refusal>
         }
         Some(Kind::Other) => {
             return Err(Refusal::Failed(format!(
-                "{name} はこのシステムが起動できるプログラムではありません"
+                "{name} はここで動く形のプログラムではありません"
             )));
         }
         None => return Err(Refusal::Failed(format!("{name} を読めません"))),
@@ -593,14 +610,9 @@ fn start_program(rest: &str, tag: &mut Option<String>) -> Result<Began, Refusal>
         return start_window(program.name(), &words, only.as_ref(), &again);
     }
     match only.as_ref() {
-        only if only.is_some() || panels => crate::runtime::run_job::start_within(
-            program.name(),
-            &words,
-            output,
-            tty,
-            only,
-            asks,
-        )?,
+        only if only.is_some() || panels => {
+            crate::runtime::run_job::start_within(program.name(), &words, output, tty, only, asks)?
+        }
         _ => crate::runtime::run_job::start_command(
             program.name(),
             &words,
@@ -678,7 +690,111 @@ fn installed_line(rest: &str) -> Option<String> {
     )
 }
 
+fn quiet_refusal(refusal: Refusal) {
+    let (Refusal::Misused(why) | Refusal::Failed(why)) = refusal;
+    crate::ui::shell_feed::notify(crate::ui::shell::ShellNoticeKindV1::Attention, &why);
+}
+
+/// Opens the program with a window that `line` names (`open …`, `pkg run …`)
+/// without the terminal: nothing is typed or printed there, and what stands
+/// in the way is said on a card. False when the line is another one, or its
+/// program belongs in a terminal: the terminal has to run it.
+pub(crate) fn open_quietly(line: &crate::ui::shell::ShellCommandV1) -> bool {
+    if !line.opens_window() {
+        return false;
+    }
+    let text = line.as_str();
+    let named = text.strip_prefix("open ").map(str::trim);
+    let text = match named {
+        Some(rest) => match installed_line(rest) {
+            Some(line) => line,
+            None => {
+                if let Err(why) = crate::runtime::launch_report::quietly(|| open_named(rest)) {
+                    quiet_refusal(why);
+                }
+                return true;
+            }
+        },
+        None => String::from(text),
+    };
+    let tail = text.strip_prefix("pkg run ").unwrap_or("").trim();
+    let name = tail.split_whitespace().next().unwrap_or("");
+    if libos_common::pkg_source::windows_package(name)
+        && crate::shell::program_catalog::find_app("winrun").is_some()
+    {
+        let rest = format!("winrun --installed {tail}");
+        if let Err(why) = crate::runtime::launch_report::quietly(|| open_named(&rest)) {
+            quiet_refusal(why);
+        }
+        return true;
+    }
+    open_package_quietly(&text, &[])
+}
+
+/// A search always needs a Files window. A missing or changed package must
+/// never hand the request on to the terminal.
+pub(crate) fn find_files(search: crate::ui::shell::ShellFileSearchV1) {
+    if !open_package_quietly(crate::ui::shell::ShellFileSearchV1::PROGRAM, &search.args()) {
+        crate::ui::shell_feed::notify(
+            crate::ui::shell::ShellNoticeKindV1::Attention,
+            "ファイルの窓を開けませんでした",
+        );
+    }
+}
+
+fn open_package_quietly(text: &str, window_args: &[&str]) -> bool {
+    use crate::shell::pkg::{Io, Start, start};
+    let words: Vec<Vec<char>> = text
+        .split_whitespace()
+        .map(|word| word.chars().collect())
+        .collect();
+    let words: Vec<&[char]> = words.iter().map(Vec::as_slice).collect();
+    let mut disk = PkgDisk;
+    let mut now = crate::orchestrator::monotonic_ms;
+    let mut write = |_: &str| {};
+    let mut io = Io {
+        read: &mut pkg_read_image_file,
+        disk: crate::storage::persistence::channel_mapped()
+            .then_some(&mut disk as &mut dyn crate::shell::pkg::Disk),
+        now_ms: &mut now,
+        write: &mut write,
+    };
+    match start(&words, &mut io) {
+        Ok(Start::Run { said, line }) => {
+            let Some(rest) = line
+                .strip_prefix("run ")
+                .filter(|rest| rest.split_whitespace().any(|word| word == "--window"))
+            else {
+                return false;
+            };
+            crate::serial_println!("[SHELL] {said}");
+            if let Err(why) =
+                crate::runtime::launch_report::quietly(|| run_with_window_args(rest, window_args))
+            {
+                quiet_refusal(why);
+            }
+            true
+        }
+        // A program that is one file prints what it does.
+        Ok(Start::Kex(_)) => false,
+        Err(why) => {
+            crate::ui::shell_feed::notify(
+                crate::ui::shell::ShellNoticeKindV1::Attention,
+                &why.message(),
+            );
+            true
+        }
+    }
+}
+
 fn open_app(rest: &str) -> Result<(), Refusal> {
+    let title = open_named(rest)?;
+    framebuffer::write_str(&format!("{title} を開いています…\n"));
+    Ok(())
+}
+
+/// Opens the application of the image that `rest` names, and gives its title.
+fn open_named(rest: &str) -> Result<String, Refusal> {
     use crate::shell::program_catalog;
     let words = crate::runtime::run_job_core::split_words(rest)
         .map_err(|why| Refusal::Misused(why.into()))?;
@@ -707,8 +823,7 @@ fn open_app(rest: &str) -> Result<(), Refusal> {
         crate::runtime::launch_report::origin(),
     )?;
     crate::runtime::launch_report::opens_with(trace, &format!("open {}", rest.trim()));
-    framebuffer::write_str(&format!("{} を開いています…\n", app.title));
-    Ok(())
+    Ok(app.title)
 }
 
 /// Queue exactly the selected initial page. Keep the default browser profile

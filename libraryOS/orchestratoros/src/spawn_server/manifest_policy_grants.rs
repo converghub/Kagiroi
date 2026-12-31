@@ -624,7 +624,10 @@ fn default_stack_pages_for_flavor(flavor: SpawnFlavor) -> usize {
         | SpawnFlavor::Diagnostics
         | SpawnFlavor::Display
         | SpawnFlavor::AgentWorkspaceBroker => DEFAULT_STACK_PAGES_SERVICE,
-        SpawnFlavor::UserPosix | SpawnFlavor::UserWindows => DEFAULT_STACK_PAGES_USER,
+        // exec carries the initial vDSO only at the same address. Its page
+        // sits below the stack guard and contains the signal restorer.
+        SpawnFlavor::UserPosix => abi::image_replacement::INITIAL_STACK_PAGES_V1,
+        SpawnFlavor::UserWindows => DEFAULT_STACK_PAGES_USER,
     }
 }
 
@@ -1388,9 +1391,22 @@ mod manifest_policy_grants_tests {
             DEFAULT_STACK_PAGES_SERVICE
         );
         assert_eq!(
-            default_stack_pages_for_flavor(SpawnFlavor::UserPosix),
+            default_stack_pages_for_flavor(SpawnFlavor::UserWindows),
             DEFAULT_STACK_PAGES_USER
         );
+    }
+
+    #[test]
+    fn linux_spawn_and_exec_preserve_the_signal_restorer_page() {
+        let pages = default_stack_pages_for_flavor(SpawnFlavor::UserPosix);
+        assert_eq!(pages, abi::image_replacement::INITIAL_STACK_PAGES_V1);
+        let spawn = uelf::LinuxStackLayout::for_target(0x7fff_eff0, pages).unwrap();
+        let exec = uelf::LinuxStackLayout::for_target(
+            0x7fff_eff0,
+            abi::image_replacement::INITIAL_STACK_PAGES_V1,
+        )
+        .unwrap();
+        assert_eq!(spawn.start() - 2 * 4096, exec.start() - 2 * 4096);
     }
 
     fn write_u16_le(buf: &mut [u8], off: usize, value: u16) {

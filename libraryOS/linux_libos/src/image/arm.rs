@@ -191,6 +191,9 @@ fn wait_for(deadline: Option<u64>, bits: u64) -> u64 {
             (ns as u64).clamp(1, SLICE_NS)
         }
     };
+    // A one-shot of this process may precede the caller's deadline.
+    // The actual pending set is still checked after every return.
+    let ns = super::recipe::wait_limit(ns, start, freq);
     let rc = svc6(
         NR_WAITSET_WAIT,
         bits | abi::waitset::WAITSET_TIMER0,

@@ -58,9 +58,7 @@ heapless = { version = "0.8", default-features = false }
 linked_list_allocator = { version = "0.10", default-features = false }
 sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
 bitflags = "2.9.1"
-miniz_oxide = { version = "0.8.9", default-features = false, optional = true }
-
-[dev-dependencies]
+# The pictures packages bring are PNG files; the GPU build unpacks its scenes with it too.
 miniz_oxide = { version = "0.8.9", default-features = false }
 
 [features]
@@ -86,7 +84,7 @@ live-source = []
 # acceptance under the product workload (Chromium login, run kagiroi-build-hello).
 run-workspace-probe = []
 # Product shell backdrop rendered by the bounded VirGL pass.
-dawn-virgl = ["dep:miniz_oxide"]
+dawn-virgl = []
 # Draw the city at UHD within the original 900-page CPU mapping.
 dawn-virgl-city-uhd = ["dawn-virgl"]
 # Same dimensions with no visits to the city before the first memo.

@@ -190,7 +190,7 @@ fn dispatch_proc_surface_commands(c0: &[char], token_buf: &[&[char]], token_coun
         const USAGE: &str = "<list|open|next>
 win <focus|raise|close|minimize|tile|float|arrange> <id>
 win move <id> <x> <y>, win resize <id> <width> <height>
-キー: Alt+Tab 次の窓、Alt+1…9 n 番目のタブ、Alt+F4 閉じる、F6 動かす・大きさ";
+キー: Alt+Tab 窓を切り替える（Shift で逆回り）、Alt+1…9 n 番目の印・タブ、Alt+F4 閉じる、F6 動かす・大きさ";
         if token_count < 2 {
             misused("win", USAGE);
             return true;
@@ -250,8 +250,8 @@ win move <id> <x> <y>, win resize <id> <width> <height>
             return true;
         }
         if token_eq(sub, "next") {
-            ui::compositor::alt_tab_cycle();
-            framebuffer::write_str("次の窓に移りました。\n");
+            ui::shell_overview::go_back();
+            framebuffer::write_str("前に使っていた窓に移りました。\n");
             return true;
         }
         let Some(id) = id_arg else {

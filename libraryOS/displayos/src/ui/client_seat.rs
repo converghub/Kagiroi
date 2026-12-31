@@ -45,6 +45,9 @@ pub(crate) enum Input {
         /// The client's window that had the keyboard then.
         on: Option<WindowLease>,
     },
+    /// The desktop's own way to switch between letters and Japanese: what
+    /// this key would do, without the client hearing of a key.
+    Switch(KeyEvent),
 }
 
 pub(crate) type Inputs = heapless::Deque<Input, 128>;
@@ -170,6 +173,14 @@ pub(crate) fn key(code: u16, down: bool, ms: u64) {
         shift,
         on: crate::ui::compositor::keyboard_client(),
     });
+}
+
+/// Switches how the keys go into the client's text that has the keyboard, as
+/// `key` does on a keyboard.
+pub(crate) fn switch(key: KeyEvent) {
+    if BUILT {
+        put(Input::Switch(key));
+    }
 }
 
 /// Says whether Japanese is being composed for a client's field.

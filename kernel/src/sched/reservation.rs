@@ -643,6 +643,20 @@ fn attached_slot_for_exact_pid(pid: u32) -> Option<AttachedSlotOperation> {
     })
 }
 
+/// The CPUs the exact reservation permits, independent of a temporary
+/// exhausted budget or registered wait. Only an unbound slot is unlimited.
+pub(super) fn cpu_mask(pid: u32) -> u64 {
+    let Some(binding) = PID_RES_BINDING.get(pid_index(pid)) else {
+        return 0;
+    };
+    match exact_pid_reservation_binding(binding, pid) {
+        ExactPidReservationBindingV1::Unbound => u64::MAX,
+        ExactPidReservationBindingV1::Invalid => 0,
+        ExactPidReservationBindingV1::Bound(_) => attached_slot_for_exact_pid(pid)
+            .map_or(0, |bound| bound.slot.core_mask.load(Ordering::Acquire)),
+    }
+}
+
 struct AttachedSlotOperation {
     slot: &'static Slot,
     _operation: SlotOperationGuard,
@@ -837,6 +851,10 @@ pub fn update(owner_pid: u32, cap: &Capability, spec: &SchedReservationV1) -> Re
     if slot.owner_pid.load(Ordering::Acquire) != owner_pid {
         return Err(Error::Perm);
     }
+    let _placement = super::config::guard_reservation(|| {
+        (slot.attached_pid.load(Ordering::Acquire), spec.core_mask)
+    })
+    .ok_or(Error::Busy)?;
     let now = arch::tick_count();
     apply_spec(slot, spec, now)
 }
@@ -868,6 +886,9 @@ pub fn attach(owner_pid: u32, cap: &Capability, pid: u32) -> Result<(), Error> {
     if idx >= PID_RES_BINDING.len() {
         return Err(Error::Invalid);
     }
+    let _placement =
+        super::config::guard_reservation(|| (pid, slot.core_mask.load(Ordering::Acquire)))
+            .ok_or(Error::Busy)?;
     let Some(expected_binding) = encode_pid_res_binding(pid, res.payload()) else {
         return Err(Error::Invalid);
     };

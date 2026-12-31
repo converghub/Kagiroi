@@ -17,9 +17,8 @@ struct ImagePageV1 {
     allocation: AllocationIdentityV1,
 }
 
-/// Before finish, all user bytes are in exact owned physical pages and no
-/// leaf is installed. The page-table journal is applied only after the whole
-/// retained ELF, interpreter and stack have been filled successfully.
+/// Before finish, user bytes are in exact owned physical pages or exclusive
+/// lazy ranges. No leaf is installed until the whole image is staged.
 #[must_use = "image pages must be transferred to their unpublished root or discarded"]
 pub(crate) struct AarchImageReplacementMemoryBuilderV1 {
     identity: UnpublishedGenerationIdentityV1,
@@ -27,9 +26,8 @@ pub(crate) struct AarchImageReplacementMemoryBuilderV1 {
     pages: Vec<ImagePageV1>,
     initial_stack: InitialExecStackPages,
     allocations: PageMetadataRows<AllocationIdentityV1>,
-    /// Spans of immutable public boot files that become present on first
-    /// touch. They own no page until then, and none overlaps a staged page.
-    file_ranges: Vec<(abi::rootfs::InitialImageFileRangeV1, &'static [u8])>,
+    /// Immutable files and private zero spans own no page until first touch.
+    lazy_ranges: Vec<UnpublishedImageRange>,
     terminal: bool,
 }
 
@@ -43,15 +41,13 @@ impl AarchImageReplacementMemoryBuilderV1 {
             pages: Vec::new(),
             initial_stack: InitialExecStackPages::default(),
             allocations: PageMetadataRows::new(),
-            file_ranges: Vec::new(),
+            lazy_ranges: Vec::new(),
             terminal: false,
         }
     }
 
-    fn file_range_overlaps(&self, start: u64, end: u64) -> bool {
-        self.file_ranges
-            .iter()
-            .any(|(range, _)| range.target < end && start < range.target + range.len)
+    pub(crate) fn stage_zero_range(&mut self, address: u64, len: u64) -> Result<(), Errno> {
+        self.stage_range(UnpublishedImageRange::Zero { address, len })
     }
 
     /// Retain `file[range.file_offset..][..range.len]` as the read-only or
@@ -62,14 +58,17 @@ impl AarchImageReplacementMemoryBuilderV1 {
         range: &abi::rootfs::InitialImageFileRangeV1,
         file: &'static [u8],
     ) -> Result<(), Errno> {
+        self.stage_range(UnpublishedImageRange::File(*range, file))
+    }
+
+    fn stage_range(&mut self, range: UnpublishedImageRange) -> Result<(), Errno> {
         if self.terminal {
             return Err(EBUSY);
         }
         let record = self.record.as_ref().ok_or(EBUSY)?;
-        stage_unpublished_file_range(
-            &mut self.file_ranges,
+        stage_unpublished_range(
+            &mut self.lazy_ranges,
             range,
-            file,
             |start, end| {
                 paging::is_userhi12_uva(start)
                     && paging::is_userhi12_uva(end - 1)
@@ -118,10 +117,12 @@ impl AarchImageReplacementMemoryBuilderV1 {
             || permissions == 0
             || permissions & !7 != 0
             || !paging::is_user_leaf_uva(va)
+            // A tagged alias must not bypass the range journal's raw VA keys.
+            || (va >= LOW_USER_LIMIT && !paging::is_canonical_private_mmap_uva(va))
             || va.checked_add(PAGE_SIZE).is_none()
             || (va < paging::BOOTINFO_UVA + LOW_USER_BLOCK_SIZE
                 && paging::BOOTINFO_UVA < va + PAGE_SIZE)
-            || self.file_range_overlaps(va, va + PAGE_SIZE)
+            || self.lazy_ranges.iter().any(|r| r.overlaps(va, va + PAGE_SIZE))
         {
             return Err(EINVAL);
         }
@@ -285,11 +286,17 @@ impl AarchImageReplacementMemoryBuilderV1 {
             })?;
             ranges.push((page.va, PAGE_SIZE));
         }
-        // The spans join the same unpublished record as its pages. No leaf
-        // is installed for them: the first touch of the published image
-        // copies each page from the immutable file under its own ceiling.
-        for (range, file) in &self.file_ranges {
-            record.install_immutable_image_range(range, file)?;
+        // First touch supplies bytes. The full ranges join the unpublished
+        // record before the successor's private data ceiling is checked.
+        for range in &self.lazy_ranges {
+            match range {
+                UnpublishedImageRange::File(source, file) => {
+                    record.install_immutable_image_range(source, file)?;
+                }
+                UnpublishedImageRange::Zero { address, len } => {
+                    record.install_zero_image_range(*address, *len)?;
+                }
+            }
         }
         // Each allocation is still owned by this unpublished builder, and no
         // leaf exists yet. Clean every executable alias before publishing any.

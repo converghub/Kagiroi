@@ -9,31 +9,10 @@ pub(crate) trait Tables {
 }
 
 fn same_io_owner(current: &FdEntry, captured: &FdEntry) -> bool {
-    current.resource_id == captured.resource_id
-        && match (&current.kind, &captured.kind) {
-            (FdKind::Shm { obj: left }, FdKind::Shm { obj: right }) => Arc::ptr_eq(left, right),
-            (
-                FdKind::EphemeralPrivateFile {
-                    path,
-                    generation,
-                    consumer_tgid,
-                    ..
-                },
-                FdKind::EphemeralPrivateFile {
-                    path: captured_path,
-                    generation: captured_generation,
-                    consumer_tgid: captured_consumer,
-                    ..
-                },
-            ) => {
-                (path, generation, consumer_tgid)
-                    == (captured_path, captured_generation, captured_consumer)
-            }
-            _ => false,
-        }
+    current.resource_id == captured.resource_id && Arc::ptr_eq(&current.shared, &captured.shared)
 }
 
-/// A successful copy changes only the exact descriptor that supplied the
+/// A successful private input copy changes only the exact descriptor that supplied the
 /// source and its cursor. A close or reuse during the copy wins.
 fn commit_offset<T: Tables>(pid: u32, fd: i32, captured: &FdEntry, advanced: usize) {
     if advanced == 0 {
@@ -88,7 +67,7 @@ pub(crate) fn transfer_captured<T: Tables>(
     } else {
         readable(entry.flags)
     };
-    if !permitted {
+    if !permitted || entry.name_only() {
         return Err(-abi::errno::EBADF);
     }
     if !writing {
@@ -104,8 +83,22 @@ pub(crate) fn transfer_captured<T: Tables>(
     }
     let start = offset.unwrap_or(entry.offset);
     let copied = match &entry.kind {
-        FdKind::Shm { obj } if writing => shared_object_io::write(obj, 64, start, buf, count)?,
-        FdKind::Shm { obj } => shared_object_io::read(obj, 63, start, buf, count)?,
+        FdKind::Shm { obj } if writing => {
+            let append = entry.word() & abi::linux_descriptor::APPEND != 0;
+            return shared_object_io::write(
+                obj,
+                &entry.shared.position,
+                offset,
+                append,
+                64,
+                buf,
+                count,
+            )
+            .map(|n| n as isize);
+        }
+        FdKind::Shm { obj } => {
+            return shared_object_io::read(obj, &entry.shared.position, offset, buf, count);
+        }
         FdKind::EphemeralPrivateFile { .. } if writing => return Err(-abi::errno::EPERM),
         FdKind::EphemeralPrivateFile {
             path,
@@ -140,43 +133,27 @@ pub(crate) fn transfer_captured<T: Tables>(
     Ok(copied as isize)
 }
 
-/// Resize only the held writable object. A concurrent table replacement
-/// cannot move another entry's cursor after a successful size change.
+/// Resizing a held object never moves any description's cursor.
 pub(crate) fn resize<T: Tables>(
     pid: u32,
     fd: i32,
     length: usize,
-    clamp_cursor: bool,
+    grow_only: bool,
 ) -> Result<isize, isize> {
-    use abi::errno::EBADF;
-    let captured = T::with_fds(pid, |fds| fds.get(fd).cloned()).ok_or(-EBADF)?;
-    resize_captured::<T>(pid, fd, length, clamp_cursor, captured)
+    let captured = T::with_fds(pid, |fds| fds.get(fd).cloned()).ok_or(-abi::errno::EBADF)?;
+    resize_captured(length, grow_only, captured)
 }
 
-fn resize_captured<T: Tables>(
-    pid: u32,
-    fd: i32,
-    length: usize,
-    clamp_cursor: bool,
-    captured: FdEntry,
-) -> Result<isize, isize> {
+fn resize_captured(length: usize, grow_only: bool, captured: FdEntry) -> Result<isize, isize> {
     use abi::errno::{EBADF, EINVAL, EPERM};
     match &captured.kind {
         FdKind::Shm { obj } => {
             if !writable(captured.flags) {
                 return Err(-EBADF);
             }
-            obj.lock().ensure_len(length)?;
-            if clamp_cursor && captured.offset > length {
-                T::with_fds(pid, |fds| {
-                    if let Some(entry) = fds
-                        .get_mut(fd)
-                        .filter(|entry| same_io_owner(entry, &captured))
-                    {
-                        entry.offset = length;
-                        fds.mark_changed();
-                    }
-                });
+            let mut object = obj.lock();
+            if !grow_only || object.len() < length {
+                object.ensure_len(length)?;
             }
             Ok(0)
         }
@@ -205,13 +182,13 @@ pub(crate) fn truncate_owned_memfd(pid: u32, fd: i32, raw_size: u64) -> Result<i
             _ => Err(-abi::errno::EACCES),
         }
     })?;
-    resize_captured::<ResidentFiles>(pid, fd, size, false, captured)
+    resize_captured(size, false, captured)
 }
 
 fn seek_form(pid: u32, fd: i32, offset: u64, whence: u64) -> Result<isize, isize> {
-    let position =
-        abi::linux_descriptor::seek_position(offset, whence).ok_or(-abi::errno::EINVAL)?;
-    with_fds(pid, |fds| fds.seek(fd, position))
+    let operation =
+        abi::linux_descriptor::Seek::decode(offset, whence).ok_or(-abi::errno::EINVAL)?;
+    with_fds(pid, |fds| fds.seek(fd, operation))
 }
 
 /// Replacing an occupied slot and closing a slot have one retirement
@@ -260,7 +237,7 @@ pub(crate) fn apply(
             fds.edit_flags(fd, |entry| isize::from(entry.marked()))
         }),
         D::GetWord => with_fds(pid, |fds| {
-            fds.edit_flags(fd, |entry| (entry.flags & !form::MARK) as isize)
+            fds.edit_flags(fd, |entry| (entry.word() & !form::MARK) as isize)
         }),
         D::SetMark(mark) => with_fds(pid, |fds| {
             fds.edit_flags(fd, |entry| {
@@ -270,11 +247,11 @@ pub(crate) fn apply(
         }),
         D::SetWord(bits) => with_fds(pid, |fds| {
             fds.edit_flags(fd, |entry| {
-                entry.flags = form::set_word(entry.flags, bits);
+                entry.set_word(bits);
                 0
             })
         }),
-        D::Resize { length, clamp } => resize::<ResidentFiles>(pid, fd, length, clamp),
+        D::Resize { length, grow_only } => resize::<ResidentFiles>(pid, fd, length, grow_only),
         D::Seek { offset, whence } => seek_form(pid, fd, offset, whence),
         D::Transfer(io) => {
             transfer_captured::<ResidentFiles>(pid, fd, io.address, io.count, io.offset, io.writing)

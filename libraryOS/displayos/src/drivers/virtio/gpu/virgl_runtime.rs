@@ -624,7 +624,8 @@ pub(crate) fn clear_dawn_grains(data: &alloc::sync::Arc<alloc::vec::Vec<u8>>) {
 pub(crate) use virgl_composition::daylight::CloudBand;
 pub(crate) use virgl_composition::{
     CARRY_QUAD_IDS, MAX_WINDOW_QUADS, Projection as DawnProjection, SHARED_CURSOR_ID,
-    SOFT_CURSOR_ID, SharedView, TERMINAL_CELLS_ID, TextureRegion, WindowQuad, omit_idle_sprite,
+    SOFT_CURSOR_ID, SharedView, TERMINAL_CELLS_ID, TextureRegion, WindowPose, WindowQuad,
+    omit_idle_sprite, window_atlas_rows,
 };
 
 include!("shared_surface.rs");
@@ -736,6 +737,9 @@ pub(crate) struct DawnInkFrame {
     /// not the render target. Strength ranges from desktop 0 to city 256.
     pub passage: Option<u32>,
     pub vertices: alloc::sync::Arc<alloc::vec::Vec<u8>>,
+    /// Brushes of this frame alone, which lie over its windows too. They
+    /// have no quad of their own and need nothing of the material.
+    pub trail: alloc::vec::Vec<u8>,
     pub material: DawnBootImage,
     pub hole: [i32; 4],
     pub reference: Option<alloc::sync::Arc<alloc::vec::Vec<u32>>>,
@@ -815,12 +819,211 @@ pub(crate) fn clear_boot_image(image: &alloc::sync::Arc<alloc::vec::Vec<u32>>) {
         *frame = None;
     }
 }
-type WindowReference = (
-    alloc::vec::Vec<u32>,
-    alloc::vec::Vec<u32>,
-    alloc::vec::Vec<u8>,
-    Sha256,
-);
+// Both reads and every uploaded tile must outlive reuse of the DMA slots.
+// Store exact runs in small slabs: on the service heap even a temporary
+// 32 MiB allocation commits those pages for the lifetime of DisplayOS.
+#[derive(Default)]
+struct WindowImage {
+    width: usize,
+    len: usize,
+    blocks: alloc::vec::Vec<u32>,
+    slabs: alloc::vec::Vec<alloc::vec::Vec<u32>>,
+}
+
+impl WindowImage {
+    const RUN: usize = 64;
+    const SLAB: usize = 16384;
+    // Only the final read can reuse the owned pre-window pixel at the
+    // same index. Neither a hash nor an expected shader value is evidence.
+    const BASE: u32 = u32::MAX;
+
+    fn capture(
+        source: &[u32],
+        stride: usize,
+        width: usize,
+        height: usize,
+        base: Option<&Self>,
+    ) -> Result<Self, virgl_composition::Error> {
+        let len = width
+            .checked_mul(height)
+            .ok_or(virgl_composition::Error::Geometry)?;
+        if len == 0
+            || width > stride
+            || (height - 1)
+                .checked_mul(stride)
+                .and_then(|n| n.checked_add(width))
+                .is_none_or(|n| n > source.len())
+            || base.is_some_and(|b| b.width != width || b.len != len)
+        {
+            return Err(virgl_composition::Error::Geometry);
+        }
+        let mut image = Self {
+            width,
+            len,
+            ..Default::default()
+        };
+        let columns = width.div_ceil(Self::RUN);
+        image
+            .blocks
+            .try_reserve_exact(columns * height)
+            .map_err(|_| backing_site(line!()))?;
+        for y in 0..height {
+            let start = y * stride;
+            let row = &source[start..start + width];
+            for (i, run) in row.chunks(Self::RUN).enumerate() {
+                let x = i * Self::RUN;
+                let slot = if base.is_some_and(|b| same_texels(run, b.run(x, y, None))) {
+                    Self::BASE
+                } else if y != 0
+                    && image.blocks[(y - 1) * columns + i] != Self::BASE
+                    && same_texels(
+                        run,
+                        &source[start - stride + x..start - stride + x + run.len()],
+                    )
+                {
+                    image.blocks[(y - 1) * columns + i]
+                } else if i != 0
+                    && image.blocks[y * columns + i - 1] != Self::BASE
+                    && same_texels(run, &row[x - Self::RUN..x - Self::RUN + run.len()])
+                {
+                    image.blocks[y * columns + i - 1]
+                } else {
+                    image.append(run)?
+                };
+                image.blocks.push(slot);
+            }
+        }
+        Ok(image)
+    }
+
+    fn append(&mut self, run: &[u32]) -> Result<u32, virgl_composition::Error> {
+        if self
+            .slabs
+            .last()
+            .is_none_or(|s| s.len() + run.len() > Self::SLAB)
+        {
+            let mut slab = alloc::vec::Vec::new();
+            slab.try_reserve_exact(Self::SLAB)
+                .map_err(|_| backing_site(line!()))?;
+            self.slabs
+                .try_reserve(1)
+                .map_err(|_| backing_site(line!()))?;
+            self.slabs.push(slab);
+        }
+        let page = self.slabs.len() - 1;
+        let slab = &mut self.slabs[page];
+        let offset = page * Self::SLAB + slab.len();
+        slab.extend_from_slice(run);
+        u32::try_from(offset)
+            .ok()
+            .filter(|&s| s != Self::BASE)
+            .ok_or(virgl_composition::Error::Geometry)
+    }
+
+    #[inline]
+    fn run<'a>(&'a self, x: usize, y: usize, base: Option<&'a Self>) -> &'a [u32] {
+        let i = y * self.width.div_ceil(Self::RUN) + x / Self::RUN;
+        let owner = if self.blocks[i] == Self::BASE {
+            // Only the second snapshot can hold a reference to the first.
+            base.expect("window readback without its base")
+        } else {
+            self
+        };
+        let slot = owner.blocks[i] as usize;
+        let at = slot % Self::SLAB + x % Self::RUN;
+        let n = (Self::RUN - x % Self::RUN).min(self.width - x);
+        &owner.slabs[slot / Self::SLAB][at..at + n]
+    }
+
+    // Hash precisely the logical texel stream, including a short final
+    // column and a hash step that begins or ends in the middle of a run.
+    fn hash_tile(&self, hash: &mut Sha256, mut start: usize, end: usize) {
+        while start < end {
+            let run = self.run(start % self.width, start / self.width, None);
+            let n = (end - start).min(run.len());
+            hash_pixels(hash, &run[..n]);
+            start += n;
+        }
+    }
+}
+
+struct WindowTile {
+    quad: WindowQuad,
+    texels: alloc::sync::Arc<WindowImage>,
+    shared: alloc::vec::Vec<u32>,
+}
+
+#[derive(Default)]
+struct WindowReference {
+    base: WindowImage,
+    under: alloc::vec::Vec<u32>,
+    actual: WindowImage,
+    tiles: alloc::vec::Vec<WindowTile>,
+    pixels: alloc::vec::Vec<u32>,
+    edges: alloc::vec::Vec<u8>,
+    scene: Sha256,
+    quad: usize,
+    hashed: usize,
+    sample: SampleComparison,
+}
+
+struct WindowAudit {
+    check: WindowCheck,
+    due: Option<usize>,
+    windows: u8,
+    cells: u8,
+    shared: [Option<(usize, abi::klog2::DawnSharedPageScanout)>; MAX_WINDOW_QUADS],
+    commits: [Option<(u16, abi::klog2::DawnSurfaceCommit)>; MAX_WINDOW_QUADS],
+    generation: u64,
+    ordinal: u32,
+    size: (u32, u32),
+    readback: u64,
+    flush: u64,
+    reference: WindowReference,
+}
+
+// One bounded unit of CPU work per shell wait. A drain processes the same
+// bytes synchronously before retiring the session.
+const WINDOW_SAMPLE_STEP: usize = 64 * 1024;
+
+pub(crate) fn poll_dawn_window_sample() -> bool {
+    if DAWN_DESKTOP_OWNER.load(Ordering::Acquire) == 0 || !GPU_HEALTHY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some(mut lifecycle) = GPU_LIFECYCLE.try_lock() else {
+        return true;
+    };
+    let GpuLifecycleSlotV1::Active { runtime: rt, .. } = &mut *lifecycle else {
+        return false;
+    };
+    if rt
+        .virgl_composition
+        .as_ref()
+        .is_none_or(|s| s.window_audit.is_none())
+    {
+        return false;
+    }
+    match rt.poll_window_audit(false) {
+        Ok(false) => true,
+        Ok(true) => {
+            // A newly exposed client may have arrived while this slot was
+            // busy. Revisit it even if no further buffer damage is coming.
+            drop(lifecycle);
+            crate::ui::runtime::request_render(crate::ui::runtime::RenderRequest::dirty(
+                "window-comparison",
+            ));
+            false
+        }
+        Err(error) => {
+            if let Some(s) = rt.virgl_composition.as_mut() {
+                s.invalidate(error);
+            }
+            mark_unhealthy("dawn_window_comparison_failed");
+            false
+        }
+    }
+}
+
 struct GrainReadback {
     generation: u64,
     ordinal: u32,
@@ -896,6 +1099,141 @@ pub(crate) fn compare_idle_dawn_sample() {
         );
     }
 }
+/// Feed the same BGRA bytes as per-pixel to_le_bytes, in contiguous rows.
+fn hash_pixels(hash: &mut Sha256, pixels: &[u32]) {
+    #[cfg(target_endian = "little")]
+    hash.update(unsafe {
+        core::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), core::mem::size_of_val(pixels))
+    });
+    #[cfg(target_endian = "big")]
+    for pixel in pixels {
+        hash.update(pixel.to_le_bytes());
+    }
+}
+
+#[derive(Default)]
+struct SampleComparison {
+    done: usize,
+    cpu: Sha256,
+    gpu: Sha256,
+    base_hash: Sha256,
+    flat: u8,
+    edge: u8,
+    touched: u32,
+    worst: (u8, usize, u32, u32, u32),
+}
+impl SampleComparison {
+    /// Compare one contiguous band in scanout order. Coverage is local to
+    /// this band; the device read and the reported pixel index are absolute.
+    fn extend(
+        &mut self,
+        event: abi::klog2::KlogEventId,
+        ordinal: u32,
+        width: u32,
+        base: &[u32],
+        image: &[u32],
+        coverage: Option<&[u8]>,
+        read: impl Fn(usize) -> u32,
+    ) {
+        let (mut flat, mut edge, mut touched) = (self.flat, self.edge, self.touched);
+        let mut worst = self.worst;
+        // Read each completed DMA row exactly once. Batch the immutable bytes
+        // so sampled frames do not pay a SHA function call for every pixel.
+        for (chunk, (under, expected)) in base.chunks(128).zip(image.chunks(128)).enumerate() {
+            let mut actual_bytes = [0u8; 512];
+            for (j, (&lo, &ex)) in under.iter().zip(expected).enumerate() {
+                let i = self.done + chunk * 128 + j;
+                let actual = read(i);
+                let (a, e) = (actual.to_le_bytes(), ex.to_le_bytes());
+                actual_bytes[j * 4..j * 4 + 4].copy_from_slice(&a);
+                if lo != ex {
+                    touched += 1;
+                }
+                if actual == ex {
+                    continue;
+                }
+                let delta = (0..4).map(|c| a[c].abs_diff(e[c])).max().unwrap_or(0);
+                if coverage.map_or(lo != ex, |mask| mask[i - self.done] != 0) {
+                    edge = edge.max(delta);
+                } else {
+                    if ((event == abi::klog2::KlogEventId::DawnDesktopComparison && ordinal == 1)
+                        || event == abi::klog2::KlogEventId::DawnInkComparison)
+                        && delta > flat
+                    {
+                        crate::serial_println!(
+                            "[Dawn][flat-pixel] x={} y={} lower={:08x} expected={:08x} actual={:08x}",
+                            i % width as usize,
+                            i / width as usize,
+                            lo,
+                            ex,
+                            actual
+                        );
+                    }
+                    flat = flat.max(delta);
+                }
+                if delta > worst.0 {
+                    worst = (delta, i, lo, ex, actual);
+                }
+            }
+            hash_pixels(&mut self.base_hash, under);
+            hash_pixels(&mut self.cpu, expected);
+            self.gpu.update(&actual_bytes[..under.len() * 4]);
+        }
+        self.done += base.len();
+        self.flat = flat;
+        self.edge = edge;
+        self.touched = touched;
+        self.worst = worst;
+    }
+    fn finish(
+        self,
+        event: abi::klog2::KlogEventId,
+        generation: u64,
+        ordinal: u32,
+        width: u32,
+        readback_fence: u64,
+        mut scene: Sha256,
+        masked: bool,
+    ) -> abi::klog2::KlogDawnPixelComparisonV1 {
+        let Self {
+            done,
+            cpu,
+            gpu,
+            base_hash,
+            flat,
+            edge,
+            touched,
+            worst,
+        } = self;
+        if worst.0 > 1 {
+            crate::serial_println!(
+                "[Dawn][pixel-diagnostic] window={} frame={} x={} y={} base={:08x} cpu={:08x} gpu={:08x}",
+                u32::from(masked),
+                ordinal,
+                worst.1 % width as usize,
+                worst.1 / width as usize,
+                worst.2,
+                worst.3,
+                worst.4
+            );
+        }
+        scene.update(base_hash.finalize());
+        let result = abi::klog2::KlogDawnPixelComparisonV1 {
+            generation,
+            ordinal: u64::from(ordinal),
+            readback_fence,
+            flat_max: flat as u32,
+            edge_max: edge as u32,
+            touched,
+            pixels: done as u32,
+            scene: scene.finalize().into(),
+            cpu: cpu.finalize().into(),
+            gpu: gpu.finalize().into(),
+        };
+        crate::trace::klog2::emit_dawn_pixel_comparison(event, &result);
+        result
+    }
+}
 fn compare_sample_pixels(
     event: abi::klog2::KlogEventId,
     generation: u64,
@@ -904,85 +1242,21 @@ fn compare_sample_pixels(
     readback_fence: u64,
     base: &[u32],
     image: &[u32],
-    mut scene: Sha256,
+    scene: Sha256,
     coverage: Option<&[u8]>,
     read: impl Fn(usize) -> u32,
 ) -> abi::klog2::KlogDawnPixelComparisonV1 {
-    let (mut cpu, mut gpu) = (Sha256::new(), Sha256::new());
-    let (mut flat, mut edge, mut touched) = (0u8, 0u8, 0u32);
-    let mut base_hash = Sha256::new();
-    let mut worst = (0, 0, 0, 0, 0);
-    // Read each completed DMA row exactly once. Batch the immutable bytes
-    // so sampled frames do not pay a SHA function call for every pixel.
-    for (chunk, (under, expected)) in base.chunks(128).zip(image.chunks(128)).enumerate() {
-        let mut actual_bytes = [0u8; 512];
-        let mut expected_bytes = [0u8; 512];
-        let mut lower_bytes = [0u8; 512];
-        for (j, (&lo, &ex)) in under.iter().zip(expected).enumerate() {
-            let i = chunk * 128 + j;
-            let actual = read(i);
-            let (a, e) = (actual.to_le_bytes(), ex.to_le_bytes());
-            let delta = (0..4).map(|c| a[c].abs_diff(e[c])).max().unwrap_or(0);
-            if lo != ex {
-                touched += 1;
-            }
-            if coverage.map_or(lo != ex, |mask| mask[i] != 0) {
-                edge = edge.max(delta);
-            } else {
-                if ((event == abi::klog2::KlogEventId::DawnDesktopComparison && ordinal == 1)
-                    || event == abi::klog2::KlogEventId::DawnInkComparison)
-                    && delta > flat
-                {
-                    crate::serial_println!(
-                        "[Dawn][flat-pixel] x={} y={} lower={:08x} expected={:08x} actual={:08x}",
-                        i % width as usize,
-                        i / width as usize,
-                        lo,
-                        ex,
-                        actual
-                    );
-                }
-                flat = flat.max(delta);
-            }
-            if delta > worst.0 {
-                worst = (delta, i, lo, ex, actual);
-            }
-            actual_bytes[j * 4..j * 4 + 4].copy_from_slice(&a);
-            expected_bytes[j * 4..j * 4 + 4].copy_from_slice(&e);
-            lower_bytes[j * 4..j * 4 + 4].copy_from_slice(&lo.to_le_bytes());
-        }
-        let bytes = under.len() * 4;
-        base_hash.update(&lower_bytes[..bytes]);
-        cpu.update(&expected_bytes[..bytes]);
-        gpu.update(&actual_bytes[..bytes]);
-    }
-    if worst.0 > 1 {
-        crate::serial_println!(
-            "[Dawn][pixel-diagnostic] window={} frame={} x={} y={} base={:08x} cpu={:08x} gpu={:08x}",
-            u32::from(coverage.is_some()),
-            ordinal,
-            worst.1 % width as usize,
-            worst.1 / width as usize,
-            worst.2,
-            worst.3,
-            worst.4
-        );
-    }
-    scene.update(base_hash.finalize());
-    let result = abi::klog2::KlogDawnPixelComparisonV1 {
+    let mut sample = SampleComparison::default();
+    sample.extend(event, ordinal, width, base, image, coverage, read);
+    sample.finish(
+        event,
         generation,
-        ordinal: u64::from(ordinal),
+        ordinal,
+        width,
         readback_fence,
-        flat_max: flat as u32,
-        edge_max: edge as u32,
-        touched,
-        pixels: image.len() as u32,
-        scene: scene.finalize().into(),
-        cpu: cpu.finalize().into(),
-        gpu: gpu.finalize().into(),
-    };
-    crate::trace::klog2::emit_dawn_pixel_comparison(event, &result);
-    result
+        scene,
+        coverage.is_some(),
+    )
 }
 static PREPARED_EFFECT: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn dawn_preparation_completed(effect: u64) -> bool {
@@ -999,6 +1273,7 @@ fn record_particle_completion(frame: &abi::klog2::KlogDawnGpuFrameV1, preparing:
     crate::trace::klog2::emit_dawn_gpu_frame(frame, preparing);
 }
 struct DesktopFlight {
+    window_audit: Option<alloc::boxed::Box<WindowAudit>>,
     preparing: bool,
     metric: Option<abi::klog2::KlogDawnGpuFrameV1>,
     light: [u8; 16 * 16 * 4],
@@ -1110,11 +1385,22 @@ impl GpuRuntime {
                     | Phase::WindowDraw(_)
                     | Phase::Frame(_)
                     | Phase::GrainTransfer
+                    | Phase::WindowRead(_)
                     | Phase::DesktopDraw => {
                         self.begin_composition_command()?;
                         flight.submitted_ms = orchestrator::monotonic_ms();
                     }
+                    Phase::WindowPixels(after) => {
+                        let job = flight.window_audit.as_mut().ok_or(Error::Order)?;
+                        self.capture_window_pixels(job, after)?;
+                    }
                     Phase::Ready => {
+                        if let Some(job) = flight.window_audit.take() {
+                            self.queue_window_audit(job)?;
+                            if drain {
+                                self.poll_window_audit(true)?;
+                            }
+                        }
                         if let Some(mut metric) = flight.metric.take() {
                             metric.completed = ui_runtime::rdtsc();
                             metric.cpu_ticks = metric
@@ -1229,53 +1515,37 @@ impl GpuRuntime {
             crate::trace::klog2::emit_dawn_submission(&work);
         }
     }
-    fn read_finished_pixels(&self) -> Result<alloc::vec::Vec<u32>, virgl_composition::Error> {
-        use virgl_composition::Error;
+    // The transfer fence returned exclusive ownership of the ordinary DMA
+    // RAM. The slice is only borrowed until the caller copies the sample.
+    fn finished_rows(&self) -> Result<(&[u32], usize), virgl_composition::Error> {
         let (width, height, stride) = (
             self.fb_w as usize,
             self.fb_h as usize,
             self.fb_pitch as usize / 4,
         );
-        let count = width.checked_mul(height).ok_or(Error::Geometry)?;
-        if width == 0
-            || width > stride
-            || stride
-                .checked_mul(height)
-                .is_none_or(|n| n > self.fb_bytes as usize / 4)
-        {
-            return Err(Error::Geometry);
+        let n = stride
+            .checked_mul(height)
+            .ok_or(virgl_composition::Error::Geometry)?;
+        if width == 0 || height == 0 || width > stride || n > self.fb_bytes as usize / 4 {
+            return Err(virgl_composition::Error::Geometry);
         }
-        let mut base = alloc::vec::Vec::<u32>::new();
-        base.try_reserve_exact(count)
-            .map_err(|_| backing_site(line!()))?;
         fence(Ordering::Acquire);
-        // The transfer fence returned exclusive ownership of ordinary DMA
-        // RAM. Copy to private, initialized rows before another request.
-        for y in 0..height {
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    (self.fb_base_uva as *const u32).add(y * stride),
-                    base.as_mut_ptr().add(y * width),
-                    width,
-                );
-            }
-        }
-        unsafe {
-            base.set_len(count);
+        Ok((
+            unsafe { core::slice::from_raw_parts(self.fb_base_uva as *const u32, n) },
+            stride,
+        ))
+    }
+
+    fn read_finished_pixels(&self) -> Result<alloc::vec::Vec<u32>, virgl_composition::Error> {
+        let mut base = alloc::vec::Vec::new();
+        let (source, stride) = self.finished_rows()?;
+        let width = self.fb_w as usize;
+        base.try_reserve_exact(width * self.fb_h as usize)
+            .map_err(|_| backing_site(line!()))?;
+        for row in source.chunks_exact(stride) {
+            base.extend_from_slice(&row[..width]);
         }
         Ok(base)
-    }
-    fn read_reference_base(
-        &self,
-    ) -> Result<(alloc::vec::Vec<u32>, alloc::vec::Vec<u32>), virgl_composition::Error> {
-        let base = self.read_finished_pixels()?;
-        let len = base.len();
-        let mut image = alloc::vec::Vec::new();
-        image
-            .try_reserve_exact(len)
-            .map_err(|_| backing_site(line!()))?;
-        image.extend_from_slice(&base);
-        Ok((base, image))
     }
     /// Independently shade the two original CPU-owned inputs. Neither the
     /// reference image nor its flat/edge mask reads any device output.
@@ -1414,13 +1684,56 @@ impl GpuRuntime {
         );
         Ok(())
     }
-    fn reference_desktop_windows(&self) -> Result<WindowReference, virgl_composition::Error> {
-        use virgl_composition::Error;
-        let pipeline = &self
-            .virgl_composition
-            .as_ref()
+    fn capture_window_pixels(
+        &mut self,
+        job: &mut WindowAudit,
+        after: bool,
+    ) -> Result<(), virgl_composition::Error> {
+        use virgl_composition::{Error, Phase};
+        let session = self.virgl_composition.as_ref().ok_or(Error::Order)?;
+        let pipeline = &session.pipeline;
+        let facts = pipeline.frame_facts().ok_or(Error::Order)?;
+        if pipeline.phase() != Phase::WindowPixels(after)
+            || pipeline.pending().is_some()
+            || job.generation != self.lifecycle_generation
+            || job.ordinal != facts.ordinal
+            || job.size != (self.fb_w, self.fb_h)
+            || job.readback != 0
+            || job.flush != 0
+            || after != (job.reference.base.len != 0)
+        {
+            return Err(Error::Order);
+        }
+        let (source, stride) = self.finished_rows()?;
+        if !after {
+            job.reference.base =
+                WindowImage::capture(source, stride, self.fb_w as usize, self.fb_h as usize, None)?;
+            job.reference.scene.update(b"Dawn.WindowList.v1");
+        } else {
+            job.readback = facts.readback.ok_or(Error::Order)?.fence_id;
+            job.reference.actual = WindowImage::capture(
+                source,
+                stride,
+                self.fb_w as usize,
+                self.fb_h as usize,
+                Some(&job.reference.base),
+            )?;
+            self.capture_window_tiles(&mut job.reference)?;
+        }
+        self.virgl_composition
+            .as_mut()
             .ok_or(Error::Order)?
-            .pipeline;
+            .pipeline
+            .compared_windows(after)
+    }
+
+    fn capture_window_tiles(
+        &self,
+        job: &mut WindowReference,
+    ) -> Result<(), virgl_composition::Error> {
+        use virgl_composition::Error;
+        let session = self.virgl_composition.as_ref().ok_or(Error::Order)?;
+        let pipeline = &session.pipeline;
         let geometry = pipeline
             .atlas_geometry()
             .ok_or_else(|| backing_site(line!()))?;
@@ -1442,50 +1755,181 @@ impl GpuRuntime {
         {
             return Err(backing_site(line!()));
         }
-        let (base, mut pixels) = self.read_reference_base()?;
-        let mut edges = alloc::vec::Vec::new();
-        edges
-            .try_reserve_exact(pixels.len())
-            .map_err(|_| backing_site(line!()))?;
-        edges.resize(pixels.len(), 0);
-        let mut scene = Sha256::new();
-        scene.update(b"Dawn.WindowList.v1");
-        let width = self.fb_w as usize;
         // The atlas is guest-owned and immutable between transfer and the final
         // flush. Sample the exact texel bytes uploaded in this lifecycle.
         let atlas = unsafe {
             core::slice::from_raw_parts((arena.cpu_base + offset) as *const u32, bytes as usize / 4)
         };
-        for q in pipeline.windows() {
-            for w in q.rect {
-                scene.update(w.to_le_bytes());
+        job.tiles
+            .try_reserve_exact(pipeline.windows().len())
+            .map_err(|_| backing_site(line!()))?;
+        for &quad in pipeline.windows() {
+            let [slice, tw, th] = quad.slice;
+            let (w, h) = if slice == 0 {
+                (quad.rect[2] as usize, quad.rect[3] as usize)
+            } else {
+                (tw as usize, th as usize)
+            };
+            let [x, y] = quad.atlas.map(|v| v as usize);
+            if w == 0
+                || h == 0
+                || w > atlas_stride.saturating_sub(x)
+                || h > (geometry.height as usize).saturating_sub(y)
+            {
+                return Err(Error::Geometry);
             }
-            for w in q.atlas {
-                scene.update(w.to_le_bytes());
+            // Adjacent windows often show the same surface. Check every
+            // row against the still-fenced atlas before sharing its private
+            // copy, never just a window ID or a matching commit number.
+            let start = y * atlas_stride + x;
+            let same = job.tiles.last().filter(|old| {
+                if old.texels.width != w || old.texels.len != w * h {
+                    return false;
+                }
+                let [ox, oy] = old.quad.atlas.map(|n| n as usize);
+                let prev = oy * atlas_stride + ox;
+                (0..h).all(|line| {
+                    let row = line * atlas_stride;
+                    same_texels(
+                        &atlas[start + row..start + row + w],
+                        &atlas[prev + row..prev + row + w],
+                    )
+                })
+            });
+            let texels = if let Some(tile) = same {
+                alloc::sync::Arc::clone(&tile.texels)
+            } else {
+                alloc::sync::Arc::new(WindowImage::capture(
+                    &atlas[start..],
+                    atlas_stride,
+                    w,
+                    h,
+                    None,
+                )?)
+            };
+            let mut shared = alloc::vec::Vec::new();
+            if let Some(view) = quad.shared {
+                let src = session
+                    .shared_reference
+                    .get(view.slot)
+                    .ok_or(Error::Order)?;
+                if src.len()
+                    != (view.rect[2] as usize)
+                        .checked_mul(view.rect[3] as usize)
+                        .ok_or(Error::Geometry)?
+                {
+                    return Err(Error::Geometry);
+                }
+                shared
+                    .try_reserve_exact(src.len())
+                    .map_err(|_| backing_site(line!()))?;
+                shared.extend_from_slice(src);
             }
-            if let Some(view) = q.shared {
-                for v in view.rect {
+            job.tiles.push(WindowTile {
+                quad,
+                texels,
+                shared,
+            });
+        }
+        Ok(())
+    }
+
+    fn hash_window_tiles(job: &mut WindowReference, drain: bool) -> bool {
+        let scene = &mut job.scene;
+        while let Some(tile) = job.tiles.get(job.quad) {
+            let q = &tile.quad;
+            let atlas = &tile.texels;
+            if job.hashed == 0 {
+                for w in q.rect {
+                    scene.update(w.to_le_bytes());
+                }
+                for w in q.atlas {
+                    scene.update(w.to_le_bytes());
+                }
+                if let Some(view) = q.shared {
+                    for v in view.rect {
+                        scene.update(v.to_le_bytes());
+                    }
+                    scene.update(view.alpha_mode.to_le_bytes());
+                }
+            }
+            if job.hashed < tile.shared.len() {
+                let end = if drain {
+                    tile.shared.len()
+                } else {
+                    tile.shared.len().min(job.hashed + WINDOW_SAMPLE_STEP)
+                };
+                hash_pixels(scene, &tile.shared[job.hashed..end]);
+                job.hashed = end;
+                if end < tile.shared.len() {
+                    return false;
+                }
+            }
+            if job.hashed == tile.shared.len() {
+                scene.update(q.id.to_le_bytes());
+                scene.update(q.radius.to_le_bytes());
+                scene.update(q.cell_row_origin.to_le_bytes());
+                scene.update([q.focused as u8, q.server_frame as u8]);
+                for v in q.slice {
                     scene.update(v.to_le_bytes());
                 }
-                scene.update(view.alpha_mode.to_le_bytes());
-                for pixel in &self
-                    .virgl_composition
-                    .as_ref()
-                    .ok_or(Error::Order)?
-                    .shared_reference[view.slot]
-                {
-                    scene.update(pixel.to_le_bytes());
-                }
             }
-            scene.update(q.id.to_le_bytes());
-            scene.update(q.radius.to_le_bytes());
-            scene.update(q.cell_row_origin.to_le_bytes());
-            scene.update([q.focused as u8, q.server_frame as u8]);
-            for v in q.slice {
-                scene.update(v.to_le_bytes());
+            let start = job.hashed - tile.shared.len();
+            let end = if drain {
+                atlas.len
+            } else {
+                atlas.len.min(start + WINDOW_SAMPLE_STEP)
+            };
+            atlas.hash_tile(scene, start, end);
+            job.hashed += end - start;
+            if end < atlas.len {
+                return false;
             }
+
+            job.hashed = 0;
+            job.quad += 1;
+            if !drain {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Reconstruct just the rows being compared, in the same back-to-front
+    // order. At UHD a second full reference image and byte mask would tie
+    // up almost 40 MiB of the guest heap after this sample has finished.
+    fn reference_window_band(
+        &self,
+        job: &mut WindowReference,
+    ) -> Result<(), virgl_composition::Error> {
+        let width = self.fb_w as usize;
+        let start = job.sample.done;
+        let rows = (WINDOW_SAMPLE_STEP / width).max(1);
+        let end = job.base.len.min(start + rows * width);
+        let WindowReference { pixels, edges, .. } = job;
+        pixels.clear();
+        edges.clear();
+        pixels
+            .try_reserve_exact(end - start)
+            .map_err(|_| backing_site(line!()))?;
+        edges
+            .try_reserve_exact(end - start)
+            .map_err(|_| backing_site(line!()))?;
+        job.under.clear();
+        job.under
+            .try_reserve_exact(end - start)
+            .map_err(|_| backing_site(line!()))?;
+        for y in start / width..end / width {
+            for x in (0..width).step_by(WindowImage::RUN) {
+                job.under.extend_from_slice(job.base.run(x, y, None));
+            }
+        }
+        pixels.extend_from_slice(&job.under);
+        edges.resize(end - start, 0);
+        for tile in &job.tiles {
+            let q = &tile.quad;
+            let atlas = &tile.texels;
             let [x, y, w, h] = q.rect;
-            // The tile's own size: a nine-slice's image, else the quad's.
             let [slice, tw, th] = q.slice;
             let (tw, th) = if slice > 0 {
                 (tw as i32, th as i32)
@@ -1508,23 +1952,36 @@ impl GpuRuntime {
             // The border's color is the tile's own, halfway down its left
             // edge, as the shader takes it.
             let border = {
-                let at =
-                    (q.atlas[1] as usize + th as usize / 2) * atlas_stride + q.atlas[0] as usize;
-                let [b, g, r, _] = atlas[at].to_le_bytes();
+                let [b, g, r, _] = atlas.run(0, th as usize / 2, None)[0].to_le_bytes();
                 [b, g, r]
             };
-            for line in 0..th as usize {
-                let start = (q.atlas[1] as usize + line) * atlas_stride + q.atlas[0] as usize;
-                let row = &atlas[start..start + tw as usize];
-                scene.update(unsafe {
-                    core::slice::from_raw_parts(row.as_ptr().cast::<u8>(), row.len() * 4)
-                });
-            }
             let margin = if q.server_frame { 9 } else { 0 };
-            for py in (y - margin).max(0)..(y + h + margin).min(self.fb_h as i32) {
+            let top = (y - margin).max((start / width) as i32);
+            let bottom = (y + h + margin).min((end / width) as i32);
+            for py in top..bottom {
                 for px in (x - margin).max(0)..(x + w + margin).min(self.fb_w as i32) {
                     let lx = px - x;
                     let ly = py - y;
+                    // Fully opaque interior texels cover both the shadow
+                    // and everything below. The edge still takes the exact
+                    // signed-distance path, including translucent content.
+                    let inset = (q.radius as i32).max(i32::from(q.server_frame));
+                    if lx >= inset
+                        && ly >= inset
+                        && lx < w - inset
+                        && ly < h - inset
+                        && q.shared.is_none()
+                        && slice == 0
+                        && q.cell_row_origin == 0
+                    {
+                        let texel = atlas.run(lx as usize, ly as usize, None)[0];
+                        if texel >> 24 == 255 {
+                            let index = py as usize * width + px as usize - start;
+                            pixels[index] = texel;
+                            edges[index] = 0;
+                            continue;
+                        }
+                    }
                     let dist = |shift: f32| {
                         let dx = (lx as f32 + 0.5 - w as f32 * 0.5).abs() - (w as f32 * 0.5 - r);
                         let dy =
@@ -1548,23 +2005,20 @@ impl GpuRuntime {
                     };
                     let tex = if (0..w).contains(&lx) && (0..h).contains(&ly) {
                         let (sx, sy) = (pick(lx, w, tw), pick(ly, h, th));
-                        atlas[(q.atlas[1] as usize
-                            + (sy as usize + q.cell_row_origin as usize) % th as usize)
-                            * atlas_stride
-                            + q.atlas[0] as usize
-                            + sx as usize]
-                            .to_le_bytes()
+                        atlas.run(
+                            sx as usize,
+                            (sy as usize + q.cell_row_origin as usize) % th as usize,
+                            None,
+                        )[0]
+                        .to_le_bytes()
                     } else {
                         [0; 4]
                     };
                     let tex = if let Some(view) = q.shared {
                         let [x, y, w, h] = view.rect;
                         if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                            let src = self
-                                .virgl_composition
-                                .as_ref()
-                                .ok_or(Error::Order)?
-                                .shared_reference[view.slot]
+                            let src = tile
+                                .shared
                                 .get(((ly - y) * w + lx - x) as usize)
                                 .ok_or_else(|| backing_site(line!()))?
                                 .to_le_bytes();
@@ -1595,7 +2049,7 @@ impl GpuRuntime {
                     if alpha <= 0. {
                         continue;
                     }
-                    let index = py as usize * width + px as usize;
+                    let index = py as usize * width + px as usize - start;
                     let dst = pixels[index].to_le_bytes();
                     let ch = |k: usize| {
                         (tex[k] as f32 * inner
@@ -1614,41 +2068,149 @@ impl GpuRuntime {
                 }
             }
         }
-        Ok((base, pixels, edges, scene))
+        Ok(())
     }
-    fn compare_dawn_layer(
-        &self,
-        event: abi::klog2::KlogEventId,
-        ordinal: u32,
-        (base, image): (alloc::vec::Vec<u32>, alloc::vec::Vec<u32>),
-        scene: Sha256,
-        coverage: Option<&[u8]>,
-    ) -> Result<abi::klog2::KlogDawnPixelComparisonV1, virgl_composition::Error> {
-        let readback = self
+    // Seal the frame identity while the pipeline still holds these exact
+    // terminal receipts. A later flight can now reuse both device buffers.
+    fn queue_window_audit(
+        &mut self,
+        mut job: alloc::boxed::Box<WindowAudit>,
+    ) -> Result<(), virgl_composition::Error> {
+        use virgl_composition::{Error, Phase};
+        let session = self.virgl_composition.as_mut().ok_or(Error::Order)?;
+        let facts = session.pipeline.frame_facts().ok_or(Error::Order)?;
+        let flush = facts.flush.ok_or(Error::Order)?.fence_id;
+        let count = (self.fb_w as usize)
+            .checked_mul(self.fb_h as usize)
+            .ok_or(Error::Geometry)?;
+        if session.pipeline.phase() != Phase::Ready
+            || session.pipeline.pending().is_some()
+            || session.window_audit.is_some()
+            || job.generation != self.lifecycle_generation
+            || job.ordinal != facts.ordinal
+            || job.size != (self.fb_w, self.fb_h)
+            || job.readback == 0
+            || job.readback != facts.readback.ok_or(Error::Order)?.fence_id
+            || job.flush != 0
+            || flush <= job.readback
+            || count == 0
+            || job.reference.base.len != count
+            || job.reference.actual.len != count
+            || job.reference.tiles.len() != session.pipeline.windows().len()
+        {
+            return Err(Error::Order);
+        }
+        job.flush = flush;
+        session.window_audit = Some(job);
+        Ok(())
+    }
+
+    fn poll_window_audit(&mut self, drain: bool) -> Result<bool, virgl_composition::Error> {
+        use virgl_composition::Error;
+        let Some(mut job) = self
             .virgl_composition
-            .as_ref()
-            .and_then(|s| s.pipeline.frame_facts())
-            .and_then(|f| f.readback)
-            .ok_or(virgl_composition::Error::Order)?;
-        fence(Ordering::Acquire);
-        let width = self.fb_w as usize;
-        let stride = self.fb_pitch as usize / 4;
-        Ok(compare_sample_pixels(
+            .as_mut()
+            .and_then(|s| s.window_audit.take())
+        else {
+            return Ok(true);
+        };
+        if job.generation != self.lifecycle_generation
+            || job.size != (self.fb_w, self.fb_h)
+            || job.readback == 0
+            || job.flush <= job.readback
+        {
+            return Err(Error::Order);
+        }
+        let event = match job.check {
+            WindowCheck::Windows => abi::klog2::KlogEventId::DawnWindowComparison,
+            WindowCheck::Cells => abi::klog2::KlogEventId::DawnCellsComparison,
+            WindowCheck::None => return Err(Error::Order),
+        };
+        let reference = &mut job.reference;
+        if Self::hash_window_tiles(reference, drain) {
+            loop {
+                self.reference_window_band(reference)?;
+                let start = reference.sample.done;
+                let end = start + reference.pixels.len();
+                reference.sample.extend(
+                    event,
+                    job.ordinal,
+                    self.fb_w,
+                    &reference.under,
+                    &reference.pixels,
+                    Some(&reference.edges),
+                    |i| {
+                        reference.actual.run(
+                            i % reference.actual.width,
+                            i / reference.actual.width,
+                            Some(&reference.base),
+                        )[0]
+                    },
+                );
+                if !drain || end == reference.base.len {
+                    break;
+                }
+            }
+        }
+        let session = self.virgl_composition.as_mut().ok_or(Error::Order)?;
+        if reference.sample.done != reference.base.len {
+            if drain {
+                return Err(Error::Order);
+            }
+            session.window_audit = Some(job);
+            return Ok(false);
+        }
+        let pixels = job.reference.sample.finish(
             event,
-            self.lifecycle_generation,
-            ordinal,
+            job.generation,
+            job.ordinal,
             self.fb_w,
-            readback.fence_id,
-            &base,
-            &image,
-            scene,
-            coverage,
-            |i| unsafe {
-                ptr::read_volatile(
-                    (self.fb_base_uva as *const u32).add(i / width * stride + i % width),
-                )
-            },
-        ))
+            job.readback,
+            job.reference.scene,
+            true,
+        );
+        let flush = job.flush;
+        session
+            .comparisons
+            .compared(job.check, job.windows, job.cells, job.due);
+        for (slot, original) in job.shared.into_iter().flatten() {
+            let mut row = original;
+            row.ordinal = pixels.ordinal;
+            row.readback = pixels.readback_fence;
+            row.flush = flush;
+            row.digest = pixels.gpu;
+            if row.detach < row.readback
+                && crate::trace::klog2::emit_dawn_shared_page(&row)
+                && session.shared_witnesses[slot] == Some(original)
+            {
+                session.shared_witnesses[slot] = None;
+            }
+        }
+        for (window, source) in job.commits.iter().flatten().copied() {
+            let witnessed = crate::trace::klog2::emit_dawn_surface_scanout(
+                &abi::klog2::KlogDawnSurfaceScanoutV1 {
+                    source,
+                    generation: pixels.generation,
+                    ordinal: pixels.ordinal,
+                    readback: pixels.readback_fence,
+                    flush,
+                    window: u32::from(window),
+                    width: self.fb_w,
+                    height: self.fb_h,
+                    digest: pixels.gpu,
+                },
+            );
+            if witnessed {
+                let slots = &mut session.published_surfaces;
+                let slot = slots
+                    .iter()
+                    .position(|s| s.is_none_or(|c| c.window_generation == source.window_generation))
+                    .unwrap_or(job.ordinal as usize % slots.len());
+                slots[slot] = Some(source);
+            }
+        }
+
+        Ok(true)
     }
     fn present_dawn_desktop(
         &mut self,
@@ -1721,7 +2283,7 @@ impl GpuRuntime {
             .virgl_composition
             .as_ref()
             .is_some_and(|s| s.pipeline.ink && (ink.is_none() || (passage && !s.pipeline.passage)));
-        reuse &= !restoring_ui;
+        reuse &= !sampled && !restoring_ui;
         let arena = self
             .composition_backing()
             .ok_or_else(|| backing_site(line!()))?;
@@ -1752,40 +2314,25 @@ impl GpuRuntime {
                 width: self.fb_w,
                 height: self.fb_h,
             };
-            let rect = if sampled || restoring_ui || retained_ui.is_none() {
+            let mut rect = if sampled || restoring_ui || retained_ui.is_none() {
                 full
             } else {
                 damage.unwrap_or(full)
             };
-            if !reuse
-                && !sampled
-                && !split
-                && retained_ui.is_some()
-                && u64::from(rect.width) * u64::from(rect.height) <= 4096
-                && rect
-                    .x
-                    .checked_add(rect.width)
-                    .is_some_and(|end| end <= self.fb_w)
-                && rect
-                    .y
-                    .checked_add(rect.height)
-                    .is_some_and(|end| end <= self.fb_h)
-            {
-                let stride = self.fb_pitch as usize;
-                // A GPU-only time update can reuse a tiny unchanged CPU damage
-                // box (including the software cursor). Never scan a large frame.
-                reuse = (rect.y..rect.y + rect.height).all(|y| {
-                    let column = rect.x as usize * 4;
-                    let off = y as usize * stride + column;
-                    let n = rect.width as usize * 4;
-                    let cpu = unsafe {
-                        core::slice::from_raw_parts(
-                            (source + y as usize * software_stride as usize + column) as *const u8,
-                            n,
-                        )
-                    };
-                    ui.get(off..off + n) == Some(cpu)
-                });
+            if !reuse && !sampled && !restoring_ui && !split && retained_ui.is_some() {
+                // The source is stable for this admitted frame. A resize can
+                // leave the software pitch larger than the texture pitch.
+                match unsafe {
+                    retained_desktop_damage(
+                        (self.fb_w, self.fb_h),
+                        (source, software_stride),
+                        (&ui, self.fb_pitch),
+                        rect,
+                    )?
+                } {
+                    None => reuse = true,
+                    Some(actual) => rect = actual,
+                }
             }
             // Copy the software framebuffer into private RAM, never alias the
             // device's retained DMA range or use it as a Rust shared slice.
@@ -2000,6 +2547,19 @@ impl GpuRuntime {
                 ink_needs_reference() && ink.as_ref().is_some_and(|i| i.reference.is_some());
             session.pipeline.audit_ink = ink_audit;
             session.pipeline.set_grain_draw(grain_draw, upload)?;
+            // The trail goes where the list leaves room for it.
+            self.dawn_trail.clear();
+            if let (Some(frame), Some(draw)) = (ink.as_ref(), grain_draw)
+                && !passage
+                && !ink_audit
+            {
+                let count = frame.trail.len() / virgl_composition::GRAIN_BYTES;
+                if draw.count as usize + count <= session.pipeline.grain_capacity() {
+                    self.dawn_trail.extend_from_slice(&frame.trail);
+                    session.pipeline.set_trail(count as u32)?;
+                }
+            }
+            let trailed = !self.dawn_trail.is_empty();
             session.pipeline.set_scene(
                 ink.as_ref().and_then(|frame| frame.scene),
                 ink.as_ref().and_then(|frame| frame.world),
@@ -2024,7 +2584,7 @@ impl GpuRuntime {
             let mut surface_commits = [None; MAX_WINDOW_QUADS];
             let windows = session.pipeline.windows();
             for (i, win) in windows.iter().enumerate() {
-                let Some(commit) = win.wayland_commit else {
+                let Some(commit) = win.visible_commit() else {
                     continue;
                 };
                 if session
@@ -2057,7 +2617,7 @@ impl GpuRuntime {
             if cfg!(any(
                 feature = "dawn-virgl-shared",
                 feature = "dawn-virgl-motion"
-            )) && let Some(win) = windows.iter().find(|w| w.wayland_commit.is_some())
+            )) && let Some(win) = windows.iter().find(|w| w.visible_commit().is_some())
             {
                 use core::sync::atomic::{AtomicU32, Ordering};
                 static PROBE_FRAMES: AtomicU32 = AtomicU32::new(0);
@@ -2119,8 +2679,15 @@ impl GpuRuntime {
                     shared_sample || surface_sample,
                     passage,
                 )
-                .when_ready(audit, cursor_sample_ready);
-            let cells_audit = window_check == WindowCheck::Cells;
+                // On its way a window is not where its reference has it,
+                // and what trails it lies over all of them.
+                .when_ready(
+                    session.window_audit.is_some()
+                        || audit
+                        || trailed
+                        || windows.iter().any(|q| q.pose.is_some()),
+                    cursor_sample_ready,
+                );
             let window_audit = window_check != WindowCheck::None;
             // Reference pixels and Wayland presentation witnesses require a
             // 1:1 coordinate space. Never satisfy them with expanded pixels.
@@ -2172,7 +2739,33 @@ impl GpuRuntime {
                 scene_ticks: SCENE_WORK.load(Ordering::Relaxed),
                 ..Default::default()
             };
-            if !sampled && !audit && !window_audit && !ink_audit && PRESENT_ASYNC {
+            let mut window_job = window_audit.then(|| {
+                alloc::boxed::Box::new(WindowAudit {
+                    check: window_check,
+                    due: session.comparisons.due(window_sample),
+                    windows: window_sample,
+                    cells: cell_sample,
+                    shared: if surface_sample || shared_sample {
+                        shared_slots.map(|slot| {
+                            slot.and_then(|i| session.shared_witnesses[i].map(|row| (i, row)))
+                        })
+                    } else {
+                        [None; MAX_WINDOW_QUADS]
+                    },
+                    commits: if surface_sample || shared_sample {
+                        surface_commits
+                    } else {
+                        [None; MAX_WINDOW_QUADS]
+                    },
+                    generation: self.lifecycle_generation,
+                    ordinal,
+                    size: (self.fb_w, self.fb_h),
+                    readback: 0,
+                    flush: 0,
+                    reference: WindowReference::default(),
+                })
+            });
+            if !sampled && !audit && !ink_audit && PRESENT_ASYNC {
                 if matches!(
                     self.virgl_composition.as_ref().unwrap().pipeline.phase(),
                     Phase::Staging(_)
@@ -2184,6 +2777,7 @@ impl GpuRuntime {
                     m.cpu_ticks = ui_runtime::rdtsc().saturating_sub(cpu_start);
                 }
                 self.dawn_flight = Some(DesktopFlight {
+                    window_audit: window_job,
                     preparing: layer.as_ref().is_some_and(|f| f.preparing),
                     metric,
                     light,
@@ -2193,8 +2787,6 @@ impl GpuRuntime {
             }
             let mut comparison = None;
             let mut grain_result = None;
-            let mut surface_pixels = None;
-            let mut window_reference: Option<WindowReference> = None;
             let mut margin = None;
             for _ in 0..virgl_composition::FLIGHT_STEPS {
                 match self.virgl_composition.as_ref().unwrap().pipeline.phase() {
@@ -2255,37 +2847,11 @@ impl GpuRuntime {
                             .compared_ink()?;
                     }
                     Phase::WindowRead(_) => self.run_composition_command()?,
-                    Phase::WindowPixels(result) => {
-                        if result {
-                            let (base, image, mask, scene) =
-                                window_reference.take().ok_or(Error::Order)?;
-                            let event = if cells_audit {
-                                abi::klog2::KlogEventId::DawnCellsComparison
-                            } else {
-                                abi::klog2::KlogEventId::DawnWindowComparison
-                            };
-                            let pixels = self.compare_dawn_layer(
-                                event,
-                                ordinal,
-                                (base, image),
-                                scene,
-                                Some(&mask),
-                            )?;
-                            let session = self.virgl_composition.as_mut().unwrap();
-                            if surface_sample || shared_sample {
-                                surface_pixels = Some(pixels);
-                            }
-                            session
-                                .comparisons
-                                .compared(window_check, window_sample, cell_sample);
-                        } else {
-                            window_reference = Some(self.reference_desktop_windows()?);
-                        }
-                        self.virgl_composition
-                            .as_mut()
-                            .unwrap()
-                            .pipeline
-                            .compared_windows(result)?;
+                    Phase::WindowPixels(after) => {
+                        self.capture_window_pixels(
+                            window_job.as_mut().ok_or(Error::Order)?,
+                            after,
+                        )?;
                     }
                     Phase::AuditPixels(result) => {
                         let frame = layer.as_ref().ok_or(Error::Order)?;
@@ -2388,52 +2954,9 @@ impl GpuRuntime {
                             }
                             DAWN_GRAIN_OWNER.store(self.lifecycle_generation, Ordering::Release);
                         }
-                        if let Some(pixels) = surface_pixels.take() {
-                            let flush = facts.flush.ok_or(Error::Order)?.fence_id;
-                            if flush <= pixels.readback_fence {
-                                return Err(Error::Order);
-                            }
-                            let session = self.virgl_composition.as_mut().unwrap();
-                            for slot in shared_slots.into_iter().flatten() {
-                                if let Some(mut row) = session.shared_witnesses[slot] {
-                                    row.ordinal = pixels.ordinal;
-                                    row.readback = pixels.readback_fence;
-                                    row.flush = flush;
-                                    row.digest = pixels.gpu;
-                                    if row.detach < row.readback
-                                        && crate::trace::klog2::emit_dawn_shared_page(&row)
-                                    {
-                                        session.shared_witnesses[slot] = None;
-                                    }
-                                }
-                            }
-                            for (window, source) in surface_commits.iter().flatten().copied() {
-                                let witnessed = crate::trace::klog2::emit_dawn_surface_scanout(
-                                    &abi::klog2::KlogDawnSurfaceScanoutV1 {
-                                        source,
-                                        generation: pixels.generation,
-                                        ordinal: pixels.ordinal,
-                                        readback: pixels.readback_fence,
-                                        flush,
-                                        window: u32::from(window),
-                                        width: self.fb_w,
-                                        height: self.fb_h,
-                                        digest: pixels.gpu,
-                                    },
-                                );
-                                if witnessed {
-                                    let slots = &mut session.published_surfaces;
-                                    let slot = slots
-                                        .iter()
-                                        .position(|s| {
-                                            s.is_none_or(|c| {
-                                                c.window_generation == source.window_generation
-                                            })
-                                        })
-                                        .unwrap_or(ordinal as usize % slots.len());
-                                    slots[slot] = Some(source);
-                                }
-                            }
+                        if let Some(job) = window_job.take() {
+                            self.queue_window_audit(job)?;
+                            self.poll_window_audit(true)?;
                         }
                         if let Some(job) = grain_result.take() {
                             if facts.flush.is_none() {

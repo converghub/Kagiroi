@@ -68,6 +68,16 @@ impl ClientFrame {
         (self.visible_w, self.visible_h)
     }
 
+    /// Estimate the free pages needed to resize a double-buffered client.
+    /// Its current buffers can still be busy. Allow two new ARGB buffers
+    /// and a working copy, including the shadow outside the visible frame.
+    pub fn resize_pages(&self, target: Rect) -> u64 {
+        let width = target.w.max(0) as u64 + (self.width - self.visible_w) as u64;
+        let height = target.h.max(0) as u64 + (self.height - self.visible_h) as u64;
+        let pixels_per_page = 4096 / core::mem::size_of::<u32>() as u64;
+        (width * height).div_ceil(pixels_per_page) * 3
+    }
+
     /// Whether the buffer reaches past the window it draws.
     pub fn has_margin(&self) -> bool {
         (self.width, self.height) != (self.visible_w, self.visible_h)
@@ -154,17 +164,89 @@ pub fn anchored_origin(start: Rect, left: bool, top: bool, size: (i32, i32)) -> 
     )
 }
 
-/// Where a new window of `size` opens: in the middle of `area`, `step` places
-/// further to the right and down for each window that already stands there,
-/// and always with its top left inside the area.
-pub fn opening_origin(area: Rect, size: (i32, i32), step: i32) -> (i32, i32) {
-    let shift = step.max(0).saturating_mul(28);
+/// Where a window of `size` stands in the middle of `area`: always with its
+/// top left inside the area.
+pub fn opening_origin(area: Rect, size: (i32, i32)) -> (i32, i32) {
     let spare_w = area.w.saturating_sub(size.0).max(0);
     let spare_h = area.h.saturating_sub(size.1).max(0);
-    (
-        area.x + (spare_w / 2 + shift).min(spare_w),
-        area.y + (spare_h / 2 + shift).min(spare_h),
-    )
+    (area.x + spare_w / 2, area.y + spare_h / 2)
+}
+
+/// Where a new window of `size` opens in `area` among the `others`, the one
+/// in front first: in the middle while nothing stands there, else at the
+/// place nearest to it, `gap` beside them, where it covers none of them or
+/// little. Where there is no such place it opens over them, further to the
+/// right and down than the one in front, so that what they are called can
+/// still be read and pressed.
+pub fn opening_place(area: Rect, size: (i32, i32), others: &[Rect], gap: i32) -> (i32, i32) {
+    let (w, h) = (size.0.min(area.w), size.1.min(area.h));
+    let far = (area.x + area.w - w, area.y + area.h - h);
+    let within = |(x, y): (i32, i32)| (x.clamp(area.x, far.0), y.clamp(area.y, far.1));
+    let middle = opening_origin(area, size);
+    // How much of the others a window there covers, in parts of 256 of the
+    // smaller of the two: a small window is not to vanish under a large one.
+    let covered = |(x, y): (i32, i32)| -> i64 {
+        others
+            .iter()
+            .map(|other| {
+                let across = (x + w).min(other.x + other.w) - x.max(other.x);
+                let down = (y + h).min(other.y + other.h) - y.max(other.y);
+                if across <= 0 || down <= 0 {
+                    return 0;
+                }
+                let area = |w: i32, h: i32| i64::from(w.max(1)) * i64::from(h.max(1));
+                area(across, down) * 256 / area(w, h).min(area(other.w, other.h))
+            })
+            .sum()
+    };
+    let away = |(x, y): (i32, i32)| {
+        let (dx, dy) = (i64::from(x - middle.0), i64::from(y - middle.1));
+        dx * dx + dy * dy
+    };
+    let sides = |from: i32, to: i32, own: i32, among: fn(&Rect) -> (i32, i32)| {
+        others.iter().flat_map(move |other| {
+            let (at, long) = among(other);
+            // Beside it, or in line with one of its edges or its middle.
+            [
+                at + long + gap,
+                at - gap - own,
+                at,
+                at + long - own,
+                at + (long - own) / 2,
+            ]
+            .map(|v| v.clamp(from, to))
+        })
+    };
+    let xs = || {
+        [middle.0, area.x, far.0]
+            .into_iter()
+            .chain(sides(area.x, far.0, w, |r| (r.x, r.w)))
+    };
+    let ys = || {
+        [middle.1, area.y, far.1]
+            .into_iter()
+            .chain(sides(area.y, far.1, h, |r| (r.y, r.h)))
+    };
+    let best = xs()
+        .flat_map(|x| ys().map(move |y| (x, y)))
+        .map(|at| (covered(at), away(at), at))
+        .min();
+    if let Some((least, _, at)) = best
+        && least <= 32
+    {
+        return at;
+    }
+    let step = gap * 2;
+    let front = others.first().map_or(middle, |front| (front.x, front.y));
+    (1..=8)
+        .map(|n| within((front.0 + step * n, front.1 + step * n)))
+        .chain([(area.x, area.y), within(middle)])
+        .find(|(x, y)| {
+            others
+                .iter()
+                .all(|other| (other.x - x).abs() >= gap || (other.y - y).abs() >= gap)
+        })
+        .unwrap_or(within(middle))
 }
 
 /// A legacy toplevel may back a whole nested display with the monitor mode.

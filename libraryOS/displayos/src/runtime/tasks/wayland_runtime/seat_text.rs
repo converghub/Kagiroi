@@ -124,12 +124,27 @@ impl WaylandRuntime {
     /// The field that has the keyboard, if it may be composed in: its client
     /// and its text input.
     fn text_field(&self) -> Option<(usize, u32)> {
+        let (at, input, secret) = self.keyboard_field()?;
+        (!secret).then_some((at, input))
+    }
+
+    /// The field that has the keyboard, and whether what is typed there is
+    /// not to be seen.
+    fn keyboard_field(&self) -> Option<(usize, u32, bool)> {
         let at = self.client_at(self.seat.keyboard?.client)?;
         let (input, field) = self.clients[at]
             .text_inputs
             .iter()
             .find_map(|(id, input)| Some((*id, input.field()?)))?;
-        (!field.secret()).then_some((at, input))
+        Some((at, input, field.secret()))
+    }
+
+    /// A client without a field for text has no use for the key that switches
+    /// to Japanese: it is for the desktop's search then.
+    fn switch_desk(&self, key: &KeyEvent) {
+        if self.keyboard_field().is_none() {
+            crate::ui::shell_palette::switch_desk_input(key);
+        }
     }
 
     /// Gives a press to the composer of the field that has the keyboard.
@@ -247,9 +262,10 @@ impl WaylandRuntime {
 
     /// Shows how it stands with the field that has the keyboard.
     fn show_composing(&mut self) {
-        let field = self.text_field();
-        client_ime::say(field.map(|(at, _)| {
-            client_composer(&mut self.seat.composers, self.clients[at].tag).enabled()
+        let field = self.keyboard_field();
+        client_ime::say(field.map(|(at, _, secret)| {
+            // What is not to be seen goes in as letters.
+            !secret && client_composer(&mut self.seat.composers, self.clients[at].tag).enabled()
         }));
         crate::ui::client_seat::set_composing(self.seat.composing.is_some());
         if self.show_candidates().is_none() {

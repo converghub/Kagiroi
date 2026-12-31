@@ -27,7 +27,8 @@
 //!   (`stage_grant_policy_mismatch`).
 //!
 //! Limits of what this accounts, stated rather than hidden:
-//! - Not connected to the ledger: the canonical lane's creation and its
+//! - Not connected to the ledger (the host dispatcher caps how many of these
+//!   it runs side by side, [`RunLimits`]): the canonical lane's creation and its
 //!   broker install (`lane-broker` builds the broker with Cargo), the Task's
 //!   source and dependency preparation, the agent's run (the Codex or Claude
 //!   CLI and whatever it starts), the lane's release and retirement, the
@@ -48,7 +49,7 @@
 //!   Cargo's compile parallelism only, not the threads its test binaries run.
 use crate::cargo_domain::{
     CONTROLLER_HEADROOM_BYTES, GATE_MEMORY_STOP_MAX_BYTES, LANE_MEMORY_STOP_BYTES,
-    PER_JOB_MEMORY_BYTES, RamGrant,
+    PER_JOB_MEMORY_BYTES, RamGrant, TreeLimits,
 };
 use crate::closeout;
 use crate::domain;
@@ -68,6 +69,64 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+
+/// How many heavy runs one host dispatcher holds side by side. The ledger
+/// admits each heavy stage on its own; these bounds keep the dispatcher from
+/// starting more than it admits, and cap the runs it does not account (see
+/// the limits above), whose only bound is their own observed-memory stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunLimits {
+    /// Every heavy run together.
+    pub total: usize,
+    /// Of those, the ones whose processes hold no ledger entry.
+    pub outside_ledger: usize,
+}
+
+/// One run at a time: a caller that did not size itself to its host.
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self {
+            total: 1,
+            outside_ledger: 1,
+        }
+    }
+}
+
+impl RunLimits {
+    /// What a host of `memory_bytes` holds under `config`: as many runs as
+    /// the ledger has roots and budget for at its larger stage, and outside
+    /// it as many generic trees at their stop as fit in half of the memory
+    /// the ledger leaves (the other half stays with the OS and the person's
+    /// own programs). At least one of each; one when the size is unknown.
+    pub fn of(config: &HostRamConfig, memory_bytes: Option<u64>) -> Self {
+        let Some(memory) = memory_bytes else {
+            return Self::default();
+        };
+        let fit =
+            |bytes: u64, each: u64| usize::try_from(bytes / each.max(1)).unwrap_or(usize::MAX);
+        let budget = admission::budget_bytes(memory, config.budget_permille);
+        let stage = config
+            .development_cycle_bytes
+            .max(config.xtask_producer_build_bytes);
+        let total = fit(budget, stage)
+            .min(config.policy().heavy_root_limit())
+            .max(1);
+        let generic = TreeLimits::default().memory_stop_bytes;
+        Self {
+            total,
+            outside_ledger: fit(memory.saturating_sub(budget) / 2, generic).clamp(1, total),
+        }
+    }
+
+    /// The same host held to at most `total` runs.
+    pub fn at_most(self, total: usize) -> Self {
+        let total = self.total.min(total).max(1);
+        Self {
+            total,
+            outside_ledger: self.outside_ledger.min(total),
+        }
+    }
+}
 
 pub const HANDOFF_SCHEMA: &str = "kagiroi.host_ram.stage_grant_handoff.v1";
 pub const CHECK_SCHEMA: &str = "kagiroi.host_ram.stage_grant_check.v1";
@@ -124,7 +183,7 @@ pub(crate) fn force_host_memory(forced: Option<Option<u64>>) {
 }
 
 /// The host's physical memory, `None` where the system does not say.
-fn host_memory_bytes() -> Option<u64> {
+pub fn host_memory_bytes() -> Option<u64> {
     #[cfg(test)]
     if let Some(forced) = TEST_MEMSIZE.with(|memory| *memory.borrow()) {
         return forced;

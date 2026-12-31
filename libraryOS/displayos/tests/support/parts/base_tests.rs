@@ -163,12 +163,12 @@ fn new_records_come_under_their_mark_and_the_mark_goes_once_they_are_read() {
 #[test]
 fn the_keys_of_the_sample_are_rows_of_the_shells_table_and_come_up_again() {
     // The rows the sample shows are the shell's own (`keys.rs`).
-    let rows: Vec<(&[&str], &str)> = shell::shell_key_rows()
+    let rows: Vec<(&[&str], &str)> = shell::shell_key_rows(false)
         .map(|(_, keys, what)| (keys, what))
         .collect();
     for (keys, what) in [
         (&["Ctrl+P"][..], "探して実行"),
-        (&["Alt+Tab"][..], "次の窓"),
+        (&["Alt+Tab"][..], "窓を切り替える"),
         (&["Ctrl+Z", "Ctrl+Shift+Z"][..], "取り消し・やり直し"),
     ] {
         assert!(

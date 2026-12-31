@@ -273,7 +273,7 @@ fn open_with(f: impl FnOnce(&mut Editor)) {
     if !compositor::open_memo_window() {
         crate::ui::shell_feed::notify(
             ShellNoticeKindV1::Attention,
-            "メモの窓を開く場所がありません。先にほかの窓を閉じてください",
+            "ノートの窓を開く場所がありません。先にほかの窓を閉じてください",
         );
         return;
     }
@@ -285,7 +285,7 @@ fn open_with(f: impl FnOnce(&mut Editor)) {
             drop(guard);
             crate::ui::shell_feed::notify(
                 ShellNoticeKindV1::Attention,
-                "メモの処理構成を検証できませんでした",
+                "ノートを開けませんでした。起動し直すと開けることがあります",
             );
             return;
         };

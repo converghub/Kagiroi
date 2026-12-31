@@ -85,6 +85,71 @@ class Repository(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("snapshot_symlinked", result.stderr)
 
+    def test_normal_scan_cannot_select_a_different_inventory_from_the_environment(self):
+        (self.root / "AGENTS.md").write_text(BARE, "utf-8")
+        subprocess.run(["/usr/bin/git", "add", "AGENTS.md"], cwd=self.root, check=True)
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(SCANNER)], cwd=self.root,
+            env={"GIT_DIR": "/missing", "GIT_WORK_TREE": "/missing",
+                 "DEVELOPER_DIR": "/missing", "KAGIROI_REQUIRED_TEST_SOURCE_VIEW": "1"},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "AGENTS.md\t2\tcargo test\n")
+
+    def test_document_mode_cannot_produce_the_checkout_manifest(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(SCANNER),
+             "--isolated-document", "--manifest-out", "out/instructions.json"],
+            cwd=self.root, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("runbook_scanner_invalid_arguments", result.stderr)
+
+    def test_isolated_document_checks_the_disposable_index_and_fails_closed(self):
+        # The private index names only the nested AGENTS.md. The real repo
+        # and the workspace itself each contain a different top-level file.
+        tools_env = {"PATH": "/usr/bin:/bin", "HOME": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+        developer = subprocess.check_output(
+            ["/usr/bin/xcode-select", "-p"], env=tools_env, text=True
+        ).strip() if sys.platform == "darwin" else "/"
+        python = Path(developer) / "usr/bin/python3"
+        workspace = self.root / "workspace"
+        (workspace / "nested").mkdir(parents=True)
+        (workspace / "nested/AGENTS.md").write_text(BARE, "utf-8")
+        (workspace / "AGENTS.md").write_text(BARE, "utf-8")
+        git_dir = self.root / "tmp/document.git"
+        git_dir.parent.mkdir()
+        git = str(Path(developer) / "usr/bin/git")
+        subprocess.run(
+            [git, "init", "--quiet", "--bare", "--template=", str(git_dir)],
+            env=tools_env, check=True,
+        )
+        env = dict(tools_env, GIT_DIR=str(git_dir), GIT_WORK_TREE=str(workspace),
+                   DEVELOPER_DIR=developer, KAGIROI_REQUIRED_TEST_SOURCE_VIEW="1")
+        subprocess.run(
+            [git, "add", "nested/AGENTS.md"], cwd=workspace, env=env, check=True,
+        )
+
+        def run(**changes):
+            return subprocess.run(
+                [str(python), "-I", "-S", str(SCANNER), "--isolated-document"],
+                cwd=workspace, env={**env, **changes},
+                capture_output=True, text=True, check=False,
+            )
+
+        result = run(GIT_INDEX_FILE="/missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "nested/AGENTS.md\t2\tcargo test\n")
+        for change in ({"GIT_DIR": str(self.root / ".git")}, {"GIT_WORK_TREE": str(self.root)},
+                       {"KAGIROI_REQUIRED_TEST_SOURCE_VIEW": "0"}, {"DEVELOPER_DIR": "/missing"}):
+            with self.subTest(change):
+                self.assertNotEqual(run(**change).returncode, 0)
+        index = git_dir / "index"
+        index.rename(git_dir / "held")
+        index.symlink_to("held")
+        self.assertIn("snapshot_document_index_invalid", run().stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

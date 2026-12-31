@@ -31,7 +31,8 @@
 //! An O_RDWR number is a reading end with a writing end of its own kept at a
 //! number of this image's, close-on-exec, which its writes use and which
 //! makes it a writer (no end of file while it is open). Its exec'd image
-//! keeps the reading end only.
+//! keeps the reading end only. A one-way stream opened again for both
+//! directions (`procself.rs`) is such a number too.
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::channel as wire;
@@ -333,8 +334,18 @@ fn keep_writer(fd: u64, node: &Secret) -> Result<(), i64> {
     if writer < 0 {
         return Err(writer);
     }
+    publish(Side::Write, node, writer as u64);
+    pair(fd, writer)
+}
+
+/// Note `writer`, a sending end just opened (or the errno of its open), as
+/// the writing end of the read-write number `fd`, at a number of this
+/// image's. On failure the writer is closed and `fd` is the caller's.
+pub(super) fn pair(fd: u64, writer: i64) -> Result<(), i64> {
+    if writer < 0 {
+        return Err(writer);
+    }
     let writer = writer as u64;
-    publish(Side::Write, node, writer);
     let high = svc6_raw(NR_FCNTL, writer, F_DUPFD_CLOEXEC, HIDDEN_FLOOR, 0, 0, 0);
     close(writer);
     if high < 0 {

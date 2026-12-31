@@ -373,6 +373,7 @@ fn interact(text: &str) -> OperationInputV1 {
         panel: InteractPanelV1::Progress,
         action: InteractActionV1::Message,
         text: text.into(),
+        path_scope: None,
     })
 }
 
@@ -703,7 +704,30 @@ fn parse_operation_reads_strictly_and_records_nothing() {
         ),
         with(&["input", "text"], json!("bell\u{7}")),
         with(&["input"], json!(null)),
+        // Places belong to a proposal, and a proposal names them.
+        with(&["input", "path_scope"], json!(["src"])),
+        with(&["input", "action"], json!("propose")),
+        with(&["input", "panel"], json!("next_work")),
     ];
+    let proposal = |paths: Value| {
+        with(
+            &["input"],
+            json!({"panel": "next_work", "action": "propose", "text": "次はこれ", "path_scope": paths}),
+        )
+    };
+    let proposed = refused(proposal(json!(["src/names.rs", "tests"]))).unwrap();
+    assert_eq!(proposed.operation(), OperationKindV1::Interact);
+    for paths in [
+        Value::Null,
+        json!([]),
+        json!(["/etc"]),
+        json!(["../x"]),
+        json!(["src", "src"]),
+        json!(vec!["x"; 33]),
+        json!("src"),
+    ] {
+        cases.push(proposal(paths));
+    }
     let mut write = with(&["operation"], json!("write"));
     write["writer_epoch"] = json!(1);
     write["expected_workspace_revision"] = json!(0);
@@ -994,6 +1018,10 @@ fn a31_an_ended_task_refuses_every_change_and_stays_readable() {
     assert_eq!(view["own_operations_recorded"], 1);
     let described = describe(&world.store, &id, &who, &generation(), NOW);
     assert_eq!(described["participant"]["task"]["state"], "cancelled");
+    assert_eq!(
+        described["participant"]["task"]["intent"],
+        "外部の住人と一緒に直す"
+    );
 
     // Expired: its deadline passed, and no generation extends it.
     let id = ready(&world.store, "a31-expired");
@@ -1057,6 +1085,7 @@ fn a02_a_principal_not_admitted_gets_nothing_but_describe() {
             assert_eq!(public["participant"], Value::Null);
             assert_eq!(public["scope"], SCOPE);
             assert!(!public.to_string().contains(&id));
+            assert!(!public.to_string().contains("外部の住人と一緒に直す"));
         } else {
             assert_eq!(
                 code(reply),
@@ -1854,6 +1883,60 @@ fn observe_shows_own_operations_and_event_summaries_without_inputs() {
         ResidentErrorCode::InvalidInput
     );
     assert_eq!(store.load(&id).unwrap().sequence, sequence);
+}
+
+#[test]
+fn the_owners_list_shows_proposals_and_which_task_came_of_one() {
+    use crate::index::{RecordIntegrity, task_summary};
+    let world = world();
+    let store = &world.store;
+    let row = |id: &str| task_summary(&store.load(id).unwrap(), &RecordIntegrity::Verified);
+    let id = ready(store, "proposes");
+    admit(store, &id, 1, ResidentRoleV1::Reader);
+    assert_eq!(row(&id)["proposals"], json!([]));
+    let said = request(store, &id, "said", interact("一覧に出さない発言"));
+    recorded(operate_now(store, &id, &principal(1), &said).unwrap());
+    let mut newest = String::new();
+    for n in 0..=MAX_LISTED_PROPOSALS {
+        let input = OperationInputV1::Interact(InteractInputV1 {
+            panel: InteractPanelV1::NextWork,
+            action: InteractActionV1::Propose,
+            text: format!("提案{n}"),
+            path_scope: Some(vec!["tests".into()]),
+        });
+        let asked = request(store, &id, &format!("next-{n}"), input);
+        let (_, view) = recorded(operate_now(store, &id, &principal(1), &asked).unwrap());
+        newest = view.operation_id;
+    }
+    let listed = row(&id);
+    let proposals = listed["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), MAX_LISTED_PROPOSALS);
+    assert_eq!(proposals[0]["operation_id"], newest);
+    assert_eq!(proposals[0]["text"], format!("提案{MAX_LISTED_PROPOSALS}"));
+    assert_eq!(proposals[0]["path_scope"], json!(["tests"]));
+    assert!(proposals[0]["display_name"].is_string());
+    assert!(!listed.to_string().contains("一覧に出さない発言"));
+    assert_eq!(listed["from_proposal"], Value::Null);
+    // The Task the owner made of it names it; nothing else does.
+    let made = ready(store, &format!("next-{newest}-u0001"));
+    assert_eq!(row(&made)["from_proposal"], json!(newest));
+    for other in [
+        "next-1".into(),
+        format!("next-{newest}-u"),
+        format!("x-{newest}-u1"),
+    ] {
+        assert_eq!(proposal_of(&other), None, "{other}");
+    }
+    // Another resident still sees only its own operations.
+    admit(store, &id, 2, ResidentRoleV1::Reader);
+    let input = ObserveInputV1 {
+        view: ObserveViewV1::Events,
+        operation_id: None,
+        after: None,
+        limit: None,
+    };
+    let seen = observe(store, &id, &principal(2), &input, NOW).unwrap();
+    assert!(!json!(seen).to_string().contains("提案"));
 }
 
 #[test]

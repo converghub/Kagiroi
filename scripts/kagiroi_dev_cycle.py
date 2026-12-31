@@ -1358,8 +1358,11 @@ def prepare_fixed_hello(base, generation, profile, feature, *, storage_features=
     if storage_features is not None:
         env["STORAGEOS_FEATURES"] = storage_features
     build = ["cargo", "run", "--package", "xtask", "--", "--arch", "aarch64", "build-all"]
+    # The broker answers a repeated command of one source with its kept result.
+    # The image it built may have been replaced since, so each attempt builds.
     with (attempt / "build.log").open("x") as log:
-        flight(f"{profile}-build", 1800, build, env=env, stdout=log, stderr=subprocess.STDOUT)
+        flight(f"{profile}-build", 1800, build, ("--artifact-dir", str(attempt / "build")),
+               env=env, stdout=log, stderr=subprocess.STDOUT)
     run = attempt / "run"
     wait_seconds = 7200 if merge_gates else 1800
     cmd = [sys.executable, "-I", "-S", "scripts/kagiroi_guest_slot.py", "--wait-secs", str(wait_seconds), "--",
@@ -1386,7 +1389,7 @@ def prepare_fixed_hello(base, generation, profile, feature, *, storage_features=
 def prepare_guests(args, generation):
     # Only an actual merge preview can narrow the pre-boot work. Direct runs,
     # older plans and controllers without a selector retain the path checks.
-    known = {"futex-workspace", "archive-exec", "dawn-shared"}
+    known = {"futex-workspace", "archive-exec", "dawn-shared", "linux-abi", "shelf-trial"}
     requested = known
     if args.merge_preview is not None:
         plan = merge_preview(ROOT, args.merge_preview, generation, args.base, checked_head(ROOT))
@@ -1403,6 +1406,11 @@ def prepare_guests(args, generation):
         prepare_archive_exec(args.base, generation, changed, merge_gates=args.merge_gates)
     if "dawn-shared" in requested:
         prepare_dawn_shared(args.base, generation, changed)
+    if "linux-abi" in requested:
+        prepare_linux_abi(args.base, generation, changed)
+    if "shelf-trial" in requested and any(p.startswith("apps/shelf/") for p in changed):
+        prepare_desktop_witness(args.base, generation, "shelf-trial", "scripts/kagiroi_shelf_trial.py",
+                                "Shelf installation and removal")
 
 
 def prepare_futex_workspace(base, generation, changed, *, merge_gates=False):
@@ -1415,18 +1423,16 @@ def prepare_futex_workspace(base, generation, changed, *, merge_gates=False):
                             storage_features="self-host-workspace-mount", merge_gates=merge_gates)
 
 
+# The Linux process library's sources that the fixed archive/exec probe runs.
+ARCHIVE_EXEC_LIBRARY = frozenset("libraryOS/linux_libos/src/image/" + name for name in (
+    "bootfs.rs", "exec.rs", "clone.rs", "descriptor.rs", "mod.rs", "ids.rs", "procself.rs",
+    "refusal.rs", "sandbox.rs"))
+
+
 def prepare_archive_exec(base, generation, changed, *, merge_gates=False):
     """Collect the ordinary Linux archive/exec observation on an independent boot."""
-    owners = {"libraryOS/ioos/src/process_image_replacement/public_image.rs",
-              "libraryOS/linux_libos/src/image/bootfs.rs",
-              "libraryOS/linux_libos/src/image/exec.rs",
-              "libraryOS/linux_libos/src/image/clone.rs",
-              "libraryOS/linux_libos/src/image/descriptor.rs",
-              "libraryOS/linux_libos/src/image/mod.rs",
-              "libraryOS/linux_libos/src/image/ids.rs",
-              "libraryOS/linux_libos/src/image/procself.rs",
-              "libraryOS/linux_libos/src/image/refusal.rs",
-              "libraryOS/linux_libos/src/image/sandbox.rs",
+    owners = {*ARCHIVE_EXEC_LIBRARY,
+              "libraryOS/ioos/src/process_image_replacement/public_image.rs",
               "kernel/src/storage/boot_view_runtime.rs",
               "kernel/src/storage/boot_open.rs",
               "kernel/src/compat/linux/boot_view.rs",
@@ -1439,6 +1445,40 @@ def prepare_archive_exec(base, generation, changed, *, merge_gates=False):
     if changed & owners or orchestrator_probe <= changed:
         prepare_fixed_hello(base, generation, "archive-exec", "archive-exec-probe",
                             merge_gates=merge_gates)
+
+
+def prepare_linux_abi(base, generation, changed):
+    """Measure the Linux ARM64 conditions on a desktop image of this source."""
+    packages = {"libraryOS/vfs/src/backend.rs", "libraryOS/ioos/src/pkg_mount.rs",
+                "libraryOS/ioos/src/pkg_mount/tests.rs", "libraryOS/ioos/src/pkg_store.rs",
+                "libraryOS/ioos/src/pkg_store/tests.rs"}
+    library = {p for p in changed if p.startswith("libraryOS/linux_libos/")
+               and "x86_64" not in p and "wasm32" not in p}
+    if not (changed & packages or library - ARCHIVE_EXEC_LIBRARY):
+        return
+    prepare_desktop_witness(base, generation, "linux-abi", "apps/abi_resolver/live_witness.py",
+                            "Linux ARM64 conditions")
+
+
+def prepare_desktop_witness(base, generation, area_name, program, description):
+    """Publish the locator only after the fresh disk trial completes on the original sources."""
+    area = ROOT / "out/review" / area_name
+    area.mkdir(mode=0o700, parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=area))
+    print(f"{area_name} guest: {attempt}", flush=True)
+    command = ["python3", "-I", "-S", "-B", program, "prepare", attempt,
+               "--generation", generation]
+    log = attempt / "prepare.log"
+    with log.open("x") as output:
+        result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT)
+    if result.returncode or source() != generation:
+        raise ValueError(f"{description} failed or the source changed ({result.returncode}): {log}")
+    witness = dict(attempt=attempt.name, base=revision(ROOT, base), source=generation,
+                   witness_sha256=hashlib.sha256((attempt / "witness.json").read_bytes()).hexdigest())
+    staged = attempt / "locator.json"
+    staged.write_text(json.dumps(witness))
+    os.replace(staged, area / (generation.removeprefix("sha256:") + ".json"))
 
 
 def prepare_dawn_shared(base, generation, changed):

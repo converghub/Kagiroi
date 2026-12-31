@@ -17,6 +17,7 @@ use super::config::ShellPanelKindV1;
 use super::layout::{CARD_HEAD_H, ShellLayoutV1, ShellRect};
 use super::paint::{self, Surface};
 use super::panes::{ShellDividerV1, ShellPaneV1, ShellSplitSideV1};
+use super::pixels::{Image, Place};
 use super::pointer::ShellHitV1;
 use super::snapshot::ShellSnapshotV1;
 use super::theme::ShellThemeV1;
@@ -75,6 +76,47 @@ pub struct ShellCarryImageV1 {
 }
 
 impl ShellCarryImageV1 {
+    /// A sign being dragged away from the dock can make the image as tall
+    /// as the display. Crop each band independently so the empty space
+    /// between them costs neither a texture nor a transfer.
+    pub(crate) fn bands(&self, rows: usize) -> Option<heapless::Vec<[i32; 4], 3>> {
+        if self.border != 0
+            || rows == 0
+            || self.w <= 0
+            || self.h <= 0
+            || (self.w, self.h) != (self.pw, self.ph)
+            || (self.w as usize).checked_mul(self.h as usize) != Some(self.px.len())
+        {
+            return None;
+        }
+        let mut bands = heapless::Vec::new();
+        let width = self.w as usize;
+        for end in (1..=self.h as usize).rev().step_by(rows) {
+            let y = end.saturating_sub(rows);
+            let (mut left, mut right, mut top, mut bottom) = (width, 0, end, y);
+            for row in y..end {
+                let pixels = &self.px[row * width..(row + 1) * width];
+                if let Some(first) = pixels.iter().position(|&p| p != 0) {
+                    left = left.min(first);
+                    right = right.max(pixels.iter().rposition(|&p| p != 0)? + 1);
+                    top = top.min(row);
+                    bottom = row + 1;
+                }
+            }
+            if left < right {
+                bands
+                    .push([
+                        left as i32,
+                        top as i32,
+                        (right - left) as i32,
+                        (bottom - top) as i32,
+                    ])
+                    .ok()?;
+            }
+        }
+        Some(bands)
+    }
+
     /// The pixel shown at (`x`, `y`), `0 <= x < w`, `0 <= y < h`.
     pub fn pixel(&self, x: i32, y: i32) -> u32 {
         let pick = |v: i32, shown: i32, own: i32| {
@@ -453,4 +495,24 @@ pub(super) fn image(
         border: 0,
         px,
     }
+}
+
+/// `image` with the shadow that a sheet at `at` of it, with corners of
+/// `radius`, casts around itself; both in the shell's units.
+pub(super) fn with_shadow(
+    mut image: ShellCarryImageV1,
+    at: ShellRect,
+    radius: i32,
+    strength: f32,
+) -> ShellCarryImageV1 {
+    let px = |units: i32| super::scale::to_px(units) as f32;
+    let mut own = Image {
+        w: image.pw.max(0) as usize,
+        h: image.ph.max(0) as usize,
+        px: core::mem::take(&mut image.px),
+    };
+    let place = Place::new(px(at.x), px(at.y), px(at.w), px(at.h));
+    own.shadow(place, px(radius), (0.0, px(10)), px(22), strength);
+    image.px = own.px;
+    image
 }

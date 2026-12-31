@@ -5,7 +5,7 @@ use super::channel::{
 };
 use crate::memory::io_copy::{self, IoCopyError};
 use crate::proc::descriptor_table::{
-    DescriptorPublication, DescriptorTable, DetachedEntry, TableEntry,
+    DescriptorPublication, DescriptorTable, DetachedEntry, TableEntry, Transfer,
 };
 use crate::sync::Mutex;
 use abi::channel as wire;
@@ -34,6 +34,7 @@ pub(crate) fn make_channel<T: Clone, S: Clone>(
     records: usize,
     creator: impl FnOnce() -> ([Option<S>; 2], Option<(u32, u32)>),
     service: Option<u32>,
+    maker: Option<u64>,
 ) -> Result<Arc<Channel<T, S>>, isize> {
     let charge = Charge::take(
         leader,
@@ -52,7 +53,9 @@ pub(crate) fn make_channel<T: Clone, S: Clone>(
             private,
             Some(charge),
         )
-        .reaching(service),
+        .map_err(refusal)?
+        .reaching(service)
+        .made_in(maker),
     )
     .map_err(|_| -abi::errno::ENOMEM)
 }
@@ -185,12 +188,6 @@ pub(crate) fn copy_offer_payload<'a, T: Clone, S: Clone>(
     Ok(bytes)
 }
 
-pub(crate) fn finish_replaced<T: TableEntry>(old: Option<DetachedEntry<T>>) {
-    if let Some(old) = old {
-        old.finish();
-    }
-}
-
 /// Publish the offered end only after the caller owns its peer. Reclaim the
 /// exact publication on refusal, preserving any later reuse of its number.
 #[allow(clippy::too_many_arguments)]
@@ -201,6 +198,7 @@ pub(crate) fn publish_offer<T: TableEntry, S: Clone, const FIRST: i32>(
     table: &Mutex<DescriptorTable<T, FIRST>>,
     published: DescriptorPublication,
     replaced: Option<DetachedEntry<T>>,
+    closed: impl FnOnce(&T),
     theirs: T,
     hold: impl FnOnce(&T),
     channel_of: impl Fn(&T) -> Option<&Arc<Channel<T, S>>>,
@@ -214,7 +212,7 @@ pub(crate) fn publish_offer<T: TableEntry, S: Clone, const FIRST: i32>(
         channel_of,
     ) {
         Ok((_, wake)) => {
-            finish_replaced(replaced);
+            DetachedEntry::finish_replacement(replaced, None, closed);
             T::wake(wake);
             Ok(published.number as isize)
         }
@@ -225,8 +223,7 @@ pub(crate) fn publish_offer<T: TableEntry, S: Clone, const FIRST: i32>(
                 .lock()
                 .rollback(published, restore)
                 .map(DetachedEntry::new);
-            finish_replaced(removed);
-            finish_replaced(replaced);
+            DetachedEntry::finish_replacement(replaced, removed, closed);
             Err(refusal(error))
         }
     }
@@ -334,7 +331,8 @@ fn prepare_output(
 /// Descriptor slots reserved before the received bytes leave the channel.
 pub(crate) struct ReceivePublications<T> {
     held: Vec<T>,
-    published: Vec<DescriptorPublication>,
+    // Keep the actual receipt intact. The tag belongs to the wire copy only.
+    published: Vec<(DescriptorPublication, bool)>,
 }
 
 impl<T: TableEntry> ReceivePublications<T> {
@@ -389,30 +387,43 @@ impl<T: TableEntry> ReceivePublications<T> {
                 release_objects(rest);
             }
         }
+        let requested = objects.len();
         let table = publish(&mut self, objects);
+        // The table may have run out of numbers before the caller's buffer.
+        if self.published.len() < requested {
+            answer.flags |= wire::RECV_DROPPED_V1;
+        }
         self.report(&table, info, answer)
             .map(|()| taken.count as isize)
     }
 
     /// Retain the record's old holds until its entries have been installed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn install<const FIRST: i32>(
         &mut self,
         table: &mut DescriptorTable<T, FIRST>,
         entries: Vec<T>,
         peek: bool,
         marked: bool,
-        reset_identity: impl Fn(&mut T),
+        groups: bool,
+        native_allowed: bool,
+        prepare: impl FnMut(&mut T) -> Transfer,
     ) {
-        for mut entry in entries {
-            entry.set_marked(marked);
-            reset_identity(&mut entry);
-            if !peek {
-                self.held.push(entry.clone());
-            }
-            if let Some(publication) = table.insert_next(entry) {
-                self.published.push(publication);
-            }
+        // Reserve covered the complete remaining prefix, including any
+        // entries that cannot be installed. A peek never takes queue holds.
+        if !peek {
+            self.held.extend(entries.iter().cloned());
         }
+        table.publish_transfers(
+            entries,
+            groups,
+            native_allowed,
+            marked,
+            prepare,
+            |receipt, head| {
+                self.published.push((receipt, head));
+            },
+        );
     }
 
     /// Finish outside all process and table guards. Reclaim only these
@@ -431,7 +442,7 @@ impl<T: TableEntry> ReceivePublications<T> {
                 let mut table = table.lock();
                 self.published
                     .into_iter()
-                    .filter_map(|entry| table.rollback(entry, None))
+                    .filter_map(|(entry, _)| table.rollback(entry, None))
                     .collect::<Vec<_>>()
             };
             T::wake(detached.iter().flat_map(TableEntry::released).collect());
@@ -451,7 +462,7 @@ pub(crate) fn release_objects<T: TableEntry>(objects: impl IntoIterator<Item = T
 fn report_receive(
     info: u64,
     answer: &wire::RecvInfoV1,
-    publications: &[DescriptorPublication],
+    publications: &[(DescriptorPublication, bool)],
 ) -> Result<(), isize> {
     if info == 0 {
         return Ok(());
@@ -465,9 +476,10 @@ fn report_receive(
         )
     };
     bytes[..wire::RECV_INFO_BYTES_V1].copy_from_slice(head);
-    for (i, published) in publications.iter().enumerate() {
+    for (i, (published, head)) in publications.iter().enumerate() {
         let at = wire::RECV_INFO_BYTES_V1 + 4 * i;
-        bytes[at..at + 4].copy_from_slice(&published.number.to_le_bytes());
+        let number = published.number | if *head { wire::OBJECT_TRIPLE_V1 } else { 0 };
+        bytes[at..at + 4].copy_from_slice(&number.to_le_bytes());
     }
     let used = wire::RECV_INFO_BYTES_V1 + 4 * publications.len();
     io_copy::write_current(NR, info, &bytes[..used])

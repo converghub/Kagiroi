@@ -34,6 +34,27 @@ pub fn unchanged_id(nr: u64, requested: u32, facts: abi::proc_self::CredentialsR
     0
 }
 
+/// The two arguments of setregid / setreuid are 32-bit IDs. Each -1
+/// requests retention. Even a request for one's current effective ID can
+/// change a saved ID. Require one unrestricted, uniform triple before
+/// acknowledging anything, including two retention requests.
+pub fn unchanged_pair(
+    nr: u64,
+    real: u32,
+    effective: u32,
+    facts: abi::proc_self::CredentialsRecordV1,
+) -> i64 {
+    let (single, own) = match nr {
+        143 => (NR_SETGID, facts.gid[0]),
+        145 => (NR_SETUID, facts.uid[0]),
+        _ => return -(abi::errno::ENOSYS as i64),
+    };
+    if (real != u32::MAX && real != own) || (effective != u32::MAX && effective != own) {
+        return -(abi::errno::EPERM as i64);
+    }
+    unchanged_id(single, own, facts)
+}
+
 /// Whether the call may change the caller's credentials.
 pub const fn changes_credentials(nr: u64) -> bool {
     nr == NR_SETRESUID || nr == NR_SETRESGID
@@ -82,6 +103,40 @@ mod tests {
             }
         }
         assert_eq!(unchanged_id(147, 1000, facts), -(abi::errno::ENOSYS as i64));
+    }
+
+    #[test]
+    fn pair_retention_never_changes_a_saved_or_projected_id() {
+        let facts = abi::proc_self::CredentialsRecordV1 {
+            uid: [700; 3],
+            gid: [800; 3],
+            flags: 0,
+        };
+        let denied = -(abi::errno::EPERM as i64);
+        for (nr, own) in [(143, 800), (145, 700)] {
+            for real in [0, 700, 800, u32::MAX] {
+                for effective in [0, 700, 800, u32::MAX] {
+                    let exact = [real, effective].iter().all(|&v| v == own || v == u32::MAX);
+                    assert_eq!(
+                        unchanged_pair(nr, real, effective, facts),
+                        if exact { 0 } else { denied }
+                    );
+                    let mut changed = facts;
+                    changed.flags = 1;
+                    assert_eq!(unchanged_pair(nr, real, effective, changed), denied);
+                    for slot in 0..3 {
+                        let mut mixed = facts;
+                        mixed.uid[slot] = 0;
+                        mixed.gid[slot] = 0;
+                        assert_eq!(unchanged_pair(nr, real, effective, mixed), denied);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            unchanged_pair(147, 700, 700, facts),
+            -(abi::errno::ENOSYS as i64)
+        );
     }
 
     #[test]

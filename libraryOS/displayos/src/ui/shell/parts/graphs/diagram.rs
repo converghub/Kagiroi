@@ -197,6 +197,8 @@ pub(in super::super) fn fit(
     if paint::measure(s, style) <= room {
         return paint::text(surface, x, y, style, s, room + 1);
     }
+    #[cfg(test)]
+    paint::note_short(s);
     let dots = paint::measure("…", style);
     let mut end = 0;
     for (at, ch) in s.char_indices() {

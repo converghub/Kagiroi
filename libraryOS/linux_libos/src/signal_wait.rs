@@ -9,6 +9,20 @@ use abi::signal_upcall::TakenV1;
 pub const SIGINFO_BYTES: usize = 128;
 pub const SIGNALFD_SIGINFO_BYTES: usize = 128;
 pub const SIGCHLD: u32 = abi::signal_upcall::SIGCHLD;
+pub const SI_KERNEL: i32 = 128;
+pub const SI_TIMER: i32 = -2;
+pub const SI_TKILL: i32 = -6;
+
+/// Only the libOS chooses the Linux cause for an addressed event.
+pub fn fields(signo: u32, cause: i32, status: i32) -> (u32, u32) {
+    if cause == SI_KERNEL {
+        (SI_KERNEL as u32, 0)
+    } else if cause == abi::signal_upcall::MEMBER_OFFER_V1 {
+        (SI_TKILL as u32, 0)
+    } else {
+        crate::child_wait::signal_fields(signo, cause, status)
+    }
+}
 
 fn put(out: &mut [u8; 128], at: usize, value: u32) {
     out[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -19,11 +33,15 @@ fn put(out: &mut [u8; 128], at: usize, value: u32) {
 pub fn siginfo(taken: &TakenV1) -> [u8; SIGINFO_BYTES] {
     let mut out = [0u8; SIGINFO_BYTES];
     put(&mut out, 0, taken.signo);
-    let (code, status) = crate::child_wait::signal_fields(taken.signo, taken.code, taken.status);
+    let (code, status) = fields(taken.signo, taken.code, taken.status);
     put(&mut out, 8, code);
     put(&mut out, 16, taken.pid);
     put(&mut out, 20, taken.uid);
-    if taken.signo == SIGCHLD {
+    if taken.code == SI_TIMER {
+        put(&mut out, 8, SI_TIMER as u32);
+        put(&mut out, 24, taken.status as u32);
+        put(&mut out, 28, taken.reserved);
+    } else if taken.signo == SIGCHLD {
         put(&mut out, 24, status);
     }
     out
@@ -34,8 +52,17 @@ pub fn siginfo(taken: &TakenV1) -> [u8; SIGINFO_BYTES] {
 pub fn signalfd_siginfo(taken: &TakenV1) -> [u8; SIGNALFD_SIGINFO_BYTES] {
     let mut out = [0u8; SIGNALFD_SIGINFO_BYTES];
     put(&mut out, 0, taken.signo);
-    let (code, status) = crate::child_wait::signal_fields(taken.signo, taken.code, taken.status);
+    let (code, status) = fields(taken.signo, taken.code, taken.status);
     put(&mut out, 8, code);
+    if taken.code == SI_TIMER {
+        put(&mut out, 8, SI_TIMER as u32);
+        put(&mut out, 24, taken.pid);
+        put(&mut out, 32, taken.uid);
+        put(&mut out, 44, taken.status as u32);
+        put(&mut out, 48, taken.status as u32);
+        put(&mut out, 52, taken.reserved);
+        return out;
+    }
     put(&mut out, 12, taken.pid);
     put(&mut out, 16, taken.uid);
     if taken.signo == SIGCHLD {

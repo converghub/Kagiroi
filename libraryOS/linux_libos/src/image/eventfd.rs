@@ -12,9 +12,10 @@
 //! `shared_ring.rs`, counted because several threads and processes may wait
 //! on one object). A waiter woken by the ring, or a reader that empties the
 //! counter, acknowledges `R`'s rings; one that acknowledged while the
-//! counter is non-zero and another waiter is announced rings again. Reads
-//! and writes take no lock, so a signal handler may use the same eventfd as
-//! the thread it interrupted.
+//! counter is non-zero and another waiter is announced rings again.
+//! The table lock covers only metadata. A signal handler may use the same
+//! eventfd: asynchronous delivery is deferred inside the image, and no
+//! lock is held over a syscall, a caller buffer access or a wait.
 //!
 //! A waiter (stage 4b, `arm.rs`) enrolls on `R` without judging it and
 //! waits on its WaitSet: every ring itself wakes every enrolled waiter, so
@@ -23,23 +24,33 @@
 //! writer reaches the waiters. Until stage 4c-1 the doorbell was a pipe,
 //! whose writer emptied a full pipe and wrote again.
 //!
-//! Across exec, the libOS writes a hand-off note (a memfd at a number from
-//! `HANDOFF_FIRST` up) naming each surviving number with its `W` and `M`
+//! Across exec the libOS stages a bounded record on the execution,
+//! naming each surviving number with its `W` and `M`
 //! (and the device, terminal, epoll and SEQPACKET numbers of the other
 //! modules), and the libOS of the new image takes the objects over.
 //! SCM_RIGHTS carries an eventfd as its three numbers (`rights.rs`). Under a Linux
 //! syscall filter new eventfds come from a pool built before the filter
 //! (the filter judged eventfd2, not memfd_create).
-//! Numbers from `MAX_NUMBER` up are never owned (eventfd2 fails with EMFILE
-//! rather than return one).
+//! Large application numbers use individually populated pages, while the
+//! small table stays on the fast path. Native companions are separate.
 //!
 //! A vfork child shares these tables with its parent but not the descriptor
 //! table: it reads them through its own view (`clone.rs`) and changes none.
+//!
+//! A timerfd is the same object with a schedule instead of a counter: its
+//! readiness is the time, so nothing rings when it expires. A waiter ends
+//! its wait at the next expiry (`due`), and a new schedule rings.
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 
+use portable_atomic::AtomicU128;
+
+use linux_libos::child_view::{Event, EventLoans, EventNumbers, EventSlot};
+use linux_libos::clock::timespec_ns;
+use linux_libos::timer_object::{self, Schedule};
 use linux_libos::{eventfd_after_write, eventfd_read};
 
 use super::clone::ChildView;
+use super::numbers::{ChildSource, Handed};
 use super::{Global, svc6};
 
 pub(super) const NR_EVENTFD2: u64 = 19;
@@ -86,14 +97,18 @@ const ENOSYS: i64 = 38;
 
 pub(super) const PAGE: u64 = 4096;
 pub(super) const MAX_NUMBER: usize = 4096;
-const MAX_OBJ: usize = 512;
+pub(super) const MAX_OBJ: usize = 512;
 pub(super) const NO_OBJ: u16 = u16::MAX;
 const SHARED_MAGIC: u64 = u64::from_le_bytes(*b"KGEVTFD1");
 const FLAG_SEMAPHORE: u32 = 1;
 const FLAG_NONBLOCK: u32 = 2;
 /// A signalfd (stage B2-3): the counter holds its signal mask.
 const FLAG_SIGNALFD: u32 = 4;
-const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"KGHANDF1");
+/// A timerfd (`linux_libos::timer_object`): `timer` holds its schedule and
+/// the counter stays zero. `FLAG_WALL`: of the wall clock.
+const FLAG_TIMER: u32 = 8;
+const FLAG_WALL: u32 = 16;
+const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"KGHANDF2");
 /// `Handed::w` of a `/dev/random` or `/dev/urandom` number (see `random.rs`).
 const DEVICE_ENTRY: i32 = -2;
 /// `Handed::w` of an epoll set: `r` is the epoll number, `m` its page and
@@ -101,11 +116,8 @@ const DEVICE_ENTRY: i32 = -2;
 const SET_ENTRY: i32 = -4;
 /// `Handed::pad` of an object's handle (`r` is the handle, not an application number).
 const HANDLE_ENTRY: i32 = 1;
-/// The note is duplicated to the lowest free number from here.
-const HANDOFF_FIRST: u64 = 1000;
-const HANDOFF_SCAN: u64 = 32;
-/// Entries a one-page note holds after its 16-byte header.
-const HANDOFF_MAX: usize = (PAGE as usize - 16) / 16;
+/// A bounded opaque record with a 16-byte header.
+const HANDOFF_MAX: usize = (abi::proc_self::MAX_IMAGE_RECORD_V1 - 16) / 16;
 
 /// The shared page `M`. The first fields keep their offsets from stage 2.
 #[repr(C)]
@@ -126,6 +138,76 @@ struct Shared {
     /// The object's identity in epoll sets other processes share (`epoll.rs`):
     /// compared, never used as an index.
     key: AtomicU64,
+    /// The schedule of a timer (`Schedule::word`).
+    timer: AtomicU128,
+}
+
+impl Shared {
+    fn is(&self, flag: u32) -> bool {
+        self.flags.load(Ordering::Acquire) & flag != 0
+    }
+
+    fn schedule(&self) -> Schedule {
+        Schedule::of(self.timer.load(Ordering::Acquire))
+    }
+
+    /// Whether a read would find something now.
+    fn readable(&self) -> bool {
+        if self.is(FLAG_TIMER) {
+            let schedule = self.schedule();
+            schedule.expired(time_of(schedule.wall))
+        } else {
+            self.counter.load(Ordering::Acquire) != 0
+        }
+    }
+
+    /// The counter's time by which a waiter must look again on its own.
+    fn due(&self) -> Option<u64> {
+        if !self.is(FLAG_TIMER) {
+            return None;
+        }
+        let schedule = self.schedule();
+        let now = time_of(schedule.wall);
+        // An expiry nobody read is no new one until somebody does.
+        (schedule.due > now).then(|| super::arm::deadline_after(schedule.due - now) + 1)
+    }
+
+    /// Take what a read reports: the value, or `None` when there is none.
+    /// `Err`: another reader or writer was faster.
+    fn take(&self) -> Result<Option<u64>, ()> {
+        if self.is(FLAG_TIMER) {
+            let word = self.timer.load(Ordering::Acquire);
+            let schedule = Schedule::of(word);
+            let Some((count, rest)) = schedule.read(time_of(schedule.wall)) else {
+                return Ok(None);
+            };
+            // Before the exchange: the next expiry is then never taken for
+            // the one a waiter on edge has already reported.
+            self.wseq.fetch_add(1, Ordering::AcqRel);
+            return self
+                .timer
+                .compare_exchange(word, rest.word(), Ordering::AcqRel, Ordering::Acquire)
+                .map(|_| Some(count))
+                .map_err(|_| ());
+        }
+        let counter = self.counter.load(Ordering::Acquire);
+        let Some((value, next)) = eventfd_read(counter, self.is(FLAG_SEMAPHORE)) else {
+            return Ok(None);
+        };
+        self.counter
+            .compare_exchange_weak(counter, next, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Some(value))
+            .map_err(|_| ())
+    }
+}
+
+/// Nanoseconds of the wall clock or of the monotonic one.
+fn time_of(wall: bool) -> u64 {
+    timespec_ns(if wall {
+        super::clock::wall()
+    } else {
+        super::clock::monotonic()
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -140,9 +222,6 @@ pub(super) struct Obj {
     /// A hidden copy of `R` the epoll sets holding the object wait on
     /// (`epoll.rs`), or -1.
     rr: i32,
-    /// Epoll entries this process registered: the object (with `W`, `M` and
-    /// `rr`) stays while one remains, even without a number.
-    pins: u32,
 }
 
 const NO_OBJECT: Obj = Obj {
@@ -152,26 +231,47 @@ const NO_OBJECT: Obj = Obj {
     m: -1,
     key: 0,
     rr: -1,
-    pins: 0,
 };
 
+/// All access to these arrays is under LOCK after single-threaded entry.
+/// A public number alone does not stabilize a copied object: DEL can
+/// detach its reader and another thread can close the number.
 struct Table {
     objs: [Obj; MAX_OBJ],
+    pins: [u32; MAX_OBJ],
+    loans: [EventLoans; MAX_OBJ],
 }
 
-/// A table slot no number, registration or handed-over handle uses.
+const _: () = assert!(core::mem::size_of::<Table>() <= 40 * MAX_OBJ);
+
+impl Table {
+    /// An independently owned enrollment number is only needed while a
+    /// registration or inherited view still uses it. The public object
+    /// can outlive the last DEL. A later ADD can retain it again.
+    fn take_unused_reader(&mut self, index: usize) -> i32 {
+        let obj = &mut self.objs[index];
+        if abi::poll_arm::companion_v1(obj.rr as u64)
+            && self.loans[index].reader_idle(obj.refs, self.pins[index])
+        {
+            core::mem::replace(&mut obj.rr, -1)
+        } else {
+            -1
+        }
+    }
+
+    fn take_idle(&mut self, index: usize) -> Option<Obj> {
+        if self.loans[index].idle(self.objs[index].refs, self.pins[index]) {
+            Some(core::mem::replace(&mut self.objs[index], NO_OBJECT))
+        } else {
+            None
+        }
+    }
+}
+
+/// Even a table slot held only by a child owns a mapped, nonzero page.
+/// Its parent's hidden numbers may still have to move.
 fn is_free(o: &Obj) -> bool {
-    o.refs == 0 && o.pins == 0 && o.rr < 0
-}
-
-/// One hand-off entry: an application number and its object's hidden ends.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Handed {
-    r: i32,
-    w: i32,
-    m: i32,
-    pad: i32,
+    o.shared == 0
 }
 
 /// Object index per number (`NO_OBJ` when the number is not the libOS's).
@@ -180,13 +280,61 @@ struct Handed {
 static OBJ_OF: [AtomicU16; MAX_NUMBER] = [const { AtomicU16::new(0) }; MAX_NUMBER];
 /// Owned numbers; zero means every call goes straight to the Kernel.
 static OWNED: AtomicU32 = AtomicU32::new(0);
+/// Zero is empty in the extension. Other values are object index + 1.
+static HIGH: super::numbers::Numbers = super::numbers::Numbers::new();
+
+pub(super) fn reserve(n: u64) -> bool {
+    (n as usize) < MAX_NUMBER || HIGH.reserve(n)
+}
+
+fn high_index(value: u32) -> Option<u16> {
+    let i = value.checked_sub(1)?;
+    (i < MAX_OBJ as u32).then_some(i as u16)
+}
+
+/// The caller reserved the extension before acquiring the object lock.
+/// A missing page can never turn a high index into a low one.
+fn exchange(n: u64, index: u16) -> u16 {
+    if let Some(slot) = OBJ_OF.get(n as usize) {
+        return slot.swap(index, Ordering::AcqRel);
+    }
+    let value = if index == NO_OBJ {
+        0
+    } else {
+        u32::from(index) + 1
+    };
+    let Some(slot) = HIGH.slot(n) else {
+        debug_assert_eq!(value, 0);
+        return NO_OBJ;
+    };
+    high_index(slot.swap(value, Ordering::AcqRel)).unwrap_or(NO_OBJ)
+}
+
+pub(super) fn each_number(
+    view: Option<ChildView>,
+    high: &super::numbers::Numbers,
+    mut visit: impl FnMut(u64),
+) {
+    for n in 0..MAX_NUMBER as u64 {
+        visit(n);
+    }
+    if let Some(child) = view {
+        child.each_high(visit);
+    } else {
+        high.each(MAX_NUMBER as u64, u64::MAX, |n, slot| {
+            if slot.load(Ordering::Acquire) != 0 {
+                visit(n);
+            }
+        });
+    }
+}
 /// The libOS's own numbers the application does not know about: each
 /// object's `W`, `M` and handle, every number of a spare, the pages of
 /// epoll sets and of SEQPACKET pairs (and their spares' sockets). The
 /// application may close or replace numbers it believes unused (a child
 /// closing superfluous descriptors, dup2 onto a fixed number); those calls
 /// must not take these.
-static HIDDEN: Marks = Marks::new();
+static HIDDEN: Hidden = Hidden::new();
 static HIDDEN_COUNT: AtomicU32 = AtomicU32::new(0);
 /// Hidden numbers are moved here, away from the low numbers programs set up.
 const HIDDEN_FIRST: u64 = 768;
@@ -195,6 +343,8 @@ static FILTERED: AtomicU32 = AtomicU32::new(0);
 static LOCK: AtomicU32 = AtomicU32::new(0);
 static TABLE: Global<Table> = Global::new(Table {
     objs: [UNSET_OBJECT; MAX_OBJ],
+    pins: [0; MAX_OBJ],
+    loans: [EventLoans::EMPTY; MAX_OBJ],
 });
 
 /// An object slot before `start_tables` (all zero).
@@ -205,7 +355,6 @@ const UNSET_OBJECT: Obj = Obj {
     m: 0,
     key: 0,
     rr: 0,
-    pins: 0,
 };
 
 /// The tables' empty values, at the image's entry: no number is the
@@ -235,6 +384,15 @@ fn unlock() {
     LOCK.store(0, Ordering::Release);
 }
 
+/// An exec that ends the other threads holds the objects meanwhile.
+pub(super) fn hold() {
+    lock();
+}
+
+pub(super) fn free() {
+    unlock();
+}
+
 fn shared(address: u64) -> &'static Shared {
     // SAFETY: a mapped, initialized shared page of a live object.
     unsafe { &*(address as *const Shared) }
@@ -245,12 +403,15 @@ fn is_error(ret: i64) -> bool {
 }
 
 fn hidden(fd: u64) -> bool {
-    HIDDEN_COUNT.load(Ordering::Acquire) != 0 && HIDDEN.has(fd)
+    abi::poll_arm::companion_v1(fd) || (HIDDEN_COUNT.load(Ordering::Acquire) != 0 && HIDDEN.has(fd))
 }
 
 /// Whether `fd` is one of the libOS's own numbers (read-only use).
 pub(super) fn is_hidden(fd: u64) -> bool {
-    hidden(fd)
+    match super::clone::child() {
+        Some(view) => view.hidden(fd),
+        None => hidden(fd),
+    }
 }
 
 pub(super) fn mark_hidden(fd: i32) {
@@ -296,11 +457,93 @@ impl Marks {
     }
 }
 
+/// SCM_RIGHTS delivers W and M as ordinary numbers, even when the small
+/// table is full. Keep one bit per number, allocating pages only where a
+/// high end actually lives. Native companions have their own table range.
+struct Hidden {
+    low: Marks,
+    high: super::numbers::Numbers,
+}
+
+impl Hidden {
+    const fn new() -> Self {
+        Self {
+            low: Marks::new(),
+            high: super::numbers::Numbers::new(),
+        }
+    }
+
+    /// Reserve before publishing or moving an end. Never map inside LOCK.
+    fn reserve(&self, n: u64) -> bool {
+        n < MAX_NUMBER as u64
+            || abi::poll_arm::companion_v1(n)
+            || (n < linux_libos::linux_values::NOFILE_LIMIT && self.high.reserve(n / 32))
+    }
+
+    fn has(&self, n: u64) -> bool {
+        if n < MAX_NUMBER as u64 {
+            self.low.has(n)
+        } else {
+            self.high.get(n / 32) & (1 << (n % 32)) != 0
+        }
+    }
+
+    fn set(&self, n: u64) -> bool {
+        if n < MAX_NUMBER as u64 {
+            return self.low.set(n);
+        }
+        let bit = 1 << (n % 32);
+        self.high
+            .slot(n / 32)
+            .is_some_and(|slot| slot.fetch_or(bit, Ordering::AcqRel) & bit == 0)
+    }
+
+    fn clear(&self, n: u64) -> bool {
+        if n < MAX_NUMBER as u64 {
+            return self.low.clear(n);
+        }
+        let bit = 1 << (n % 32);
+        self.high
+            .slot(n / 32)
+            .is_some_and(|slot| slot.fetch_and(!bit, Ordering::AcqRel) & bit != 0)
+    }
+
+    fn each_high(&self, first: u64, last: u64, mut visit: impl FnMut(u64)) {
+        let first = first.max(MAX_NUMBER as u64);
+        let last = last.min(linux_libos::linux_values::NOFILE_LIMIT - 1);
+        if first > last {
+            return;
+        }
+        self.high.each(first / 32, last / 32, |word, slot| {
+            let mut bits = slot.load(Ordering::Acquire);
+            while bits != 0 {
+                let n = word * 32 + u64::from(bits.trailing_zeros());
+                bits &= bits - 1;
+                if (first..=last).contains(&n) {
+                    visit(n);
+                }
+            }
+        });
+    }
+}
+
+fn current_hidden() -> &'static Hidden {
+    super::clone::child().map_or(&HIDDEN, |view| &view.events().hidden)
+}
+
 /// Move a libOS-only number to the hidden range (close-on-exec) and mark it.
 /// When the move is refused the number stays where it is, still marked.
 pub(super) fn hide(fd: i32) -> i32 {
+    let fd = move_end(fd);
+    mark_hidden(fd);
+    fd
+}
+
+/// Relocation is local to the calling descriptor table. Each owner
+/// publishes the resulting number in its own hidden map.
+fn move_end(fd: i32) -> i32 {
     let moved = svc6(NR_FCNTL, fd as u64, F_DUPFD_CLOEXEC, HIDDEN_FIRST, 0, 0, 0);
-    let fd = if !is_error(moved) && (moved as usize) < MAX_NUMBER {
+    if !is_error(moved) && (moved as usize) < MAX_NUMBER {
         svc6(NR_CLOSE, fd as u64, 0, 0, 0, 0, 0);
         moved as i32
     } else {
@@ -308,19 +551,342 @@ pub(super) fn hide(fd: i32) -> i32 {
             svc6(NR_CLOSE, moved as u64, 0, 0, 0, 0, 0);
         }
         fd
-    };
-    mark_hidden(fd);
-    fd
+    }
 }
 
-/// The application is about to replace number `n` (dup3 target): move the
-/// libOS's hidden number out of the way and update every reference.
-fn relocate(n: u64) {
-    let moved = svc6(NR_FCNTL, n, F_DUPFD_CLOEXEC, HIDDEN_FIRST, 0, 0, 0);
-    if is_error(moved) {
-        return;
+/// Private to one shared-address-space child. No parent pointer or index
+/// in a subsequently reusable table is dereferenced by the child. The
+/// snapshot itself lives in the per-child view mapping, not the image.
+pub(super) struct ChildEvents {
+    numbers: EventNumbers<MAX_NUMBER>,
+    high: super::numbers::Numbers,
+    devices: super::numbers::Numbers,
+    slots: [EventSlot; MAX_OBJ],
+    /// Counts only the child's SCM_RIGHTS aliases. An inherited entry
+    /// holds a loan instead and always has zero here.
+    received: super::numbers::Numbers,
+    hidden: Hidden,
+    active: AtomicU32,
+}
+
+const _: () = assert!(super::clone::VFORKS <= EventLoans::CHILDREN);
+const _: () = assert!(MAX_OBJ < NO_OBJ as usize);
+const _: () = assert!(MAX_OBJ <= linux_libos::child_view::DEVICE_TAG as usize);
+
+impl ChildEvents {
+    /// Issuer owns the BUSY entry. Take the table lock only for the copy,
+    /// never over the clone, the child's run, a wait or a page release.
+    pub(super) fn capture(&self, entry: usize) -> bool {
+        if !self.high.cover(&HIGH)
+            || !self.devices.cover(&super::random::HIGH)
+            || !self.hidden.high.cover(&HIDDEN.high)
+        {
+            return false;
+        }
+        let bit = 1u32 << entry;
+        lock();
+        for (dest, src) in self.hidden.low.0.iter().zip(&HIDDEN.low.0) {
+            dest.store(src.load(Ordering::Acquire), Ordering::Relaxed);
+        }
+        // A surviving epoll set can retain a handle with no public number.
+        let active = any_owned() || super::epoll::any();
+        // Always replace all entries. A view from a previous child may
+        // contain device words even when this issuer owns no events.
+        if !self.high.capture(&HIGH)
+            || !self.devices.capture(&super::random::HIGH)
+            || !self.hidden.high.capture(&HIDDEN.high)
+        {
+            unlock();
+            return false;
+        }
+        self.numbers.capture(&OBJ_OF);
+        super::random::capture_devices(&self.numbers);
+        if active {
+            // SAFETY: under LOCK. A loan prevents both slot reuse and
+            // unmapping of the counter even after the last public close.
+            let (objs, pins, loans) = unsafe {
+                let p = TABLE.get();
+                (&(*p).objs, &(*p).pins, &mut (*p).loans)
+            };
+            for (i, (dest, obj)) in self.slots.iter().zip(objs).enumerate() {
+                dest.set((obj.refs != 0 || pins[i] != 0).then(|| {
+                    loans[i].retain(bit);
+                    Event {
+                        page: obj.shared,
+                        writer: obj.w,
+                        memory: obj.m,
+                        handle: obj.rr,
+                    }
+                }));
+            }
+        }
+        self.active.store(u32::from(active), Ordering::Release);
+        unlock();
+        true
     }
-    let (n, moved) = (n as i32, moved as i32);
+
+    /// Child-only alias pages cover both snapshot kinds, so closing an
+    /// inherited high number will never need to allocate memory.
+    pub(super) fn prepare_aliases(&self, extended: &super::numbers::Numbers) -> bool {
+        extended.cover(&self.high) && extended.cover(&self.devices)
+    }
+
+    pub(super) fn device(&self, source: ChildSource) -> Option<u32> {
+        let n = match source {
+            ChildSource::Device(word) => return Some(word),
+            ChildSource::Received(_) => return None,
+            ChildSource::Inherited(n) => n,
+        };
+        if (n as usize) < MAX_NUMBER {
+            self.numbers.device(n)
+        } else {
+            let word = self.devices.get(n);
+            (word != 0 && self.high.get(n) == 0).then_some(word)
+        }
+    }
+
+    pub(super) fn check_devices(&self, mut class: impl FnMut(u64) -> Option<u16>) {
+        self.numbers.check_devices(&mut class);
+        self.devices.each(MAX_NUMBER as u64, u64::MAX, |n, slot| {
+            if slot.load(Ordering::Acquire) != 0 && !linux_libos::clone::inherited_device(class(n))
+            {
+                slot.store(0, Ordering::Release);
+            }
+        });
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire) != 0
+    }
+
+    pub(super) fn hidden(&self, fd: u64) -> bool {
+        abi::poll_arm::companion_v1(fd) || self.hidden.has(fd)
+    }
+
+    fn slot(&self, index: u16) -> Option<Obj> {
+        if !self.active() {
+            return None;
+        }
+        let event = self.slots.get(index as usize)?.get()?;
+        Some(Obj {
+            shared: event.page,
+            w: event.writer,
+            m: event.memory,
+            rr: event.handle,
+            ..NO_OBJECT
+        })
+    }
+
+    /// A child resolves epoll identities in its own view. The page is
+    /// retained by its issuer until this child exits or completes exec.
+    fn observed(&self, index: u16) -> Option<Obj> {
+        let mut obj = self.slot(index)?;
+        obj.key = shared(obj.shared).key.load(Ordering::Acquire);
+        Some(obj)
+    }
+
+    pub(super) fn object(&self, source: ChildSource) -> Option<Obj> {
+        let index = match source {
+            ChildSource::Device(_) => return None,
+            ChildSource::Received(i) => i,
+            ChildSource::Inherited(n) if (n as usize) < MAX_NUMBER => self.numbers.index(n)?,
+            ChildSource::Inherited(n) => high_index(self.high.get(n))?,
+        };
+        self.slot(index)
+    }
+
+    /// One child owns this view. Its descriptor table supplies the
+    /// actual reader, writer and memory numbers, including after dup3.
+    /// Do not acquire an issuer loan or publish in its number tables.
+    fn adopt(&self, view: ChildView, r: i32, w: i32, m: i32, page: u64) -> bool {
+        if !self.active() {
+            // An inactive snapshot can still contain the previous
+            // occupant's stale slots. None has a loan in this child.
+            for slot in &self.slots {
+                slot.set(None);
+            }
+        }
+        let Some(i) = self.slots.iter().position(|s| s.get().is_none()) else {
+            return false;
+        };
+        if !self.received.reserve(i as u64)
+            || !view.received(r as u64, ChildSource::Received(i as u16))
+        {
+            return false;
+        }
+        // All fallible reservations are complete. The checked group
+        // has either two native companions or two ordinary numbers.
+        let hide = |fd: i32| {
+            if abi::poll_arm::companion_v1(fd as u64) {
+                return fd;
+            }
+            let fd = move_end(fd);
+            self.hidden.set(fd as u64);
+            if (fd as usize) < MAX_NUMBER {
+                view.preserve_hidden(fd as u64);
+            } else {
+                view.forget(fd as u64);
+            }
+            fd
+        };
+        self.slots[i].set(Some(Event {
+            page,
+            writer: hide(w),
+            memory: hide(m),
+            handle: -1,
+        }));
+        self.active.store(1, Ordering::Release);
+        true
+    }
+
+    pub(super) fn retain_received(&self, index: u16) {
+        // The page was reserved before publishing the first alias.
+        if let Some(slot) = self.received.slot(u64::from(index)) {
+            slot.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    pub(super) fn drop_received(&self, index: u16) {
+        let Some(count) = self.received.slot(u64::from(index)) else {
+            return;
+        };
+        if count.fetch_sub(1, Ordering::AcqRel) == 1
+            && let Some(event) = self.slots[index as usize].get()
+        {
+            self.slots[index as usize].set(None);
+            super::memory::own_unmap(event.page, PAGE);
+            for fd in [event.writer, event.memory] {
+                self.hidden.clear(fd as u64);
+                svc6(NR_CLOSE, fd as u64, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    /// The child exited or replaced its image. The issuer shares these
+    /// mappings, never the child's descriptor table. Its own numbers at
+    /// the same positions must not be closed or unmarked.
+    pub(super) fn unmap_received(&self) {
+        self.received.each(0, MAX_OBJ as u64 - 1, |i, count| {
+            if count.swap(0, Ordering::AcqRel) != 0
+                && let Some(event) = self.slots[i as usize].get()
+            {
+                self.slots[i as usize].set(None);
+                super::memory::own_unmap(event.page, PAGE);
+            }
+        });
+    }
+
+    /// A child moves its own ends without changing its parent's table.
+    pub(super) fn dup3(&self, view: ChildView, old: u64, new: u64, flags: u64) -> i64 {
+        if !self.active() || !self.slots.iter().any(|s| s.contains(new as i32)) {
+            return svc6(NR_DUP3, old, new, flags, 0, 0, 0);
+        }
+        replace_hidden(old, new, flags, |n, moved| {
+            for slot in &self.slots {
+                slot.relocated(n, moved);
+            }
+            self.hidden.clear(n as u64);
+            self.hidden.set(moved as u64);
+            if (moved as usize) < MAX_NUMBER {
+                view.preserve_hidden(moved as u64);
+            } else {
+                // The child's lost bitmap covers only the dense range.
+                // Its private high marks themselves track moves and reuse.
+                view.forget(moved as u64);
+            }
+        })
+    }
+}
+
+/// Only event objects use the wide handoff format for their internal
+/// numbers. Other owners keep their previous dense-only placement.
+fn event_end(n: i32) -> bool {
+    if let Some(view) = super::clone::child() {
+        return view.events().active() && view.events().slots.iter().any(|s| s.contains(n));
+    }
+    lock();
+    // SAFETY: under LOCK, no reference escapes the iteration.
+    let objects = unsafe { &(*TABLE.get()).objs };
+    let found = objects
+        .iter()
+        .any(|o| !is_free(o) && [o.w, o.m, o.rr].contains(&n));
+    unlock();
+    found
+}
+
+/// Preserve a hidden end before dup3, but change its owner only on
+/// success. A failed replacement must not leave a new hidden descriptor.
+fn replace_hidden(old: u64, new: u64, flags: u64, commit: impl FnOnce(i32, i32)) -> i64 {
+    let replace = || svc6(NR_DUP3, old, new, flags, 0, 0, 0);
+    if old == new || flags & !O_CLOEXEC != 0 {
+        return replace();
+    }
+    let moved = svc6(NR_FCNTL, new, F_DUPFD_CLOEXEC, HIDDEN_FIRST, 0, 0, 0);
+    if is_error(moved) {
+        return moved;
+    }
+    // F_DUPFD may just have filled a hole at the requested source.
+    let result = if moved as u64 == old {
+        -EBADF
+    } else if moved as usize >= MAX_NUMBER && !event_end(new as i32) {
+        -EMFILE
+    } else if !current_hidden().reserve(moved as u64) {
+        -ENOMEM
+    } else {
+        replace()
+    };
+    if is_error(result) {
+        svc6(NR_CLOSE, moved as u64, 0, 0, 0, 0, 0);
+    } else {
+        commit(new as i32, moved as i32);
+    }
+    result
+}
+
+/// A clone error and a parent resumed after child exit or exec release the
+/// same loans. Each last holder retires exactly one object under LOCK and
+/// releases the parent's current hidden descriptors outside it.
+pub(super) fn release_loans(mask: u32) {
+    let mut i = 0;
+    while i < MAX_OBJ {
+        let mut last = None;
+        let mut reader = -1;
+        lock();
+        // SAFETY: under LOCK.
+        let table = unsafe { &mut *TABLE.get() };
+        while i < MAX_OBJ {
+            let index = i;
+            i += 1;
+            let loan = &mut table.loans[index];
+            let released = if mask == u32::MAX {
+                loan.after_fork()
+            } else {
+                loan.release(mask)
+            };
+            if released {
+                last = table.take_idle(index);
+                reader = table.take_unused_reader(index);
+                if last.is_some() || reader >= 0 {
+                    break;
+                }
+            }
+        }
+        unlock();
+        if let Some(obj) = last {
+            release_obj(obj);
+        }
+        close_reader(reader);
+    }
+}
+
+/// The private fork inherited no other issuer. No member of the old
+/// address space can finish a loan or unlock this copy of the table.
+pub(super) fn after_fork() {
+    LOCK.store(0, Ordering::Release);
+    release_loans(u32::MAX);
+}
+
+fn relocated(n: i32, moved: i32) {
     lock();
     // SAFETY: under LOCK.
     let table = unsafe { &mut *TABLE.get() };
@@ -347,39 +913,132 @@ fn relocate(n: u64) {
     mark_hidden(moved);
 }
 
-/// The object number `fd` names in this memory's tables (a vfork child
-/// passes the number its view resolves to).
-pub(super) fn object_at(fd: u64) -> Option<Obj> {
-    object(fd).map(|(_, obj)| obj)
+/// Presence only. Never return a parent's unprotected page to a caller.
+pub(super) fn object_at(fd: u64) -> Option<()> {
+    match super::clone::child() {
+        Some(view) => view.event(fd).map(|_| ()),
+        None => index_of(fd).map(|_| ()),
+    }
 }
 
-/// The object behind `fd` when the libOS owns that number.
-fn object(fd: u64) -> Option<(u16, Obj)> {
-    if OWNED.load(Ordering::Acquire) == 0 || fd as usize >= MAX_NUMBER {
+/// What the link of an object's number names after `anon_inode:`.
+pub(super) fn link_at(fd: u64) -> Option<&'static [u8]> {
+    let name = |obj: Obj| -> &'static [u8] {
+        let page = shared(obj.shared);
+        if page.is(FLAG_TIMER) {
+            b"[timerfd]"
+        } else if page.is(FLAG_SIGNALFD) {
+            b"[signalfd]"
+        } else {
+            b"[eventfd]"
+        }
+    };
+    match super::clone::child() {
+        Some(view) => view.event(fd).map(name),
+        None => object(fd).map(|held| name(held.obj)),
+    }
+}
+
+/// A routing hint only. Revalidate it under LOCK before taking a loan.
+pub(super) fn index_of(fd: u64) -> Option<u16> {
+    if OWNED.load(Ordering::Acquire) == 0 {
         return None;
     }
-    let index = OBJ_OF[fd as usize].load(Ordering::Acquire);
-    if index == NO_OBJ {
+    let index = match OBJ_OF.get(fd as usize) {
+        Some(slot) => slot.load(Ordering::Acquire),
+        None => high_index(HIGH.get(fd))?,
+    };
+    ((index as usize) < MAX_OBJ).then_some(index)
+}
+
+/// Holds the slot, mapping, and any retained reader until the operation
+/// finishes. This is local accounting only: a weak reader remains weak.
+/// The public number may be closed and reused while an operation sleeps.
+struct ObjectUse {
+    index: u16,
+    obj: Obj,
+}
+
+impl Drop for ObjectUse {
+    fn drop(&mut self) {
+        finish(self.index, false);
+    }
+}
+
+fn acquire(index: u16, fd: Option<u64>) -> Option<ObjectUse> {
+    let i = index as usize;
+    if i >= MAX_OBJ {
         return None;
     }
-    // SAFETY: objects are only rewritten under LOCK while no number refers to them.
-    Some((index, unsafe { (*TABLE.get()).objs[index as usize] }))
+    lock();
+    // SAFETY: under LOCK. No reference to the mutable table escapes.
+    let table = unsafe { &mut *TABLE.get() };
+    let obj = table.objs[i];
+    let valid = match fd {
+        Some(n) => obj.refs != 0 && index_of(n) == Some(index),
+        None => obj.refs != 0 || obj.rr >= 0,
+    };
+    let held = valid && table.loans[i].begin_use();
+    unlock();
+    if held {
+        Some(ObjectUse { index, obj })
+    } else {
+        None
+    }
+}
+
+fn object(fd: u64) -> Option<ObjectUse> {
+    acquire(index_of(fd)?, Some(fd))
+}
+
+/// Keep each distinct ppoll object in its original slot through the
+/// final revents copy, including between a wake and the next enrollment.
+/// This is independent of the much shorter announcement to writers.
+pub(super) struct PollObjects([u64; MAX_OBJ.div_ceil(64)]);
+
+impl PollObjects {
+    pub(super) const fn new() -> Self {
+        Self([0; MAX_OBJ.div_ceil(64)])
+    }
+
+    pub(super) fn retain(&mut self, index: u16, fd: u64) -> bool {
+        let i = index as usize;
+        let word = &mut self.0[i / 64];
+        let bit = 1 << (i % 64);
+        if *word & bit == 0 {
+            let Some(held) = acquire(index, Some(fd)) else {
+                return false;
+            };
+            *word |= bit;
+            // Drop consumes exactly one operation per set bit.
+            core::mem::forget(held);
+        }
+        true
+    }
+}
+
+impl Drop for PollObjects {
+    fn drop(&mut self) {
+        for (i, &word) in self.0.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                finish((64 * i + bits.trailing_zeros() as usize) as u16, false);
+                bits &= bits - 1;
+            }
+        }
+    }
 }
 
 /// Whether the call is the libOS's; the dispatcher passes the rest on.
 /// `c` is close_range's flags (the other calls do not look at it).
-pub(super) fn owns(nr: u64, a: u64, b: u64, c: u64) -> bool {
+pub(super) fn owns(nr: u64, a: u64, c: u64) -> bool {
     match nr {
         // Under a Linux syscall filter new objects come only from the pool
         // built before it: the filter judged eventfd2, not memfd_create.
         NR_EVENTFD2 => true,
-        NR_READ | NR_WRITE | NR_DUP | NR_FCNTL => object(a).is_some(),
-        NR_CLOSE => object(a).is_some() || hidden(a),
-        NR_DUP3 => object(a).is_some() || object(b).is_some() || hidden(b),
-        NR_CLOSE_RANGE => {
-            (OWNED.load(Ordering::Acquire) != 0 || HIDDEN_COUNT.load(Ordering::Acquire) != 0)
-                && c & CLOSE_RANGE_CLOEXEC == 0
-        }
+        NR_READ | NR_WRITE | NR_DUP | NR_FCNTL => index_of(a).is_some(),
+        NR_CLOSE => index_of(a).is_some() || hidden(a),
+        NR_CLOSE_RANGE => c & CLOSE_RANGE_CLOEXEC == 0,
         _ => false,
     }
 }
@@ -394,7 +1053,6 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64) -> i64 {
         NR_CLOSE if hidden(a) => 0,
         NR_CLOSE => close(a),
         NR_DUP => duplicate(a, svc6(NR_DUP, a, 0, 0, 0, 0, 0)),
-        NR_DUP3 => dup3(a, b, c),
         NR_FCNTL => fcntl(a, b, c),
         NR_CLOSE_RANGE => close_range(a, b, c),
         _ => -EINVAL,
@@ -403,6 +1061,9 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64) -> i64 {
 
 /// Map a new object's page and publish `r` for it.
 fn adopt(r: i32, w: i32, m: i32, page: u64) -> bool {
+    if r < 0 || !reserve(r as u64) {
+        return false;
+    }
     let key = shared(page).key.load(Ordering::Acquire);
     lock();
     // SAFETY: under LOCK.
@@ -418,12 +1079,21 @@ fn adopt(r: i32, w: i32, m: i32, page: u64) -> bool {
         m,
         key,
         rr: -1,
-        pins: 0,
     };
-    OBJ_OF[r as usize].store(index as u16, Ordering::Release);
+    exchange(r as u64, index as u16);
     OWNED.fetch_add(1, Ordering::AcqRel);
     unlock();
     true
+}
+
+/// A sharer's last close can leave local pins without a local close
+/// notification. Reap them before reporting exhaustion on create or recv.
+fn publish(r: i32, w: i32, m: i32, page: u64) -> bool {
+    if adopt(r, w, m, page) {
+        return true;
+    }
+    let _ = super::epoll::collect(None);
+    adopt(r, w, m, page)
 }
 
 /// An object not yet published under any number: `r` is open at the
@@ -490,8 +1160,35 @@ pub(super) fn bell_pair() -> Result<[i32; 2], i64> {
     if is_error(ret) { Err(ret) } else { Ok(pair) }
 }
 
-fn build(spare: bool) -> Result<Spare, i64> {
+/// A bounded native group avoids exposing two private resources as
+/// application descriptor numbers. Restricted callers keep the existing
+/// individually judged construction path and pre-filter pool.
+fn parts_for_build(spare: bool) -> Result<(i32, i32, Option<i32>), i64> {
+    if !spare && !filtered() && !super::ids::restricted() {
+        let mut group = [-1i32; 3];
+        let result = svc6(
+            NR_BELL,
+            abi::poll_arm::OP_BELL_STORAGE_V1,
+            (&raw mut group) as u64,
+            0,
+            0,
+            0,
+            0,
+        );
+        if result == 0 {
+            let [r, w, m] = group;
+            return Ok((r, w, Some(m)));
+        }
+        if result != -(abi::errno::EOPNOTSUPP as i64) {
+            return Err(result);
+        }
+    }
     let [r, w] = bell_pair()?;
+    Ok((r, w, None))
+}
+
+fn build(spare: bool) -> Result<Spare, i64> {
+    let (r, w, storage) = parts_for_build(spare)?;
     let fail = |m: i64, errno: i64| {
         svc6(NR_CLOSE, r as u64, 0, 0, 0, 0, 0);
         svc6(NR_CLOSE, w as u64, 0, 0, 0, 0, 0);
@@ -500,21 +1197,29 @@ fn build(spare: bool) -> Result<Spare, i64> {
         }
         Err(if is_error(errno) { errno } else { -ENOMEM })
     };
-    if r as usize >= MAX_NUMBER {
-        return fail(-1, -EMFILE);
+    if !reserve(r as u64) || (spare && !HIDDEN.reserve(r as u64)) || !HIDDEN.reserve(w as u64) {
+        return fail(storage.map_or(-1, i64::from), -ENOMEM);
     }
     static NAME: [u8; 13] = *b"kgos-eventfd\0";
-    let m = svc6(
-        NR_MEMFD_CREATE,
-        (&raw const NAME) as u64,
-        MFD_CLOEXEC,
-        0,
-        0,
-        0,
-        0,
+    let m = storage.map_or_else(
+        || {
+            svc6(
+                NR_MEMFD_CREATE,
+                (&raw const NAME) as u64,
+                MFD_CLOEXEC,
+                0,
+                0,
+                0,
+                0,
+            )
+        },
+        i64::from,
     );
     if is_error(m) {
         return fail(-1, m);
+    }
+    if !HIDDEN.reserve(m as u64) {
+        return fail(m, -ENOMEM);
     }
     let ret = svc6(NR_FTRUNCATE, m as u64, PAGE, 0, 0, 0, 0);
     if is_error(ret) {
@@ -532,8 +1237,8 @@ fn build(spare: bool) -> Result<Spare, i64> {
     Ok(Spare {
         // A spare's number is the libOS's until eventfd2 hands it out.
         r: if spare { hide(r) } else { r },
-        w: hide(w),
-        m: hide(m as i32),
+        w: if storage.is_some() { w } else { hide(w) },
+        m: storage.unwrap_or_else(|| hide(m as i32)),
         page: page as u64,
     })
 }
@@ -660,13 +1365,91 @@ pub(super) fn signalfd(fd: u64, mask: u64, size: u64, flags: u64) -> i64 {
         return create_object(set, FLAG_SIGNALFD | nonblock, flags & O_CLOEXEC != 0);
     }
     match object(fd) {
-        Some((_, obj)) if shared(obj.shared).flags.load(Ordering::Acquire) & FLAG_SIGNALFD != 0 => {
-            shared(obj.shared).counter.store(set, Ordering::Release);
+        Some(held) => {
+            let page = shared(held.obj.shared);
+            if page.flags.load(Ordering::Acquire) & FLAG_SIGNALFD == 0 {
+                return -EINVAL;
+            }
+            page.counter.store(set, Ordering::Release);
             fd as i64
         }
-        Some(_) => -EINVAL,
         None if is_error(svc6(NR_FCNTL, fd, F_GETFD, 0, 0, 0, 0)) => -EBADF,
         None => -EINVAL,
+    }
+}
+
+/// timerfd_create(clock, flags): an object whose readiness is its schedule.
+pub(super) fn timer(clock: u64, flags: u64) -> i64 {
+    if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
+        return -EINVAL;
+    }
+    let mut flag_bits = FLAG_TIMER;
+    match timer_object::clock_kind(clock) {
+        Ok(true) => flag_bits |= FLAG_WALL,
+        Ok(false) => {}
+        Err(errno) => return errno,
+    }
+    if flags & O_NONBLOCK != 0 {
+        flag_bits |= FLAG_NONBLOCK;
+    }
+    create_object(0, flag_bits, flags & O_CLOEXEC != 0)
+}
+
+/// timerfd_settime(fd, flags, new, old) and timerfd_gettime(fd, out).
+pub(super) fn timer_call(nr: u64, fd: u64, b: u64, c: u64, d: u64) -> i64 {
+    if nr == timer_object::NR_TIMERFD_GETTIME {
+        return match timer_page(fd) {
+            Ok(held) => {
+                let schedule = shared(held.obj.shared).schedule();
+                super::procself::copy_out(b, &schedule.spec(time_of(schedule.wall)))
+            }
+            Err(errno) => errno,
+        };
+    }
+    let mut spec = [0; timer_object::SPEC_BYTES];
+    let copied = super::procself::copy_in(c, &mut spec);
+    if copied != 0 {
+        return copied;
+    }
+    let absolute = b & timer_object::ABSOLUTE != 0;
+    let asked = timer_object::asked(&spec);
+    let Some([interval, initial]) = asked
+        .filter(|_| b as u32 as u64 & !(timer_object::ABSOLUTE | timer_object::CANCEL_ON_SET) == 0)
+    else {
+        return -EINVAL;
+    };
+    let held = match timer_page(fd) {
+        Ok(held) => held,
+        Err(errno) => return errno,
+    };
+    let page = shared(held.obj.shared);
+    // Only an absolute time is one of the wall clock. A relative one is a
+    // distance, which no clock setting may stretch.
+    let wall = absolute && page.is(FLAG_WALL);
+    let next = Schedule::new(time_of(wall), initial, interval, absolute, wall);
+    let old = Schedule::of(page.timer.swap(next.word(), Ordering::AcqRel));
+    let reported = old.spec(time_of(old.wall));
+    // The new schedule is a new readiness, and moves every waiter's end.
+    page.wseq.fetch_add(1, Ordering::AcqRel);
+    fence(Ordering::SeqCst);
+    if page.sleepers.load(Ordering::Acquire) != 0 {
+        ring(held.obj.w, page);
+    }
+    if d == 0 {
+        0
+    } else {
+        super::procself::copy_out(d, &reported)
+    }
+}
+
+/// The timer `fd` names, or its errno.
+fn timer_page(fd: u64) -> Result<ObjectUse, i64> {
+    let fd = u64::from(fd as u32);
+    match object(fd) {
+        Some(held) if shared(held.obj.shared).is(FLAG_TIMER) => Ok(held),
+        Some(_) => Err(-EINVAL),
+        None if is_error(svc6(NR_FCNTL, fd, F_GETFD, 0, 0, 0, 0)) => Err(-EBADF),
+        None => Err(-EINVAL),
     }
 }
 
@@ -726,8 +1509,9 @@ fn create_object(counter: u64, flag_bits: u32, cloexec: bool) -> i64 {
     let page = shared(spare.page);
     // No one waits on a new object: the initial value needs no doorbell.
     page.flags.store(flag_bits, Ordering::Relaxed);
+    page.timer.store(0, Ordering::Relaxed);
     page.counter.store(counter, Ordering::Release);
-    if !adopt(spare.r, spare.w, spare.m, spare.page) {
+    if !publish(spare.r, spare.w, spare.m, spare.page) {
         release(spare, -1);
         return -EMFILE;
     }
@@ -789,7 +1573,7 @@ fn settle(r: u64, w: i32, page: &Shared) {
     page.rung.store(0, Ordering::SeqCst);
     acknowledge(r);
     fence(Ordering::SeqCst);
-    if page.counter.load(Ordering::Acquire) != 0 && page.sleepers.load(Ordering::Acquire) != 0 {
+    if page.readable() && page.sleepers.load(Ordering::Acquire) != 0 {
         ring(w, page);
     }
 }
@@ -821,7 +1605,7 @@ fn back_off(tries: &mut u32) {
 
 fn write(fd: u64, buf: u64, count: u64) -> i64 {
     match object(fd) {
-        Some((_, obj)) => write_obj(obj, buf, count),
+        Some(held) => write_obj(held.obj, buf, count),
         None => -EBADF,
     }
 }
@@ -830,7 +1614,7 @@ fn write(fd: u64, buf: u64, count: u64) -> i64 {
 /// that number rings nothing: the Kernel refuses a ring of another kind).
 pub(super) fn write_obj(obj: Obj, buf: u64, count: u64) -> i64 {
     let page = shared(obj.shared);
-    if count < 8 || page.flags.load(Ordering::Acquire) & FLAG_SIGNALFD != 0 {
+    if count < 8 || page.is(FLAG_SIGNALFD | FLAG_TIMER) {
         return -EINVAL;
     }
     // SAFETY: the caller's buffer of at least 8 bytes (a fault is the caller's, as in Linux).
@@ -868,14 +1652,18 @@ pub(super) fn write_obj(obj: Obj, buf: u64, count: u64) -> i64 {
 }
 
 fn read(fd: u64, buf: u64, count: u64) -> i64 {
-    match object(fd) {
-        Some((_, obj)) => read_obj(fd, obj, buf, count),
-        None => -EBADF,
-    }
+    let Some(held) = object(fd) else {
+        return -EBADF;
+    };
+    read_from(fd, held.obj, Some(&held), buf, count)
 }
 
-/// read on number `fd` (this execution's `R`) of object `obj`.
+/// A vfork child already owns a separate table and a retained view.
 pub(super) fn read_obj(fd: u64, obj: Obj, buf: u64, count: u64) -> i64 {
+    read_from(fd, obj, None, buf, count)
+}
+
+fn read_from(fd: u64, obj: Obj, held: Option<&ObjectUse>, buf: u64, count: u64) -> i64 {
     let page = shared(obj.shared);
     if page.flags.load(Ordering::Acquire) & FLAG_SIGNALFD != 0 {
         return read_signals(page, buf, count);
@@ -883,38 +1671,56 @@ pub(super) fn read_obj(fd: u64, obj: Obj, buf: u64, count: u64) -> i64 {
     if count < 8 {
         return -EINVAL;
     }
+    // A ready counter needs no descriptor operation. On first ack or
+    // wait bind a native reader to this exact bell pair. When a private
+    // reader is unavailable, check the public routing again on each use.
+    let mut private = obj.rr;
+    let mut reader = || -> Result<i32, i64> {
+        let Some(held) = held else {
+            return Ok(fd as i32);
+        };
+        if private >= 0 {
+            return Ok(private);
+        }
+        let n = retain_reader(held, fd, false)?;
+        if n as u64 != fd {
+            private = n;
+        }
+        Ok(n)
+    };
     let mut tries = 0;
     loop {
-        let counter = page.counter.load(Ordering::Acquire);
-        let semaphore = page.flags.load(Ordering::Acquire) & FLAG_SEMAPHORE != 0;
-        match eventfd_read(counter, semaphore) {
-            Some((value, next)) => {
-                if page
-                    .counter
-                    .compare_exchange_weak(counter, next, Ordering::AcqRel, Ordering::Acquire)
-                    .is_err()
-                {
-                    back_off(&mut tries);
-                    continue;
-                }
+        match page.take() {
+            Err(()) => back_off(&mut tries),
+            Ok(Some(value)) => {
                 page.rseq.fetch_add(1, Ordering::AcqRel);
-                if next == 0 && page.rung.load(Ordering::Acquire) != 0 {
-                    settle(fd, obj.w, page);
+                if !page.readable() && page.rung.load(Ordering::Acquire) != 0 {
+                    // The counter has already been consumed. If the source
+                    // went away, leave the stale ring for its next reader.
+                    if let Ok(r) = reader() {
+                        settle(r as u64, obj.w, page);
+                    }
                 }
                 // SAFETY: the caller's buffer of at least 8 bytes.
                 unsafe { (buf as *mut u64).write_unaligned(value) };
                 return 8;
             }
-            None => {
+            Ok(None) => {
                 if page.flags.load(Ordering::Acquire) & FLAG_NONBLOCK != 0 {
                     return -EAGAIN;
                 }
                 // Block: a stale ring would end a judged wait at once.
+                let r = match reader() {
+                    Ok(n) => n,
+                    Err(errno) => return errno,
+                };
                 if page.rung.load(Ordering::Acquire) != 0 {
-                    settle(fd, obj.w, page);
+                    settle(r as u64, obj.w, page);
                 }
                 announce(page);
-                if page.counter.load(Ordering::Acquire) != 0 {
+                // Before the look that decides to wait, so none is missed.
+                let due = page.due();
+                if page.readable() {
                     withdraw(page);
                     back_off(&mut tries);
                     continue;
@@ -925,7 +1731,7 @@ pub(super) fn read_obj(fd: u64, obj: Obj, buf: u64, count: u64) -> i64 {
                     // counter looked at again, then the WaitSet (in a
                     // filtered process and a vfork child as well).
                     let edge = abi::poll_arm::ObjectV1 {
-                        fd: fd as i32,
+                        fd: r,
                         want: abi::poll_arm::WANT_EDGE_V1,
                         ready: 0,
                     };
@@ -937,8 +1743,8 @@ pub(super) fn read_obj(fd: u64, obj: Obj, buf: u64, count: u64) -> i64 {
                     };
                     match super::arm::arm(abi::poll_arm::OP_POLL_V1, &req) {
                         super::arm::Arming::Enrolled => {
-                            if page.counter.load(Ordering::Acquire) == 0 {
-                                super::arm::wait(None);
+                            if !page.readable() {
+                                super::arm::wait(due);
                             }
                             super::arm::disarm();
                             withdraw(page);
@@ -1005,24 +1811,27 @@ fn read_signals(page: &Shared, buf: u64, count: u64) -> i64 {
     }
 }
 
-/// Forget `fd`; returns the object when nothing of this process refers to
-/// it any more (its hidden ends still open).
-fn unpublish(fd: u64) -> Option<Obj> {
+/// Detach a public number. Return an idle object for local release and
+/// the identity to check after the last local number leaves the Kernel.
+fn unpublish(fd: u64) -> (Option<Obj>, Option<u64>) {
     lock();
-    let index = OBJ_OF[fd as usize].swap(NO_OBJ, Ordering::AcqRel);
+    let index = exchange(fd, NO_OBJ);
     let mut last = None;
+    let mut check = None;
     if index != NO_OBJ {
         OWNED.fetch_sub(1, Ordering::AcqRel);
         // SAFETY: under LOCK.
-        let obj = unsafe { &mut (*TABLE.get()).objs[index as usize] };
-        obj.refs -= 1;
-        if obj.refs == 0 && obj.pins == 0 {
-            last = Some(*obj);
-            *obj = NO_OBJECT;
+        let table = unsafe { &mut *TABLE.get() };
+        let i = index as usize;
+        table.objs[i].refs -= 1;
+        // A received alias in another slot can own this key's observer.
+        if table.objs[i].refs == 0 && super::epoll::any() {
+            check = Some(table.objs[i].key);
         }
+        last = table.take_idle(i);
     }
     unlock();
-    last
+    (last, check)
 }
 
 fn release_obj(obj: Obj) {
@@ -1037,35 +1846,43 @@ fn release_obj(obj: Obj) {
     );
 }
 
-/// Another module replaces number `n` with dup3: move a hidden number of
-/// the libOS out of the way first.
-pub(super) fn make_room(n: u64) {
-    if hidden(n) {
-        relocate(n);
-    }
-}
-
-/// Number `n` was replaced at the Kernel by another module's dup3.
-pub(super) fn forget_number(n: u64) {
-    if object(n).is_some() {
-        forget(n);
-    }
-}
-
-/// Forget `fd` (already closed or replaced at the Kernel); release the
-/// object when nothing refers to it any more.
+/// Forget a number already closed or replaced at the Kernel.
 fn forget(fd: u64) {
-    if let Some(obj) = unpublish(fd) {
+    let (last, check) = unpublish(fd);
+    if let Some(obj) = last {
         release_obj(obj);
+    }
+    if let Some(key) = check {
+        let _ = super::epoll::collect(Some(key));
+    }
+}
+
+/// Another process may be the only one to have called ADD. Enroll while
+/// this public number can still prove which description is going away.
+fn before_close(fd: u64) {
+    if super::epoll::any()
+        && let Some(held) = object(fd)
+    {
+        let _ = super::epoll::collect(Some(held.obj.key));
     }
 }
 
 fn close(fd: u64) -> i64 {
+    before_close(fd);
     // Unpublish first: once the Kernel frees the number another thread may get it.
     // A closed object is never reused for a later eventfd2: another process
     // may still hold it (fork, SCM_RIGHTS), and its state is shared.
-    forget(fd);
-    svc6(NR_CLOSE, fd, 0, 0, 0, 0, 0)
+    let (last, check) = unpublish(fd);
+    let ret = svc6(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    if let Some(obj) = last {
+        release_obj(obj);
+    }
+    if ret == 0
+        && let Some(key) = check
+    {
+        let _ = super::epoll::collect(Some(key));
+    }
+    ret
 }
 
 /// Record `new` (the Kernel's duplicate of `fd`) as another number of the same object.
@@ -1073,51 +1890,65 @@ fn duplicate(fd: u64, new: i64) -> i64 {
     if is_error(new) {
         return new;
     }
-    let Some((index, _)) = object(fd) else {
+    let Some(held) = object(fd) else {
         return new;
     };
-    if new as usize >= MAX_NUMBER {
+    let index = held.index;
+    if !reserve(new as u64) {
         svc6(NR_CLOSE, new as u64, 0, 0, 0, 0, 0);
-        return -EMFILE;
+        return -ENOMEM;
     }
-    if object(new as u64).is_some() {
+    if index_of(new as u64).is_some() {
         forget(new as u64); // dup3 onto a libOS number replaced it
     }
     super::epoll::forget_number(new as u64);
     lock();
     // SAFETY: under LOCK.
     unsafe { (*TABLE.get()).objs[index as usize].refs += 1 };
-    OBJ_OF[new as usize].store(index, Ordering::Release);
+    exchange(new as u64, index);
     OWNED.fetch_add(1, Ordering::AcqRel);
     unlock();
     new
 }
 
-fn dup3(old: u64, new: u64, flags: u64) -> i64 {
+/// Preserve a hidden end before committing a parent-table replacement.
+pub(super) fn replace_number(old: u64, new: u64, flags: u64) -> i64 {
+    if old != new
+        && flags & !O_CLOEXEC == 0
+        && index_of(new).is_some()
+        && !is_error(svc6(NR_FCNTL, old, F_GETFD, 0, 0, 0, 0))
+    {
+        // A fallback duplicate must never fill an absent source number.
+        before_close(new);
+    }
     if hidden(new) {
-        relocate(new);
+        replace_hidden(old, new, flags, relocated)
+    } else {
+        svc6(NR_DUP3, old, new, flags, 0, 0, 0)
     }
-    let ret = svc6(NR_DUP3, old, new, flags, 0, 0, 0);
-    if is_error(ret) {
-        return ret;
+}
+
+/// The target now refers to the source's description. Only a tracked
+/// destination can hold a previous event object or epoll set.
+pub(super) fn replaced(old: u64, new: u64) {
+    if index_of(old).is_some() {
+        duplicate(old, new as i64);
+    } else {
+        if index_of(new).is_some() {
+            forget(new);
+        }
+        super::epoll::forget_number(new);
+        super::epoll::copy_number(old, new);
     }
-    if object(old).is_some() {
-        return duplicate(old, ret);
-    }
-    // A Kernel number replaced a libOS number.
-    forget(new);
-    super::epoll::forget_number(new);
-    super::epoll::copy_number(old, new);
-    ret
 }
 
 fn fcntl(fd: u64, cmd: u64, arg: u64) -> i64 {
-    let Some((_, obj)) = object(fd) else {
+    let Some(held) = object(fd) else {
         return -EBADF;
     };
     match cmd {
         F_DUPFD | F_DUPFD_CLOEXEC => duplicate(fd, svc6(NR_FCNTL, fd, cmd, arg, 0, 0, 0)),
-        F_GETFL | F_SETFL => status_flags(obj, cmd, arg),
+        F_GETFL | F_SETFL => status_flags(held.obj, cmd, arg),
         _ => svc6(NR_FCNTL, fd, cmd, arg, 0, 0, 0),
     }
 }
@@ -1141,16 +1972,36 @@ pub(super) fn status_flags(obj: Obj, cmd: u64, arg: u64) -> i64 {
 /// close_range without the close-on-exec flag: keep the hidden ends of
 /// objects that other numbers still use, forget the closed numbers.
 fn close_range(first: u64, last: u64, flags: u64) -> i64 {
-    let top = last.min(MAX_NUMBER as u64 - 1);
-    let mut n = first;
-    while n <= top {
-        if object(n).is_some() {
-            forget(n);
-        }
-        n += 1;
+    // A single range can remove every public alias at once. Prepare
+    // observers before computing the hidden numbers to keep open.
+    if any_owned() {
+        let _ = super::epoll::collect(None);
     }
-    super::epoll::forget_range(first, last);
-    close_range_around(first, last, flags, hidden)
+    let apply = |start: u64, end: u64| {
+        let ret = svc6(NR_CLOSE_RANGE, start, end, flags, 0, 0, 0);
+        if ret == 0 {
+            super::closed_range(start, end);
+            if any_owned() {
+                HIGH.each(start.max(MAX_NUMBER as u64), end, |n, slot| {
+                    if slot.load(Ordering::Acquire) != 0 {
+                        forget(n);
+                    }
+                });
+                for n in start..=end.min(MAX_NUMBER as u64 - 1) {
+                    if index_of(n).is_some() {
+                        forget(n);
+                    }
+                }
+            }
+            super::epoll::forget_range(start, end);
+        }
+        ret
+    };
+    if HIDDEN_COUNT.load(Ordering::Acquire) == 0 {
+        apply(first, last)
+    } else {
+        each_visible_range(first, last, hidden, apply)
+    }
 }
 
 /// close_range at the Kernel for every number in the range except those
@@ -1161,32 +2012,53 @@ pub(super) fn close_range_around(
     flags: u64,
     keep_open: impl Fn(u64) -> bool,
 ) -> i64 {
+    each_visible_range(first, last, keep_open, |start, end| {
+        svc6(NR_CLOSE_RANGE, start, end, flags, 0, 0, 0)
+    })
+}
+
+/// Native companions are excluded by the table. Split around any older
+/// in-range resources, committing each successfully closed prefix alone.
+fn each_visible_range(
+    first: u64,
+    last: u64,
+    keep_open: impl Fn(u64) -> bool,
+    mut apply: impl FnMut(u64, u64) -> i64,
+) -> i64 {
     let top = last.min(MAX_NUMBER as u64 - 1);
-    let mut keep = [u32::MAX; 4 * MAX_OBJ];
-    let mut count = 0;
-    let mut n = first;
-    while n <= top && count < keep.len() {
+    let mut keep = [0u64; MAX_NUMBER / 64];
+    for n in first..=top {
         if keep_open(n) {
-            keep[count] = n as u32;
-            count += 1;
+            keep[n as usize / 64] |= 1 << (n % 64);
         }
-        n += 1;
     }
-    let keep = &mut keep[..count];
-    keep.sort_unstable();
     let mut from = first;
-    for &hidden in keep.iter() {
-        let hidden = u64::from(hidden);
-        if hidden > from {
-            let ret = svc6(NR_CLOSE_RANGE, from, hidden - 1, flags, 0, 0, 0);
-            if is_error(ret) {
-                return ret;
+    let mut status = 0;
+    let mut skip = |n: u64| {
+        if !is_error(status) {
+            if n > from {
+                status = apply(from, n - 1);
             }
+            from = n + 1;
         }
-        from = hidden + 1;
+    };
+    for (i, mut bits) in keep.into_iter().enumerate() {
+        while bits != 0 {
+            let hidden = (64 * i) as u64 + u64::from(bits.trailing_zeros());
+            bits &= bits - 1;
+            skip(hidden);
+        }
+    }
+    current_hidden().each_high(first, last, |n| {
+        if keep_open(n) {
+            skip(n);
+        }
+    });
+    if is_error(status) {
+        return status;
     }
     if from <= last {
-        return svc6(NR_CLOSE_RANGE, from, last, flags, 0, 0, 0);
+        return apply(from, last);
     }
     0
 }
@@ -1197,66 +2069,89 @@ pub(super) fn survives_exec(n: u64) -> bool {
     !is_error(flags) && flags as u64 & FD_CLOEXEC == 0
 }
 
-/// Before an exec: write the hand-off note for the numbers that survive it
-/// and keep their hidden ends open across it. A vfork child (`view`) hands
-/// over its own numbers. Returns the note's number.
-pub(super) fn prepare_exec(view: Option<ChildView>) -> Option<u64> {
-    if OWNED.load(Ordering::Acquire) == 0
+/// All fields in the wire prefix have no padding and are initialized.
+#[repr(C)]
+struct Handoff {
+    magic: u64,
+    count: u64,
+    entries: [Handed; HANDOFF_MAX],
+}
+const _: () = assert!(core::mem::size_of::<Handoff>() == abi::proc_self::MAX_IMAGE_RECORD_V1);
+impl Handoff {
+    fn empty() -> Self {
+        Self {
+            magic: HANDOFF_MAGIC,
+            count: 0,
+            entries: [Handed {
+                r: -1,
+                w: -1,
+                m: -1,
+                pad: 0,
+            }; HANDOFF_MAX],
+        }
+    }
+}
+
+fn record_op(operation: u64, address: u64, bytes: u64) -> i64 {
+    svc6(
+        abi::syscall::SYS_EXO_PROC_SELF_V1 as u64,
+        abi::proc_self::OP_IMAGE_RECORD_V1,
+        operation,
+        address,
+        bytes,
+        0,
+        0,
+    )
+}
+
+/// Stage only complete survivors from the caller's own table, then keep
+/// their hidden ends. A required record that does not fit aborts the swap.
+pub(super) fn prepare_exec(view: Option<ChildView>) -> Result<bool, i64> {
+    let has_events = view.map_or_else(any_owned, |v| v.events().active());
+    // A child may still own the last device after a parent closed it.
+    if view.is_none()
+        && !has_events
         && !super::random::any()
         && !super::pty::any()
         && !super::epoll::any()
     {
-        return None;
+        return Ok(false);
     }
-    let mut entries = [Handed {
-        r: -1,
-        w: -1,
-        m: -1,
-        pad: 0,
-    }; HANDOFF_MAX];
+    if view.is_none() {
+        super::epoll::collect(None)?;
+    }
+    let mut record = Handoff::empty();
+    let entries = &mut record.entries;
+    let mut overflow = false;
     let mut count = 0;
     let lost = |n: i32| view.is_some_and(|v| v.lost(n as u64));
-    if OWNED.load(Ordering::Acquire) != 0 {
-        for n in 0..MAX_NUMBER as u64 {
-            if count == HANDOFF_MAX {
-                break;
+    if has_events {
+        each_number(view, &HIGH, |n| {
+            let held;
+            let event = match view {
+                Some(v) => v.event(n),
+                None => {
+                    held = object(n);
+                    held.as_ref().map(|entry| entry.obj)
+                }
+            };
+            let Some(obj) = event else { return };
+            if !lost(obj.w) && !lost(obj.m) && survives_exec(n) {
+                overflow |= !Handed::note(entries, &mut count, n as i32, obj.w, obj.m);
             }
-            let shared_number = match view {
-                Some(view) => view.resolve(n),
-                None => Some(n),
-            };
-            let Some(obj) = shared_number.and_then(object_at) else {
-                continue;
-            };
-            if lost(obj.w) || lost(obj.m) || !survives_exec(n) {
-                continue;
-            }
-            entries[count] = Handed {
-                r: n as i32,
-                w: obj.w,
-                m: obj.m,
-                pad: 0,
-            };
-            count += 1;
-        }
+        });
     }
-    // `/dev/random` and `/dev/urandom` numbers: `w` marks the entry, `m`
-    // carries the device word.
+    // Device words carry classification only. Distinct kernel open
+    // descriptions still retain independent offsets and status flags.
     super::random::surviving(view, |n, word| {
-        if count < HANDOFF_MAX {
-            entries[count] = Handed {
-                r: n,
-                w: DEVICE_ENTRY,
-                m: word as i32,
-                pad: 0,
-            };
-            count += 1;
-        }
+        overflow |= !Handed::note(entries, &mut count, n, DEVICE_ENTRY, word as i32);
     });
     // The console's termios and window size (stage STD), when changed: `r`
     // is the word's index, `m` the word.
     super::console::surviving_state(|index, value| {
-        if count < HANDOFF_MAX {
+        if count == HANDOFF_MAX {
+            overflow = true;
+        } else {
             entries[count] = Handed {
                 r: index,
                 w: super::console::CONSOLE_STATE_ENTRY,
@@ -1269,7 +2164,9 @@ pub(super) fn prepare_exec(view: Option<ChildView>) -> Option<u64> {
     // Terminal numbers: `w` marks the entry, `m` is the terminal's page,
     // `pad` the end and the master's hidden slave end.
     super::pty::surviving(view, |n, m, pad| {
-        if count < HANDOFF_MAX {
+        if count == HANDOFF_MAX {
+            overflow = true;
+        } else {
             entries[count] = Handed {
                 r: n,
                 w: super::pty::PTY_ENTRY,
@@ -1284,7 +2181,11 @@ pub(super) fn prepare_exec(view: Option<ChildView>) -> Option<u64> {
     super::epoll::surviving(view, |survivor| {
         let entry = match survivor {
             super::epoll::Survivor::Handle(index) => {
-                let Some(obj) = live(index).filter(|o| o.rr >= 0) else {
+                let handle = match view {
+                    Some(v) => v.events().slot(index),
+                    None => live(index),
+                };
+                let Some(obj) = handle.filter(|o| o.rr >= 0) else {
                     return;
                 };
                 if lost(obj.rr) || lost(obj.w) || lost(obj.m) {
@@ -1310,45 +2211,38 @@ pub(super) fn prepare_exec(view: Option<ChildView>) -> Option<u64> {
                 pad: w + 1,
             },
         };
-        if count < HANDOFF_MAX {
+        if count == HANDOFF_MAX {
+            overflow = true;
+        } else {
             entries[count] = entry;
             count += 1;
         }
     });
+    if overflow {
+        return Err(-(abi::errno::E2BIG as i64));
+    }
     if count == 0 {
-        return None;
+        return Ok(false);
     }
-    static NAME: [u8; 13] = *b"kgos-handoff\0";
-    let note = svc6(NR_MEMFD_CREATE, (&raw const NAME) as u64, 0, 0, 0, 0, 0);
-    if is_error(note) {
-        return None;
+    record.count = count as u64;
+    let ret = record_op(
+        abi::proc_self::IMAGE_STAGE_V1,
+        (&raw const record) as u64,
+        16 + record.count * 16,
+    );
+    if is_error(ret) {
+        return Err(ret);
     }
-    let note = note as u64;
-    let page = svc6(NR_FTRUNCATE, note, PAGE, 0, 0, 0, 0);
-    let page = if is_error(page) {
-        page
-    } else {
-        super::memory::own_map(PAGE, PROT_RW, MAP_SHARED, note, 0)
-    };
-    if is_error(page) {
-        svc6(NR_CLOSE, note, 0, 0, 0, 0, 0);
-        return None;
-    }
-    // SAFETY: a fresh page of PAGE bytes; the entries fit after the header.
-    unsafe {
-        let words = page as *mut u64;
-        words.write(HANDOFF_MAGIC);
-        words.add(1).write(count as u64);
-        core::ptr::copy_nonoverlapping(entries.as_ptr(), (page as u64 + 16) as *mut Handed, count);
-    }
-    super::memory::own_unmap(page as u64, PAGE);
-    // The hidden numbers the entries name stay open across the exec.
-    let keep = |n: i32| {
-        if n >= 0 {
-            svc6(NR_FCNTL, n as u64, F_SETFD, 0, 0, 0, 0);
+    let mut failure = None;
+    let mut keep = |n: i32| {
+        if n >= 0 && failure.is_none() {
+            let ret = svc6(NR_FCNTL, n as u64, F_SETFD, 0, 0, 0, 0);
+            if is_error(ret) {
+                failure = Some(ret);
+            }
         }
     };
-    for entry in &entries[..count] {
+    for entry in &record.entries[..count] {
         match entry.w {
             DEVICE_ENTRY | super::console::CONSOLE_STATE_ENTRY => {}
             super::pty::PTY_ENTRY => {
@@ -1369,82 +2263,96 @@ pub(super) fn prepare_exec(view: Option<ChildView>) -> Option<u64> {
             }
         }
     }
-    let moved = svc6(NR_FCNTL, note, F_DUPFD, HANDOFF_FIRST, 0, 0, 0);
-    svc6(NR_CLOSE, note, 0, 0, 0, 0, 0);
-    if is_error(moved) || moved as u64 >= HANDOFF_FIRST + HANDOFF_SCAN {
-        if !is_error(moved) {
-            svc6(NR_CLOSE, moved as u64, 0, 0, 0, 0, 0);
-        }
-        exec_failed(None, view);
-        return None;
+    if let Some(errno) = failure {
+        exec_failed(view);
+        return Err(errno);
     }
-    Some(moved as u64)
+    Ok(true)
 }
 
-/// The exec returned (failed): drop the note, hidden ends close-on-exec again
-/// (in a vfork child, those it still holds).
-pub(super) fn exec_failed(note: Option<u64>, view: Option<ChildView>) {
-    if let Some(note) = note {
-        svc6(NR_CLOSE, note, 0, 0, 0, 0, 0);
-    }
+/// Restore close-on-exec and discard the proposed record on refusal.
+pub(super) fn exec_failed(view: Option<ChildView>) {
+    record_op(abi::proc_self::IMAGE_CANCEL_V1, 0, 0);
     let held = |n: i32| !view.is_some_and(|v| v.lost(n as u64));
-    lock();
-    // SAFETY: under LOCK.
-    for obj in unsafe { &(*TABLE.get()).objs } {
-        if !is_free(obj) {
-            for end in [obj.w, obj.m, obj.rr]
-                .into_iter()
-                .filter(|&n| n >= 0 && held(n))
-            {
-                svc6(NR_FCNTL, end as u64, F_SETFD, FD_CLOEXEC, 0, 0, 0);
+    let restore = |obj: Obj| {
+        for end in [obj.w, obj.m, obj.rr]
+            .into_iter()
+            .filter(|&n| n >= 0 && held(n))
+        {
+            svc6(NR_FCNTL, end as u64, F_SETFD, FD_CLOEXEC, 0, 0, 0);
+        }
+    };
+    if let Some(view) = view {
+        for index in 0..MAX_OBJ as u16 {
+            if let Some(obj) = view.events().slot(index) {
+                restore(obj);
+            }
+        }
+    } else {
+        for index in 0..MAX_OBJ as u16 {
+            if let Some(held) = acquire(index, None) {
+                restore(held.obj);
             }
         }
     }
-    unlock();
     super::pty::each_hidden(view, |n| {
         svc6(NR_FCNTL, n as u64, F_SETFD, FD_CLOEXEC, 0, 0, 0);
     });
     super::epoll::exec_failed(view);
 }
 
-/// In an image entered by exec: take over the objects a hand-off note names.
+/// Acquire the one record delivered to this image. No descriptor number
+/// is reserved, probed or closed. A malformed record is never applied.
 pub(super) fn import_handoff() {
-    for fd in HANDOFF_FIRST..HANDOFF_FIRST + HANDOFF_SCAN {
-        if is_error(svc6(NR_FCNTL, fd, F_GETFD, 0, 0, 0, 0)) {
-            continue;
-        }
-        let page = super::memory::own_map(PAGE, PROT_READ, MAP_SHARED, fd, 0);
-        if is_error(page) {
-            continue;
-        }
-        let page = page as u64;
-        // SAFETY: a mapped page of PAGE bytes.
-        let (magic, count) = unsafe {
-            (
-                (page as *const u64).read(),
-                (page as *const u64).add(1).read(),
-            )
-        };
-        if magic != HANDOFF_MAGIC || count as usize > HANDOFF_MAX {
-            super::memory::own_unmap(page, PAGE);
-            continue;
-        }
-        for i in 0..count as usize {
-            // SAFETY: inside the page (count checked above).
-            let entry = unsafe { ((page + 16) as *const Handed).add(i).read() };
-            take_over(entry);
-        }
-        super::memory::own_unmap(page, PAGE);
-        svc6(NR_CLOSE, fd, 0, 0, 0, 0, 0);
-        // Handles no taken-over set holds are not needed.
-        release_unpinned_handles();
+    let mut record = Handoff::empty();
+    let bytes = record_op(
+        abi::proc_self::IMAGE_TAKE_V1,
+        (&raw mut record) as u64,
+        abi::proc_self::MAX_IMAGE_RECORD_V1 as u64,
+    );
+    if bytes == 0 {
         return;
     }
+    if record.magic != HANDOFF_MAGIC
+        || record.count == 0
+        || record.count > HANDOFF_MAX as u64
+        || bytes != (16 + record.count * 16) as i64
+    {
+        super::exit_group(126);
+    }
+    for entry in &record.entries[..record.count as usize] {
+        if entry.w == DEVICE_ENTRY || (entry.w >= 0 && entry.pad != HANDLE_ENTRY) {
+            let Some(numbers) = entry.numbers() else {
+                super::exit_group(126)
+            };
+            for r in numbers {
+                // This happens on the single entry thread, before any
+                // application code runs. No alias may occupy two slots.
+                if index_of(r as u64).is_some() || super::random::visible(None, r as u64).is_some()
+                {
+                    super::exit_group(126);
+                }
+                take_over(Handed {
+                    r,
+                    pad: 0,
+                    ..*entry
+                });
+            }
+        } else {
+            take_over(*entry);
+        }
+    }
+    // Only after all surviving sets could adopt their own pins may
+    // retirement release an observer shared by several of those sets.
+    let _ = super::epoll::collect(None);
+    release_unpinned_handles();
 }
 
 fn take_over(entry: Handed) {
     if entry.w == DEVICE_ENTRY {
-        super::random::adopt(i64::from(entry.r), entry.m as u32);
+        if !super::random::adopt(i64::from(entry.r), entry.m as u32) {
+            super::exit_group(126);
+        }
         return;
     }
     if entry.w == super::pty::PTY_ENTRY {
@@ -1456,14 +2364,23 @@ fn take_over(entry: Handed) {
         return;
     }
     if entry.w == SET_ENTRY {
-        super::epoll::take_over(entry.r, entry.m, entry.pad - 1);
+        if let Some(w) = entry.pad.checked_sub(1) {
+            super::epoll::take_over(entry.r, entry.m, w);
+        }
         return;
     }
     let (r, w, m) = (entry.r, entry.w, entry.m);
-    if r < 0 || r as usize >= MAX_NUMBER || w < 0 || m < 0 {
+    let handle = entry.pad == HANDLE_ENTRY;
+    if r < 0 || w < 0 || m < 0 {
         return;
     }
-    let handle = entry.pad == HANDLE_ENTRY;
+    if !HIDDEN.reserve(w as u64)
+        || !HIDDEN.reserve(m as u64)
+        || (handle && !HIDDEN.reserve(r as u64))
+        || (!handle && !reserve(r as u64))
+    {
+        super::exit_group(126);
+    }
     // Another number of an object already taken over?
     lock();
     // SAFETY: under LOCK.
@@ -1477,7 +2394,7 @@ fn take_over(entry: Handed) {
             table.objs[index].rr = r;
         } else {
             table.objs[index].refs += 1;
-            OBJ_OF[r as usize].store(index as u16, Ordering::Release);
+            exchange(r as u64, index as u16);
             OWNED.fetch_add(1, Ordering::AcqRel);
         }
         unlock();
@@ -1532,34 +2449,46 @@ fn adopt_handle(rr: i32, w: i32, m: i32, page: u64) -> bool {
         m,
         key,
         rr,
-        pins: 0,
     };
     unlock();
     true
 }
 
-/// After a hand-over: objects with a handle that no set pinned are closed.
+/// Two transferred aliases can have distinct observers for one identity.
+/// Release every surplus handle, leaving surviving public numbers intact.
 fn release_unpinned_handles() {
-    loop {
+    let mut i = 0;
+    while i < MAX_OBJ {
         lock();
-        // SAFETY: under LOCK.
+        // SAFETY: under LOCK. No application thread runs during import.
         let table = unsafe { &mut *TABLE.get() };
-        let found = table
-            .objs
-            .iter_mut()
-            .find(|o| o.refs == 0 && o.pins == 0 && o.rr >= 0)
-            .map(|o| core::mem::replace(o, NO_OBJECT));
-        unlock();
-        match found {
-            Some(obj) => release_obj(obj),
-            None => return,
+        let mut last = None;
+        let mut reader = -1;
+        while i < MAX_OBJ {
+            let index = i;
+            i += 1;
+            if table.objs[index].rr >= 0 && table.pins[index] == 0 {
+                last = table.take_idle(index);
+                reader = table.take_unused_reader(index);
+                if last.is_some() || reader >= 0 {
+                    break;
+                }
+            }
         }
+        unlock();
+        if let Some(obj) = last {
+            release_obj(obj);
+        }
+        close_reader(reader);
     }
 }
 
 /// The hidden ends of an owned number, to pass it with SCM_RIGHTS.
-pub(super) fn hidden_ends(fd: u64) -> Option<(i32, i32)> {
-    object(fd).map(|(_, obj)| (obj.w, obj.m))
+pub(super) fn hidden_ends(view: Option<ChildView>, fd: u64) -> Option<(i32, i32)> {
+    match view {
+        Some(child) => child.event(fd).map(|obj| (obj.w, obj.m)),
+        None => object(fd).map(|held| (held.obj.w, held.obj.m)),
+    }
 }
 
 /// Whether any number is owned (a sender without one has nothing to add).
@@ -1579,51 +2508,86 @@ pub(super) fn is_shared_page(m: i32) -> bool {
     magic == SHARED_MAGIC
 }
 
-/// Publish a received triple: `r` for the application, `w` and `m` hidden.
-pub(super) fn adopt_received(r: i32, w: i32, m: i32) -> bool {
-    if r < 0 || r as usize >= MAX_NUMBER {
-        return false;
+/// Consume a recognized triple, including on failure. The caller may
+/// report only the published reader or MSG_CTRUNC, never a raw bell.
+pub(super) fn adopt_received(view: Option<ChildView>, r: i32, w: i32, m: i32) -> bool {
+    let discard = || {
+        for n in [r, w, m].into_iter().filter(|&n| n >= 0) {
+            svc6(NR_CLOSE, n as u64, 0, 0, 0, 0, 0);
+        }
+        false
+    };
+    let hidden = view.map_or(&HIDDEN, |v| &v.events().hidden);
+    if r < 0
+        || w < 0
+        || m < 0
+        || (view.is_none() && !reserve(r as u64))
+        || !hidden.reserve(w as u64)
+        || !hidden.reserve(m as u64)
+    {
+        return discard();
+    }
+    let native = abi::poll_arm::companion_v1(w as u64);
+    if native != abi::poll_arm::companion_v1(m as u64) {
+        return discard();
+    }
+    if !native {
+        // F_DUPFD_CLOEXEC can fail when the soft bound is full. Both
+        // original ends must be safe to keep in place in that case.
+        for fd in [w, m] {
+            if is_error(svc6(NR_FCNTL, fd as u64, F_SETFD, FD_CLOEXEC, 0, 0, 0)) {
+                return discard();
+            }
+        }
     }
     let page = super::memory::own_map(PAGE, PROT_RW, MAP_SHARED, m as u64, 0);
     if is_error(page) {
-        return false;
+        return discard();
     }
     // SAFETY: a mapped page of PAGE bytes.
     if unsafe { (page as *const u64).read() } != SHARED_MAGIC {
         super::memory::own_unmap(page as u64, PAGE);
-        return false;
+        return discard();
     }
-    // The hidden ends move out of the application's way (close-on-exec).
-    let (w, m) = (hide(w), hide(m));
-    if !adopt(r, w, m, page as u64) {
-        // No room in the table: the application keeps `R` alone.
+    if let Some(child) = view {
+        if child.events().adopt(child, r, w, m, page as u64) {
+            return true;
+        }
+        super::memory::own_unmap(page as u64, PAGE);
+        return discard();
+    }
+    let (w, m) = if native { (w, m) } else { (hide(w), hide(m)) };
+    if !publish(r, w, m, page as u64) {
+        // Relocation may have changed both end numbers. Release the
+        // actual owners and their marks, together with the reader.
         release(
             Spare {
-                r: -1,
+                r,
                 w,
                 m,
                 page: page as u64,
             },
             -1,
         );
+        return false;
     }
     true
 }
 
 // ---- For `epoll.rs`: objects by index, their readiness and doorbell. ----
 
-/// The object index of an owned number.
-pub(super) fn index_of(fd: u64) -> Option<u16> {
-    object(fd).map(|(index, _)| index)
-}
-
 fn live(index: u16) -> Option<Obj> {
     if index as usize >= MAX_OBJ {
         return None;
     }
-    // SAFETY: as in `object`; a stale read is caught by the key check of the caller.
+    if let Some(view) = super::clone::child() {
+        return view.events().observed(index);
+    }
+    lock();
+    // SAFETY: copy under LOCK for metadata only. Page access needs a loan.
     let obj = unsafe { (*TABLE.get()).objs[index as usize] };
-    (!is_free(&obj)).then_some(obj)
+    unlock();
+    (obj.refs != 0 || obj.rr >= 0).then_some(obj)
 }
 
 /// The key of a live object.
@@ -1637,27 +2601,92 @@ pub(super) fn find_key(key: u64) -> Option<u16> {
     if key == 0 {
         return None;
     }
-    // SAFETY: as in `object`.
+    if let Some(view) = super::clone::child() {
+        return (0..MAX_OBJ as u16)
+            .find(|&i| view.events().observed(i).is_some_and(|o| o.key == key));
+    }
+    lock();
+    // SAFETY: under LOCK, only the index escapes.
     let table = unsafe { &*TABLE.get() };
-    table
+    let found = table
         .objs
         .iter()
-        .position(|o| !is_free(o) && o.key == key)
-        .map(|i| i as u16)
+        .position(|o| o.rr >= 0 && o.key == key)
+        .or_else(|| table.objs.iter().position(|o| o.refs != 0 && o.key == key));
+    unlock();
+    found.map(|i| i as u16)
 }
 
-/// An object this process still has a number of. One it only keeps for an
-/// epoll registration (its numbers were closed, or did not survive exec)
-/// reports nothing here, as Linux removes a closed file from its sets; the
-/// object itself stays for the processes that still have it.
-fn numbered(index: u16) -> Option<Obj> {
-    live(index).filter(|o| o.refs != 0)
+/// A retained reader can remain usable when this process has closed all
+/// its numbers: another table or a handle in transit may still own the
+/// description. A refused or unsupported query never proves final close.
+fn source_live(obj: Obj) -> Option<bool> {
+    if obj.refs != 0 {
+        return Some(true);
+    }
+    if !abi::poll_arm::companion_v1(obj.rr as u64)
+        || !abi::poll_arm::companion_v1(obj.w as u64)
+        || super::clone::child().is_some()
+        || filtered()
+        || super::ids::restricted()
+    {
+        return None;
+    }
+    match svc6(
+        NR_BELL,
+        abi::poll_arm::OP_BELL_SOURCE_V1,
+        obj.rr as u64,
+        obj.w as u64,
+        0,
+        0,
+        0,
+    ) {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
-/// `(readiness, generations)` of an object this process has a number of.
-pub(super) fn state(index: u16) -> Option<(u32, u64)> {
-    let obj = numbered(index)?;
-    let page = shared(obj.shared);
+/// Only an affirmative end-of-life fact for this exact description can
+/// remove an interest from the page shared by all owners of the set.
+pub(super) fn retired(index: u16, key: u64) -> bool {
+    if super::clone::child().is_some() {
+        return false;
+    }
+    let Some(held) = acquire(index, None) else {
+        return false;
+    };
+    let obj = held.obj;
+    obj.key == key
+        && obj.refs == 0
+        && source_live(obj) == Some(false)
+        && live(index).is_some_and(|current| {
+            current.key == key && current.rr == obj.rr && current.w == obj.w && current.refs == 0
+        })
+}
+
+fn numbered(index: u16) -> Option<ObjectUse> {
+    // A child has its own descriptor table and a loan covering its entire
+    // lifetime. It never changes the suspended issuer's operation counts.
+    if let Some(view) = super::clone::child() {
+        return Some(ObjectUse {
+            index: NO_OBJ,
+            obj: view.events().observed(index)?,
+        });
+    }
+    let held = acquire(index, None)?;
+    (source_live(held.obj) == Some(true)).then_some(held)
+}
+
+/// Readiness and generations of an object whose source is still live.
+pub(super) fn state(index: u16, expected: Option<u64>) -> Option<(u32, u64)> {
+    let held = numbered(index)?;
+    // Check the key on the same loan that protects this sample. A
+    // separate lookup before or after the sample can see a reused index.
+    if expected.is_some_and(|key| key != held.obj.key) {
+        return None;
+    }
+    let page = shared(held.obj.shared);
     let counter = page.counter.load(Ordering::Acquire);
     if page.flags.load(Ordering::Acquire) & FLAG_SIGNALFD != 0 {
         // Readable while a signal of the mask is pending for this thread; a
@@ -1671,58 +2700,129 @@ pub(super) fn state(index: u16) -> Option<(u32, u64)> {
         let now = linux_libos::wait_rules::generations(pending, page.rseq.load(Ordering::Acquire));
         return Some((ready, now));
     }
-    let now = linux_libos::wait_rules::generations(
+    let (written, read) = (
         page.wseq.load(Ordering::Acquire),
         page.rseq.load(Ordering::Acquire),
     );
-    Some((linux_libos::wait_rules::eventfd_ready(counter), now))
+    let (ready, written) = if page.is(FLAG_TIMER) {
+        // Nobody writes at an expiry: it is a generation of its own, and
+        // `take` begins the next one.
+        let expired = page.readable();
+        let ready = if expired {
+            linux_libos::wait_rules::EPOLLIN
+        } else {
+            0
+        };
+        (ready, written.wrapping_mul(2) | u32::from(expired))
+    } else {
+        (linux_libos::wait_rules::eventfd_ready(counter), written)
+    };
+    Some((ready, linux_libos::wait_rules::generations(written, read)))
+}
+
+/// When a waiter on the object must look at it again by itself, in the
+/// counter's time (`arm::wait`): a timer's next expiry.
+pub(super) fn due(index: u16) -> Option<u64> {
+    shared(numbered(index)?.obj.shared).due()
 }
 
 /// Announce a waiter on the object (see the module comment); its key when
 /// announced, for `disarm`.
 pub(super) fn arm(index: u16) -> Option<u64> {
-    let obj = numbered(index)?;
-    announce(shared(obj.shared));
-    Some(obj.key)
+    let held = numbered(index)?;
+    announce(shared(held.obj.shared));
+    let key = held.obj.key;
+    // Announcements records each successful arm once and always withdraws
+    // it, including on an interrupted or refused wait.
+    core::mem::forget(held);
+    Some(key)
 }
 
-/// Withdraw an announcement `arm` made, unless the object went meanwhile
-/// (closed in another thread, its slot taken by another object).
+/// Consume the loan transferred by arm. The last public close or DEL may
+/// have removed the last number, but cannot have reused this slot.
 pub(super) fn disarm(index: u16, key: u64) {
-    if let Some(obj) = live(index).filter(|o| o.key == key) {
+    if let Some(view) = super::clone::child() {
+        // The child cannot replace the binding during its own wait.
+        // A changed shared key does not cancel this page's withdrawal.
+        if let Some(obj) = view.events().slot(index) {
+            withdraw(shared(obj.shared));
+        }
+        return;
+    }
+    if index as usize >= MAX_OBJ {
+        return;
+    }
+    lock();
+    // SAFETY: under LOCK, paired with a successful arm on this thread.
+    let obj = unsafe { (*TABLE.get()).objs[index as usize] };
+    unlock();
+    if obj.key == key && !is_free(&obj) {
         withdraw(shared(obj.shared));
+        finish(index, false);
     }
 }
 
 /// A hidden copy of `R` for the Kernel's epoll sets to watch, made once per
 /// object from `source` (one of its numbers), and one more registration of
-/// this process. The object stays while it is pinned (`Obj::pins`).
-pub(super) fn pin(index: u16, source: u64) -> Result<i32, i64> {
-    let Some(obj) = live(index) else {
-        return Err(-EBADF);
-    };
+/// this process. The object stays while it is pinned (`Table::pins`).
+pub(super) fn pin(index: u16, source: u64, key: u64) -> Result<i32, i64> {
+    let held = object(source)
+        .filter(|held| held.index == index && held.obj.key == key)
+        .ok_or(-EBADF)?;
+    retain_reader(&held, source, true)
+}
+
+/// An existing reader is protected from DEL by the operation loan.
+/// A new weak companion is shared by overlapping reads and registrations.
+/// A read never creates a strong duplicate to keep an unrelated source live.
+fn retain_reader(held: &ObjectUse, source: u64, registration: bool) -> Result<i32, i64> {
+    let obj = held.obj;
+    let index = held.index;
     let made = if obj.rr >= 0 {
         -1
     } else {
-        let dup = svc6(NR_FCNTL, source, F_DUPFD_CLOEXEC, HIDDEN_FIRST, 0, 0, 0);
+        let native =
+            abi::poll_arm::companion_v1(obj.w as u64) && !filtered() && !super::ids::restricted();
+        if !native && !registration {
+            // No private retain operation is available in this execution.
+            return (index_of(source) == Some(index))
+                .then_some(source as i32)
+                .ok_or(-EBADF);
+        }
+        let dup = if native {
+            svc6(
+                NR_BELL,
+                abi::poll_arm::OP_BELL_RETAIN_V1,
+                source,
+                obj.w as u64,
+                0,
+                0,
+                0,
+            )
+        } else {
+            svc6(NR_FCNTL, source, F_DUPFD_CLOEXEC, HIDDEN_FIRST, 0, 0, 0)
+        };
         if is_error(dup) {
             return Err(dup);
         }
-        if dup as usize >= MAX_NUMBER {
+        if !HIDDEN.reserve(dup as u64) {
             svc6(NR_CLOSE, dup as u64, 0, 0, 0, 0, 0);
-            return Err(-EMFILE);
+            return Err(-ENOMEM);
         }
         mark_hidden(dup as i32);
         dup as i32
     };
     lock();
     // SAFETY: under LOCK.
-    let slot = unsafe { &mut (*TABLE.get()).objs[index as usize] };
-    let current = if slot.key == obj.key && !is_free(slot) {
+    let table = unsafe { &mut *TABLE.get() };
+    let slot = &mut table.objs[index as usize];
+    let current = if slot.key == obj.key && slot.refs != 0 && index_of(source) == Some(index) {
         if slot.rr < 0 {
             slot.rr = made;
         }
-        slot.pins += 1;
+        if registration {
+            table.pins[index as usize] += 1;
+        }
         Some(slot.rr)
     } else {
         None
@@ -1730,49 +2830,102 @@ pub(super) fn pin(index: u16, source: u64) -> Result<i32, i64> {
     unlock();
     if made >= 0 && current != Some(made) {
         // Another thread made one meanwhile, or the object went.
-        unmark_hidden(made);
-        svc6(NR_CLOSE, made as u64, 0, 0, 0, 0, 0);
+        close_reader(made);
     }
-    current.filter(|&rr| rr >= 0).ok_or(-EBADF)
+    current.ok_or(-EBADF)
+}
+
+fn close_reader(reader: i32) {
+    if reader >= 0 {
+        unmark_hidden(reader);
+        svc6(NR_CLOSE, reader as u64, 0, 0, 0, 0, 0);
+    }
 }
 
 /// One registration of this process less; the object goes when nothing
 /// refers to it any more.
 pub(super) fn unpin(index: u16) {
+    finish(index, true);
+}
+
+/// Detach under LOCK, release outside. A completed operation can be the
+/// last holder of the entire object or just of its enrollment number.
+fn finish(index: u16, registration: bool) {
     if index as usize >= MAX_OBJ {
         return;
     }
     lock();
     // SAFETY: under LOCK.
-    let obj = unsafe { &mut (*TABLE.get()).objs[index as usize] };
-    let mut last = None;
-    if obj.pins != 0 {
-        obj.pins -= 1;
-        if obj.pins == 0 && obj.refs == 0 {
-            last = Some(*obj);
-            *obj = NO_OBJECT;
+    let table = unsafe { &mut *TABLE.get() };
+    let index = index as usize;
+    if registration {
+        if table.pins[index] == 0 {
+            unlock();
+            return;
         }
+        table.pins[index] -= 1;
+    } else if !table.loans[index].end_use() {
+        unlock();
+        return;
     }
+    let last = table.take_idle(index);
+    let reader = table.take_unused_reader(index);
     unlock();
     if let Some(obj) = last {
         release_obj(obj);
     }
+    close_reader(reader);
 }
 
-/// Pin an object a hand-over named with its handle (`take_over` of a set).
-pub(super) fn pin_handed(index: u16) -> bool {
+/// Prefer an observer already retained here, including one handed over by
+/// exec. SCM_RIGHTS can give several local objects the same identity.
+fn pin_existing(key: u64) -> Option<u16> {
+    if key == 0 {
+        return None;
+    }
     lock();
     // SAFETY: under LOCK.
-    let obj = unsafe { &mut (*TABLE.get()).objs[index as usize] };
-    let ok = obj.rr >= 0;
-    if ok {
-        obj.pins += 1;
+    let table = unsafe { &mut *TABLE.get() };
+    let found = table.objs.iter().position(|o| o.rr >= 0 && o.key == key);
+    if let Some(index) = found {
+        table.pins[index] += 1;
     }
     unlock();
-    ok
+    found.map(|index| index as u16)
+}
+
+/// A sharer added this identity to a set without adding a reader to this
+/// process. The registered number is just a hint, never authority to watch
+/// a new occupant. A surviving alias may be in the sparse extension.
+pub(super) fn pin_shared(key: u64, hint: u64) -> Result<Option<u16>, i64> {
+    if let Some(index) = pin_existing(key) {
+        return Ok(Some(index));
+    }
+    let Some(index) = find_key(key) else {
+        return Ok(None);
+    };
+    let mut source = if index_of(hint) == Some(index) {
+        Some(hint)
+    } else {
+        OBJ_OF
+            .iter()
+            .position(|slot| slot.load(Ordering::Acquire) == index)
+            .map(|n| n as u64)
+    };
+    if source.is_none() {
+        HIGH.each(MAX_NUMBER as u64, u64::MAX, |n, slot| {
+            if source.is_none() && high_index(slot.load(Ordering::Acquire)) == Some(index) {
+                source = Some(n);
+            }
+        });
+    }
+    // pin rechecks the number, slot and key on the same operation loan
+    // and again before publishing a newly retained reader.
+    pin(index, source.ok_or(-EAGAIN)?, key)?;
+    Ok(Some(index))
 }
 
 /// The handle of a live object (-1 when it has none).
-pub(super) fn handle(index: u16) -> i32 {
-    live(index).map_or(-1, |o| o.rr)
+pub(super) fn handle(index: u16, key: u64) -> i32 {
+    live(index).filter(|o| o.key == key).map_or(-1, |o| o.rr)
 }

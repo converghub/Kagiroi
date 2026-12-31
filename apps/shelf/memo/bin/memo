@@ -57,4 +57,4 @@ def build(window):
     return dressed(scroll, grow=True), box(state, count, down=False, gap=14)
 
 
-show("memo", "メモ", build, 620, 460, "textview { font-size: 17px; }")
+show("memo", "メモ", build, 620, 460, "textview { font-size: 18px; }", "#9888e8")

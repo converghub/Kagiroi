@@ -182,6 +182,41 @@ pub fn proc_kind(pid: u32) -> ShellProcessKindV1 {
     }
 }
 
+/// The processors programs run on, and the memory there is for them and what
+/// of it nobody has, in MiB.
+pub fn machine() -> Option<(u8, u32, u32)> {
+    const PAGES_PER_MIB: u64 = 256;
+    let facts = crate::runtime::launch_report::resource_facts()?;
+    let mib = |pages: u64| u32::try_from(pages / PAGES_PER_MIB).unwrap_or(u32::MAX);
+    // A service is given some of the processors, this one the first two:
+    // all of them are what the services have together.
+    let cores = [
+        spawn_policy::ORCHESTRATOROS_PID,
+        spawn_policy::DISPLAYOS_PID,
+        spawn_policy::STORAGEOS_PID,
+        spawn_policy::NETWORKOS_PID,
+        spawn_policy::DIAGNOSTICSOS_PID,
+    ]
+    .into_iter()
+    .filter_map(|pid| libos_common::scheduler::get_affinity(Some(pid)).ok())
+    .fold(facts.cpu_mask, |all, own| all | own.mask);
+    Some((
+        cores.count_ones() as u8,
+        mib(facts.user_pages_total),
+        mib(facts.user_pages_free.min(facts.user_pages_total)),
+    ))
+}
+
+/// How long all programs together ran in the last second, in thousandths of
+/// one processor; `None` where waits are counted with it (`cpu_usage`).
+pub fn busy() -> Option<u32> {
+    if cfg!(target_arch = "aarch64") {
+        crate::runtime::cpu_usage::busy_permille()
+    } else {
+        None
+    }
+}
+
 /// One share per measured program, in thousandths of a core. The
 /// AArch64 total_ticks field excludes waits (ProcStatEntryV1).
 pub fn cpu_usage(

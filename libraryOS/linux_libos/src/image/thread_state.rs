@@ -46,14 +46,9 @@ static REGISTRY: Global<Chunk<THREADS>> = Global::new(Chunk::new());
 /// (diagnostic; the call answered ENOMEM).
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 
-/// The calling thread's key: its thread pointer.
+/// TLS may be zero or shared by several live Linux threads.
 fn key() -> u64 {
-    let value: u64;
-    // SAFETY: reads this thread's EL0 thread pointer.
-    unsafe {
-        core::arch::asm!("mrs {}, tpidr_el0", out(reg) value, options(nomem, nostack, preserves_flags));
-    }
-    value
+    u64::from(super::task_id())
 }
 
 fn with<R>(f: impl FnOnce(&mut Chunk<THREADS>) -> R) -> R {
@@ -94,23 +89,22 @@ fn update(key: u64, change: &dyn Fn(Record) -> Record) -> bool {
     }
 }
 
-/// The calling thread exits (`exit`): its record leaves. A vfork child
-/// shares its parent's thread pointer and keeps it.
 pub(super) fn thread_exit() {
-    if super::clone::child().is_none() {
-        let key = key();
+    forget(super::task_id());
+}
+
+pub(super) fn forget(tid: u32) {
+    if tid != 0 {
         with(|table| {
-            let _ = table.set(key, Record::default());
+            let _ = table.set(u64::from(tid), Record::default());
         });
     }
 }
 
-/// In a fork child (one thread): another thread may have held the lock in
-/// flight, and only this thread's record is this process's.
-pub(super) fn after_fork() {
+/// The surviving record is the caller's on the parent side of fork.
+pub(super) fn after_fork(parent: u32) {
     LOCK.store(0, Ordering::Release);
-    let key = key();
-    with(|registry| registry.after_fork(key));
+    with(|registry| registry.after_fork(u64::from(parent), key()));
 }
 
 /// The calling thread's alternate stack (`ss_sp`, `ss_size`, `ss_flags`;
@@ -123,16 +117,6 @@ pub(super) fn altstack() -> [u64; 3] {
 /// `false`: no memory for the record (sigaltstack answers ENOMEM).
 pub(super) fn set_altstack(words: [u64; 3]) -> bool {
     update(key(), &|record| record.with_altstack(words))
-}
-
-/// The new thread's side of a clone (CLONE_VM, no CLONE_VFORK, its own
-/// thread pointer): a record of a thread that ended on the same block
-/// keeps no alternate stack for it.
-pub(super) fn forget_altstack() {
-    // Dropping a field never needs a slot.
-    // After __unmapself the Kernel may have completed exit directly.
-    // A recycled thread pointer must also lose the old rseq registration.
-    update(key(), &|old| old.without_rseq().without_altstack());
 }
 
 pub(super) fn owns(nr: u64) -> bool {

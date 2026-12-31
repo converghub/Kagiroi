@@ -467,7 +467,7 @@
       "name": "dawn-fido-launch-requires-isolated-python-and-fixed-arguments",
       "document_kind": "instruction_markdown",
       "trusted_helper_paths": [
-        "scripts/kagiroi_dawn_security_key.py@sha256:ab6754c79a070cbc94f58cfefb7deb6bd5e9025871b2771eda6de305f4ade4b6"
+        "scripts/kagiroi_dawn_security_key.py@sha256:a367aaa8751823c12ddb4a772f7389749f08b71b8dba150bd73e0f11ec19b6fa"
       ],
       "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --headless --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\" --timeout 600\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n/usr/bin/python3 -I -S -B scripts/other.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",
       "violations": [
@@ -489,10 +489,21 @@
       ]
     },
     {
+      "name": "dawn-fido-probe-rejects-previous-recorder",
+      "document_kind": "instruction_markdown",
+      "trusted_helper_paths": [
+        "scripts/kagiroi_dawn_security_key.py@sha256:479191711f1f5a5cfe0698d7c81754f09d88efa2b8b1717854fce768af2f3578"
+      ],
+      "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",
+      "violations": [
+        2
+      ]
+    },
+    {
       "name": "dawn-fido-probe-rejects-ambiguous-source-closure",
       "document_kind": "instruction_markdown",
       "trusted_helper_paths": [
-        "scripts/kagiroi_dawn_security_key.py@sha256:ab6754c79a070cbc94f58cfefb7deb6bd5e9025871b2771eda6de305f4ade4b6",
+        "scripts/kagiroi_dawn_security_key.py@sha256:a367aaa8751823c12ddb4a772f7389749f08b71b8dba150bd73e0f11ec19b6fa",
         "scripts/kagiroi_dawn_security_key.py@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       ],
       "markdown": "```sh\n/usr/bin/python3 -I -S -B scripts/kagiroi_dawn_security_key.py --probe-guest --vendor \"$USB_VENDOR_ID\" --product \"$USB_PRODUCT_ID\" --location \"$USB_LOCATION_ID\" --codex-native-package \"$CODEX_NATIVE_PACKAGE\" --desktop-disk \"$DESKTOP_DISK\"\n```\n",

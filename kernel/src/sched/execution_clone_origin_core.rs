@@ -92,6 +92,7 @@ pub struct ExecutionCloneOriginRecordV1 {
     pub lifecycle_slot_generation: u64,
     pub phase: ExecutionCloneOriginPhaseV1,
     vfork_child_tid: u32,
+    vfork_child_announced: bool,
     child_completion_seen: bool,
 }
 
@@ -190,6 +191,7 @@ impl<const CAPACITY: usize> ExecutionCloneOriginCoreV1<CAPACITY> {
             lifecycle_slot_generation,
             phase: ExecutionCloneOriginPhaseV1::CapturedClosed,
             vfork_child_tid: 0,
+            vfork_child_announced: false,
             child_completion_seen: false,
         });
         Ok(())
@@ -214,6 +216,23 @@ impl<const CAPACITY: usize> ExecutionCloneOriginCoreV1<CAPACITY> {
         }
         record.phase = ExecutionCloneOriginPhaseV1::Executing;
         Ok(record.capture)
+    }
+
+    /// The child of a vfork is about to run. It can ask for its parent before
+    /// the admission that parks the parent, which follows its publication. An
+    /// orphaned execution has no parent to find.
+    pub fn announce_vfork_child(
+        &mut self,
+        parent_pid: u32,
+        child_pid: u32,
+    ) -> Result<(), ExecutionCloneOriginErrorV1> {
+        let record = self.exact_parent_child_mut(parent_pid, child_pid)?;
+        match record.phase {
+            ExecutionCloneOriginPhaseV1::Executing => record.vfork_child_announced = true,
+            ExecutionCloneOriginPhaseV1::ExecutingOrphaned => {}
+            _ => return Err(ExecutionCloneOriginErrorV1::ReorderedTransition),
+        }
+        Ok(())
     }
 
     /// Admission resolves an executing capture: the parent resumes with the
@@ -344,8 +363,25 @@ impl<const CAPACITY: usize> ExecutionCloneOriginCoreV1<CAPACITY> {
         }
     }
 
-    /// The parent a vfork child keeps parked, if any.
+    /// The parent that waits for a vfork child, if any: from before the child
+    /// runs (`announce_vfork_child`) until its exec or exit.
     pub fn vfork_parent_of(&self, child_pid: u32) -> Option<u32> {
+        self.records.iter().flatten().find_map(|record| {
+            let waits = match record.phase {
+                ExecutionCloneOriginPhaseV1::VforkParked => true,
+                ExecutionCloneOriginPhaseV1::Executing => {
+                    record.vfork_child_announced && !record.child_completion_seen
+                }
+                _ => false,
+            };
+            (waits && record.capture.child_pid == child_pid).then_some(record.capture.parent_pid)
+        })
+    }
+
+    /// The parent the admission of a vfork child parked, which the child's
+    /// exec or exit releases (`release_vfork_parent`). A completion before
+    /// that is kept for the admission (`note_early_child_completion`).
+    pub fn parked_vfork_parent_of(&self, child_pid: u32) -> Option<u32> {
         self.records.iter().flatten().find_map(|record| {
             (record.phase == ExecutionCloneOriginPhaseV1::VforkParked
                 && record.capture.child_pid == child_pid)
@@ -621,6 +657,56 @@ mod tests {
             Ok(ExecutionCloneParentResumeV1::Errno(-12))
         );
         assert_eq!(core.occupied(), 0);
+    }
+
+    #[test]
+    fn a_vfork_child_finds_its_parent_from_before_it_runs_until_it_completes() {
+        let mut core = Core::new();
+        let captured = capture(20, 21);
+        let (parent, child) = (captured.parent_pid, captured.child_pid);
+        core.capture(captured, 0, 1).unwrap();
+        // Nothing runs before the creator has the permit.
+        assert_eq!(
+            core.announce_vfork_child(parent, child),
+            Err(ExecutionCloneOriginErrorV1::ReorderedTransition)
+        );
+        core.begin_execution(parent, child, 0, 1).unwrap();
+        core.announce_vfork_child(parent, child).unwrap();
+        assert_eq!(core.vfork_parent_of(child), Some(parent));
+        // Not parked yet: a release has to wait for the admission.
+        assert_eq!(core.parked_vfork_parent_of(child), None);
+        assert_eq!(core.admit(parent, child, 77, true), Ok(false));
+        assert_eq!(core.vfork_parent_of(child), Some(parent));
+        assert_eq!(core.parked_vfork_parent_of(child), Some(parent));
+        core.release_vfork_parent(parent, child).unwrap();
+        assert_eq!(core.vfork_parent_of(child), None);
+        core.take_parent_resume(parent).unwrap();
+
+        // A child that completed before the admission has no parent left, and
+        // the admission resumes it.
+        let early = capture(30, 31);
+        core.capture(early, 0, 2).unwrap();
+        core.begin_execution(early.parent_pid, early.child_pid, 0, 2)
+            .unwrap();
+        core.announce_vfork_child(early.parent_pid, early.child_pid)
+            .unwrap();
+        core.note_early_child_completion(early.child_pid);
+        assert_eq!(core.vfork_parent_of(early.child_pid), None);
+        assert_eq!(
+            core.admit(early.parent_pid, early.child_pid, 31, true),
+            Ok(true)
+        );
+        core.take_parent_resume(early.parent_pid).unwrap();
+
+        // A parent that exited while the child was built is not found.
+        let orphan = capture(40, 41);
+        core.capture(orphan, 0, 3).unwrap();
+        core.begin_execution(orphan.parent_pid, orphan.child_pid, 0, 3)
+            .unwrap();
+        core.retire_exited_parent(orphan.parent_pid).unwrap();
+        core.announce_vfork_child(orphan.parent_pid, orphan.child_pid)
+            .unwrap();
+        assert_eq!(core.vfork_parent_of(orphan.child_pid), None);
     }
 
     #[test]

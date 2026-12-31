@@ -399,7 +399,7 @@ fn a_note_written_and_saved_is_there_after_a_restart_and_can_go_on() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("first line\nsecond line").key(Key::Save);
     assert_eq!(
-        desk.kept("Memo", false),
+        desk.kept("無題", false),
         Some((1, "first line\nsecond line".into()))
     );
     // Saving again without a change makes no version.
@@ -412,7 +412,7 @@ fn a_note_written_and_saved_is_there_after_a_restart_and_can_go_on() {
         .typed(" more")
         .key(Key::Save);
     assert_eq!(
-        desk.kept("Memo", false),
+        desk.kept("無題", false),
         Some((2, "first line\nsecond line more".into()))
     );
 }
@@ -423,10 +423,10 @@ fn text_not_saved_is_kept_after_a_pause_and_offered_after_a_restart() {
     desk.typed("saved").key(Key::Save).typed(" and not");
     assert_eq!(desk.editor.observable_draft(), None);
     desk.pass(1_000);
-    assert!(desk.index().titled("Memo").unwrap().draft.is_none());
+    assert!(desk.index().titled("無題").unwrap().draft.is_none());
     desk.pass(3_000);
-    assert_eq!(desk.kept("Memo", false), Some((1, "saved".into())));
-    assert_eq!(desk.kept("Memo", true), Some((1, "saved and not".into())));
+    assert_eq!(desk.kept("無題", false), Some((1, "saved".into())));
+    assert_eq!(desk.kept("無題", true), Some((1, "saved and not".into())));
     let (_, revision) = desk.editor.observable_draft().expect("confirmed autosave");
     assert_eq!(revision, desk.editor.active_position().0);
     let disk = desk.disk.clone();
@@ -435,7 +435,7 @@ fn text_not_saved_is_kept_after_a_pause_and_offered_after_a_restart() {
     let mut desk = Desk::opened(disk.clone());
     desk.key(Key::Escape);
     assert_eq!(desk.text(), "saved");
-    assert!(desk.index().titled("Memo").unwrap().draft.is_none());
+    assert!(desk.index().titled("無題").unwrap().draft.is_none());
     desk.key(Key::Undo);
     assert_eq!(desk.text(), "saved and not");
     // Enter keeps it, unsaved, and a save makes it the next version.
@@ -443,8 +443,8 @@ fn text_not_saved_is_kept_after_a_pause_and_offered_after_a_restart() {
     desk.key(Key::Enter);
     assert_eq!(desk.text(), "saved and not");
     desk.key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((2, "saved and not".into())));
-    assert!(desk.index().titled("Memo").unwrap().draft.is_none());
+    assert_eq!(desk.kept("無題", false), Some((2, "saved and not".into())));
+    assert!(desk.index().titled("無題").unwrap().draft.is_none());
     // Typing on is an answer too, and loses nothing.
     let mut desk = Desk::opened(disk);
     desk.key(Key::End).typed("!");
@@ -455,9 +455,9 @@ fn text_not_saved_is_kept_after_a_pause_and_offered_after_a_restart() {
 fn autosave_waits_for_quiet_but_keeps_the_original_hard_limit() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("draft").pass(2_999);
-    assert_eq!(desk.kept("Memo", true), None);
+    assert_eq!(desk.kept("無題", true), None);
     desk.pass(1);
-    assert_eq!(desk.kept("Memo", true), Some((0, "draft".into())));
+    assert_eq!(desk.kept("無題", true), Some((0, "draft".into())));
 
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("a");
@@ -465,9 +465,9 @@ fn autosave_waits_for_quiet_but_keeps_the_original_hard_limit() {
         desk.pass(1_990).typed("a");
     }
     desk.pass(1_999);
-    assert_eq!(desk.kept("Memo", true), None);
+    assert_eq!(desk.kept("無題", true), None);
     desk.pass(1);
-    assert_eq!(desk.kept("Memo", true), Some((0, "aaaaaaaaaa".into())));
+    assert_eq!(desk.kept("無題", true), Some((0, "aaaaaaaaaa".into())));
 }
 
 #[test]
@@ -475,10 +475,10 @@ fn a_timer_tick_does_not_delay_an_explicit_save() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("a");
     desk.pass(3_300);
-    assert_eq!(desk.kept("Memo", true), Some((0, "a".into())));
+    assert_eq!(desk.kept("無題", true), Some((0, "a".into())));
     desk.typed("b");
     desk.pass(500).key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((1, "ab".into())));
+    assert_eq!(desk.kept("無題", false), Some((1, "ab".into())));
 }
 
 #[test]
@@ -487,13 +487,13 @@ fn typing_without_a_pause_is_kept_every_so_often_and_a_new_note_is_kept_unsaved(
     for _ in 0..12 {
         desk.typed("word ").pass(2_000);
     }
-    let (version, text) = desk.kept("Memo", true).unwrap();
+    let (version, text) = desk.kept("無題", true).unwrap();
     assert_eq!(version, 0);
     assert!(text.starts_with("word word ") && text.len() >= 50);
     // It is listed as what it is, and let go of on request.
     let mut desk = Desk::opened(desk.disk);
     desk.key(Key::Escape);
-    assert!(desk.index().titled("Memo").is_none());
+    assert!(desk.index().titled("無題").is_none());
 }
 
 #[test]
@@ -502,7 +502,7 @@ fn closing_or_leaving_keeps_what_is_unsaved_at_once() {
     desk.typed("half a thought");
     desk.editor.keep_unsaved(true, desk.now);
     desk.settle();
-    assert_eq!(desk.kept("Memo", true), Some((0, "half a thought".into())));
+    assert_eq!(desk.kept("無題", true), Some((0, "half a thought".into())));
     // Nothing changed since: it is not written again.
     desk.editor.keep_unsaved(true, desk.now);
     assert!(desk.editor.take_effects().is_empty());
@@ -528,7 +528,7 @@ fn a_save_that_does_not_work_out_is_never_shown_as_saved() {
             desk.editor.with_scene(|scene| scene.state),
             view::State::Saved(2)
         );
-        assert_eq!(desk.kept("Memo", false), Some((2, "text more".into())));
+        assert_eq!(desk.kept("無題", false), Some((2, "text more".into())));
     }
 }
 
@@ -551,9 +551,9 @@ fn the_last_saved_version_remains_readable_while_new_text_can_still_be_kept() {
     assert_eq!(desk.index(), index);
     desk.pass(4_000);
     assert_eq!(desk.index().generation, 0);
-    assert_eq!(desk.kept("Memo", false), Some((u32::MAX, "last".into())));
+    assert_eq!(desk.kept("無題", false), Some((u32::MAX, "last".into())));
     assert_eq!(
-        desk.kept("Memo", true),
+        desk.kept("無題", true),
         Some((u32::MAX, "last draft".into()))
     );
 
@@ -561,9 +561,9 @@ fn the_last_saved_version_remains_readable_while_new_text_can_still_be_kept() {
     later.key(Key::Enter);
     assert_eq!(later.text(), "last draft");
     later.key(Key::Save);
-    assert_eq!(later.kept("Memo", false), Some((u32::MAX, "last".into())));
+    assert_eq!(later.kept("無題", false), Some((u32::MAX, "last".into())));
     assert_eq!(
-        later.kept("Memo", true),
+        later.kept("無題", true),
         Some((u32::MAX, "last draft".into()))
     );
 }
@@ -573,17 +573,17 @@ fn a_note_changed_elsewhere_is_not_written_over_unasked() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("mine").key(Key::Save).typed("!");
     let add = Job::Add {
-        title: "Memo".into(),
+        title: "無題".into(),
         line: "theirs".into(),
     };
     desk.store.request(engine::Asker::Memo, add).unwrap();
     desk.settle();
     desk.key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((2, "mine\ntheirs\n".into())));
+    assert_eq!(desk.kept("無題", false), Some((2, "mine\ntheirs\n".into())));
     let other = desk.disk.clone();
     // Enter saves this text over it, Esc shows the other.
     desk.key(Key::Enter);
-    assert_eq!(desk.kept("Memo", false), Some((3, "mine!".into())));
+    assert_eq!(desk.kept("無題", false), Some((3, "mine!".into())));
     desk.disk = other;
     desk.store = Store::new();
     desk.typed("?").key(Key::Save).key(Key::Escape);
@@ -612,7 +612,7 @@ fn what_a_command_changes_shows_in_the_window_and_costs_nothing_typed_there() {
         desk.settle();
     };
     let add = |line: &str| Job::Add {
-        title: "Memo".into(),
+        title: "無題".into(),
         line: line.into(),
     };
     command(&mut desk, add("two"));
@@ -623,12 +623,12 @@ fn what_a_command_changes_shows_in_the_window_and_costs_nothing_typed_there() {
     assert!(desk.text().contains('!'));
     // So it does when the note goes to the trash; saved, it is a new one.
     let trash = || Job::Trash {
-        doc: Which::Titled("Memo".into()),
+        doc: Which::Titled("無題".into()),
     };
     command(&mut desk, trash());
     let text = desk.text();
     desk.key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((1, text)));
+    assert_eq!(desk.kept("無題", false), Some((1, text)));
     // Without, the window goes on to another note.
     command(&mut desk, trash());
     assert_eq!(desk.text(), "");
@@ -645,13 +645,13 @@ fn notes_are_made_named_deleted_and_brought_back_from_the_list() {
             .map(|entry| entry.title.clone())
             .collect()
     };
-    assert_eq!(titles(&desk), ["Memo 2", "Memo"]);
+    assert_eq!(titles(&desk), ["無題 2", "無題"]);
     // Ctrl+R names the shown note, Japanese names included.
     desk.key(Key::Rename)
         .key(Key::KillStart)
         .typed("買い物")
         .key(Key::Enter);
-    assert_eq!(titles(&desk), ["買い物", "Memo"]);
+    assert_eq!(titles(&desk), ["買い物", "無題"]);
     // Ctrl+O lists them; Enter opens the chosen one.
     desk.key(Key::List).key(Key::Down).key(Key::Enter);
     assert_eq!(desk.text(), "one");
@@ -661,7 +661,7 @@ fn notes_are_made_named_deleted_and_brought_back_from_the_list() {
     assert_eq!(desk.text(), "two");
     // Ctrl+Z in the list brings it back, and shows it.
     desk.key(Key::List).key(Key::Undo);
-    assert_eq!(titles(&desk), ["Memo", "買い物"]);
+    assert_eq!(titles(&desk), ["無題", "買い物"]);
     // For good only from the trash, and only when it is confirmed.
     desk.key(Key::Home).key(Key::Delete);
     desk.key(Key::End).key(Key::Delete).key(Key::Escape);
@@ -701,20 +701,20 @@ fn the_list_beside_the_text_marks_the_note_that_is_shown() {
     desk.key(Key::List).key(Key::Tab);
     assert_eq!(
         marked(&mut desk),
-        ("Memo".into(), true, vec!["Memo".into()])
+        ("無題".into(), true, vec!["無題".into()])
     );
     desk.key(Key::New);
-    let both = || vec![String::from("Memo 2"), String::from("Memo")];
-    assert_eq!(marked(&mut desk), ("Memo 2".into(), true, both()));
+    let both = || vec![String::from("無題 2"), String::from("無題")];
+    assert_eq!(marked(&mut desk), ("無題 2".into(), true, both()));
     desk.typed("two");
-    assert_eq!(marked(&mut desk), ("Memo 2".into(), true, both()));
+    assert_eq!(marked(&mut desk), ("無題 2".into(), true, both()));
     desk.editor.keep_unsaved(true, desk.now);
     desk.settle();
-    assert_eq!(marked(&mut desk), ("Memo 2".into(), true, both()));
+    assert_eq!(marked(&mut desk), ("無題 2".into(), true, both()));
     // With the keyboard on the list too: `n` makes a note there.
     desk.key(Key::List).key(Key::End).key(Key::Char('n'));
     let (title, shown, names) = marked(&mut desk);
-    assert_eq!((title.as_str(), shown, names.len()), ("Memo 3", true, 3));
+    assert_eq!((title.as_str(), shown, names.len()), ("無題 3", true, 3));
 }
 
 /// Presses "削除" under the list.
@@ -750,7 +750,7 @@ fn deleting_a_note_that_is_not_on_the_disk_leaves_the_others_alone() {
     press_delete(&mut desk);
     assert_eq!(
         marked(&mut desk),
-        ("Memo".into(), true, vec!["Memo".into()])
+        ("無題".into(), true, vec!["無題".into()])
     );
     assert_eq!(desk.text(), "one");
     assert_eq!(desk.index().trash().count(), 0);
@@ -769,10 +769,10 @@ fn a_note_that_comes_back_from_the_trash_is_marked() {
     desk.key(Key::Undo);
     assert_eq!(desk.index().trash().count(), 0);
     let (title, shown, _) = marked(&mut desk);
-    assert_eq!((title.as_str(), shown), ("Memo 2", true));
+    assert_eq!((title.as_str(), shown), ("無題 2", true));
     press_delete(&mut desk);
     let live: Vec<String> = desk.index().live().map(|e| e.title.clone()).collect();
-    assert_eq!(live, ["Memo"]);
+    assert_eq!(live, ["無題"]);
     assert_eq!(desk.key(Key::Escape).text(), "one");
 }
 
@@ -816,11 +816,11 @@ fn a_question_goes_away_with_its_note() {
         asked(&mut desk).as_deref(),
         Some("未保存の文が残っています")
     );
-    desk.editor.open(Some("Memo"), desk.now);
+    desk.editor.open(Some("無題"), desk.now);
     desk.settle();
     assert_eq!(asked(&mut desk), None);
     assert_eq!(desk.text(), "one");
-    assert_eq!(desk.kept("Memo 2", true).unwrap().1, "two");
+    assert_eq!(desk.kept("無題 2", true).unwrap().1, "two");
 }
 
 /// A save that ran into another version asks about its own note only, and
@@ -846,7 +846,7 @@ fn a_save_that_met_another_version_asks_beside_its_own_note() {
             _ => None,
         })
         .unwrap();
-    desk.editor.open(Some("Memo"), desk.now);
+    desk.editor.open(Some("無題"), desk.now);
     desk.settle();
     let news = News::Failed {
         asker: ASKER,
@@ -857,7 +857,7 @@ fn a_save_that_met_another_version_asks_beside_its_own_note() {
     desk.settle();
     assert_eq!(asked(&mut desk), None);
     assert_eq!(desk.text(), "one");
-    desk.editor.open(Some("Memo 2"), desk.now);
+    desk.editor.open(Some("無題 2"), desk.now);
     desk.settle();
     assert_eq!(
         asked(&mut desk).as_deref(),
@@ -865,7 +865,7 @@ fn a_save_that_met_another_version_asks_beside_its_own_note() {
     );
     desk.key(Key::Enter);
     assert_eq!(asked(&mut desk), None);
-    assert_eq!(desk.kept("Memo 2", false).unwrap().1, "two!");
+    assert_eq!(desk.kept("無題 2", false).unwrap().1, "two!");
 }
 
 /// What of the window's own words is not Japanese: words of Latin letters
@@ -948,7 +948,7 @@ fn what_the_window_says_is_japanese_and_its_questions_fit() {
     desk.key(Key::Enter);
     look_at(&mut desk);
     // What the disk refuses, and a note that something else saved meanwhile.
-    let which = || Which::Titled("Memo".into());
+    let which = || Which::Titled("無題".into());
     for job in [
         Job::List,
         Job::Read {
@@ -975,7 +975,7 @@ fn what_the_window_says_is_japanese_and_its_questions_fit() {
     said.dedup();
     for text in &said {
         assert!(
-            foreign_words(text, &["Memo 2", "Memo"]).is_empty(),
+            foreign_words(text, &["無題 2", "無題"]).is_empty(),
             "{text}"
         );
     }
@@ -984,7 +984,7 @@ fn what_the_window_says_is_japanese_and_its_questions_fit() {
         "ゴミ箱に入れました",
         "元に戻しました",
         "完全に消しました",
-        "名前を「Memo 2」に変えました",
+        "名前を「無題 2」に変えました",
         "変更はありません（保存済み v2）",
         "未保存あり  v1",
         "ゴミ箱の中です。開くには「元に戻す」を押してください",
@@ -1029,10 +1029,10 @@ fn unsaved_text_of_one_note_stays_while_another_is_shown() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("one").key(Key::Save).typed(" unsaved");
     desk.key(Key::New).typed("two").key(Key::Save);
-    desk.editor.open(Some("Memo"), desk.now);
+    desk.editor.open(Some("無題"), desk.now);
     desk.settle();
     assert_eq!(desk.text(), "one unsaved");
-    assert_eq!(desk.kept("Memo", false), Some((1, "one".into())));
+    assert_eq!(desk.kept("無題", false), Some((1, "one".into())));
     // A name nothing has makes a new note with it.
     desk.editor.open(Some("fresh"), desk.now);
     desk.settle();
@@ -1196,7 +1196,7 @@ fn a_long_text_scrolls_with_the_caret_and_the_wheel() {
     let mut desk = Desk::opened(BTreeMap::new());
     let long: String = (0..400).map(|n| format!("line {n}\n")).collect();
     desk.key(Key::Paste(long.clone())).key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((1, long)));
+    assert_eq!(desk.kept("無題", false), Some((1, long)));
     desk.draw();
     let end = desk.pixels.clone();
     desk.editor.wheel(desk.size.0 / 2, 100, -3);
@@ -1264,7 +1264,7 @@ fn the_window_can_be_looked_at() {
         .typed("second note")
         .key(Key::Save);
     desk.key(Key::New).typed("not saved").pass(4_000);
-    desk.editor.open(Some("Memo"), desk.now);
+    desk.editor.open(Some("無題"), desk.now);
     desk.settle();
     let mut shots = Vec::new();
     for (name, look) in [("dark", DARK), ("light", LIGHT)] {
@@ -1300,7 +1300,7 @@ fn the_window_can_be_looked_at() {
     desk.draw();
     shots.push(("dark-compose".into(), desk.pixels.clone()));
     let mut desk = Desk::opened(desk.disk);
-    desk.editor.open(Some("Memo 3"), desk.now);
+    desk.editor.open(Some("無題 3"), desk.now);
     desk.settle();
     desk.draw();
     shots.push(("dark-recovered".into(), desk.pixels.clone()));
@@ -1331,7 +1331,7 @@ fn edits_during_an_external_reload_keep_their_original_base() {
         .request(
             engine::Asker::Terminal(0),
             Job::Add {
-                title: "Memo".into(),
+                title: "無題".into(),
                 line: "two".into(),
             },
         )
@@ -1343,9 +1343,9 @@ fn edits_during_an_external_reload_keep_their_original_base() {
     assert_eq!(desk.text(), "one!");
     assert!(desk.editor.has_unsaved());
     desk.key(Key::Save);
-    assert_eq!(desk.kept("Memo", false), Some((2, "one\ntwo\n".into())));
+    assert_eq!(desk.kept("無題", false), Some((2, "one\ntwo\n".into())));
     desk.key(Key::Enter);
-    assert_eq!(desk.kept("Memo", false), Some((3, "one!".into())));
+    assert_eq!(desk.kept("無題", false), Some((3, "one!".into())));
 }
 
 #[test]
@@ -1373,7 +1373,7 @@ fn save_during_the_first_draft_index_write_uses_the_assigned_id() {
     desk.editor.key(Key::Save, false, desk.now);
     desk.store.answered(Answer::Saved);
     desk.settle();
-    assert_eq!(desk.kept("Memo", false), Some((1, "draft!".into())));
+    assert_eq!(desk.kept("無題", false), Some((1, "draft!".into())));
     assert!(!desk.editor.has_unsaved());
 }
 
@@ -1385,7 +1385,7 @@ fn recovered_draft_cannot_overwrite_a_newer_saved_version_without_confirmation()
         .request(
             engine::Asker::Terminal(0),
             Job::Add {
-                title: "Memo".into(),
+                title: "無題".into(),
                 line: "terminal".into(),
             },
         )
@@ -1395,12 +1395,12 @@ fn recovered_draft_cannot_overwrite_a_newer_saved_version_without_confirmation()
     let mut desk = Desk::opened(desk.disk);
     desk.key(Key::Enter).key(Key::Save);
     assert_eq!(
-        desk.kept("Memo", false),
+        desk.kept("無題", false),
         Some((2, "first\nterminal\n".into()))
     );
     assert!(desk.editor.has_unsaved());
     desk.key(Key::Enter);
-    assert_eq!(desk.kept("Memo", false), Some((3, "first locally".into())));
+    assert_eq!(desk.kept("無題", false), Some((3, "first locally".into())));
 }
 
 #[test]
@@ -1455,7 +1455,7 @@ fn renaming_a_note_waits_for_its_first_disk_id() {
                 desk.kept("renamed", false),
                 Some((version, "first!".into()))
             );
-            assert!(desk.index().titled("Memo").is_none());
+            assert!(desk.index().titled("無題").is_none());
             assert!(!desk.editor.has_unsaved());
         }
     }
@@ -1465,7 +1465,7 @@ fn renaming_a_note_waits_for_its_first_disk_id() {
 fn a_late_keep_for_another_id_cannot_attach_itself_to_a_new_note() {
     let mut desk = Desk::opened(BTreeMap::new());
     desk.typed("first").key(Key::Save);
-    let id = desk.index().titled("Memo").unwrap().id;
+    let id = desk.index().titled("無題").unwrap().id;
     desk.key(Key::New).typed("second");
     desk.editor.keep_unsaved(true, desk.now);
     desk.editor.told(
@@ -1478,8 +1478,8 @@ fn a_late_keep_for_another_id_cannot_attach_itself_to_a_new_note() {
     );
     desk.editor.key(Key::Save, false, desk.now);
     desk.settle();
-    assert_eq!(desk.kept("Memo", false), Some((1, "first".into())));
-    assert_eq!(desk.kept("Memo 2", false), Some((1, "second".into())));
+    assert_eq!(desk.kept("無題", false), Some((1, "first".into())));
+    assert_eq!(desk.kept("無題 2", false), Some((1, "second".into())));
 }
 
 #[test]
@@ -1602,7 +1602,7 @@ fn next_pending_wraps_to_duplicate_labels_and_toggle_survives_a_restart() {
     desk.editor
         .with_scene(|s| assert_eq!(s.text.iter().collect::<String>(), start));
     desk.key(Key::Redo).pass(4000);
-    assert_eq!(desk.kept("Memo", true).unwrap().1, changed);
+    assert_eq!(desk.kept("無題", true).unwrap().1, changed);
     desk.key(Key::Save);
     let mut reopened = Desk::opened(desk.disk);
     assert_eq!(reopened.text(), changed);
@@ -1749,7 +1749,7 @@ fn cpp_input_must_be_an_explicit_second_buffer_for_each_run() {
     desk.editor.with_scene(|s| {
         assert_eq!(
             s.cpp_input.unwrap(),
-            format!("標準入力  {} B    Memo", text.len())
+            format!("標準入力  {} B    無題", text.len())
         );
         assert!(s.cpp_detail.unwrap().contains("#1  入力は全文（未保存）"));
     });
@@ -1757,7 +1757,7 @@ fn cpp_input_must_be_an_explicit_second_buffer_for_each_run() {
     desk.press(92, 538, 1);
     assert!(!desk.draw().is_empty());
     desk.editor.with_scene(|s| {
-        assert!(s.cpp_input.unwrap().ends_with("Memo 2"));
+        assert!(s.cpp_input.unwrap().ends_with("無題 2"));
     });
     desk.shift(Key::Tab).pass(4100);
     desk.key(Key::Enter);
@@ -1795,7 +1795,7 @@ fn cpp_input_obeys_the_smaller_memo_storage_limit_before_transport() {
     });
     desk.key(Key::Tab).key(Key::Enter);
     assert_eq!(desk.inputs, [Some(large.clone())]);
-    assert_eq!(desk.kept("Memo", false), Some((1, large)));
+    assert_eq!(desk.kept("無題", false), Some((1, large)));
 }
 
 #[test]
@@ -1808,7 +1808,7 @@ fn cpp_cancels_on_switch_even_when_returning_to_the_same_source_and_caret() {
             .key(Key::New)
             .typed("作業照合")
             .key(Key::Save);
-        desk.editor.open(Some("Memo"), desk.now);
+        desk.editor.open(Some("無題"), desk.now);
         desk.settle();
         desk.key(Key::RunCpp).press(15, 540, 1);
         let row = |desk: &mut Desk, title: &str| {
@@ -1826,7 +1826,7 @@ fn cpp_cancels_on_switch_even_when_returning_to_the_same_source_and_caret() {
         desk.editor
             .with_scene(|s| assert_eq!(s.cpp_detail, Some("#2  入力は全文（保存済み）")));
         desk.key(Key::Tab);
-        let to_input = row(&mut desk, "Memo 2");
+        let to_input = row(&mut desk, "無題 2");
         desk.press(87, to_input, 1);
         let still_pending = desk.editor.with_scene(|s| {
             assert_eq!(s.text.iter().collect::<String>(), "作業照合");
@@ -1837,7 +1837,7 @@ fn cpp_cancels_on_switch_even_when_returning_to_the_same_source_and_caret() {
         } else {
             desk.key(Key::Tab);
         }
-        let back = row(&mut desk, "Memo");
+        let back = row(&mut desk, "無題");
         desk.press(87, back, 1);
         desk.editor
             .with_scene(|s| assert_eq!(s.text.iter().collect::<String>(), "int main(){}"));
@@ -1862,12 +1862,12 @@ fn cpp_never_sends_a_second_buffer_changed_during_confirmation() {
         .typed("int main(){}");
     desk.key(Key::RunCpp).key(Key::Tab);
     desk.editor
-        .with_scene(|s| assert!(s.cpp_input.unwrap().ends_with("Memo")));
+        .with_scene(|s| assert!(s.cpp_input.unwrap().ends_with("無題")));
     desk.store
         .request(
             engine::Asker::Memo,
             Job::Add {
-                title: "Memo".into(),
+                title: "無題".into(),
                 line: "changed".into(),
             },
         )

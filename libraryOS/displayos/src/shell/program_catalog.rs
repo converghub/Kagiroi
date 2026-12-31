@@ -6,7 +6,7 @@
 //! the rest read there and then.
 
 use super::program_list::{self, App, Program, Record};
-use crate::ui::shell::{ShellCommandV1, ShellOfferV1};
+use crate::ui::shell::{ShellCommandV1, ShellInstalledV1, ShellOfferV1};
 use crate::util::sync::Mutex;
 use alloc::boxed::Box;
 use alloc::format;
@@ -145,10 +145,10 @@ pub(crate) fn offered() -> &'static [ShellOfferV1] {
 
 /// The programs of the package store: what each is called, and the line that
 /// opens it. One whose name can not be shown goes by its line's last word.
-pub(crate) fn set_installed(programs: &[(String, String)]) {
+pub(crate) fn set_installed(programs: &[ShellInstalledV1]) {
     let installed: Vec<ShellOfferV1> = programs
         .iter()
-        .filter_map(|(title, line)| {
+        .filter_map(|ShellInstalledV1 { title, line, .. }| {
             offer(title, line).or_else(|| offer(line.rsplit(' ').next()?, line))
         })
         .collect();

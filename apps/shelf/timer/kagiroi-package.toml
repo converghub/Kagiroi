@@ -1,12 +1,13 @@
 format = "kagiroi-package-v1"
 name = "timer"
-version = "1.0"
+version = "1.1"
 kind = "elf"
 arch = "aarch64"
 runtime = "linux"
 apply = "next-launch"
 layout = "prefix"
 about = "1 分から 1 時間まで。閉じても、残り時間は続きます"
+news = "棚の絵と同じ、光の粒の見た目になりました"
 
 [source]
 type = "local-dev"
@@ -15,6 +16,7 @@ type = "local-dev"
 path = "bin/timer"
 command = "timer"
 app = "タイマー"
+icon = "share/icon.png"
 
 [caps]
 display = true

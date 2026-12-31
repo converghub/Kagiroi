@@ -68,7 +68,8 @@ class DevelopmentCommands(unittest.TestCase):
                 patch.object(cycle, "merge_preview", return_value={"guest_preparations":[]}) as preview, \
                 patch.object(cycle, "prepare_futex_workspace") as futex, \
                 patch.object(cycle, "prepare_archive_exec") as archive_exec, \
-                patch.object(cycle, "prepare_dawn_shared") as dawn:
+                patch.object(cycle, "prepare_dawn_shared") as dawn, \
+                patch.object(cycle, "prepare_linux_abi") as linux_abi:
             cycle.prepare_guests(args, "gen")
             diff.assert_not_called()
             preview.return_value = {"guest_preparations":["archive-exec"]}
@@ -77,10 +78,96 @@ class DevelopmentCommands(unittest.TestCase):
             archive_exec.assert_called_once_with("base", "gen", {"a", "b"}, merge_gates=True)
             futex.assert_not_called()
             dawn.assert_not_called()
+            linux_abi.assert_not_called()
+            preview.return_value = {"guest_preparations":["linux-abi"]}
+            cycle.prepare_guests(args, "gen")
+            linux_abi.assert_called_once_with("base", "gen", {"a", "b"})
+            archive_exec.assert_called_once()
             preview.return_value = {"guest_preparations":["unknown"]}
             cycle.prepare_guests(args, "gen")
             futex.assert_called_once()
             dawn.assert_called_once()
+            self.assertEqual(linux_abi.call_count, 2)
+
+    def test_shelf_capture_requires_its_own_recipe_and_respects_the_merge_plan(self):
+        args = cycle.argparse.Namespace(base="base", merge_preview="plan", merge_gates=True)
+        with patch.object(cycle, "checked_head", return_value="head"), \
+                patch.object(cycle, "git", return_value="apps/hello_world/src/main.rs") as diff, \
+                patch.object(cycle, "merge_preview", return_value={"guest_preparations":["shelf-trial"]}) as plan, \
+                patch.object(cycle, "prepare_desktop_witness") as trial:
+            cycle.prepare_guests(args, "gen")
+            trial.assert_not_called()
+            diff.return_value = "apps/shelf/memo/bin/memo"
+            cycle.prepare_guests(args, "gen")
+            trial.assert_called_once_with("base", "gen", "shelf-trial", "scripts/kagiroi_shelf_trial.py",
+                                          "Shelf installation and removal")
+            plan.return_value = {"guest_preparations":[]}
+            cycle.prepare_guests(args, "gen")
+            trial.assert_called_once()
+
+    def test_a_second_attempt_on_the_same_source_builds_its_image_again(self):
+        # A later step of the first attempt replaces the image on disk. The kept
+        # result of the first build must not stand for it in the second.
+        stopped = subprocess.CalledProcessError(1, "build")
+        with tempfile.TemporaryDirectory() as folder, patch.object(cycle, "ROOT", Path(folder)), \
+                patch.object(cycle.subprocess, "run", side_effect=stopped) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            for _ in range(2):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    cycle.prepare_fixed_hello("base", "gen", "archive-exec", "archive-exec-probe")
+            builds = [list(map(str, call.args[0])) for call in run.call_args_list]
+            self.assertEqual(len(builds), 2)
+            places = [argv[argv.index("--artifact-dir") + 1] for argv in builds]
+            self.assertNotEqual(*places)
+            for argv, place in zip(builds, places):
+                # The broker's own option, and a place that this attempt owns.
+                self.assertLess(argv.index("--artifact-dir"), argv.index("--"))
+                self.assertTrue((Path(place).parent / "build.log").is_file())
+                self.assertEqual(argv[-1], "build-all")
+
+    def test_linux_conditions_are_measured_once_for_the_sources_they_run(self):
+        generation = "sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            area = repo / "out/review/linux-abi"
+            locator = area / ("a" * 64 + ".json")
+            calls = []
+
+            def measure(command, **options):
+                calls.append(command)
+                work = command[6]
+                self.assertEqual(command, ["python3", "-I", "-S", "-B", "apps/abi_resolver/live_witness.py",
+                                           "prepare", work, "--generation", generation])
+                self.assertEqual(work.parent, area)
+                self.assertEqual(options["cwd"], repo)
+                if self.code == 0:
+                    (work / "witness.json").write_bytes(b"{}")
+                return subprocess.CompletedProcess(command, self.code)
+
+            with patch.object(cycle, "ROOT", repo), patch.object(cycle, "revision", return_value="b" * 40), \
+                    patch.object(cycle, "source", return_value=generation) as current, \
+                    patch.object(cycle.subprocess, "run", side_effect=measure), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.code = 0
+                for paths in ({"libraryOS/linux_libos/src/image/exec.rs"}, {"libraryOS/vfs/src/lib.rs"},
+                              {"libraryOS/linux_libos/src/x86_64.rs"}, {"apps/abi_resolver/evolve.py"}):
+                    cycle.prepare_linux_abi("base", generation, paths)
+                self.assertEqual(calls, [])
+                # A failed comparison or a source that moved on publishes nothing.
+                self.code = 1
+                with self.assertRaisesRegex(ValueError, "Linux ARM64 conditions"):
+                    cycle.prepare_linux_abi("base", generation, {"libraryOS/vfs/src/backend.rs"})
+                self.code = 0
+                current.return_value = "sha256:" + "c" * 64
+                with self.assertRaisesRegex(ValueError, "source changed"):
+                    cycle.prepare_linux_abi("base", generation, {"libraryOS/ioos/src/pkg_store.rs"})
+                self.assertFalse(locator.exists())
+                current.return_value = generation
+                cycle.prepare_linux_abi("base", generation, {"libraryOS/linux_libos/src/image/epoll.rs"})
+            self.assertEqual(len(calls), 3)
+            record = json.loads(locator.read_text())
+            self.assertEqual(record, {"attempt": calls[-1][6].name, "base": "b" * 40, "source": generation,
+                                      "witness_sha256": cycle.hashlib.sha256(b"{}").hexdigest()})
 
     def test_broker_publication_identifies_the_functional_local_pass(self):
         from copy import deepcopy
@@ -688,6 +775,140 @@ class DevelopmentCommands(unittest.TestCase):
             b"assigning TGSI\n",
         ])
 
+    def test_offline_measurement_does_not_consume_a_concurrent_boot_record(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(recorder, "ROOT", Path(tmp).resolve()), \
+                patch.object(recorder.time, "time_ns", return_value=100_000_000):
+            root = recorder.ROOT
+            out = root / "out/review/current"
+            local = out / "logs"
+            shared = root / "out/logs"
+            for directory in (local, shared):
+                directory.mkdir(parents=True)
+            (out / "run.log").write_text(f"serial-fifo: reader start ({root}/out/run/serial-run-42-100000.out)\n")
+            checker = recorder.BootstrapStop(out, local)
+            name = "serial.fifo-42-100000.log"
+            (shared / name).write_bytes(recorder.BootstrapStop.STOP + b"\n")
+            checker.check()
+            (local / name).write_bytes(recorder.BootstrapStop.STOP + b"\n")
+            with self.assertRaises(recorder.RecordError):
+                checker.check()
+
+    def test_offline_measurement_is_bounded_by_the_flight_and_deadline(self):
+        class Flight:
+            code = None
+
+            def poll(self):
+                return self.code
+
+        flight = Flight()
+        ticks = iter([False, True])
+        with patch.object(recorder.time, "monotonic", return_value=10), \
+                patch.object(recorder.time, "sleep") as wait:
+            recorder.wait_for_measurement(flight, lambda: next(ticks), 11)
+            wait.assert_called_once_with(0.5)
+            with self.assertRaisesRegex(recorder.RecordError, "timed_out"):
+                recorder.wait_for_measurement(flight, lambda: True, 10)
+            flight.code = 0
+            with self.assertRaisesRegex(recorder.RecordError, "guest_ended"):
+                recorder.wait_for_measurement(flight, lambda: True, 11)
+
+    def test_measurement_observer_cannot_be_used_for_a_network_or_release_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "script.json"
+            script.write_text(json.dumps({"version": 1, "steps": [{"op": "wait", "ms": 1}]}))
+            base = ["record", "--out", folder, "--script", str(script),
+                    "--renderer", "cpu", "--input-only", "--headless", "--no-build"]
+            for extra in ([], ["--with-net"], ["--release"], ["--windows-guest"]):
+                args = base + (["--desktop-disk", folder] + extra if extra else [])
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(recorder.main(args, measurement_ready=lambda: True), 1)
+                self.assertIn("measurement_requires_prebuilt_offline_guest_disk", err.getvalue())
+
+    def test_isolated_rebuild_logs_cannot_enable_observation_or_networking(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "script.json"
+            script.write_text(json.dumps({"version": 1, "steps": [{"op": "wait", "ms": 1}]}))
+            base = ["record", "--out", folder, "--script", str(script),
+                    "--renderer", "cpu", "--input-only", "--headless", "--desktop-disk", folder]
+            for extra in (["--no-build"], ["--with-net"], ["--release"], ["--windows-guest"], []):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(recorder.main(base + extra, rebuild_logs=True,
+                                                   measurement_ready=None if extra else lambda: True), 1)
+                self.assertIn("rebuild_logs_require_offline_build", err.getvalue())
+
+    def test_private_build_uses_only_the_trial_and_local_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            work = root / "out/review/trial"
+            work.mkdir(parents=True, mode=0o700)
+            scratch = work / "scratch"
+            scratch.mkdir(mode=0o700)
+            with patch.object(recorder, "ROOT", root):
+                for label in ("baseline", "step-0/measure", "step-1/rebuild", "step-2/certify"):
+                    out = work / label / "boot"
+                    env = {}
+                    recorder.trial_build_environment(env, out, scratch)
+                    self.assertEqual(env, {"KAGIROI_OUT_DIR": str(scratch),
+                                           "CARGO_TARGET_DIR": str(root / "out/cargo")})
+                    with self.assertRaisesRegex(recorder.RecordError, "environment"):
+                        recorder.trial_build_environment(env, out, scratch)
+                for bad in ("step-3/rebuild", "measure", "step-1/view"):
+                    with self.assertRaisesRegex(recorder.RecordError, "path"):
+                        recorder.trial_build_environment({}, work / bad / "boot", scratch)
+                scratch.chmod(0o755)
+                with self.assertRaisesRegex(recorder.RecordError, "owner"):
+                    recorder.trial_build_environment({}, out, scratch)
+                scratch.chmod(0o700)
+                (scratch / "images").symlink_to(root)
+                with self.assertRaisesRegex(recorder.RecordError, "path"):
+                    recorder.trial_build_environment({}, out, scratch)
+
+    def test_observation_contains_only_the_current_guest_pixels(self):
+        class Display:
+            def command(self, name, *, filename, device, head):
+                self.query = name, device, head
+                self.path = Path(filename)
+                self.path.write_bytes(self.frame)
+
+        device = Display()
+        with tempfile.TemporaryDirectory() as folder, patch.object(recorder, "WIDTH", 2), \
+                patch.object(recorder, "HEIGHT", 1):
+            path = Path(folder)
+            device.frame = b"P6\n2 1\n255\nABCDEF"
+            self.assertEqual(recorder.measurement_pixels(device, path), b"ABCDEF")
+            self.assertEqual(device.query, ("screendump", "video0", 0))
+            self.assertFalse(device.path.exists())
+            device.frame = device.frame[:-1]
+            with self.assertRaisesRegex(recorder.RecordError, "invalid_observation_frame"):
+                recorder.measurement_pixels(device, path)
+            self.assertFalse(device.path.exists())
+            device.path.write_bytes(b"older")
+            with self.assertRaisesRegex(recorder.RecordError, "observation_frame_exists"):
+                recorder.measurement_pixels(device, path)
+            self.assertEqual(device.path.read_bytes(), b"older")
+
+    def test_frame_consumer_requires_offline_measurement_and_stops_at_the_footer(self):
+        class Guest:
+            def poll(self):
+                return None
+
+        samples = []
+        ticks = iter((False, False, True))
+        with patch.object(recorder.time, "monotonic", return_value=10), \
+                patch.object(recorder.time, "sleep"):
+            recorder.wait_for_measurement(Guest(), lambda: next(ticks), 11, sample=samples.append)
+        self.assertEqual(samples, [False, True])
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "script.json"
+            script.write_text(json.dumps({"version": 1, "steps": [{"op": "wait", "ms": 1}]}))
+            args = ["record", "--out", folder, "--script", str(script),
+                    "--input-only", "--headless", "--no-build", "--renderer", "cpu"]
+            for more, ready in [([], None), (["--with-net"], lambda: True)]:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(recorder.main(args + more, measurement_ready=ready,
+                                                   measurement_frame=lambda *a: None), 1)
+                self.assertIn("offline", err.getvalue())
+
     def test_a_recording_script_becomes_input_and_recording_time(self):
         actions = recorder.compile_script({"version": 1, "steps": [
             {"op": "wait", "ms": 500}, {"op": "text", "text": "a B!"}, {"op": "key", "chord": ["ctrl", "k"]},
@@ -725,11 +946,20 @@ class DevelopmentCommands(unittest.TestCase):
             recorder.compile_script({"version": 1, "steps": [
                 {"op": "wheel", "ticks": 2}, {"op": "wheel", "ticks": -1}, {"op": "wait", "ms": 1}]}),
             [wheel("wheel-up"), wheel("wheel-up"), wheel("wheel-down"), ("record", 1)])
+        # A key may be held over other steps, as Alt is over a lap of Tabs.
+        self.assertEqual(
+            recorder.compile_script({"version": 1, "steps": [
+                {"op": "hold", "key": "alt", "down": True}, {"op": "key", "chord": ["tab"]},
+                {"op": "wait", "ms": 300}, {"op": "hold", "key": "alt", "down": False}]}),
+            [("input", [key("alt", True)]), ("input", [key("tab", True), key("tab", False)]),
+             ("record", 300), ("input", [key("alt", False)])])
         for wrong in ([{"op": "wheel", "ticks": 0}, {"op": "wait", "ms": 1}],
                       [{"op": "wheel", "ticks": 33}, {"op": "wait", "ms": 1}],
                       [{"op": "text", "text": "é"}, {"op": "wait", "ms": 1}],
                       [{"op": "button", "button": "left", "down": True}, {"op": "wait", "ms": 1}],
                       [{"op": "button", "button": "left", "down": False}, {"op": "wait", "ms": 1}],
+                      [{"op": "hold", "key": "alt", "down": True}, {"op": "wait", "ms": 1}],
+                      [{"op": "hold", "key": "alt", "down": False}, {"op": "wait", "ms": 1}],
                       [{"op": "move", "x": 1280, "y": 0}, {"op": "wait", "ms": 1}],
                       [{"op": "text", "text": "no recording time"}],
                       [{"op": "wait", "ms": recorder.MAX_WAIT_MS + 1}],
@@ -1685,6 +1915,14 @@ class Workbench(unittest.TestCase):
             "--listen", "127.0.0.1:12081", "--resident-listen", "127.0.0.1:12082",
             "--require-presence-for-all-approvals", "--max-requests", "100000",
             "--max-wall-time-ms", "1800000", "--task-lanes-root", "/l"])
+        # How many runs go side by side is the server's, unless it is named.
+        self.assertNotIn("--max-parallel-runs", command)
+        self.assertEqual(workbench.server_command(
+            workbench.arguments(["--max-parallel-runs", "2"]), Path("/p/b"))[-2:],
+            ["--max-parallel-runs", "2"])
+        for refused in ("0", "-1", "all"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                workbench.arguments(["--max-parallel-runs", refused])
         # The outside names are only handed on; neither is there unasked.
         named = workbench.server_command(
             workbench.arguments(["--public-url", "https://k.example.net",

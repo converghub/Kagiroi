@@ -221,6 +221,36 @@ pub(super) fn prepare_target_log_file(
     ))
 }
 
+/// Read only the file created by this target. The serial drain may still
+/// hold the same file description, so never move its write position.
+#[cfg(unix)]
+pub(super) fn target_serial_tail(
+    file: &fs::File,
+    path: &Path,
+    identity: &Value,
+) -> Option<(u64, String)> {
+    use std::os::unix::fs::FileExt as _;
+    const LIMIT: usize = 8192;
+    let current = fs::symlink_metadata(path).ok()?;
+    if !current.is_file()
+        || current.nlink() != 1
+        || Some(current.dev()) != identity["device"].as_u64()
+        || Some(current.ino()) != identity["inode"].as_u64()
+        || !target_owned_parent_identity_matches(path, identity)
+        || !target_owned_open_file_matches(file, identity)
+    {
+        return None;
+    }
+    let len = file.metadata().ok()?.len();
+    let offset = len.saturating_sub(LIMIT as u64);
+    let mut bytes = vec![0; (len - offset) as usize];
+    file.read_exact_at(&mut bytes, offset).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    // A replacement character can take more space than the original byte.
+    let start = text.ceil_char_boundary(text.len().saturating_sub(LIMIT));
+    Some((len, text[start..].to_owned()))
+}
+
 pub(super) fn qemu_binary_for_profile(profile: AutogenesisProfile) -> String {
     match profile {
         AutogenesisProfile::QemuAarch64Virt | AutogenesisProfile::QemuAarch64Storage => {

@@ -62,7 +62,7 @@ Kagiroi をつなぐ前に無害な受け口で確かめる。実際に Kagiroi 
 
 - ChatGPT は `localhost` に直接は届かない。公開の HTTPS の URL か、OpenAI の Secure MCP Tunnel が要る。
 - 自作の接続先を追加できるか、書込みの道具を呼べるかは、プランと権限で変わる。画面と公式の案内で確かめる。
-- Mac に Python 3.9 以上と、Kagiroi の checkout を用意する。P9 の間は Kagiroi の server を止める。
+- Mac に Python 3.9 以上と、Kagiroi の checkout を用意する。12 の公開の中継を使うときだけ、Python 3.15 以上も要る。P9 の間は Kagiroi の server を止める。
 
 ## 4. 秘密の扱い
 
@@ -160,18 +160,26 @@ P11 がトンネル越しに成り立たないサービスとは、公開の中�
 5. やめるときは、作業画面で接続を取り消す（`POST /owner/connections/{connection_id}/revoke`）。トークンと、すべての Task への参加がすぐ止まる。
    急ぐときは `POST /owner/entrance/close` で入口を閉じる。すべての接続を終わらせるのは `POST /owner/entrance/revoke-all`。
 
+このMacで動くAI（Muse を動かす Hermes、Claude Code、Codex など）をつなぐだけなら、公開の名前も中継も要らない。
+[このMacで動くAIを、何人か同時に迎える](claude-agent.md#このmacで動くaiを何人か同時に迎える)を使う。
+
 公開の中継を使う場合は、置き場所の HTTPS の終端の後ろで `relay_server.py` を、Mac で `relay_client.py` を動かす。
 
+中継と Mac の間は TLS 1.3 で、鍵の交換に ML-KEM-1024、証明書に ML-DSA-87 だけを使う。どちらの側にも Python 3.15 以上と、
+この2つに対応した OpenSSL（3.5 以上）が要る。macOS の `/usr/bin/python3` と `/usr/bin/openssl` は対応しておらず、RSA の証明書ではつながらない。
+次は Homebrew の Python と OpenSSL を使う例。`relay_server.py` は、置き場所にある同じ条件の Python で動かす。
+
 ```text
-/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout <relay-key.pem> -out <relay-cert.pem> -days 90 -subj /CN=kagiroi-relay
-(umask 077 && /usr/bin/openssl rand -base64 48 > <secret-file>)
-/usr/bin/python3 -I -S -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1]).read().strip().encode()).hexdigest())" <secret-file> > <secret.sha256>
-/usr/bin/python3 -I -S tools/kagiroi_resident_relay/relay_server.py --public-port <公開ポート> --backend-host <中継の受け口のアドレス> --backend-port <中継の受け口> --backend-secret-sha256-file <secret.sha256> --tls-cert <relay-cert.pem> --tls-key <relay-key.pem>
-/usr/bin/python3 -I -S tools/kagiroi_resident_relay/relay_client.py --relay-host <中継の名前> --relay-port <中継の受け口> --relay-cert <relay-cert.pem> --secret-file <secret-file> --local-port <RESIDENT_PORT>
+(umask 077 && /opt/homebrew/bin/openssl req -x509 -newkey ML-DSA-87 -nodes -keyout <relay-key.pem> -out <relay-cert.pem> -days 90 -subj /CN=kagiroi-relay)
+(umask 077 && /opt/homebrew/bin/openssl rand -base64 48 > <secret-file>)
+/opt/homebrew/bin/python3 -I -S -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1]).read().strip().encode()).hexdigest())" <secret-file> > <secret.sha256>
+/opt/homebrew/bin/python3 -I -S tools/kagiroi_resident_relay/relay_server.py --public-port <公開ポート> --backend-host <中継の受け口のアドレス> --backend-port <中継の受け口> --backend-secret-sha256-file <secret.sha256> --tls-cert <relay-cert.pem> --tls-key <relay-key.pem>
+/opt/homebrew/bin/python3 -I -S tools/kagiroi_resident_relay/relay_client.py --relay-host <中継の名前> --relay-port <中継の受け口> --relay-cert <relay-cert.pem> --secret-file <secret-file> --local-port <RESIDENT_PORT>
 ```
 
 - 秘密のファイルは自分だけが読める場所に置き、中継には SHA-256 だけを渡す。Kagiroi の server にも `--resident-relay-secret-file <secret-file>` で渡す。
   渡さないと、中継からの要求がすべて同じ送信元として数えられる。
+- 中継には、証明書、その秘密の鍵、`<secret.sha256>` を置く。Mac には、同じ証明書と `<secret-file>` を置く。
 - `--backend-host` には Mac が接続してくる1つのアドレスを指定する。0.0.0.0 は断る。
 - **中継を動かす人は、通る要求と応答を読み、書き換えられる。** トークンも通るので、許可した範囲の操作を単独で行える。
   信頼できない場所には置かない。参加の許可や許可の拡大はできない。

@@ -17,4 +17,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=linker.ld");
+    // A rollback exchanges the original inode back into place, preserving
+    // its old mtime. Watch the directory entry that changes on every swap.
+    println!("cargo:rerun-if-changed=src/projection");
 }

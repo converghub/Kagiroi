@@ -3,9 +3,10 @@
 //! dense display gets the same layout with finer edges and glyphs set at
 //! their device size. The four float4 attributes are consumed unchanged by
 //! both GPU vertex formats.
+use super::stamps::StampKey;
 use super::{ShellLayoutV1, ShellRect, ShellSnapshotV1, alloc, paint, panels};
 use crate::ui::text::vector::{self, VectorFace, VectorTextStyle};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod projection;
@@ -64,6 +65,16 @@ pub const INK_ATLAS_WIDTH: usize = 512;
 const ATLAS_HEIGHT: usize = 400;
 /// The densest list: three device pixels to each of the shell's.
 pub const INK_MAX_DENSITY: u32 = 3;
+
+/// The static prefix of a desk with nothing drawn into the sea. Its
+/// brushes use device pixels, including fractional scale at the edges.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Sky {
+    pixels: super::scale::Pixels,
+    desk: super::home::ShellDeskV1,
+    air: super::home::Air,
+}
+
 pub struct ShellDrawList {
     /// Size of the surface in the shell's pixels.
     pub width: usize,
@@ -73,6 +84,7 @@ pub struct ShellDrawList {
     atlas_width: usize,
     strip_backdrop: bool,
     pub brushes: Vec<Brush>,
+    sky: Option<(Sky, usize)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) projected: Option<(usize, usize, [i32; 4])>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -84,6 +96,8 @@ pub struct ShellDrawList {
     /// Straight BGRA texels. Glyph alpha is independent of the text color.
     pub atlas: Vec<u32>,
     glyphs: BTreeMap<(VectorFace, char, u16), (usize, usize)>,
+    /// Where the marks of one color are, by what they are of and how wide.
+    stamps: BTreeMap<(StampKey, u16), (usize, usize)>,
     shelf: [usize; 3],
     /// Tiles placed in the atlas since it was empty.
     tiles: u32,
@@ -109,6 +123,7 @@ impl ShellDrawList {
             atlas_width: INK_ATLAS_WIDTH * density.clamp(1, INK_MAX_DENSITY) as usize,
             strip_backdrop: false,
             brushes: Vec::new(),
+            sky: None,
             #[cfg(not(target_arch = "wasm32"))]
             projected: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -117,6 +132,7 @@ impl ShellDrawList {
             resident_world: false,
             atlas: Vec::new(),
             glyphs: BTreeMap::new(),
+            stamps: BTreeMap::new(),
             shelf: [0; 3],
             tiles: 0,
             clip: None,
@@ -164,14 +180,30 @@ impl ShellDrawList {
             || earlier.atlas_width != self.atlas_width
             || !earlier.valid
             || !self.glyphs.is_empty()
+            || !self.stamps.is_empty()
         {
             return false;
         }
         self.atlas = earlier.atlas;
         self.glyphs = earlier.glyphs;
+        self.stamps = earlier.stamps;
         self.shelf = earlier.shelf;
         self.tiles = earlier.tiles;
         true
+    }
+    /// After the native vertices have been copied, return the sky and
+    /// its allocation for the next list. Keep no glyphs, wave or clock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_sky(&mut self) -> Option<Self> {
+        let (key, end) = self.sky.take()?;
+        if !self.valid || end == 0 || end > self.brushes.len() {
+            return None;
+        }
+        let mut next = Self::new(self.width, self.height);
+        next.brushes = core::mem::take(&mut self.brushes);
+        next.brushes.truncate(end);
+        next.sky = Some((key, end));
+        Some(next)
     }
     pub fn density(&self) -> u32 {
         self.density
@@ -315,6 +347,56 @@ impl ShellDrawList {
         self.shelf = [x + w, y, row_h.max(h)];
         self.tiles = self.tiles.wrapping_add(1);
         Some((x, y))
+    }
+    /// Records a mark of one color on the square `at`. `cover` gives how
+    /// much of the ink each pixel takes at a number of pixels across.
+    pub(super) fn stamp(
+        &mut self,
+        at: ShellRect,
+        key: StampKey,
+        ink: [u8; 3],
+        cover: impl FnOnce(usize) -> Arc<[u8]>,
+    ) {
+        let d = self.density as i32;
+        let [cx0, cy0, cx1, cy1] = self.bounds_of().map(|v| v * d);
+        let (x, y, side) = (at.x * d, at.y * d, at.w * d);
+        let (left, top) = (x.max(cx0), y.max(cy0));
+        let (right, bottom) = ((x + side).min(cx1), (y + side).min(cy1));
+        if left >= right || top >= bottom || !self.valid {
+            return;
+        }
+        let key = (key, side as u16);
+        let tile = if let Some(tile) = self.stamps.get(&key) {
+            *tile
+        } else {
+            let across = side as usize;
+            let Some(tile) = self.tile(across, across) else {
+                self.valid = false;
+                return;
+            };
+            let stride = self.atlas_width();
+            for (line, row) in cover(across).chunks_exact(across).enumerate() {
+                let to = (tile.1 + line) * stride + tile.0;
+                for (texel, strength) in self.atlas[to..to + across].iter_mut().zip(row) {
+                    *texel = u32::from(*strength) << 24 | 0xffffff;
+                }
+            }
+            self.stamps.insert(key, tile);
+            tile
+        };
+        self.record(
+            [left, top, right - left, bottom - top].map(|v| v as f32),
+            [
+                (tile.0 as i32 + left - x) as f32,
+                (tile.1 as i32 + top - y) as f32,
+                0.,
+                0.,
+            ],
+            GLYPH,
+            [0.; 3],
+            ink,
+            f32::from(self.opacity),
+        );
     }
     pub(super) fn text(
         &mut self,
@@ -706,6 +788,34 @@ fn record(
     }
     let layout = &layout.in_units();
     let (w, h) = (layout.w as usize, layout.h as usize);
+    // draw_base on the open sea emits only solid bands and circles. A
+    // sheet, a separate dots stream or a list with existing tiles needs
+    // its normal recording pass. Only the native ink owner returns a sky.
+    let sky = layout
+        .desk
+        .filter(|_| {
+            layout.sea_lies_open()
+                && !layout.cinema
+                && dots.is_none()
+                && !scene.strip_backdrop
+                && scene.density == 1
+                && scene.tiles == 0
+                && scene.clip.is_none()
+                && scene.opacity == 255
+        })
+        .map(|desk| Sky {
+            pixels,
+            desk,
+            air: super::home::Air::of(layout),
+        });
+    if let Some((old, end)) = scene.sky
+        && (Some(old) != sky || end != scene.brushes.len())
+    {
+        scene.brushes.clear();
+        scene.sky = None;
+    }
+    let reuse = scene.sky.is_some();
+    let empty = scene.brushes.is_empty();
     {
         let mut surface = paint::Surface {
             buf: &mut [],
@@ -717,7 +827,17 @@ fn record(
             map,
             clip: None,
         };
-        panels::draw_base(&mut surface, layout, backdrop);
+        if !reuse {
+            panels::draw_base(&mut surface, layout, backdrop);
+            if empty
+                && let Some(key) = sky
+                && let Some(list) = surface.scene.as_mut()
+                && list.valid
+                && list.tiles == 0
+            {
+                list.sky = Some((key, list.brushes.len()));
+            }
+        }
         for region in 0..panels::REGION_COUNT {
             let step = if motion.regions[region] {
                 panels::Motion {

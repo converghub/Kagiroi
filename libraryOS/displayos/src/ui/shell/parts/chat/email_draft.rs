@@ -168,7 +168,7 @@ fn draw_draft(surface: &mut Surface<'_>, r: ShellRect, look: &PartLook, d: &Draf
                 right - size - scaled(&th, 6),
                 th.text_top(cy, 11),
                 th.text(11, th.ink_faint),
-                "ホスト側の Claude へ渡しています",
+                "Claude へ渡しています",
                 r.w / 2,
             );
         }

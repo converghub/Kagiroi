@@ -323,6 +323,36 @@ pub fn checkpoint_measurement(
     )
 }
 
+/// When a consultation that starts at `now` ends at the latest: its own
+/// bound within its deadline, the Task's expiry and wall budget and its
+/// subject's grant.
+pub(super) fn ends_at(
+    task: &TaskSnapshotV1,
+    state: &ExternalResidentStateV1,
+    entry: &OperationEntryV1,
+    accepted: &ResidentOperationAcceptedV1,
+    now: u64,
+) -> u64 {
+    let TaskWorkV1::ExternalResident {
+        expires_at_unix_ms, ..
+    } = task.request.work
+    else {
+        return now;
+    };
+    let wall = state
+        .usage
+        .remaining_ms(task.request.budget.max_wall_time_ms)
+        .min(MAX_WALL_MS);
+    state
+        .residents
+        .iter()
+        .find(|r| r.subject_id == entry.subject_id)
+        .map_or(0, |r| r.expires_at_unix_ms)
+        .min(expires_at_unix_ms)
+        .min(accepted.deadline_unix_ms)
+        .min(now.saturating_add(wall))
+}
+
 pub(super) fn dispatch(
     store: &FileTaskStore,
     dir: &Path,
@@ -353,28 +383,7 @@ pub(super) fn dispatch(
     {
         return close(reason);
     }
-    let TaskWorkV1::ExternalResident {
-        expires_at_unix_ms, ..
-    } = task.request.work
-    else {
-        return close("task_not_ready_before_start");
-    };
-    let expires = state
-        .residents
-        .iter()
-        .find(|r| r.subject_id == entry.subject_id)
-        .map(|r| r.expires_at_unix_ms)
-        .unwrap_or(0)
-        .min(expires_at_unix_ms)
-        .min(accepted.deadline_unix_ms)
-        .min(now.saturating_add(MAX_WALL_MS))
-        .min(
-            now.saturating_add(
-                state
-                    .usage
-                    .remaining_ms(task.request.budget.max_wall_time_ms),
-            ),
-        );
+    let expires = ends_at(task, state, entry, accepted, now);
     let allowance = expires.saturating_sub(now).min(MAX_WALL_MS);
     if allowance == 0 {
         return close("consult_deadline_passed");

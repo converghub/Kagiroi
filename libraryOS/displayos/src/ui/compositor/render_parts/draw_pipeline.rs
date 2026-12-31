@@ -477,6 +477,7 @@ fn draw_frame(admitted: bool) {
     // A window that came into view is veiled before its first frame, so
     // that the shell can show it arriving.
     shell_fx_watch();
+    rise_tick();
     const GUI_LOG_DENSE_MAX: u32 = 8;
     const GUI_LOG_SPARSE_INTERVAL: u32 = 512;
     const MAX_PRESENT_RECTS: usize = 6;
@@ -864,19 +865,24 @@ fn draw_frame(admitted: bool) {
     // 1) オクルージョン設定（全体）
     let resize_preview = *RESIZE_PREVIEW.lock();
     let wins = WINS.lock();
-    let palette_open = crate::ui::shell_palette::is_open();
+    let palette_open = crate::ui::shell_palette::hides_windows();
     let crossing = !direct_scanout && !skip_window_redraw && window::shell_crossing_space();
     let (departing, held_focus) = if !palette_open && crossing {
         departing_windows(&wins.list)
     } else {
         (alloc::vec::Vec::new(), None)
     };
+    let leaving = if palette_open || crossing {
+        alloc::vec::Vec::new()
+    } else {
+        leaving_windows(&wins.list)
+    };
     let visible_windows = || {
         wins.list.iter().filter_map(|w| {
             if w.visible_in_workspace(palette_open) {
                 Some(w)
             } else {
-                departing.iter().find(|paint| paint.id == w.id)
+                departing.iter().chain(&leaving).find(|paint| paint.id == w.id)
             }
         })
     };
@@ -925,6 +931,7 @@ fn draw_frame(admitted: bool) {
         content_rects[..content_len].copy_from_slice(&dmg.content[..content_len]);
     }
     if direct_scanout || !gpu_compose_enabled {
+        scene_staged(false);
         crate::drivers::virtio_gpu::set_dawn_ink(None);
         crate::ui::terminal::cells_submitted(false);
         let restored = visible_windows().any(window::restore_spatial_pixels);
@@ -990,9 +997,12 @@ fn draw_frame(admitted: bool) {
         projected_windows[projected_len] = ProjectedWindow {
             id: w.id,
             rect: projected.rect,
-            // A popup lies above every window, the focused one too.
+            // A popup lies above every window, the focused one too, and one
+            // that goes into the dock above those that stay.
             layer_z: if w.is_popup() {
                 projected.layer_z.saturating_add(POPUP_LAYER)
+            } else if leaving.iter().any(|own| own.id == w.id) {
+                projected.layer_z.saturating_add(LEAVING_LAYER)
             } else {
                 projected.layer_z
             },
@@ -1259,7 +1269,8 @@ fn draw_frame(admitted: bool) {
     render_graph::publish_plan(&graph_plan);
 
     // The carry pieces the scene shows as quads; the rest are drawn here.
-    let mut carry_staged = 0u8;
+    let mut carry_staged = 0u16;
+    let mut retained_clients = false;
     if !direct_scanout {
         if gpu_compose_enabled {
             if !skip_window_redraw {
@@ -1282,9 +1293,44 @@ fn draw_frame(admitted: bool) {
                             &compose_layers[..compose_len], &[], true, focused,reserved_y);
                     }
                 }
+                let previous_scene = SCENE_STAGED.load(AtomicOrdering::Acquire);
+                if scene_enabled && !previous_scene {
+                    // A software frame can leave clients in the desktop
+                    // layer. Restore the whole background once before a
+                    // later move can reuse it at the old window position.
+                    force_full_present = true;
+                }
+                // The moved client is wholly in the atlas on both frames.
+                // Its old and new positions are drawn by the GPU. Keep
+                // independent desktop damage, even if it was inside the
+                // old footprint. CPU fallback still sees the full union.
+                retained_clients = scene_enabled && previous_scene
+                    && framebuffer::dawn_cursor_plane() && !crossing && !force_full
+                    && !force_full_present && !retrying_shell
+                    && !framebuffer::text_console_enabled()
+                    && dmg_len > 0 && DAMAGE.lock().client_moved();
+                if retained_clients {
+                    let damage = DAMAGE.lock();
+                    let desktop = damage.for_desktop(true);
+                    dmg_len = desktop.len().min(dmg_rects.len());
+                    dmg_rects[..dmg_len].copy_from_slice(&desktop[..dmg_len]);
+                    drop(damage);
+                    if effect_inflate_px > 0 {
+                        for rect in &mut dmg_rects[..dmg_len] {
+                            *rect = inflate_clip_rect(*rect, effect_inflate_px, fbw, reserved_y);
+                        }
+                    }
+                }
+                scene_staged(scene_enabled);
                 if scene_enabled {
                     carry_staged = CARRY_IN_SCENE.load(AtomicOrdering::Acquire);
                 }
+                damage_for_carry(
+                    carry_staged,
+                    force_full || force_full_present || dmg_len == 0,
+                    &mut dmg_rects,
+                    &mut dmg_len,
+                );
                 let gpu_windows=scene_enabled && (crate::drivers::virtio_gpu::dawn_ink_active() || crate::ui::terminal::cells_active() || crate::drivers::virtio_gpu::dawn_boot_active() || visible_windows().any(|w|!window_is_initial_dawn_workspace(w)));
                 if framebuffer::dawn_cursor_plane() && !gpu_windows {
                     // The new software cursor can be outside the old damage.
@@ -1541,6 +1587,12 @@ fn draw_frame(admitted: bool) {
             }
         } else {
             if !skip_window_redraw {
+                damage_for_carry(
+                    0,
+                    force_full || force_full_present || dmg_len == 0,
+                    &mut dmg_rects,
+                    &mut dmg_len,
+                );
                 let mut rects: [ClipRect; 16] = [ClipRect {
                     x: 0,
                     y: 0,
@@ -1913,8 +1965,9 @@ fn draw_frame(admitted: bool) {
             }; 16];
             let mut n = 0usize;
             let dmg = DAMAGE.lock();
-            n = dmg.n.min(rects.len());
-            rects[..n].copy_from_slice(&dmg.rects[..n]);
+            let desktop = dmg.for_desktop(retained_clients && !upload_failed);
+            n = desktop.len().min(rects.len());
+            rects[..n].copy_from_slice(&desktop[..n]);
             drop(dmg);
             if n > 0 {
                 if n > MAX_PRESENT_RECTS {
@@ -2046,7 +2099,8 @@ fn draw_frame(admitted: bool) {
         || crate::ui::window::shell_boot_active()
         || crate::ui::window::shell_in_motion()
         || crate::ui::window::shell_fx_active()
-        || crate::ui::window::shell_sliding();
+        || crate::ui::window::shell_sliding()
+        || windows_rising();
     *DIRTY.lock() = needs_continuous;
     if call_idx <= GUI_LOG_DENSE_MAX || call_idx.is_multiple_of(GUI_LOG_SPARSE_INTERVAL) {
         crate::serial_println!(

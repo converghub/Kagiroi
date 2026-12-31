@@ -147,7 +147,15 @@ const GENERATION_ENDING_MS: u64 = 10 * 60 * 1000;
 /// Codes and the target nonce: no 0/O or 1/I/L, so they read off a screen.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_CHARS: usize = 8;
-const PROVIDERS: [&str; 4] = ["openai_dots", "meta_muse", "local_test", "other"];
+// The desktop V1 wire format has four fixed codes. A local application
+// label belongs to the owner's record, and never identifies a cloud service.
+const DESKTOP_PROVIDERS: [&str; 4] = ["openai_dots", "meta_muse", "local_test", "other"];
+const MAC_CLIENTS: [&str; 3] = ["mac_muse", "mac_claude_code", "mac_codex"];
+
+fn known_provider(provider: &str) -> bool {
+    DESKTOP_PROVIDERS.contains(&provider) || MAC_CLIENTS.contains(&provider)
+}
+
 /// The generation of a host API that `serve` did not configure.
 const DEFAULT_GENERATION_MS: u64 = 3_600_000;
 const DEFAULT_GENERATION_REQUESTS: usize = 100_000;
@@ -827,10 +835,7 @@ struct LabelV1 {
 impl LabelV1 {
     fn valid(&self) -> bool {
         self.display_name.as_deref().is_none_or(label_valid)
-            && self
-                .provider
-                .as_deref()
-                .is_none_or(|provider| PROVIDERS.contains(&provider))
+            && self.provider.as_deref().is_none_or(known_provider)
     }
 }
 
@@ -956,13 +961,16 @@ impl Application {
         self.applied_at_unix_ms.saturating_add(ADMISSION_HOLD_MS)
     }
 
-    /// Whether `provider` may be recorded for it (H4): one that came by the
-    /// direct flow, or whose authorization code goes to this Mac itself, is
-    /// a local client and never named a real provider.
-    fn provider_allowed(&self, provider: &str) -> bool {
-        self.redirect_host()
-            .is_some_and(|host| !loopback_host(host))
-            || matches!(provider, "local_test" | "other")
+    /// Local client labels are the owner's choice for an OAuth loopback
+    /// destination. A direct application cannot establish that destination.
+    /// None of the labels attest to the caller or enlarge its grant.
+    fn provider_refusal(&self, provider: &str) -> Option<&'static str> {
+        let host = self.redirect_host();
+        if MAC_CLIENTS.contains(&provider) {
+            return (!host.is_some_and(loopback_host)).then_some("provider_requires_loopback");
+        }
+        (host.is_none_or(loopback_host) && !matches!(provider, "local_test" | "other"))
+            .then_some("provider_not_allowed_for_loopback")
     }
 
     /// The application as the owner sees it, with the exact presence request
@@ -2363,10 +2371,7 @@ struct ApprovalRequestV1 {
 impl ApprovalRequestV1 {
     fn valid(&self) -> bool {
         self.display_name.as_deref().is_none_or(label_valid)
-            && self
-                .provider
-                .as_deref()
-                .is_none_or(|provider| PROVIDERS.contains(&provider))
+            && self.provider.as_deref().is_none_or(known_provider)
     }
 }
 
@@ -2402,6 +2407,12 @@ fn entrance_closed() -> HttpResponse {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BootCheckRequestV1 {
+    fix_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WriterRequestV1 {
     #[serde(deserialize_with = "Option::deserialize")]
     subject_id: Option<String>,
@@ -2429,6 +2440,17 @@ fn post(request: &HttpRequest, answer: impl FnOnce() -> HttpResponse) -> HttpRes
     } else {
         HttpResponse::error(405, "method_not_allowed")
     }
+}
+
+/// Where the boot check of a fixed candidate stands in a Task's record.
+fn boot_check_of(task: &TaskSnapshotV1, fix_id: &str) -> Value {
+    json!(task.external.as_ref().and_then(|external| {
+        external
+            .fixed
+            .iter()
+            .find(|fixed| fixed.fix_id == fix_id)?
+            .boot_check
+    }))
 }
 
 fn empty_object(body: &[u8]) -> bool {
@@ -3306,6 +3328,12 @@ impl HostApi {
                 self.owner_revoke_resident(task_id, subject_id, body)
             }),
             ["tasks", task_id, "writer"] => post(request, || self.owner_writer(task_id, body)),
+            ["tasks", task_id, "boot-check"] => {
+                post(request, || self.owner_boot_check(task_id, body))
+            }
+            ["tasks", task_id, "boot-check", "stop"] => {
+                post(request, || self.owner_stop_boot_check(task_id, body))
+            }
             ["connections"] if request.method == "GET" => self.owner_connections(),
             ["connections"] => HttpResponse::error(405, "method_not_allowed"),
             ["connections", connection_id, "revoke"] => post(request, || {
@@ -3564,11 +3592,8 @@ impl HostApi {
             (_, _, Some(_)) => return Err(invalid()),
             (_, _, None) => {}
         }
-        if !application.provider_allowed(&provider) {
-            return Err(HttpResponse::error(
-                409,
-                "provider_not_allowed_for_loopback",
-            ));
+        if let Some(reason) = application.provider_refusal(&provider) {
+            return Err(HttpResponse::error(409, reason));
         }
         Ok((name, provider))
     }
@@ -3986,8 +4011,8 @@ impl HostApi {
                     confirmation: None,
                 }),
         };
-        if !application.provider_allowed(&connection.provider) {
-            return HttpResponse::error(409, "provider_not_allowed_for_loopback");
+        if let Some(reason) = application.provider_refusal(&connection.provider) {
+            return HttpResponse::error(409, reason);
         }
         {
             let mut waiting = entrance.waiting_now(now);
@@ -4156,6 +4181,102 @@ impl HostApi {
                        "acceptance_eligible": false, "release_proof": false}),
             ),
             Err(error) => owner_refusal(error, "writer_not_changed"),
+        }
+    }
+
+    /// `POST /owner/tasks/{id}/boot-check` with `{fix_id, owner_presence}`:
+    /// one run of that fixed candidate's boot check, outside the isolation
+    /// (presence for `run_boot_check`, bound to the diff the owner read and
+    /// to this run). What the record refuses is refused before the assertion
+    /// is consumed. The dispatcher starts it.
+    fn owner_boot_check(&self, task_id: &str, body: &[u8]) -> HttpResponse {
+        let Ok(mut body) = strict_json(body) else {
+            return HttpResponse::error(400, "invalid_or_duplicate_json");
+        };
+        let assertion = body
+            .as_object_mut()
+            .and_then(|object| object.remove("owner_presence"))
+            .filter(|assertion| !assertion.is_null());
+        let Ok(request) = serde_json::from_value::<BootCheckRequestV1>(body) else {
+            return HttpResponse::error(400, "boot_check_request_invalid");
+        };
+        let task = match self.owner_task(task_id) {
+            Ok(task) => task,
+            Err(refused) => return refused,
+        };
+        let refused = |code, detail| owner_refusal(ResidentError::new(code), detail);
+        let Some((external, fixed)) = task.external.as_ref().and_then(|external| {
+            let fixed = external
+                .fixed
+                .iter()
+                .find(|fixed| fixed.fix_id == request.fix_id)?;
+            Some((external, fixed))
+        }) else {
+            return refused(Code::NotFoundOrForbidden, "boot_check_fix_not_found");
+        };
+        if external.open_boot_check().is_some() {
+            return refused(Code::ResourcesBusy, "boot_check_already_open");
+        }
+        if !fixed.boot_check_due() {
+            return refused(Code::InvalidInput, "boot_check_not_due");
+        }
+        if fixed.workspace_revision != external.workspace_revision {
+            return refused(Code::StaleRevision, "boot_check_candidate_moved_on");
+        }
+        match resident::boot_check_judged_by_itself(&self.store, &task, fixed) {
+            Ok(false) => {}
+            Ok(true) => return refused(Code::InvalidInput, "boot_check_tools_changed"),
+            Err(error) => return owner_refusal(error, "boot_check_candidate_unreadable"),
+        }
+        let Some(assertion) = assertion else {
+            return presence_refusal(presence::PresenceError::required(
+                "owner_presence_assertion_required",
+            ));
+        };
+        let binding = resident::boot_check_binding(task_id, fixed, &task.request.source.commit);
+        let record = match self.presence.verify(&assertion, Some(&binding)) {
+            Ok(record) => record,
+            Err(error) => return presence_refusal(error),
+        };
+        let Some(typed) = presence_record(&record) else {
+            return HttpResponse::error(500, "presence_record_unreadable");
+        };
+        match resident::allow_boot_check(&self.store, task_id, &request.fix_id, &typed) {
+            Ok(task) => {
+                self.dispatch_hint.store(true, Ordering::SeqCst);
+                HttpResponse::json(
+                    202,
+                    json!({"ok": true, "task_id": task_id, "fix_id": request.fix_id,
+                           "boot_check": boot_check_of(&task, &request.fix_id),
+                           "owner_presence": record.to_value(),
+                           "acceptance_eligible": false, "release_proof": false}),
+                )
+            }
+            Err(error) => owner_refusal(error, "boot_check_not_allowed"),
+        }
+    }
+
+    /// `POST /owner/tasks/{id}/boot-check/stop` with `{fix_id}`: a waiting
+    /// boot check ends now, a running one is asked to stop (no presence:
+    /// nothing is granted).
+    fn owner_stop_boot_check(&self, task_id: &str, body: &[u8]) -> HttpResponse {
+        let Some(request) = strict_json(body)
+            .ok()
+            .and_then(|body| serde_json::from_value::<BootCheckRequestV1>(body).ok())
+        else {
+            return HttpResponse::error(400, "boot_check_request_invalid");
+        };
+        if let Err(refused) = self.owner_task(task_id) {
+            return refused;
+        }
+        match resident::stop_boot_check(&self.store, task_id, &request.fix_id) {
+            Ok(task) => HttpResponse::json(
+                200,
+                json!({"ok": true, "task_id": task_id, "fix_id": request.fix_id,
+                       "boot_check": boot_check_of(&task, &request.fix_id),
+                       "acceptance_eligible": false, "release_proof": false}),
+            ),
+            Err(error) => owner_refusal(error, "boot_check_not_stopped"),
         }
     }
 
@@ -4877,6 +4998,7 @@ impl RowFacts<'_> {
             .find(|fixed| fixed.workspace_revision == self.state.workspace_revision);
         let named = |fixed: &FixedCandidateV1| match fixed.verification {
             None => "running",
+            Some(_) if fixed.boot_check_open() => "running",
             Some(result) if result.passed => "passed_current",
             Some(result) => match result.outcome {
                 VerificationOutcomeV1::Completed | VerificationOutcomeV1::Failed => {
@@ -4885,6 +5007,8 @@ impl RowFacts<'_> {
                 VerificationOutcomeV1::Cancelled => "cancelled",
                 VerificationOutcomeV1::Unknown => "unknown",
                 VerificationOutcomeV1::EvaluatorChanged => "evaluator_changed",
+                VerificationOutcomeV1::BootCheckRemaining => "boot_check_remaining",
+                VerificationOutcomeV1::BootInconclusive => "boot_inconclusive",
                 VerificationOutcomeV1::CancelledGenerationEnd => "cancelled_generation_end",
             },
         };
@@ -4914,6 +5038,7 @@ impl RowFacts<'_> {
                 | "failed_current"
                 | "unknown"
                 | "evaluator_changed"
+                | "boot_check_remaining"
                 | "cancelled_generation_end" => 3,
                 _ if self.state.status == ExternalStatusV1::Verifying => 3,
                 _ => 2,
@@ -4997,8 +5122,8 @@ impl RowFacts<'_> {
             .strip_prefix("subj-")
             .and_then(|digits| digits.get(..4))
             .unwrap_or_default();
-        // Only the four choices there are; anything else is another one.
-        let provider = PROVIDERS
+        // Project only the codes understood by HostViewProviderV1.
+        let provider = DESKTOP_PROVIDERS
             .into_iter()
             .find(|known| *known == resident.provider)
             .unwrap_or("other");
@@ -5229,14 +5354,14 @@ pub(super) fn owner_endpoints() -> Vec<Value> {
                "returns": "every open invitation cancelled, every pending application denied, every live connection revoked (and a revoked one again while a work of it has an active grant), one outcome per item; complete only when each of them ended (being_approved, a grant that was not ended or an unreadable store leaves it false). No presence"}),
         json!({"method": "POST", "path": "/owner/connections/{connection_id}/attach",
                "body": {"task_id": "a further external resident (v4) Task", "role": "writer | reader", "operations": "as for an invitation", "grant_expires_at_unix_ms": "optional, as for an invitation"},
-               "returns": "a pending application (via attach) of that connection and its subject; it grants nothing and is approved like any other, with presence, name and provider staying the connection's. Its OAuth client and redirect host are those of the connection's recorded admission. 404 connection_not_found; 409 connection_revoked | attach_admission_unreadable | already_participating | attach_pending | connection_task_limit_reached | admission_limit_reached | provider_not_allowed_for_loopback | entrance_closed | task_terminal | task_not_external_resident; 400 attach_request_invalid | invitation_grant_expiry_invalid"}),
+               "returns": "a pending application (via attach) of that connection and its subject; it grants nothing and is approved like any other, with presence, name and provider staying the connection's. Its OAuth client and redirect host are those of the connection's recorded admission. 404 connection_not_found; 409 connection_revoked | attach_admission_unreadable | already_participating | attach_pending | connection_task_limit_reached | admission_limit_reached | provider_not_allowed_for_loopback | provider_requires_loopback | entrance_closed | task_terminal | task_not_external_resident; 400 attach_request_invalid | invitation_grant_expiry_invalid"}),
         json!({"method": "GET", "path": "/owner/desktop-view",
                "returns": "kagiroi.desktop.host_view.source.v1: a read-only copy of at most 16 KiB for a desktop on this Mac: what waits for the owner, counts, and at most 3 rows (one resident of one Task each) in the order of what waits. No Task, connection, client or operation ID, host, path, AI text, code or token; texts without control, reordering or zero-width characters. An optional Kagiroi-Desktop-Run header (4 upper-case hex digits) names the reader's run; GET /context shows the last read"}),
         json!({"method": "GET", "path": "/owner/admissions",
                "returns": "pending applications: client_name_as_typed (client_name_verified false: shown as unverified text), via (invitation | oauth | attach), oauth_client_id, redirect_host (where the browser sends the authorization code), oauth_scope and oauth_offline (whether offline_access, a refresh token, was asked) and oauth_confirmation (OAuth only, and only here: the owner types the value of the browser's waiting page into the approval; a client name and a redirect host prove no identity), invitation_id, invitation_label, task_id, role, operations, applied_at_unix_ms, expires_unix_ms, connection_id, subject_id, grant_expires_at_unix_ms, and owner_presence_request ({purpose: admit_resident, binding} with the Task's grant_epoch now; it no longer matches after another change of the grants, then list again) to send to /owner/presence/challenge; never a secret"}),
         json!({"method": "POST", "path": "/owner/admissions/{admission_id}/approve",
-               "body": {"display_name": "1..64 characters (an attached work keeps its connection's)", "provider": "openai_dots | meta_muse | local_test | other (never verified here; a direct application, or one whose redirect host is this Mac, may only be local_test or other)", "oauth_confirmation": "required for via oauth: the six characters of the browser's waiting page, as typed; compared before the assertion is looked at", "owner_presence": "required: an assertion for purpose admit_resident and that application's binding"},
-               "returns": "the admission (resident_admitted in the Task record with the presence record) and its connection; the credential waits for the applicant's next poll, or, through OAuth, the browser's waiting page sends the client its authorization code. 409 presence_required | presence_invalid: nothing changed. 409 oauth_confirmation_required | oauth_confirmation_mismatch | provider_not_allowed_for_loopback | connection_revoked | entrance_closed: nothing changed and the assertion is not consumed. 409 connection_revoked_meanwhile: recorded and revoked at once (grant_outcome). A refusal of the runtime is {error, retry, detail: admission_not_recorded | admission_unanswered (its answer was lost and the record cannot be read now: neither approved nor refused, the record decides) | credential_not_issued | work_not_attached | admission_task_unavailable}"}),
+               "body": {"display_name": "1..64 characters (an attached work keeps its connection's)", "provider": "openai_dots | meta_muse | local_test | other | mac_muse | mac_claude_code | mac_codex (owner labels, unverified. A direct application permits local_test or other. A loopback redirect also permits the mac_* labels. Other redirects do not permit mac_* labels.)", "oauth_confirmation": "required for via oauth: the six characters of the browser's waiting page, as typed; compared before the assertion is looked at", "owner_presence": "required: an assertion for purpose admit_resident and that application's binding"},
+               "returns": "the admission (resident_admitted in the Task record with the presence record) and its connection; the credential waits for the applicant's next poll, or, through OAuth, the browser's waiting page sends the client its authorization code. 409 presence_required | presence_invalid: nothing changed. 409 oauth_confirmation_required | oauth_confirmation_mismatch | provider_not_allowed_for_loopback | provider_requires_loopback | connection_revoked | entrance_closed: nothing changed and the assertion is not consumed. 409 connection_revoked_meanwhile: recorded and revoked at once (grant_outcome). A refusal of the runtime is {error, retry, detail: admission_not_recorded | admission_unanswered (its answer was lost and the record cannot be read now: neither approved nor refused, the record decides) | credential_not_issued | work_not_attached | admission_task_unavailable}"}),
         json!({"method": "POST", "path": "/owner/admissions/{admission_id}/deny", "body": "{}",
                "returns": "the application is denied; nothing is recorded in the Task"}),
         json!({"method": "POST", "path": "/owner/tasks/{task_id}/residents/{subject_id}/revoke", "body": "{}",
@@ -5244,6 +5369,11 @@ pub(super) fn owner_endpoints() -> Vec<Value> {
         json!({"method": "POST", "path": "/owner/tasks/{task_id}/writer",
                "body": {"subject_id": "a writer-role resident's subject_id, or null to release the writer", "owner_presence": "required to assign: purpose assign_writer, binding {task_id, subject_id, writer_epoch: the Task's before the change, before: {role: reader, operations}, after: {role: writer, operations}} as the runtime builds it; absent to release"},
                "returns": "{writer, writer_epoch, owner_presence} after resident_writer_assigned through the runtime. 409 presence_required | presence_invalid (an assertion for an earlier writer_epoch is binding_mismatch); a refusal of the runtime is {error, retry, detail: writer_not_changed | writer_subject_not_eligible}"}),
+        json!({"method": "POST", "path": "/owner/tasks/{task_id}/boot-check",
+               "body": {"fix_id": "a fixed candidate at the current revision whose verification ended boot_check_remaining, or whose last boot check failed", "owner_presence": "required: purpose run_boot_check, binding {task_id, fix_id, verification_id, diff_sha256, source_commit, run: 1 or the last run + 1}"},
+               "returns": "202 {boot_check: {run, stage: granted}}: one run of the repository's own development cycle on that candidate, on this Mac outside the isolation, with the OS booted; the dispatcher starts it and its result replaces the fix's verification. 409 presence_required | presence_invalid; a refusal is {error, retry, detail: boot_check_fix_not_found | boot_check_already_open | boot_check_not_due | boot_check_candidate_moved_on | boot_check_tools_changed (it changes scripts/, which run the check) | boot_check_candidate_unreadable | boot_check_not_allowed}, before the assertion is consumed but for the last"}),
+        json!({"method": "POST", "path": "/owner/tasks/{task_id}/boot-check/stop", "body": {"fix_id": "as above"},
+               "returns": "{boot_check: {run, stage: stopped | stop_requested}}: a waiting run ends now, a running one is asked to stop; the fix keeps the result it had. No presence"}),
         json!({"method": "GET", "path": "/owner/connections",
                "returns": "every approved connection: connection_id, subject_id, client_name_as_typed (unverified), display_name, provider (unverified), tasks, created_at_unix_ms, revoked, live_access_tokens, refresh_expires_at_unix_ms, awaiting_first_token (approved, and no token issued yet: an OAuth client that has not redeemed its authorization code), oauth ({client_id, resource, scope, offline} or null), mcp_protocol_version (the last initialize of this server generation), flow (direct | oauth), redirect_host (of its recorded admission), base_matches_current (false: the entrance's base changed and its tokens no longer answer), refresh_used, first_task_id, and of this run only first_token_unix_ms, delivered, initialized_unix_ms, first_contact_unix_ms and last_contact_unix_ms; never a token or a digest"}),
         json!({"method": "POST", "path": "/owner/connections/{connection_id}/revoke", "body": "{}",
@@ -5364,7 +5494,7 @@ mod tests {
     /// A revoke that lands after an approval was recorded and before it
     /// answers wins: the grant ends at once and nobody is told it stands.
     #[test]
-    fn a_grant_recorded_for_a_revoked_connection_ends_at_once() {
+    fn outside_isolation_a_grant_recorded_for_a_revoked_connection_ends_at_once() {
         let temp = tempfile::tempdir().unwrap();
         let (api, task_id) = api_with_task(&temp);
         let (application, prepared) = recorded(&api, &task_id, 'a');
@@ -5393,7 +5523,7 @@ mod tests {
     /// An approval whose answer was lost is what the record says once it can
     /// be read: recorded, it is approved, once; before that it is neither.
     #[test]
-    fn an_unanswered_approval_is_what_the_record_says() {
+    fn outside_isolation_an_unanswered_approval_is_what_the_record_says() {
         let temp = tempfile::tempdir().unwrap();
         let (api, task_id) = api_with_task(&temp);
         let (application, prepared) = recorded(&api, &task_id, 'b');
@@ -5465,7 +5595,7 @@ mod tests {
 
     /// What this run remembers is bounded whatever arrives.
     #[test]
-    fn what_a_run_remembers_is_bounded() {
+    fn outside_isolation_what_a_run_remembers_is_bounded() {
         let mut facts = RunFacts::default();
         for index in 0..1000 {
             facts.contact(&format!("conn-{index}")).last_contact_unix_ms = Some(index);

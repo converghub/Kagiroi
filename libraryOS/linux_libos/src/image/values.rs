@@ -1,7 +1,7 @@
 //! Linux policy values the libOS answers (stages B1, C1 and C2, and
 //! getrusage): uname, gettimeofday, the resource limits, sched_yield, sched_setaffinity, sched_setattr,
 //! sched_getattr, getrandom, sync, flock, the thread names of prctl,
-//! sched_getaffinity, sysinfo and getrusage (rules in
+//! sched_getaffinity, getcpu, sysinfo, getrusage and times (rules in
 //! `linux_libos::linux_values`). The Kernel has no handler for these left:
 //! the CPU mask and the page counts are its own-resource facts (675), which
 //! hold no Linux layout.
@@ -11,13 +11,10 @@
 //! answered here. `RLIMIT_DATA` is the Kernel's ceiling on the thread
 //! group's private memory (stage M): its pair is read in the own-resource
 //! facts (675) and set with `OP_DATA_LIMIT_V1` (674), where the Kernel keeps
-//! its rules (no soft limit above the hard one, no higher hard limit); the
-//! other limits are reported constants and a change of one is accepted
-//! after the same checks. A setrlimit of another limit by a thread whose
-//! calls the Kernel's permission table decides goes to the Kernel first,
-//! which refuses it, as before; a prlimit64 of `RLIMIT_DATA` naming another
-//! process is EPERM, as before. The answers touch no table, so a vfork
-//! child answers them like any other execution.
+//! its rules (no soft limit above the hard one, no higher hard limit).
+//! For RLIMIT_NOFILE the descriptor table enforces both bounds and returns
+//! the previous pair on an exchange. Queries of another process are denied.
+//! The remaining limits are static. An update still has to pass validation.
 //!
 //! An output the caller cannot write is EFAULT, as in Linux (code probes
 //! memory that way: a Chromium renderer passes a read-only page to a limit
@@ -27,8 +24,8 @@
 //! gettimeofday is the libOS's wall clock and getrusage's CPU time the
 //! Kernel's own-resource facts (`clock.rs`, stage M). Only
 //! the timezone of gettimeofday is written unchecked (as Linux's vDSO and
-//! glibc do), and the mask sched_setaffinity reads is read unchecked (a
-//! fault there is the caller's).
+//! glibc do). The CPU selection and the current CPU use the self
+//! interface (674); the caller's selection never grants access to a CPU.
 //!
 //! sync flushes nothing and is never a persistence or release proof. flock
 //! asks the Kernel only whether the number is open (F_GETFD; the standard
@@ -38,8 +35,8 @@
 //! may name it, stays the Kernel's: its tkill of signal 0 answers both
 //! (ESRCH, or EPERM for a service or for a caller with changed credentials).
 //! Where a Linux syscall filter may judge the libOS's calls, no such tkill is
-//! issued and the answer is EPERM. Every Linux task has the same CPU mask (no call changes one), so
-//! another task's is reported as the caller's.
+//! issued and the answer is EPERM. There is no cross-task CPU authority:
+//! an accessible peer cannot be queried or changed through a self call.
 use linux_libos::linux_values as rules;
 
 use super::clock::own_resources;
@@ -52,6 +49,7 @@ const NR_GETPID: u64 = 172;
 const NR_PROC_SELF: u64 = abi::syscall::SYS_EXO_PROC_SELF_V1 as u64;
 pub(super) const NR_GETTIMEOFDAY: u64 = 169;
 pub(super) const NR_PRLIMIT64: u64 = 261;
+pub(super) const NR_GETCPU: u64 = 168;
 pub(super) const NR_SCHED_SETAFFINITY: u64 = 122;
 pub(super) const NR_SCHED_GETAFFINITY: u64 = 123;
 pub(super) const NR_SYSINFO: u64 = 179;
@@ -70,6 +68,7 @@ const NR_PRCTL: u64 = 167;
 const F_GETFD: u64 = 1;
 const EBADF: i64 = 9;
 pub(super) const NR_GETRUSAGE: u64 = 165;
+pub(super) const NR_TIMES: u64 = 153;
 const NR_RANDOM_BYTES: u64 = abi::syscall::SYS_EXO_RANDOM_BYTES_V1 as u64;
 const RANDOM_CHUNK: u64 = abi::syscall::RANDOM_BYTES_MAX_V1 as u64;
 const EFAULT: i64 = 14;
@@ -89,9 +88,8 @@ pub(super) fn owns(nr: u64, a: u64) -> bool {
     match nr {
         NR_UNAME | NR_GETTIMEOFDAY | NR_GETRLIMIT | NR_SETRLIMIT | NR_PRLIMIT64 => true,
         NR_SCHED_SETAFFINITY | NR_SCHED_YIELD | NR_SCHED_SETATTR | NR_SCHED_GETATTR
-        | NR_GETRANDOM | NR_SYNC | NR_FLOCK | NR_SCHED_GETAFFINITY | NR_SYSINFO | NR_GETRUSAGE => {
-            true
-        }
+        | NR_GETRANDOM | NR_SYNC | NR_FLOCK | NR_SCHED_GETAFFINITY | NR_SYSINFO | NR_GETRUSAGE
+        | NR_TIMES | NR_GETCPU => true,
         NR_PRCTL => a == rules::PR_SET_NAME || a == rules::PR_GET_NAME,
         _ => false,
     }
@@ -118,6 +116,7 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
             }
         }
         NR_SCHED_GETATTR => sched_getattr(b, c, d),
+        NR_GETCPU => getcpu(a, b),
         NR_SCHED_GETAFFINITY => sched_getaffinity(a, b, c),
         NR_SYSINFO => sysinfo(a),
         NR_SYNC => 0,
@@ -138,6 +137,7 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
             }
         }
         NR_GETRUSAGE => getrusage(a, b),
+        NR_TIMES => times(a),
         _ => getrandom(a, b, c),
     }
 }
@@ -145,6 +145,46 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
 fn uname(buf: u64) -> i64 {
     // The structure spans at most two pages: both ends are checked.
     write_checked(buf, &UTSNAME)
+}
+
+fn descriptor_request(operation: u64, pair: [u64; 2]) -> Result<[u64; 2], i64> {
+    use abi::proc_self as wire;
+    if wire::descriptor_bounds_word_v1(pair[0], pair[1]).is_none() {
+        return Err(-EPERM);
+    }
+    let word = svc6(
+        NR_PROC_SELF,
+        wire::OP_DESCRIPTOR_BOUNDS_V1,
+        operation,
+        pair[0],
+        pair[1],
+        0,
+        0,
+    );
+    if word < 0 {
+        return Err(word);
+    }
+    wire::descriptor_bounds_pair_v1(word as u64).ok_or(-EINVAL)
+}
+
+/// The table already exists after fork or image replacement. Initializing
+/// it twice preserves an explicitly lowered limit, including [0, 0].
+pub(super) fn start_descriptors(profile: Option<[u64; 2]>) {
+    use abi::proc_self as wire;
+    let initial = rules::initial_descriptors();
+    let requested = profile.map_or(initial, |p| rules::narrow_descriptors(initial, p));
+    let Ok(pair) = descriptor_request(wire::BOUNDS_INIT_V1, requested) else {
+        // A filtered or confined caller cannot change the allocation
+        // policy. Subsequent queries read only the actual table.
+        return;
+    };
+    // An exec with the same profile inherits explicit changes to the
+    // soft bound. Only adoption of a stricter ceiling can narrow it.
+    if let Some(profile) = profile
+        && let Some(reduced) = rules::descriptor_transition(pair, profile)
+    {
+        let _ = descriptor_request(wire::BOUNDS_EXCHANGE_V1, reduced);
+    }
 }
 
 /// getrlimit, setrlimit or prlimit64 (`nr`) of `resource` for process
@@ -160,7 +200,10 @@ fn limit(nr: u64, pid: u64, resource: u64, new: u64, old: u64) -> i64 {
         // The Kernel's permission table decides this call.
         return svc6(NR_SETRLIMIT, resource, new, 0, 0, 0, 0);
     }
-    if data && pid != 0 && pid as i64 != svc6(NR_GETPID, 0, 0, 0, 0, 0, 0) {
+    if (data || resource == rules::RLIMIT_NOFILE)
+        && pid != 0
+        && pid as i64 != svc6(NR_GETPID, 0, 0, 0, 0, 0, 0)
+    {
         return -EPERM;
     }
     let proposal = if new == 0 {
@@ -168,8 +211,16 @@ fn limit(nr: u64, pid: u64, resource: u64, new: u64, old: u64) -> i64 {
     } else if new < FIRST_PAGE {
         return -EFAULT;
     } else {
-        // SAFETY: the caller's struct rlimit (a fault is the caller's).
-        let pair = unsafe { (new as *const [u64; 2]).read_unaligned() };
+        // The caller may alias new and old. Capture both words first.
+        let mut bytes = [0; 16];
+        let copied = super::procself::copy_in(new, &mut bytes);
+        if copied != 0 {
+            return copied;
+        }
+        let pair = [
+            u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+            u64::from_le_bytes(bytes[8..].try_into().unwrap()),
+        ];
         if !rules::limit_valid(pair) {
             return -EINVAL;
         }
@@ -195,6 +246,16 @@ fn limit(nr: u64, pid: u64, resource: u64, new: u64, old: u64) -> i64 {
             }
         }
         [facts.data_soft, facts.data_hard]
+    } else if resource == rules::RLIMIT_NOFILE {
+        use abi::proc_self as wire;
+        let request = match proposal {
+            Some(pair) => descriptor_request(wire::BOUNDS_EXCHANGE_V1, pair),
+            None => descriptor_request(wire::BOUNDS_READ_V1, [0, 0]),
+        };
+        match request {
+            Ok(previous) => previous,
+            Err(errno) => return errno,
+        }
     } else {
         rules::rlimit(resource)
     };
@@ -204,7 +265,7 @@ fn limit(nr: u64, pid: u64, resource: u64, new: u64, old: u64) -> i64 {
     let mut bytes = [0u8; 16];
     bytes[..8].copy_from_slice(&previous[0].to_le_bytes());
     bytes[8..].copy_from_slice(&previous[1].to_le_bytes());
-    write_checked(old, &bytes)
+    super::procself::copy_out(old, &bytes)
 }
 
 fn gettimeofday(tv: u64, tz: u64) -> i64 {
@@ -226,29 +287,53 @@ fn gettimeofday(tv: u64, tz: u64) -> i64 {
     0
 }
 
-/// sched_setaffinity(pid, cpusetsize, mask): accepted (and applied nowhere)
-/// when the first word of the mask has CPU 0.
+/// Copy only the first word. Short inputs are zero-extended. The scheduler
+/// intersects the request with the allocation, not the previous selection.
 fn sched_setaffinity(pid: u64, size: u64, mask: u64) -> i64 {
-    let ret = named_task(pid as u32);
+    let ret = affinity_target(pid as u32);
     if ret != 0 {
         return ret;
     }
-    if size == 0 {
+    let take = (size as u32 as usize).min(rules::AFFINITY_BYTES);
+    if take == 0 {
         return -EINVAL;
     }
-    if mask < FIRST_PAGE {
+    let mut raw = [0u8; rules::AFFINITY_BYTES];
+    if mask < FIRST_PAGE || super::procself::copy_in(mask, &mut raw[..take]) != 0 {
         return -EFAULT;
     }
-    let mut raw = [0u8; rules::AFFINITY_BYTES];
-    let take = size.min(rules::AFFINITY_BYTES as u64) as usize;
-    // SAFETY: the caller's CPU mask, its first `take` bytes (a fault is the
-    // caller's, as for the other arrays the libOS reads).
-    unsafe { core::ptr::copy_nonoverlapping(mask as *const u8, raw.as_mut_ptr(), take) };
-    if rules::affinity_accepted(u64::from_le_bytes(raw)) {
-        0
-    } else {
-        -EINVAL
+    svc6(
+        NR_PROC_SELF,
+        abi::proc_self::OP_SELECT_CPUS_V1,
+        u64::from_le_bytes(raw),
+        0,
+        0,
+        0,
+        0,
+    )
+}
+
+/// getcpu(2) returns two optional unsigned integers. This machine has one
+/// memory node. A later migration may change the observed CPU.
+fn getcpu(cpu: u64, node: u64) -> i64 {
+    let sample = svc6(
+        NR_PROC_SELF,
+        abi::proc_self::OP_RUNNING_CPU_V1,
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
+    if sample < 0 {
+        return sample;
     }
+    for (address, value) in [(cpu, sample as u32), (node, 0)] {
+        if address != 0 && super::procself::copy_out(address, &value.to_le_bytes()) != 0 {
+            return -EFAULT;
+        }
+    }
+    0
 }
 
 /// flock(fd, op): EBADF for a number that is not open, else the operation's
@@ -265,12 +350,31 @@ fn flock(fd: u64, op: u64) -> i64 {
     }
 }
 
-/// The task a scheduler call names: 0 for the caller itself (0 or its own
-/// thread number) or another task the caller may name, else ESRCH or EPERM.
-fn named_task(pid: u32) -> i64 {
-    if pid == 0 || i64::from(pid) == svc6(NR_GETTID, 0, 0, 0, 0, 0, 0) {
+fn calling_thread(pid: u32) -> bool {
+    pid == 0 || i64::from(pid) == svc6(NR_GETTID, 0, 0, 0, 0, 0, 0)
+}
+
+/// A separate task cannot be represented by the caller's own facts.
+fn affinity_target(pid: u32) -> i64 {
+    if calling_thread(pid) {
         return 0;
     }
+    match peer_status(pid) {
+        0 => -EPERM,
+        error => error,
+    }
+}
+
+/// Zero for a task the caller may name, else ESRCH or EPERM.
+pub(super) fn named_task(pid: u32) -> i64 {
+    if calling_thread(pid) {
+        0
+    } else {
+        peer_status(pid)
+    }
+}
+
+fn peer_status(pid: u32) -> i64 {
     if pid > i32::MAX as u32 {
         return -ESRCH;
     }
@@ -285,13 +389,13 @@ fn named_task(pid: u32) -> i64 {
 }
 
 /// sched_getaffinity(pid, cpusetsize, mask): one word, the scheduler's CPU
-/// mask; a set shorter than a word is EINVAL.
+/// mask. The caller supplies a whole number of words.
 fn sched_getaffinity(pid: u64, size: u64, mask: u64) -> i64 {
-    let ret = named_task(pid as u32);
+    let ret = affinity_target(pid as u32);
     if ret != 0 {
         return ret;
     }
-    if size < rules::AFFINITY_BYTES as u64 {
+    if !rules::affinity_output_size(size as u32) {
         return -EINVAL;
     }
     if mask == 0 {
@@ -301,7 +405,7 @@ fn sched_getaffinity(pid: u64, size: u64, mask: u64) -> i64 {
         Ok(facts) => facts,
         Err(errno) => return errno,
     };
-    let ret = write_checked(mask, &facts.cpu_mask.to_le_bytes());
+    let ret = super::procself::copy_out(mask, &facts.cpu_mask.to_le_bytes());
     if ret != 0 {
         return ret;
     }
@@ -386,6 +490,20 @@ fn getrusage(who: u64, usage: u64) -> i64 {
         }
     }
     write_checked(usage, &rules::rusage(cpu_ns))
+}
+
+/// times(buf): the process's CPU time in clock ticks (zero for a refused
+/// sample, as in getrusage) when a buffer is given, and the ticks since the
+/// monotonic clock's zero.
+fn times(buf: u64) -> i64 {
+    if buf != 0 {
+        let cpu_ns = own_resources().map_or(0, |facts| facts.group_cpu_ns);
+        let ret = write_checked(buf, &rules::tms(cpu_ns));
+        if ret != 0 {
+            return ret;
+        }
+    }
+    rules::clock_ticks(linux_libos::clock::timespec_ns(super::clock::monotonic())) as i64
 }
 
 /// Write `bytes` (at most a page) to the caller's `dst` after the Kernel's

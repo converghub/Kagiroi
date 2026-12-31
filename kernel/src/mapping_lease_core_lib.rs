@@ -434,6 +434,12 @@ pub mod sched {
     pub mod reservation {
         pub const RESERVATION_RESOURCE_TYPE: u8 =
             abi::capability::SCHED_RESERVATION_RESOURCE_TYPE_V1;
+
+        // The basic host fixture has no reservation slots. The registered
+        // wait fixture below compiles and exercises the actual bindings.
+        pub const fn cpu_mask(_pid: u32) -> u64 {
+            u64::MAX
+        }
     }
 
     #[cfg(feature = "host-registered-wait-contract")]
@@ -456,8 +462,24 @@ pub mod sched {
             MAX_CORE
         }
 
-        pub const fn online_cpu_bitmap() -> u64 {
-            1
+        std::thread_local! {
+            static ONLINE: core::cell::Cell<u64> = const { core::cell::Cell::new(1) };
+        }
+
+        pub fn online_cpu_bitmap() -> u64 {
+            ONLINE.get()
+        }
+
+        // Only this test thread sees the second CPU. Restore the original
+        // topology even if a fixture assertion unwinds.
+        pub fn two_online_cores() -> impl Drop {
+            struct Restore(u64);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    ONLINE.set(self.0);
+                }
+            }
+            Restore(ONLINE.replace(3))
         }
 
         pub fn pid_state_generation_is_exact(pid: u32) -> bool {

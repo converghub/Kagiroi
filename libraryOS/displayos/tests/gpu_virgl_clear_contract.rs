@@ -299,9 +299,9 @@ fn dawn_backdrop_owns_palette_blit_readback_and_teardown() {
     assert!(phases.ends_with(&[Phase::UploadPalette, Phase::Blit, Phase::Readback]));
     let colors = [
         [11., 9., 9.],
-        [63., 36., 32.],
-        [22., 15., 16.],
-        [44., 64., 99.],
+        [48., 20., 21.],
+        [16., 11., 12.],
+        [31., 33., 56.],
     ];
     let side = virgl::DAWN_SIDE;
     let mut pixels = Vec::with_capacity(virgl::DAWN_BYTES);

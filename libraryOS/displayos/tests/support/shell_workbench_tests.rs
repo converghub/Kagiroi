@@ -7,20 +7,36 @@
 #[path = "../../src/ui/shell/mod.rs"]
 mod shell;
 
+#[path = "shell_app_dock_tests.rs"]
+mod shell_app_dock_tests;
+#[path = "shell_bar_tests.rs"]
+mod shell_bar_tests;
 #[path = "shell_dock_tests.rs"]
 mod shell_dock_tests;
+#[path = "shell_fit_tests.rs"]
+mod shell_fit_tests;
+#[path = "shell_home_tests.rs"]
+mod shell_home_tests;
 #[path = "shell_key_sheet_tests.rs"]
 mod shell_key_sheet_tests;
 #[path = "shell_mac_tests.rs"]
 mod shell_mac_tests;
+#[path = "shell_overview_tests.rs"]
+mod shell_overview_tests;
 #[path = "shell_parts_tests.rs"]
 mod shell_parts_tests;
 #[path = "shell_polish_tests.rs"]
 mod shell_polish_tests;
+#[path = "shell_rise_tests.rs"]
+mod shell_rise_tests;
 #[path = "shell_scale_tests.rs"]
 mod shell_scale_tests;
+#[path = "shell_search_tests.rs"]
+mod shell_search_tests;
 #[path = "shell_settings_tests.rs"]
 mod shell_settings_tests;
+#[path = "shell_sign_tests.rs"]
+mod shell_sign_tests;
 #[path = "shell_spatial_tests.rs"]
 mod shell_spatial_tests;
 #[path = "shell_system_tests.rs"]
@@ -31,6 +47,8 @@ mod shell_toast_tests;
 mod shell_trial_tests;
 #[path = "shell_updates_tests.rs"]
 mod shell_updates_tests;
+#[path = "shell_welcome_tests.rs"]
+mod shell_welcome_tests;
 
 use shell::{
     SHELL_BOOT_ASSEMBLE_MS, SHELL_HISTORY_LEN, SHELL_REGION_COUNT, ShellBootFrameV1, ShellConfigV1,
@@ -118,9 +136,10 @@ const REGION_VIEW: usize = 6;
 const REGION_MARK: usize = 7;
 const REGION_TERMINAL: usize = 8;
 const REGION_SCROLL: usize = 9;
+const REGION_SEA: usize = 11;
 
 fn panel_region(kind: ShellPanelKindV1) -> usize {
-    11 + kind.index()
+    12 + kind.index()
 }
 
 fn layout_with(w: usize, h: usize, cfg: &ShellConfigV1, console: bool) -> Option<ShellLayoutV1> {
@@ -2512,10 +2531,13 @@ fn what_is_typed_can_be_looked_for_among_the_files() {
     let trip = typed(cfg, opened(offers), "it's a trip");
     assert_eq!(titles(&trip), [format!("{look}it's a trip")]);
     let outcome = shell::shell_palette_key(cfg, trip, Key::Enter);
-    assert_eq!(
-        outcome.run.unwrap().as_str(),
-        "pkg run files --find 'it s a trip'"
-    );
+    let Some(ShellIoV1::FindFiles(search)) = outcome.io else {
+        panic!("expected a Files search");
+    };
+    assert_eq!(shell::ShellFileSearchV1::PROGRAM, "pkg run files");
+    assert_eq!(search.args(), ["--find", "it's a trip"]);
+    assert_eq!((outcome.run, outcome.focus), (None, None));
+    assert!(!outcome.open);
     assert_eq!(outcome.ui.palette, None);
     // A program is found by the name of its package, and comes before the files.
     let found = titles(&typed(cfg, opened(offers), "files"));
@@ -2526,6 +2548,14 @@ fn what_is_typed_can_be_looked_for_among_the_files() {
     // Not a line of its own, not without the program.
     assert!(!all(&typed(cfg, opened(offers), ">ls")));
     assert!(!all(&typed(cfg, opened(&[]), "zzz")));
+    for state in [
+        typed(cfg, opened(offers), "   "),
+        typed(cfg, opened(offers), ">ls"),
+        typed(cfg, opened(&[]), "zzz"),
+    ] {
+        let stale = shell::shell_act(cfg, state, ShellActionV1::FindFiles);
+        assert_eq!((stale.io, stale.run, stale.focus), (None, None, None));
+    }
 }
 
 #[test]
@@ -2544,15 +2574,15 @@ fn the_palette_lists_what_can_change_and_narrows_as_one_types() {
         .map(|(_, title)| title)
         .collect();
     for absent in [
-        "テーマ: Midnight",
-        "光: Dawn",
-        "字体: Cantarell",
+        "見た目: 夜",
+        "光: 夜明け",
+        "書体: Cantarell",
         "パネル: 右に置く",
     ] {
         assert!(!all.iter().any(|t| t == absent), "{absent}");
     }
     assert!(
-        !all.iter().any(|t| t.starts_with("既定に戻す")),
+        !all.iter().any(|t| t.starts_with("はじめの設定に戻す")),
         "nothing to reset yet"
     );
     assert!(all.iter().any(|t| t == "パネルを出す: 起動時間"));
@@ -2569,10 +2599,10 @@ fn the_palette_lists_what_can_change_and_narrows_as_one_types() {
     assert_eq!(
         titles(&themes),
         vec![
-            "テーマ: Graphite",
-            "テーマ: Paper",
-            "テーマ: Contrast",
-            "上のバー: theme のボタンを足す"
+            "見た目: 墨",
+            "見た目: 紙",
+            "見た目: くっきり",
+            "上のバー: 見た目のボタンを足す"
         ]
     );
     // Every word has to match, in any order.
@@ -2660,7 +2690,7 @@ fn every_palette_entry_does_something_and_leaves_a_valid_composition() {
         entries.iter().any(|(_, t)| t == "パネルを隠す: Memory"),
         "{entries:?}"
     );
-    assert!(entries.iter().any(|(_, t)| t == "既定に戻す"));
+    assert!(entries.iter().any(|(_, t)| t == "はじめの設定に戻す"));
     let rounded = MEASURING
         .with_theme_token(ShellThemeTokenV1::radius, ShellThemeValueV1::Number(3))
         .unwrap();
@@ -2831,7 +2861,11 @@ fn the_rail_takes_its_width_from_the_left_and_can_be_left_out() {
             // Everything else stands to the right of it.
             assert!(with.main.x >= rail.right() && !with.main.intersects(rail));
             assert!(with.side.is_empty() || !with.side.intersects(rail));
-            assert_eq!(with.main.w, bare.main.w - rail.w, "{side:?} at {w}x{h}");
+            // Without it the work area keeps the distance to the edge that
+            // it has on the other side.
+            let edge = i32::from(MEASURING.theme.pad);
+            let wider = rail.w - edge;
+            assert_eq!(with.main.w, bare.main.w - wider, "{side:?} at {w}x{h}");
             assert_eq!(with.main.right(), bare.main.right(), "{side:?} at {w}x{h}");
             for placement in with.panels.iter().flatten() {
                 assert!(!placement.rect.intersects(rail));
@@ -3565,11 +3599,21 @@ fn the_terminals_pane_is_framed_like_a_window_while_the_work_area_is_split() {
         assert_eq!(px(&lit, x, y), px(&tile, x, y), "corner at {x},{y}");
         assert_ne!(px(&lit, x, y), rgb(chrome.border[1]));
     }
-    // Two pixels in from a corner along the diagonal lies the arc: at the
-    // bottom it is the only thing there that follows the keyboard.
-    let (x1, y1) = (l.main.right() - 3, l.main.bottom() - 3);
-    assert_ne!(px(&lit, l.main.x + 2, y1), px(&dim, l.main.x + 2, y1));
-    assert_ne!(px(&lit, x1, y1), px(&dim, x1, y1));
+    // On the diagonal from a corner lies the arc: at the bottom it is the
+    // only thing there that follows the keyboard.
+    let x1 = l.main.right() - 3;
+    for right in [false, true] {
+        let follows = (0..i32::from(l.theme.radius)).any(|by| {
+            let x = if right {
+                l.main.right() - 1 - by
+            } else {
+                l.main.x + by
+            };
+            let y = l.main.bottom() - 1 - by;
+            px(&lit, x, y) != px(&dim, x, y)
+        });
+        assert!(follows, "the arc at the bottom, right: {right}");
+    }
     assert_ne!(
         px(&lit, l.main.x + 2, l.main.y + 2),
         rgb(chrome.title_bg[1])
@@ -3888,8 +3932,8 @@ fn the_palette_offers_the_views_and_the_rail() {
     let rest = ShellUiV1::REST;
     let listed = titles(&rest);
     assert!(listed.contains(&"表示: 窓".to_string()));
-    assert!(listed.contains(&"表示: システム".to_string()));
-    assert!(listed.contains(&"表示: プロセス".to_string()));
+    assert!(listed.contains(&"システム".to_string()));
+    assert!(listed.contains(&"システム: 動いているもの".to_string()));
     assert!(!listed.contains(&"表示: 端末".to_string()));
     assert!(listed.contains(&"左の列: 隠す".to_string()));
     let mut elsewhere = rest;
@@ -4273,7 +4317,7 @@ fn a_menu_is_on_the_screen_where_its_entries_answer_in_every_look() {
         for press in [(0, 0), (1279, 0), (0, 719), (1279, 719), (640, 360)] {
             let (x, y) = menu.place(&th, press, (1280, 720));
             // The menu itself is on the screen; only its shadow may not be.
-            for (cx, cy) in [(x + 10, y + 4), (x + w - 11, y + h - 17)] {
+            for (cx, cy) in [(x + 24, y + 14), (x + w - 25, y + h - 37)] {
                 assert!(
                     (0..1280).contains(&cx) && (0..720).contains(&cy),
                     "{press:?}"
@@ -4293,30 +4337,6 @@ fn a_menu_is_on_the_screen_where_its_entries_answer_in_every_look() {
         assert_eq!(drawn.pixel(w / 2, h / 2) >> 24, 255);
         let chosen = menu.moved(1).image(th, [0x7A, 0xA8, 0xFF]);
         assert!(drawn.px != chosen.px);
-    }
-}
-
-#[test]
-fn the_list_of_windows_marks_the_one_that_has_the_keyboard() {
-    let windows = [(None, "端末"), (Some(45), "端末 3"), (Some(44), "端末 2")];
-    let list = |chosen| shell::shell_switcher(windows.into_iter(), chosen);
-    let labels: Vec<&str> = list(None).items().map(|item| item.label).collect();
-    assert_eq!(labels, ["端末", "端末 3", "端末 2"]);
-    assert_eq!(list(None).chosen, Some(0));
-    assert_eq!(list(Some(44)).chosen, Some(2));
-    assert_eq!(list(Some(46)).chosen, None);
-    // As many as there can be, and no more.
-    let many = shell::shell_switcher((0..20).map(|id| (Some(id), "w")), Some(3));
-    assert_eq!(many.items().count(), shell::SHELL_MENU_ITEMS);
-    for preset in ShellThemePresetV1::ALL {
-        let th = preset.theme();
-        let (x, y) = many.centered(&th, (1280, 720));
-        let (w, h) = many.size(&th);
-        assert!(x > 0 && y > 0 && x + w < 1280 && y + h < 720);
-        assert!((2 * x + w - 1280).abs() <= 1 && (2 * y + h - 720).abs() <= 1);
-        // The mark is seen.
-        let accent = [0x7A, 0xA8, 0xFF];
-        assert!(list(Some(44)).image(th, accent).px != list(None).image(th, accent).px);
     }
 }
 
@@ -4483,7 +4503,7 @@ fn the_palette_offers_the_documents_of_a_desktop_that_keeps_them() {
         shell::shell_palette_entries(&cfg, ui)
             .into_iter()
             .map(|(_, title)| title)
-            .filter(|title| title == "Memo" || title.starts_with("ノートを開く"))
+            .filter(|title| title == "ノート" || title.starts_with("ノートを開く"))
             .collect()
     };
     // A desktop without documents (the browser's) offers nothing of them.
@@ -4494,7 +4514,7 @@ fn the_palette_offers_the_documents_of_a_desktop_that_keeps_them() {
         .map(|palette| palette.with_notes(&cfg, &open, notes));
     assert_eq!(
         titles(&open),
-        ["Memo", "ノートを開く: Memo", "ノートを開く: 買い物"]
+        ["ノート", "ノートを開く: Memo", "ノートを開く: 買い物"]
     );
     assert!(open.palette.unwrap().untouched());
     for ch in "note: memo".chars() {
@@ -5110,6 +5130,7 @@ fn shell_motion_dump() {
             x: (leases.x + 60) as i16,
             y: (leases.bottom() - 16) as i16,
             at_ms: snap.anim_ms,
+            sea: false,
         });
         s.anim_ms = snap.anim_ms + ms;
         write(&format!("ripple_{ms:03}"), &render(&l, &s));

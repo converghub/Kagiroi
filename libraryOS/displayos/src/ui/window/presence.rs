@@ -1,4 +1,4 @@
-//! Which windows are open, and the order the keyboard goes through them.
+//! Which windows are open, and the order the keyboard goes through them in.
 //! Pure, so host tests include it by path.
 
 /// What the window manager knows of a window, as far as it decides whether
@@ -29,16 +29,14 @@ impl Presence {
     }
 }
 
-/// The window the keyboard goes to after `focused`: the windows in the order
-/// of their tabs, with the desktop (the first terminal) before the first of
-/// them, and from the last one back to it. Zero entries of `order` name no
-/// window. A focused window that is not in the order starts over.
-pub fn next_window(order: &[u16], focused: Option<u16>, desktop: u16) -> u16 {
-    let at = lap(order, desktop).position(|id| Some(id) == focused);
-    match at {
-        Some(at) => lap(order, desktop).nth(at + 1).unwrap_or(desktop),
-        None => desktop,
-    }
+/// Where something that is open stands on a lap of Alt+Tab, the lowest
+/// first; `None` stands for a page of the work area. What had the keyboard
+/// last comes first (`recent`, the latest in front), so that one press goes
+/// to the one before and the next press back. What was put away comes after
+/// all that is out.
+pub fn place_on_lap(id: Option<u16>, away: bool, recent: &[Option<u16>]) -> (bool, usize) {
+    let used = recent.iter().position(|was| *was == id);
+    (away, used.unwrap_or(recent.len()))
 }
 
 /// The window of the `n`th tab, counted from 1: the desktop's (the first

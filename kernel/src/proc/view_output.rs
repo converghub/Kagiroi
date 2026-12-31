@@ -1,7 +1,7 @@
 //! Bounded records of the current native execution.
 use super::pid_domain::Membership;
 use super::pid_domain_active::committed;
-use super::resident_descriptors::{FdEntry, FdKind, ShmObject, pinned_file};
+use super::resident_descriptors::{FdEntry, FdKind, OpenState, ShmObject, pinned_file};
 use super::resident_task::{TASKS, with_fds};
 use super::{call_filter_active, call_judgment::Use, directory_context};
 use crate::cap::credential_custody;
@@ -66,6 +66,9 @@ pub(crate) struct Image {
     /// What the group's libOS declared for others' views of it (674
     /// `OP_PUBLISH_V1`), never read here.
     pub(crate) declaration: Option<Arc<Vec<u8>>>,
+    /// These bytes have no handle semantics. Peers only see declaration.
+    pub(crate) outgoing: Option<Arc<Vec<u8>>>,
+    pub(crate) arrived: Option<Arc<Vec<u8>>>,
 }
 
 impl Image {
@@ -74,6 +77,8 @@ impl Image {
             tgid: pid,
             ppid: 1,
             declaration: None,
+            outgoing: None,
+            arrived: None,
         }
     }
 }
@@ -117,7 +122,7 @@ fn class_of(kind: &FdKind) -> u16 {
 enum Deferred {
     None,
     Cursor(Arc<ReadCursor>),
-    Memory(Arc<Mutex<ShmObject>>),
+    Memory(Arc<Mutex<ShmObject>>, Arc<OpenState>),
     Private(String, u64, u32, usize),
 }
 
@@ -125,7 +130,7 @@ fn snapshot(number: i32, entry: &FdEntry) -> (wire::FdRecordV1, Deferred) {
     let mut record = wire::FdRecordV1 {
         number,
         class: class_of(&entry.kind),
-        flags: entry.flags,
+        flags: entry.word(),
         position: entry.offset as u64,
         ..Default::default()
     };
@@ -141,7 +146,7 @@ fn snapshot(number: i32, entry: &FdEntry) -> (wire::FdRecordV1, Deferred) {
         Deferred::Cursor(Arc::clone(&file.position))
     } else {
         match &entry.kind {
-            FdKind::Shm { obj } => Deferred::Memory(Arc::clone(obj)),
+            FdKind::Shm { obj } => Deferred::Memory(Arc::clone(obj), Arc::clone(&entry.shared)),
             FdKind::EphemeralPrivateFile {
                 path,
                 generation,
@@ -186,7 +191,10 @@ fn fds(pid: u32, first: u64, out: u64, capacity: u64) -> Result<isize, isize> {
     let records = entries.into_iter().map(|(mut record, deferred)| {
         match deferred {
             Deferred::Cursor(cursor) => record.position = cursor.get() as u64,
-            Deferred::Memory(obj) => record.size = obj.lock().len() as u64,
+            Deferred::Memory(obj, state) => {
+                record.position = state.position.get() as u64;
+                record.size = obj.lock().len() as u64;
+            }
             Deferred::Private(path, generation, owner, len) => {
                 let current = linux_compat_ephemeral_private_file_open_v1(pid, &path);
                 if !current.is_ok_and(|value| value == (generation, owner, len)) {
@@ -547,6 +555,72 @@ impl<R, G> Registry<R, G> {
     }
 }
 
+/// No user address is touched under a task guard. Arrival is pinned
+/// until a successful full copy. A superseded arrival is never consumed.
+fn image_record(pid: u32, op: u64, address: u64, length: u64) -> Result<isize, isize> {
+    use abi::errno::{E2BIG, EINVAL, ENOMEM, ESRCH, ESTALE};
+    if !wire::image_record_args_v1(op, address, length) {
+        return Err(-EINVAL);
+    }
+    match op {
+        wire::IMAGE_STAGE_V1 | wire::IMAGE_CANCEL_V1 => {
+            let next = if op == wire::IMAGE_CANCEL_V1 {
+                None
+            } else {
+                let bytes = io_copy::capture_input(NR, address, length as usize)?;
+                Some(Arc::try_new(bytes).map_err(|_| -ENOMEM)?)
+            };
+            let previous = {
+                let mut states = TASKS.lock();
+                let state = states.get_mut(&pid).ok_or(-ESRCH)?;
+                core::mem::replace(&mut state.proc_image.outgoing, next)
+            };
+            drop(previous);
+            Ok(0)
+        }
+        wire::IMAGE_TAKE_V1 => {
+            let arrived = {
+                let states = TASKS.lock();
+                states.get(&pid).ok_or(-ESRCH)?.proc_image.arrived.clone()
+            };
+            let Some(bytes) = arrived else { return Ok(0) };
+            if bytes.len() > length as usize {
+                return Err(-E2BIG);
+            }
+            io_copy::write_current(NR, address, &bytes)?;
+            let mut states = TASKS.lock();
+            let record = &mut states.get_mut(&pid).ok_or(-ESRCH)?.proc_image.arrived;
+            if !record.as_ref().is_some_and(|r| Arc::ptr_eq(r, &bytes)) {
+                return Err(-ESTALE);
+            }
+            *record = None;
+            Ok(bytes.len() as isize)
+        }
+        _ => Err(-EINVAL),
+    }
+}
+
+fn adoption(pid: u32, request: u64) -> Result<isize, isize> {
+    let request = wire::adoption_v1(request).ok_or(-abi::errno::EINVAL)?;
+    call_filter_active::admit_call(pid, &wire::ADOPTION_LINUX_CALLS_V1, None)?;
+    TASKS.adoption(pid, request).map(isize::from)
+}
+
+fn select_cpus(pid: u32, requested: u64) -> Result<isize, isize> {
+    call_filter_active::admit_call(pid, &wire::SELECT_CPUS_LINUX_CALLS_V1, None)?;
+    crate::sched::config::select_cpus(pid, requested)
+        .map(|()| 0)
+        .map_err(|err| match err {
+            crate::sched::config::Error::InvalidPid => -abi::errno::ESRCH,
+            _ => -abi::errno::EINVAL,
+        })
+}
+
+fn running_cpu(pid: u32) -> Result<isize, isize> {
+    call_filter_active::admit_call(pid, &wire::RUNNING_CPU_LINUX_CALLS_V1, None)?;
+    Ok(crate::sched::arch::current_core_id() as isize)
+}
+
 /// `SYS_EXO_PROC_SELF_V1` of the calling thread `pid`.
 pub(crate) fn syscall(pid: Option<u32>, a: [u64; 6]) -> isize {
     let Some(pid) = pid.filter(|pid| *pid != 0 && !crate::proc::is_reserved_pid(*pid)) else {
@@ -575,12 +649,23 @@ pub(crate) fn syscall(pid: Option<u32>, a: [u64; 6]) -> isize {
         wire::OP_OPEN_NAMESPACE_V1 if a[5] == 0 => namespace_object(pid, a),
         wire::OP_DIRECTORY_V1 => directory(pid, a),
         wire::OP_REOPEN_MEMORY_V1 if a[3] | a[4] | a[5] == 0 => reopen_memory(pid, a[1], a[2]),
+        wire::OP_REOPEN_STREAM_V1 if a[3] | a[4] | a[5] == 0 => reopen_stream(pid, a[1], a[2]),
+        wire::OP_ADOPTION_V1 if a[2] | a[3] | a[4] | a[5] == 0 => adoption(pid, a[1]),
+        wire::OP_IMAGE_RECORD_V1 if a[4] | a[5] == 0 => image_record(pid, a[1], a[2], a[3]),
+        wire::OP_DESCRIPTOR_BOUNDS_V1 if a[4] | a[5] == 0 => {
+            descriptor_bounds(pid, a[1], a[2], a[3])
+        }
+        wire::OP_DESCRIPTOR_FLOOR_V1 if a[2] | a[3] | a[4] | a[5] == 0 => {
+            descriptor_floor(pid, a[1])
+        }
         wire::OP_FILE_RANGE_V1 if a[5] == 0 => file_range(pid, a),
         wire::OP_NAMESPACE_MAP_V1 => TASKS.domain_map(pid, a),
         wire::OP_CREATE_USER_DOMAIN_V1 if a[1] | a[2] | a[3] | a[4] | a[5] == 0 => {
             TASKS.create_user_domain(pid)
         }
         wire::OP_NAMESPACE_FACTS_V1 if a[4] | a[5] == 0 => namespace_object(pid, a),
+        wire::OP_SELECT_CPUS_V1 if a[2] | a[3] | a[4] | a[5] == 0 => select_cpus(pid, a[1]),
+        wire::OP_RUNNING_CPU_V1 if a[1] | a[2] | a[3] | a[4] | a[5] == 0 => running_cpu(pid),
         wire::OP_DATA_LIMIT_V1 if a[3] | a[4] | a[5] == 0 => {
             crate::memory::data_ceiling::set_data_limit(pid, a[1], a[2])
         }
@@ -617,6 +702,62 @@ fn namespace_object(pid: u32, a: [u64; 6]) -> Result<isize, isize> {
     Ok(0)
 }
 
+/// Number allocation and its bound change under one table lock. A copy
+/// inherits both bounds. An exchange cannot raise the maximum.
+fn descriptor_bounds(pid: u32, op: u64, current: u64, maximum: u64) -> Result<isize, isize> {
+    let result = |[low, high]: [i32; 2]| {
+        wire::descriptor_bounds_word_v1(low as u64, high as u64)
+            .map(|word| word as isize)
+            .ok_or(-abi::errno::EINVAL)
+    };
+    if op == wire::BOUNDS_READ_V1 && current | maximum == 0 {
+        return with_fds(pid, |table| {
+            result(table.bounds().ok_or(-abi::errno::ENOENT)?)
+        });
+    }
+    if !matches!(op, wire::BOUNDS_INIT_V1 | wire::BOUNDS_EXCHANGE_V1)
+        || wire::descriptor_bounds_word_v1(current, maximum).is_none()
+    {
+        return Err(-abi::errno::EINVAL);
+    }
+    if crate::sched::execution_clone_origin::vfork_parent_of_v1(pid).is_some()
+        || workspace_runtime::scope_is_stale(pid)
+    {
+        return Err(-abi::errno::EOPNOTSUPP);
+    }
+    let requested = [current as i32, maximum as i32];
+    TASKS.with_self_effect(pid, None, |state| {
+        if directory_context::confined(state) {
+            return Err(-abi::errno::EOPNOTSUPP);
+        }
+        let mut table = state.fds.lock();
+        let previous = match (table.bounds(), op) {
+            (Some(old), wire::BOUNDS_INIT_V1) => return result(old),
+            (None, wire::BOUNDS_INIT_V1) => requested,
+            (Some(old), _) => old,
+            (None, _) => return Err(-abi::errno::ENOENT),
+        };
+        table.set_bounds(requested)?;
+        result(previous)
+    })
+}
+
+/// The table owns both the free-number cursor and the publication lock.
+/// Never replace an existing entry or change another holder's cursor.
+fn descriptor_floor(pid: u32, bound: u64) -> Result<isize, isize> {
+    if crate::sched::execution_clone_origin::vfork_parent_of_v1(pid).is_some()
+        || workspace_runtime::scope_is_stale(pid)
+    {
+        return Err(-abi::errno::EOPNOTSUPP);
+    }
+    TASKS.with_self_effect(pid, None, |state| {
+        if directory_context::confined(state) || Arc::strong_count(&state.fds) != 1 {
+            return Err(-abi::errno::EOPNOTSUPP);
+        }
+        state.fds.lock().set_floor(bound)
+    })
+}
+
 /// A number alone cannot stand in for a filtered path call. Refuse
 /// before publishing anything if the ordinary route must decide.
 fn reopen_memory(pid: u32, number: u64, mark: u64) -> Result<isize, isize> {
@@ -631,6 +772,24 @@ fn reopen_memory(pid: u32, number: u64, mark: u64) -> Result<isize, isize> {
             return Err(-abi::errno::EOPNOTSUPP);
         }
         state.fds.lock().reopen_memory(fd, state.creds, Ok(mark))
+    })
+}
+
+/// Only a live unrestricted owner opens its stream again. No subject, path
+/// or other stream is selectable.
+fn reopen_stream(pid: u32, number: u64, word: u64) -> Result<isize, isize> {
+    let (fd, request) = wire::reopen_stream_v1(number, word).ok_or(-abi::errno::EINVAL)?;
+    if crate::sched::execution_clone_origin::vfork_parent_of_v1(pid).is_some()
+        || workspace_runtime::scope_is_stale(pid)
+    {
+        return Err(-abi::errno::EOPNOTSUPP);
+    }
+    TASKS.with_self_effect(pid, None, |state| {
+        if directory_context::confined(state) || credential_custody::changed(pid) {
+            return Err(-abi::errno::EOPNOTSUPP);
+        }
+        let domain = state.pid_ns.domain_id();
+        state.fds.lock().reopen_stream(fd, request, domain)
     })
 }
 
@@ -683,10 +842,20 @@ fn file_range(pid: u32, a: [u64; 6]) -> Result<isize, isize> {
         command: a[2],
         address: a[3],
     };
-    let conflict = TASKS.with_self_effect(pid, Some(effect), |state| {
-        state.claim_range(pid, a[1] as i32, &mut raw)
+    let (conflict, domain) = TASKS.with_self_effect(pid, Some(effect), |state| {
+        let conflict = state.claim_range(pid, a[1] as i32, &mut raw)?;
+        Ok((conflict, state.pid_ns.domain_id()))
     })?;
     if conflict {
+        // Ownership is global, the returned number is local. A process
+        // outside this domain (or already retired) has no visible number.
+        if domain != 0 {
+            let owner = u32::from_le_bytes(raw[..4].try_into().unwrap());
+            let visible = TASKS
+                .member(owner)
+                .map_or(0, |member| member.group_numbers(owner).visible(domain));
+            raw[..4].copy_from_slice(&visible.to_le_bytes());
+        }
         io_copy::write_current(NR, a[4], &raw)?;
     }
     Ok(isize::from(conflict))

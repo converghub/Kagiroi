@@ -92,15 +92,17 @@ pub(super) fn take(set: u64, interrupt: bool) -> Result<Option<wire::TakenV1>, i
     } else {
         0
     };
-    let rc = svc6(
-        NR_SIGNAL,
-        wire::OP_TAKE_V1,
-        set,
-        (&raw mut taken) as u64,
-        flags,
-        0,
-        0,
-    );
+    let rc = super::recipe::take_signal(&mut taken, |dst| {
+        svc6(
+            NR_SIGNAL,
+            wire::OP_TAKE_V1,
+            set,
+            (dst as *mut wire::TakenV1) as u64,
+            flags,
+            0,
+            0,
+        )
+    });
     match rc {
         0 => Ok(None),
         1.. => Ok(Some(taken)),
@@ -159,6 +161,9 @@ pub(super) fn procmask(how: u64, set: u64, old: u64, size: u64) -> i64 {
             return -EINVAL;
         };
         let rc = svc6(NR_SIGNAL, wire::OP_MASK_V1, next, 0, 0, 0, 0);
+        if rc >= 0 {
+            super::recipe::recheck_counters(!current & next);
+        }
         if rc < 0 {
             return rc;
         }
@@ -409,6 +414,11 @@ fn set_action(child: Option<super::clone::ChildView>, sig: u32, action: Action) 
     table_store(sig, action);
     tell_kernel(sig, &action);
     WRITER.store(0, Ordering::Release);
+    if wire::disposition_ignores_v1(sig, wire::disposition_class_v1(previous[0]))
+        && !wire::disposition_ignores_v1(sig, wire::disposition_class_v1(action[0]))
+    {
+        super::recipe::recheck_counters(1u64 << (sig - 1));
+    }
     previous
 }
 
@@ -438,12 +448,10 @@ pub(super) fn sigaction(sig: u64, act: u64, old: u64, size: u64) -> i64 {
     0
 }
 
-/// The calling thread's alternate stack (`ss_sp`, `ss_size`, `ss_flags`;
-/// zero: none): a vfork child's own once it set one, else the record of
-/// the thread (the parent's for a vfork child, as Linux copies it).
+/// A shared child starts with its own copy of its parent's setting.
 fn altstack_words(child: Option<super::clone::ChildView>) -> [u64; 3] {
     child
-        .and_then(|view| view.altstack())
+        .map(|view| view.altstack())
         .unwrap_or_else(super::thread_state::altstack)
 }
 
@@ -505,6 +513,7 @@ pub(super) fn sigreturn(frame: &mut SvcRedirectFrameV1, simd: *mut u8) {
     }
     // SAFETY: the redirect entry's vector registers (SIMD_BYTES).
     unsafe { (simd as *mut [u8; signal_frame::SIMD_BYTES]).write(restored.simd) };
+    super::work::resume(restored.sp);
     frame.x = restored.x;
     frame.sp = restored.sp;
     frame.pc = restored.pc;
@@ -516,6 +525,7 @@ pub(super) fn sigreturn(frame: &mut SvcRedirectFrameV1, simd: *mut u8) {
 /// Room for the frame (4,704 bytes with its record) below the interrupted
 /// stack pointer; the libOS's own stack starts below it.
 const RESERVE: u64 = wire::RESERVE_MIN_V1;
+const _: () = assert!(RESERVE.is_multiple_of(4096));
 
 unsafe extern "C" {
     fn libos_signal_entry();
@@ -630,31 +640,41 @@ fn resume_data_access(frame: &mut SvcRedirectFrameV1, record: &mut RecordV1) {
 /// a signal ended its wait (stage 4b-3, `transfer::RESTART`): the handler's
 /// frame resumes the same call again when the action has SA_RESTART, as
 /// Linux restarts it (`sa_flags`: the action's, from the libOS's table).
-/// That return left a note in its redirect frame below the interrupted
-/// stack pointer, which this entry's stack (the reserve lower) has not
-/// touched; the note is read before the handler's frame is written there
-/// and cleared once seen.
-fn restart_after_handler(record: &mut RecordV1, sa_flags: u64) {
-    let Some(at) = svc_redirect_frame_address_v1(record.sp) else {
+/// The note is in the actual redirect frame, above this entry's reserve.
+/// A delivery can interrupt a context with no writable space below SP
+/// (including a signal for a handler using an alternate stack).
+fn restart_after_handler(record: &mut RecordV1, sa_flags: u64, top: u64) {
+    if record.info_tag != 0 || record.x[0] != (-abi::errno::EINTR) as u64 {
+        return;
+    }
+    let Some(at) = svc_redirect_frame_address_v1(top) else {
         return;
     };
-    let left = at as *mut SvcRedirectFrameV1;
-    // SAFETY: the interrupted stack below its pointer, above this entry's
-    // own stack; the frame's place is mapped wherever the delivery's frame
-    // (further below) can be written, and a stale one matches no note.
-    let seen = unsafe { left.read_volatile() };
+    let mut seen = SvcRedirectFrameV1::default();
+    // SAFETY: plain repr(C) integers, no padding, exclusively borrowed.
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(
+            (&raw mut seen).cast::<u8>(),
+            core::mem::size_of::<SvcRedirectFrameV1>(),
+        )
+    };
+    if super::procself::copy_in(at, bytes) != 0 {
+        return;
+    }
     let Some(x0) = transfer::restarted_x0(&seen, record.pc, record.sp, &record.x) else {
         return;
     };
-    // SAFETY: as above.
-    unsafe { (&raw mut (*left).reserved).write_volatile([0; 3]) };
+    let offset = core::mem::offset_of!(SvcRedirectFrameV1, reserved);
+    if super::procself::copy_out(at + offset as u64, &[0; 24]) != 0 {
+        return;
+    }
     (record.pc, record.x[0]) = transfer::resume_after_handler(sa_flags, record.pc, record.x[0], x0);
 }
 
 /// Upcall body (from `libos_signal_entry`): fill `frame` to enter the
 /// handler. `simd` holds the interrupted vector registers.
 #[unsafe(no_mangle)]
-extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u8) {
+extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u8, top: u64) {
     let mut record = RecordV1::default();
     let mut tries = 0;
     let sig = loop {
@@ -684,6 +704,31 @@ extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u
     }
     // SAFETY: the entry's own redirect frame on this stack.
     let frame = unsafe { &mut *frame };
+    if !synchronous {
+        super::recipe::after_group(sig, record.code);
+    }
+    if !synchronous && record.code == wire::COUNTER_EVENT_V1 {
+        // The selected timer owns its original payload. Only the exact
+        // current arm is allowed to schedule a later tick.
+        let mut info = wire::TakenV1 {
+            signo: sig,
+            code: record.code,
+            pid: record.pid,
+            uid: record.uid,
+            status: record.status,
+            ..wire::TakenV1::default()
+        };
+        if !super::recipe::accept_counter(&mut info) {
+            restart_after_handler(&mut record, transfer::SA_RESTART, top);
+            resume(frame, &record);
+            return;
+        }
+        record.code = info.code;
+        record.pid = info.pid;
+        record.uid = info.uid;
+        record.status = info.status;
+        record.info_extra = info.reserved;
+    }
     #[cfg(recovery_diagnostic)]
     if synchronous && sig == wire::SIGSEGV && super::contract::watch() {
         return resume_data_access(frame, &mut record);
@@ -706,7 +751,7 @@ extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u
         }
         // No handler runs: a transfer the signal ended is issued again,
         // as Linux restarts a call when it invokes no handler.
-        restart_after_handler(&mut record, transfer::SA_RESTART);
+        restart_after_handler(&mut record, transfer::SA_RESTART, top);
         resume(frame, &record);
         return;
     }
@@ -714,7 +759,7 @@ extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u
     // the frame (its uc_stack).
     let [ss_sp, ss_size, ss_flags] = altstack_words(child);
     (record.ss_sp, record.ss_size, record.ss_flags) = (ss_sp, ss_size, ss_flags as u32);
-    restart_after_handler(&mut record, action[1]);
+    restart_after_handler(&mut record, action[1], top);
     let plan = wire::frame_plan_v1(
         record.sp,
         record.ss_sp,
@@ -745,6 +790,7 @@ extern "C" fn libos_signal_upcall(frame: *mut SvcRedirectFrameV1, simd: *const u
         set_action(child, sig, DEFAULT_ACTION);
     }
     frame.x = record.x;
+    super::work::leave_for_handler(record.sp, base);
     frame.x[0] = u64::from(sig);
     if action[1] & wire::SA_SIGINFO != 0 {
         frame.x[1] = base;

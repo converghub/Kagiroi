@@ -328,7 +328,7 @@ fn continuity_across_ime_undo_redo_and_one_save_request() {
             let [Effect::Ask(engine::Job::Write { doc, text, base })] = effects.as_slice() else {
                 panic!("expected exactly one write request")
             };
-            assert_eq!(doc, &engine::Which::New("Memo".into()));
+            assert_eq!(doc, &engine::Which::New("無題".into()));
             assert_eq!(*base, None);
             assert!(scanline::bytes(text.as_bytes(), body.as_bytes()));
         } else {

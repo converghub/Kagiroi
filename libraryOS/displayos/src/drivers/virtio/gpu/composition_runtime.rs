@@ -220,17 +220,20 @@ impl WindowComparisons {
         }
     }
 
-    fn compared(&mut self, check: WindowCheck, windows: u8, cells: u8) {
+    // Only a request that already existed when the sample was taken can
+    // be discharged by that sample. Later frames can enqueue more work.
+    fn due(&self, windows: u8) -> Option<usize> {
+        self.periodic[..usize::from(windows)]
+            .iter()
+            .rposition(|n| *n > 0)
+    }
+
+    fn compared(&mut self, check: WindowCheck, windows: u8, cells: u8, due: Option<usize>) {
         match check {
             WindowCheck::Windows => {
                 self.windows = self.windows.max(windows);
-                // A one-window sample cannot cover a two-window request.
-                if let Some(due) = self.periodic[..usize::from(windows)]
-                    .iter_mut()
-                    .rev()
-                    .find(|n| **n > 0)
-                {
-                    *due -= 1;
+                if let Some(index) = due {
+                    self.periodic[index] -= 1;
                 }
             }
             WindowCheck::Cells => self.cells = cells,
@@ -253,6 +256,9 @@ struct GpuCompositionSessionV1 {
     reference_keys: [Option<(abi::klog2::DawnSurfaceCommit, TextureRegion)>;
         virgl_composition::MAX_WINDOW_QUADS + 1],
     shared_reference: [alloc::vec::Vec<u32>; virgl_composition::MAX_WINDOW_QUADS + 1],
+    window_audit: Option<alloc::boxed::Box<WindowAudit>>,
+    // Hash bytes from each completed staging copy in native scanline order.
+    ui_staging_digest: Sha256,
     comparisons: WindowComparisons,
     light: Option<[u8; 1024]>,
     pipeline: virgl_composition::Composition,
@@ -276,6 +282,8 @@ impl GpuCompositionSessionV1 {
             audited_grain_effect: None,
             reference_keys: [None; virgl_composition::MAX_WINDOW_QUADS + 1],
             shared_reference: core::array::from_fn(|_| alloc::vec::Vec::new()),
+            window_audit: None,
+            ui_staging_digest: Sha256::new(),
             comparisons: WindowComparisons::default(),
             light: None,
             pipeline,
@@ -939,6 +947,8 @@ impl GpuRuntime {
         use virgl_composition::{Error, StagingKind};
         let session = self.virgl_composition.as_ref().ok_or(Error::Order)?;
         let spec = session.pipeline.staging().ok_or(Error::Staging)?;
+        let whole_list = session.pipeline.uploads_list();
+        let packed = session.pipeline.packs_ui_band();
         if session.pipeline.pending().is_some() || !self.retire_composition_terminal() {
             return self.composition_error(Error::Staging);
         }
@@ -948,6 +958,8 @@ impl GpuRuntime {
         let vertices;
         let particles;
         let mut world_bytes;
+        // What lies right behind them.
+        let mut behind: &[u8] = &[];
         let bytes = match spec.kind {
             StagingKind::World(id) => {
                 world_bytes = alloc::vec::Vec::new();
@@ -966,12 +978,14 @@ impl GpuRuntime {
                 }
                 world_bytes.as_slice()
             }
+            StagingKind::Grains if !whole_list => self.dawn_trail.as_slice(),
             StagingKind::Grains => {
                 particles = self
                     .dawn_resident_grains
                     .as_ref()
                     .ok_or(Error::Staging)?
                     .clone();
+                behind = self.dawn_trail.as_slice();
                 particles.as_slice()
             }
             StagingKind::Source(i) => sources[i as usize].pixels,
@@ -999,7 +1013,25 @@ impl GpuRuntime {
             {
                 return self.composition_error(Error::Staging);
             }
-        } else if bytes.len() != stage_len {
+        } else if packed {
+            let g = sources[1].geometry;
+            let band = spec.region.ok_or(Error::Staging)?;
+            if g != self
+                .virgl_composition
+                .as_ref()
+                .ok_or(Error::Order)?
+                .pipeline
+                .config()
+                .sources[1]
+                || g.stride.checked_mul(g.height).map(|n| n as usize) != Some(bytes.len())
+                || band.width.checked_mul(4) != Some(spec.stride)
+                || band.height.checked_mul(spec.stride) != Some(spec.bytes)
+                || band.x.checked_add(band.width).is_none_or(|x| x > g.width)
+                || band.y.checked_add(band.height).is_none_or(|y| y > g.height)
+            {
+                return self.composition_error(Error::Staging);
+            }
+        } else if bytes.len().checked_add(behind.len()) != Some(stage_len) {
             return self.composition_error(Error::Staging);
         }
         let arena = self
@@ -1018,11 +1050,14 @@ impl GpuRuntime {
         }
         let staged_base = arena.cpu_base + offset;
         let source_start = bytes.as_ptr() as usize;
-        let source_end = source_start
-            .checked_add(bytes.len())
-            .ok_or_else(|| backing_site(line!()))?;
         let arena_end = arena.cpu_base + arena.layout.total_pages() * 4096;
-        if source_start < arena_end && arena.cpu_base < source_end {
+        let within = |part: &[u8]| {
+            let start = part.as_ptr() as usize;
+            start
+                .checked_add(part.len())
+                .is_none_or(|end| start < arena_end && arena.cpu_base < end)
+        };
+        if within(bytes) || within(behind) {
             return self.composition_error(backing_site(line!()));
         }
         if expand {
@@ -1042,6 +1077,22 @@ impl GpuRuntime {
                 )
             } {
                 return self.composition_error(Error::Staging);
+            }
+        } else if packed {
+            let band = spec.region.ok_or(Error::Staging)?;
+            let pitch = sources[1].geometry.stride as usize;
+            let start = band.offset(pitch as u32) as usize;
+            let span = spec.stride as usize;
+            // The preceding command has returned the whole upload slot.
+            // Destination y on the GPU need not equal a DMA row number.
+            for y in 0..band.height as usize {
+                unsafe {
+                    ptr::copy_nonoverlapping(
+                        bytes.as_ptr().add(start + y * pitch),
+                        (staged_base as *mut u8).add(y * span),
+                        span,
+                    );
+                }
             }
         } else if let Some(region) = spec.region {
             // The checked transfer box and the physical staging rows use the
@@ -1071,13 +1122,33 @@ impl GpuRuntime {
             }
         } else {
             unsafe {
-                ptr::copy_nonoverlapping(bytes.as_ptr(), staged_base as *mut u8, bytes.len());
+                let staged = staged_base as *mut u8;
+                ptr::copy_nonoverlapping(bytes.as_ptr(), staged, bytes.len());
+                ptr::copy_nonoverlapping(behind.as_ptr(), staged.add(bytes.len()), behind.len());
             }
         }
         fence(Ordering::Release);
         if let Some(digest) = spec.identity.and_then(|id| id.bgra_digest) {
             let staged = unsafe { slice::from_raw_parts(staged_base as *const u8, stage_len) };
-            if <[u8; 32]>::from(Sha256::digest(staged)) != digest {
+            let actual = if packed {
+                // A witnessed upload always covers every row, even if only
+                // a small region of the previous desktop was damaged.
+                let band = spec.region.ok_or(Error::Staging)?;
+                let hash = &mut self
+                    .virgl_composition
+                    .as_mut()
+                    .ok_or(Error::Order)?
+                    .ui_staging_digest;
+                if band.y == 0 {
+                    *hash = Sha256::new();
+                }
+                hash.update(staged);
+                (band.y + band.height == sources[1].geometry.height)
+                    .then(|| <[u8; 32]>::from(core::mem::take(hash).finalize()))
+            } else {
+                Some(Sha256::digest(staged).into())
+            };
+            if actual.is_some_and(|computed| computed != digest) {
                 return self.composition_error(Error::Digest);
             }
         }
@@ -1241,6 +1312,7 @@ impl GpuRuntime {
         if self.dawn_flight.is_some() {
             self.poll_desktop_flight(true)?;
         }
+        self.poll_window_audit(true)?;
         let session = self.virgl_composition.as_mut().ok_or(Error::Order)?;
         session.pipeline.begin_cleanup()?;
         for _ in 0..virgl_composition::CLEANUP_COMMANDS {
@@ -1992,6 +2064,235 @@ mod composition_runtime_tests {
     }
 
     #[test]
+    fn sliced_window_comparison_hashes_each_pixel_once_and_keeps_late_edge_errors() {
+        let n = WINDOW_SAMPLE_STEP + 145;
+        let under = vec![0xff11_2233u32; n];
+        let mut expected = under.clone();
+        let mut coverage = vec![0; n];
+        expected[0] ^= 1;
+        expected[n - 1] ^= 1;
+        coverage[n - 1] = 1;
+        let mut actual = expected.clone();
+        actual[WINDOW_SAMPLE_STEP] += 3;
+        actual[n - 1] += 7;
+        let mut sample = SampleComparison::default();
+        let event = abi::klog2::KlogEventId::DawnWindowComparison;
+        let next = core::cell::Cell::new(0);
+        for span in [0..137, 137..WINDOW_SAMPLE_STEP, WINDOW_SAMPLE_STEP..n] {
+            sample.extend(
+                event,
+                4,
+                2560,
+                &under[span.clone()],
+                &expected[span.clone()],
+                Some(&coverage[span.clone()]),
+                |i| {
+                    assert_eq!(i, next.get());
+                    next.set(i + 1);
+                    actual[i]
+                },
+            );
+            assert_eq!(sample.done, span.end);
+        }
+        let result = sample.finish(event, 7, 4, 2560, 123, Sha256::new(), true);
+        let digest = |p: &[u32]| -> [u8; 32] {
+            let mut h = Sha256::new();
+            for x in p {
+                h.update(x.to_le_bytes());
+            }
+            h.finalize().into()
+        };
+        assert_eq!(result.pixels as usize, n);
+        assert_eq!(result.touched, 2);
+        assert_eq!((result.flat_max, result.edge_max), (3, 7));
+        assert_eq!(result.cpu, digest(&expected));
+        assert_eq!(result.gpu, digest(&actual));
+        assert_eq!(
+            result.scene,
+            <[u8; 32]>::from(Sha256::digest(digest(&under)))
+        );
+    }
+
+    #[test]
+    fn snapshot_preserves_every_texel_across_stride_slabs_and_base_references() {
+        let (width, stride, height) = (1976usize, 1991usize, 41usize);
+        let mut data = vec![0xfeedu32; stride * height];
+        let mut base = vec![0u32; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let value = match y {
+                    0 | 1 => 0x8899,
+                    2 | 3 => (x % 64) as u32,
+                    4..=15 => 0x5555,
+                    _ => (y * stride + x) as u32,
+                };
+                data[y * stride + x] = value;
+                if (x / 64 + y) % 3 == 0 {
+                    base[y * width + x] = value;
+                }
+            }
+        }
+        let tile = WindowImage::capture(&data, stride, width, height, None).unwrap();
+        let before = WindowImage::capture(&base, width, width, height, None).unwrap();
+        let result = WindowImage::capture(&data, stride, width, height, Some(&before)).unwrap();
+        let flat = data
+            .chunks_exact(stride)
+            .flat_map(|row| row[..width].iter().copied())
+            .collect::<Vec<_>>();
+        data.fill(0);
+        assert!(result.slabs.len() > 1 && tile.slabs.len() > 1);
+        assert!(tile.slabs.iter().map(Vec::len).sum::<usize>() < flat.len());
+        for (i, &texel) in flat.iter().enumerate() {
+            assert_eq!(texel, result.run(i % width, i / width, Some(&before))[0]);
+            assert_eq!(texel, tile.run(i % width, i / width, None)[0]);
+        }
+        let (mut digest, mut target) = (Sha256::new(), Sha256::new());
+        tile.hash_tile(&mut digest, 0, 1999);
+        tile.hash_tile(&mut digest, 1999, flat.len());
+        hash_pixels(&mut target, &flat);
+        assert_eq!(digest.finalize(), target.finalize());
+        assert!(WindowImage::capture(&base, width - 1, width, height, None).is_err());
+        assert!(WindowImage::capture(&base[..base.len() - 1], width, width, height, None).is_err());
+    }
+
+    #[test]
+    fn a_window_spanning_two_bands_keeps_overlap_edges_and_the_short_last_row() {
+        let mut f = desktop_after_first_frame(virgl_composition::DESKTOP_OUTPUTS[0]);
+        let rt = &mut f.queue.runtime;
+        rt.fb_w = 512;
+        let rows = WINDOW_SAMPLE_STEP / 512;
+        rt.fb_h = (rows + 1) as u32;
+        let n = WINDOW_SAMPLE_STEP + 512;
+        let black = 0xff00_0000;
+        let white = 0xffff_ffff;
+        let tile = |x, y, h, value| WindowTile {
+            quad: WindowQuad {
+                rect: [x, y, 2, h],
+                ..Default::default()
+            },
+            texels: WindowImage::capture(&vec![value; 2 * h as usize], 2, 2, h as usize, None)
+                .unwrap()
+                .into(),
+            shared: vec![],
+        };
+        let mut job = WindowReference {
+            base: WindowImage::capture(&vec![black; n], 512, 512, rows + 1, None).unwrap(),
+            tiles: vec![
+                tile(1, rows as i32 - 1, 2, white),
+                tile(2, rows as i32, 1, 0x8000_0000),
+            ],
+            ..Default::default()
+        };
+        let mut actual = vec![black; n];
+        actual[WINDOW_SAMPLE_STEP - 511..WINDOW_SAMPLE_STEP - 509].fill(white);
+        actual[WINDOW_SAMPLE_STEP + 1] = white;
+        actual[WINDOW_SAMPLE_STEP + 2] = 0xff7f_7f7f;
+        for start in [0, WINDOW_SAMPLE_STEP] {
+            rt.reference_window_band(&mut job).unwrap();
+            let end = start + job.pixels.len();
+            assert!(job.pixels.len() <= WINDOW_SAMPLE_STEP);
+            assert_eq!(job.pixels, actual[start..end]);
+            assert_eq!(
+                job.edges.iter().filter(|&&e| e != 0).count(),
+                if start == 0 { 0 } else { 2 }
+            );
+            job.sample.extend(
+                abi::klog2::KlogEventId::DawnWindowComparison,
+                1,
+                rt.fb_w,
+                &job.under,
+                &job.pixels,
+                Some(&job.edges),
+                |i| actual[i],
+            );
+        }
+        assert_eq!(job.sample.done, n);
+        assert_eq!(job.sample.touched, 4);
+    }
+
+    #[test]
+    fn copied_window_sample_can_finish_during_another_frame_but_not_on_another_owner() {
+        let mut f = desktop_after_first_frame(virgl_composition::DESKTOP_OUTPUTS[0]);
+        let blank = 0xff00_0000;
+        let white = 0xffff_ffff;
+        let sample = |generation| {
+            let mut actual = vec![blank; 64];
+            actual[9] = white;
+            let mut scene = Sha256::new();
+            scene.update(b"Dawn.WindowList.v1");
+            Box::new(WindowAudit {
+                check: WindowCheck::Windows,
+                due: None,
+                windows: 1,
+                cells: 0,
+                shared: [None; MAX_WINDOW_QUADS],
+                commits: [None; MAX_WINDOW_QUADS],
+                generation,
+                ordinal: 1,
+                size: (8, 8),
+                readback: 30,
+                flush: 31,
+                reference: WindowReference {
+                    base: WindowImage::capture(&[blank; 64], 8, 8, 8, None).unwrap(),
+                    actual: WindowImage::capture(&actual, 8, 8, 8, None).unwrap(),
+                    scene,
+                    tiles: vec![WindowTile {
+                        quad: WindowQuad {
+                            id: 1,
+                            rect: [1, 1, 1, 1],
+                            atlas: [4, 5],
+                            ..Default::default()
+                        },
+                        texels: WindowImage::capture(&[white], 1, 1, 1, None)
+                            .unwrap()
+                            .into(),
+                        shared: vec![],
+                    }],
+                    ..Default::default()
+                },
+            })
+        };
+        let owner = f.queue.runtime.lifecycle_generation;
+        let mut saved = sample(owner).reference;
+        f.queue.runtime.reference_window_band(&mut saved).unwrap();
+        assert_eq!(saved.pixels.len(), saved.actual.len);
+        for (i, &texel) in saved.pixels.iter().enumerate() {
+            assert_eq!(texel, saved.actual.run(i % 8, i / 8, Some(&saved.base))[0]);
+        }
+        // No window readback was issued in this frame.
+        assert_eq!(
+            f.queue.runtime.queue_window_audit(sample(owner)),
+            Err(Error::Order)
+        );
+        f.queue
+            .runtime
+            .virgl_composition
+            .as_mut()
+            .unwrap()
+            .window_audit = Some(sample(owner));
+        assert_eq!(f.queue.runtime.poll_window_audit(false), Ok(false));
+        assert!(f.queue.runtime.desktop_admits_animation());
+        f.begin_frame_with_clock(2, None);
+        let rt = &mut f.queue.runtime;
+        let session = rt.virgl_composition.as_ref().unwrap();
+        let saved = &session.window_audit.as_ref().unwrap().reference;
+        assert_eq!(saved.quad, 1);
+        assert_eq!(saved.sample.done, 0);
+        assert_eq!(session.comparisons.windows, 0);
+        assert_eq!(rt.poll_window_audit(false), Ok(true));
+        assert_eq!(
+            rt.virgl_composition.as_ref().unwrap().comparisons.windows,
+            1
+        );
+        rt.virgl_composition.as_mut().unwrap().window_audit = Some(sample(owner + 1));
+        assert_eq!(rt.poll_window_audit(true), Err(Error::Order));
+        let mut missing = sample(owner);
+        missing.flush = missing.readback;
+        rt.virgl_composition.as_mut().unwrap().window_audit = Some(missing);
+        assert_eq!(rt.poll_window_audit(true), Err(Error::Order));
+    }
+
+    #[test]
     fn desktop_waits_for_the_draw_and_flush_used_entries_without_blocking_the_shell() {
         let mut f = Fixture::with_mode(ObservationMode::DawnDesktop);
         f.queue.runtime.render_path = GpuRenderPathV1::DawnBackdrop;
@@ -2008,6 +2309,7 @@ mod composition_runtime_tests {
         assert_eq!(f.phase(), Phase::DesktopDraw);
         let draw = f.queue.runtime.begin_composition_command().unwrap();
         f.queue.runtime.dawn_flight = Some(DesktopFlight {
+            window_audit: None,
             metric: None,
             preparing: false,
             light: [0; 1024],

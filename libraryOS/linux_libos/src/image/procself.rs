@@ -18,6 +18,8 @@
 //! the ordinary call: `..` and the entries `ns`, `uid_map`, ... Opening
 //! a held memory object read-only needs only a number and the exec mark.
 //! The Kernel checks the exact held object while publishing its new cursor.
+//! A stream recipe can request a fresh status on an anonymous byte queue
+//! while retaining the caller's existing direction and its current rights.
 //!
 //! A relative name is answered through a directory the libOS installed, or
 //! through the Kernel's `/proc`; it is looked for only once the process held
@@ -44,6 +46,7 @@ use super::svc6;
 pub(super) const NR_READLINKAT: u64 = 78;
 pub(super) const NR_FCHDIR: u64 = 50;
 const NR_CHDIR: u64 = 49;
+const NR_CLOSE: u64 = 57;
 const NR_FACCESSAT: u64 = 48;
 const NR_OPENAT: u64 = 56;
 const NR_NEWFSTATAT: u64 = 79;
@@ -208,9 +211,11 @@ fn fd_record(number: i32) -> Option<wire::FdRecordV1> {
 
 /// Every descriptor of the caller the application knows (the libOS's own
 /// hidden numbers left out), ascending.
-fn each_fd(mut f: impl FnMut(wire::FdRecordV1) -> Option<()>) -> Option<()> {
+pub(super) fn each_fd_from(
+    mut first: u64,
+    mut f: impl FnMut(wire::FdRecordV1) -> Option<()>,
+) -> Option<()> {
     let mut raw = [0u8; 32 * wire::FD_RECORD_BYTES_V1];
-    let mut first = 0u64;
     loop {
         let n = svc6(
             NR_SELF,
@@ -226,6 +231,9 @@ fn each_fd(mut f: impl FnMut(wire::FdRecordV1) -> Option<()>) -> Option<()> {
         }
         for chunk in raw.chunks_exact(wire::FD_RECORD_BYTES_V1).take(n as usize) {
             let record = wire::FdRecordV1::from_bytes(chunk)?;
+            if record.number < 0 || (record.number as u64) < first {
+                return None;
+            }
             first = record.number as u64 + 1;
             if !super::eventfd::is_hidden(record.number as u64) {
                 f(record)?;
@@ -786,12 +794,46 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, judged: bool
         Node::Root
     };
     let call = Call { nr, c, d, e };
-    match rules::resolve(start, rest, ids, call.follow_final()) {
+    let class_of = |number| {
+        if super::clone::vfork_active() || (nr == NR_OPENAT && c & O_CREAT != 0) {
+            // A shared parent table or an O_CREAT path needs the full lookup.
+            return None;
+        }
+        fd_record(number).map(|record| record.class)
+    };
+    match rules::resolve_with_fds(start, rest, ids, call.follow_final(), class_of) {
         Lookup::Found(Node::FdLink(n, _)) if nr == NR_OPENAT && call.follow_final() => {
+            if let Some(ret) = reopen_stream(name, label_len != 0, n, c as u32) {
+                return Some(ret);
+            }
+            if let Some(open) = rules::creating_link_open(c as u32)
+                && !super::clone::vfork_active()
+                && fd_record(n).is_some()
+            {
+                return Some(match open {
+                    Ok(flags) => super::dispatch(nr, a, b, u64::from(flags), d, e, 0, true),
+                    Err(errno) => -errno,
+                });
+            }
             if let Some(mark) = rules::memory_reopen_mark(name, label_len != 0, n, c as u32)
                 && !super::arm::rejudges()
                 && !super::clone::vfork_active()
             {
+                if let Some(held) = fd_record(n) {
+                    if held.class == wire::CLASS_WORKSPACE
+                        && let Some(ret) = super::files::reopen_file(n as u64, c as u32)
+                    {
+                        return Some(ret);
+                    }
+                    if held.class == wire::CLASS_FILE
+                        && let Some(ret) = super::bootfs::reopen_file(&held, c as u32)
+                    {
+                        if ret >= 0 {
+                            super::direct::forget(ret as u64);
+                        }
+                        return Some(ret);
+                    }
+                }
                 let ret = svc6(
                     NR_SELF,
                     wire::OP_REOPEN_MEMORY_V1,
@@ -842,6 +884,43 @@ fn label_of(node: Node, ids: Ids<'_>, buf: &mut [u8; 96]) -> Option<usize> {
     let len = w.len;
     w.bytes(b"\0")?;
     Some(len)
+}
+
+fn reopen_stream(name: &[u8], relative: bool, number: i32, flags: u32) -> Option<i64> {
+    let word = rules::stream_reopen_word(name, relative, number, flags)?;
+    if !super::recipe::streams() || super::clone::vfork_active() {
+        return None;
+    }
+    let reopen = |word: u32| {
+        svc6(
+            NR_SELF,
+            wire::OP_REOPEN_STREAM_V1,
+            number as u64,
+            word.into(),
+            0,
+            0,
+            0,
+        )
+    };
+    let ret = reopen(word);
+    if ret == -(abi::errno::EOPNOTSUPP as i64) {
+        // Preserve the existing memory and general path decisions.
+        return None;
+    }
+    if ret >= 0 {
+        super::direct::forget(ret as u64);
+        super::pipe::forget(ret as u64);
+        super::pipe::learn(ret as u64);
+        // A read-write number is the receiving end with a sending end of its
+        // own, as an O_RDWR FIFO's is.
+        if let Some(sender) = rules::stream_sender_word(word)
+            && let Err(errno) = super::fifo::pair(ret as u64, reopen(sender))
+        {
+            super::dispatch(NR_CLOSE, ret as u64, 0, 0, 0, 0, 0, true);
+            return Some(errno);
+        }
+    }
+    Some(ret)
 }
 
 fn answer(call: &Call, node: Node, ids: Ids<'_>) -> i64 {
@@ -910,13 +989,18 @@ fn fd_target(n: i32, w: &mut Writer<'_>) -> Result<(), i64> {
     }
     // The libOS's own objects first.
     if super::eventfd::object_at(number).is_some() {
-        return fits(rules::link_text(LinkTarget::Anon(b"[eventfd]"), w));
+        let name = super::eventfd::link_at(number).ok_or(-ENOENT)?;
+        return fits(rules::link_text(LinkTarget::Anon(name), w));
     }
-    if let Some(word) = super::random::device_of(number) {
-        let name: &[u8] = match (word >> 24) & 0x7f {
-            8 => b"/dev/random",
-            0x7f => b"/dev/console",
-            _ => b"/dev/urandom",
+    if let Some(word) = super::random::visible(super::clone::child(), number) {
+        use linux_libos::random_device::*;
+        let name: &[u8] = match (word >> 24 & 0x7f) as u8 {
+            MINOR_NULL => b"/dev/null",
+            MINOR_ZERO => b"/dev/zero",
+            MINOR_RANDOM => b"/dev/random",
+            MINOR_URANDOM => b"/dev/urandom",
+            super::console::MINOR_CONSOLE => b"/dev/console",
+            _ => return Err(-ENOENT),
         };
         return fits(w.bytes(name));
     }
@@ -1191,6 +1275,20 @@ fn open(call: &Call, node: Node, ids: Ids<'_>) -> i64 {
     let mode = u64::from(rules::mode_of(node, 0) & 0o777);
     let dir = mode | wire::INSTALL_MODE_DIRECTORY_V1;
     match node {
+        Node::MemInfo => {
+            let facts = match super::clock::own_resources() {
+                Ok(facts) => facts,
+                Err(errno) => return errno,
+            };
+            let mut text = [0u8; 128];
+            let mut w = Writer::new(&mut text);
+            let (total, free) = (facts.user_pages_total, facts.user_pages_free);
+            if rules::meminfo_text(total, free, &mut w).is_none() {
+                return -ENOMEM;
+            }
+            let len = w.len;
+            install(text.as_ptr() as u64, len, &label, kept, mode)
+        }
         Node::File(kind, t) => {
             let at = match kind {
                 FileKind::Cmdline => ARGS,
@@ -1242,6 +1340,7 @@ fn open(call: &Call, node: Node, ids: Ids<'_>) -> i64 {
         Node::Root => listing(&label, kept, dir, |out, mut at| {
             at = wire::encode_entry(out, at, wire::DT_LNK, b"self")?;
             at = wire::encode_entry(out, at, wire::DT_LNK, b"thread-self")?;
+            at = wire::encode_entry(out, at, wire::DT_REG, b"meminfo")?;
             each_peer(|group| {
                 at = rules::number_entry(out, at, wire::DT_DIR, u64::from(group))?;
                 Some(())
@@ -1278,7 +1377,7 @@ fn open(call: &Call, node: Node, ids: Ids<'_>) -> i64 {
                 wire::DT_REG
             };
             listing(&label, kept, dir, |out, mut at| {
-                each_fd(|record| {
+                each_fd_from(0, |record| {
                     at = rules::number_entry(out, at, kind, record.number as u64)?;
                     Some(())
                 })?;

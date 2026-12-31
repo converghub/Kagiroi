@@ -497,7 +497,7 @@ pub(crate) fn collect_ring(pid: u32, cancel: bool) -> Result<isize, isize> {
     Ok(if answered { 0 } else { wire::RING_PENDING_V1 })
 }
 
-fn withdraw_ring(pid: u32) {
+pub(crate) fn withdraw_ring(pid: u32) {
     ring_request::withdraw(pid, withdraw_connection_slot);
 }
 
@@ -1267,14 +1267,13 @@ pub(crate) fn workspace_backing_control(
         let key = next_fd_resource_id();
         let result = isize::try_from(key).map_err(|_| -abi::errno::ENOSPC)?;
         let object = ShmObject::new_scoped(scope, inode);
-        let entry = FdEntry {
-            kind: FdKind::Shm {
+        let mut entry = FdEntry::fresh(
+            FdKind::Shm {
                 obj: Arc::new(Mutex::new(object)),
             },
-            flags: 2 | abi::linux_descriptor::MARK,
-            offset: 0,
-            resource_id: key,
-        };
+            2 | abi::linux_descriptor::MARK,
+        );
+        entry.resource_id = key;
         let fd = with_fds(server, |fds| fds.alloc(entry));
         return if fd < 0 { Err(fd as isize) } else { Ok(result) };
     }
@@ -1372,6 +1371,11 @@ fn map_shared(
         };
         if file.scope != scope {
             return Err(-abi::errno::ESTALE);
+        }
+        // A name-only reference carries no data rights, even when another
+        // description of this inode already has a shared backing.
+        if entry.name_only() {
+            return Err(-abi::errno::EBADF);
         }
         let access = entry.flags & abi::linux_descriptor::ACCESS;
         if access == 1 || prot & PROT_WRITE != 0 && access == 0 {
@@ -1491,14 +1495,13 @@ fn bind_file(pid: u32, id: u64, reference: u64, flags: u64) -> Result<isize, isi
         | abi::linux_descriptor::WRITABLE
         | abi::boot_view::O_DIRECTORY
         | abi::boot_view::O_LARGEFILE
-        | abi::boot_view::O_NOFOLLOW;
+        | abi::boot_view::O_NOFOLLOW
+        | abi::boot_view::O_PATH;
     let fd = with_fds(pid, |fds| {
-        fds.alloc(FdEntry {
-            kind: FdKind::Workspace { file },
-            flags: issued.flags & KEPT | cloexec,
-            offset: 0,
-            resource_id: 0,
-        })
+        fds.alloc(FdEntry::fresh(
+            FdKind::Workspace { file },
+            issued.flags & KEPT | cloexec,
+        ))
     });
     // A refused descriptor dropped the only reference: the token retires.
     if fd < 0 {
@@ -1530,12 +1533,7 @@ fn bind_socket(pid: u32, id: u64, sock: u64, flags: u64) -> Result<isize, isize>
         sock,
         |bell, end| {
             with_fds(pid, |fds| {
-                fds.alloc(FdEntry {
-                    kind: FdKind::Bell { bell, end },
-                    flags: cloexec,
-                    offset: 0,
-                    resource_id: 0,
-                })
+                fds.alloc(FdEntry::fresh(FdKind::Bell { bell, end }, cloexec))
             })
         },
         pipe_signal_waiters,

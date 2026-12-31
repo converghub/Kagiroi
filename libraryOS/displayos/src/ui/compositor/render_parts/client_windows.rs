@@ -141,7 +141,7 @@ pub(crate) fn client_buffer_origin(owner: window::ownership::WindowLease) -> Opt
 /// The edges of a client's window that the pointer at (x, y) is on, where
 /// the client takes it to resize the window.
 pub(crate) fn client_handle_at(x: i32, y: i32) -> Option<window::geometry::FrameEdges> {
-    let palette = crate::ui::shell_palette::is_open();
+    let palette = crate::ui::shell_palette::hides_windows();
     let wins = WINS.lock();
     let w = wins
         .list
@@ -155,9 +155,10 @@ pub(crate) fn client_handle_at(x: i32, y: i32) -> Option<window::geometry::Frame
     edges.any().then_some(edges)
 }
 
-/// The client's window that has the keyboard. None while the palette has it.
+/// The client's window that has the keyboard. None while the palette, an open
+/// menu or a window being arranged has it.
 pub(crate) fn keyboard_client() -> Option<window::ownership::WindowLease> {
-    if crate::ui::shell_palette::is_open() {
+    if crate::ui::input::desktop_has_keys() {
         return None;
     }
     let focused = (*FOCUSED.lock())?;
@@ -190,28 +191,22 @@ pub(crate) fn client_work_area() -> window::Rect {
         })
 }
 
-/// How many windows already stand at the place a new one of `size` would
-/// open at, one after the other: the step it opens further on.
-pub(crate) fn opening_step(area: window::Rect, size: (i32, i32), own: u16) -> i32 {
-    let wins = WINS.lock();
-    let mut step = 0;
-    while step < 6 {
-        let (x, y) = window::client_frame::opening_origin(area, size, step);
-        let taken = wins.list.iter().any(|w| {
-            w.id != own
-                && w.visible
-                && !w.retired
-                && !w.is_popup()
-                && w.state == window::WinState::Normal
-                && (w.rect.x - x).abs() < 20
-                && (w.rect.y - y).abs() < 20
-        });
-        if !taken {
-            break;
-        }
-        step += 1;
-    }
-    step
+/// Where a new window of `size` opens in the work area, among the windows
+/// that stand there or come back with it.
+pub(crate) fn opening_place(size: (i32, i32), own: u16) -> (i32, i32) {
+    let aside = stepped_aside();
+    let others: alloc::vec::Vec<window::Rect> = WINS
+        .lock()
+        .list
+        .iter()
+        .rev()
+        .filter(|w| w.id != own && w.id != SHELL_WINDOW_ID && !w.retired && !w.is_popup())
+        .filter(|w| !w.minimized && w.state == window::WinState::Normal)
+        .filter(|w| w.visible || aside.contains(&w.id))
+        .map(|w| w.rect)
+        .collect();
+    let gap = crate::ui::shell::shell_scale().px(12);
+    window::client_frame::opening_place(client_work_area(), size, &others, gap)
 }
 
 /// Opens the window of a client's popup above every other, for the window
@@ -300,11 +295,11 @@ pub(crate) fn set_client_parent(
     }
 }
 
-/// Hides a client's window as its own minimize button asks: it stays open,
-/// listed and with its tab, and picking it there shows it again.
+/// Puts a client's window away as its own minimize button asks, the way the
+/// shell does it (`minimize_window`): only hidden, it would pass for a window
+/// that was closed, and have no place in the dock to come back from.
 pub(crate) fn minimize_client_window(owner: window::ownership::WindowLease) {
     if client_window_state(owner).is_some_and(|w| w.visible) {
-        let _ = set_window_visible(owner.id(), false);
-        crate::ui::shell_feed::request_refresh();
+        let _ = minimize_window(owner.id());
     }
 }

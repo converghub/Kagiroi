@@ -38,7 +38,7 @@ pub(crate) trait Subjects: crate::proc::descriptor_io::Tables {
 pub(crate) fn held(table: &FdTable, fd: i32) -> Option<(Arc<Handle>, u32)> {
     let entry = table.get(fd)?;
     match &entry.kind {
-        FdKind::FidoRaw { handle } => Some((handle.clone(), entry.flags)),
+        FdKind::FidoRaw { handle } => Some((handle.clone(), entry.word())),
         _ => None,
     }
 }
@@ -71,12 +71,7 @@ impl Handle {
             generation,
             owner,
         });
-        Ok(FdEntry {
-            kind: FdKind::FidoRaw { handle },
-            flags,
-            offset: 0,
-            resource_id: 0,
-        })
+        Ok(FdEntry::fresh(FdKind::FidoRaw { handle }, flags))
     }
 
     pub(crate) fn owned_by(&self, owner: u32) -> bool {
