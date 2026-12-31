@@ -17,6 +17,7 @@ use super::panels;
 use super::panes::{ShellPaneV1, ShellPanesV1, ShellSplitSideV1};
 use super::snapshot::{ShellSnapshotV1, ShellTermLinesV1};
 use super::start::{self, ShellOpenV1};
+use super::theme::ShellThemeV1;
 use super::views;
 pub(super) use super::widgets::Touch;
 
@@ -81,6 +82,18 @@ impl ShellToolV1 {
         }
     }
 
+    /// What a person is told it does.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Light => "光",
+            Self::Side => "側列",
+            Self::Edit => "パネルの編集",
+            Self::Motion => "動き",
+            Self::Theme => "見た目",
+            Self::Palette => "検索",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|tool| tool.name() == name)
     }
@@ -118,6 +131,9 @@ pub enum ShellViewV1 {
     Parts,
     /// The spatial work area on the same desktop.
     City,
+    /// The home of a desk: the sky by the hour over a sea, and the clock.
+    /// Windows lie on it. Only a desk has one (`ShellUiV1::desk`).
+    Home,
 }
 
 impl ShellViewV1 {
@@ -158,6 +174,7 @@ impl ShellViewV1 {
             Self::Updates => "updates",
             Self::Parts => "parts",
             Self::City => "city",
+            Self::Home => "home",
         }
     }
 
@@ -165,7 +182,7 @@ impl ShellViewV1 {
     /// A floating window would lie over what was asked for, so it steps
     /// aside until the terminal or a tile is shown again.
     pub const fn fills_work_area(self) -> bool {
-        !matches!(self, Self::Terminal | Self::Tile)
+        !matches!(self, Self::Terminal | Self::Tile | Self::Home)
     }
 
     /// The view called `name`: one of the rail's, the task view or the
@@ -173,7 +190,7 @@ impl ShellViewV1 {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .chain([Self::Task, Self::Parts, Self::City])
+            .chain([Self::Task, Self::Parts, Self::City, Self::Home])
             .find(|view| view.name() == name)
     }
 }
@@ -184,6 +201,8 @@ pub enum ShellHitV1 {
     #[default]
     None,
     Tool(ShellToolV1),
+    /// A sign of a desk's bar.
+    Sign(super::bar::ShellBarSignV1),
     /// The header of a placed panel, where a drag starts.
     Header(ShellPanelKindV1),
     /// The rest of a placed panel. Nothing starts here; a drag can end here.
@@ -199,6 +218,8 @@ pub enum ShellHitV1 {
     Show(ShellPanelKindV1),
     /// A button of the rail that changes what the work area shows.
     View(ShellViewV1),
+    /// The sign at the top right of a desk's page: it closes the page.
+    Leave,
     Spatial(super::spatial::Action),
     Task(super::task::TaskAction),
     #[cfg(all(
@@ -256,15 +277,25 @@ pub enum ShellHitV1 {
     Open(ShellOpenV1),
     /// A section of the settings view, by its place in the list.
     SettingsSection(u8),
+    /// A setting that what is typed there names, by its place among them.
+    SettingsFound(u8),
     /// A row of the settings view's section, by its place.
     SettingsRow(u8),
+    /// An option of a row in the settings view, by its place among them; the
+    /// button of a row that does something is its first.
+    SettingsPick(u8, u8),
     /// An arrow of a choice in the settings view: its row, and whether it
     /// steps on (else back).
     SettingsStep(u8, bool),
-    /// A button of the settings view's footer.
+    /// A button of the settings view itself.
     SettingsButton(super::settings::ShellSettingsButtonV1),
     /// A part of the updates view.
     Updates(super::updates::ShellUpdatesPressV1),
+    /// What leads to a page of the system's sheet.
+    SystemPage(super::system::ShellSystemPageV1),
+    /// A second on the dial of its overview: under the pointer it says how
+    /// busy the machine was then.
+    SystemSecond(u8),
     /// A group's tab in the parts view, by its place (0: every part).
     PartsTab(u8),
     /// The parts view's button that shows every sample again.
@@ -294,8 +325,10 @@ impl ShellHitV1 {
             Self::Reader(_) => None,
             Self::None
             | Self::Tool(_)
+            | Self::Sign(_)
             | Self::Show(_)
             | Self::View(_)
+            | Self::Leave
             | Self::Spatial(_)
             | Self::Customize
             | Self::Tab(_)
@@ -316,10 +349,14 @@ impl ShellHitV1 {
             | Self::Task(_)
             | Self::Open(_)
             | Self::SettingsSection(_)
+            | Self::SettingsFound(_)
             | Self::SettingsRow(_)
+            | Self::SettingsPick(..)
             | Self::SettingsStep(..)
             | Self::SettingsButton(_)
             | Self::Updates(_)
+            | Self::SystemPage(_)
+            | Self::SystemSecond(_)
             | Self::PartsTab(_)
             | Self::PartsReplay
             | Self::PartsCell(..)
@@ -340,11 +377,13 @@ impl ShellHitV1 {
         matches!(
             self,
             Self::Tool(_)
+                | Self::Sign(_)
                 | Self::Hide(_)
                 | Self::Trial(..)
                 | Self::Fix(_)
                 | Self::Show(_)
                 | Self::View(_)
+                | Self::Leave
                 | Self::Spatial(_)
                 | Self::Task(_)
                 | Self::Customize
@@ -358,10 +397,13 @@ impl ShellHitV1 {
                 | Self::Notices
                 | Self::Open(_)
                 | Self::SettingsSection(_)
+                | Self::SettingsFound(_)
                 | Self::SettingsRow(_)
+                | Self::SettingsPick(..)
                 | Self::SettingsStep(..)
                 | Self::SettingsButton(_)
                 | Self::Updates(_)
+                | Self::SystemPage(_)
                 | Self::PartsTab(_)
                 | Self::PartsReplay
                 | Self::PartsCell(..)
@@ -383,6 +425,9 @@ pub struct ShellUiV1 {
     pub palette: Option<ShellPaletteV1>,
     /// What the work area shows.
     pub view: ShellViewV1,
+    /// The shell is a desk: a home with a dock, where programs open without
+    /// the terminal. Else it is the bench: the terminal among its panels.
+    pub desk: bool,
     pub spatial: super::spatial::Navigation,
     pub task: super::task::TaskPage,
     /// Where and when the button last went down: a wave spreads from there
@@ -393,6 +438,10 @@ pub struct ShellUiV1 {
     /// The settings view's state, while it is shown.
     pub settings: Option<super::settings::ShellSettingsV1>,
     pub updates: super::updates::ShellUpdatesUiV1,
+    /// What a desk's bar shows of the pointer.
+    pub bar: super::bar::ShellBarUiV1,
+    /// Which page of the system's sheet is shown, and since when.
+    pub system: super::system::ShellSystemUiV1,
     /// The last thing that happened to a panel's grip and when, while
     /// motion is on: what its dots move from (`shell_grip_moment`).
     pub grip: Option<ShellGripMomentV1>,
@@ -593,9 +642,21 @@ pub struct ShellPressV1 {
     pub x: i16,
     pub y: i16,
     pub at_ms: u64,
+    /// It was on the sea of a desk's home.
+    pub sea: bool,
 }
 
 impl ShellPressV1 {
+    /// Whether the wave from it still runs, or its last frame is due.
+    pub fn runs(&self, now_ms: u64) -> bool {
+        let lasts = if self.sea {
+            super::home::WAVE_MS
+        } else {
+            panels::RIPPLE_MS
+        };
+        now_ms.saturating_sub(self.at_ms) < lasts + 100
+    }
+
     /// A gap in the panel column isn't an action, but a wave can reach
     /// nearby dots from it. Keep the press in surface pixels, like real
     /// control hits. Test the propagation distance in layout units.
@@ -607,6 +668,13 @@ impl ShellPressV1 {
         now_ms: u64,
     ) -> Option<Self> {
         if layout.cinema || x < 0 || y < 0 || x >= layout.w || y >= layout.h {
+            return None;
+        }
+        let own = layout.pixels();
+        let sea = hit == ShellHitV1::Sheet
+            && super::home::on_sea(&layout.in_units(), own.unit_x(x), own.unit_y(y));
+        // Nothing else on the home has dots that a wave could pass.
+        if layout.desk.is_some() && layout.view == ShellViewV1::Home && !sea {
             return None;
         }
         if hit == ShellHitV1::None {
@@ -628,6 +696,7 @@ impl ShellPressV1 {
             x: x.try_into().ok()?,
             y: y.try_into().ok()?,
             at_ms: now_ms.max(1),
+            sea,
         })
     }
 }
@@ -654,16 +723,56 @@ impl ShellUiV1 {
         edit: false,
         palette: None,
         view: ShellViewV1::Terminal,
+        desk: false,
         spatial: super::spatial::Navigation::REST,
         task: super::task::TaskPage::NEW,
         ripple: None,
         panes: None,
         settings: None,
         updates: super::updates::ShellUpdatesUiV1::NEW,
+        bar: super::bar::ShellBarUiV1::REST,
+        system: super::system::ShellSystemUiV1::NEW,
         grip: None,
         slide: None,
         parts: None,
     };
+
+    /// Where windows lie, and where every other view leads back to: the home
+    /// of a desk, the terminal of a bench.
+    pub const fn stage(&self) -> ShellViewV1 {
+        if self.desk {
+            ShellViewV1::Home
+        } else {
+            ShellViewV1::Terminal
+        }
+    }
+
+    /// What a window that is gone to now lies over: the stage, or on a desk
+    /// the terminal while that is shown.
+    pub const fn ground(&self) -> ShellViewV1 {
+        if matches!(self.view, ShellViewV1::Terminal) {
+            ShellViewV1::Terminal
+        } else {
+            self.stage()
+        }
+    }
+
+    /// On a desk the terminal is a page: the windows that were out when it
+    /// was gone to lie behind it until it is left, and only what is gone to
+    /// from there lies over it.
+    pub fn covers_windows(&self) -> bool {
+        self.view.fills_work_area() || (self.desk && self.view == ShellViewV1::Terminal)
+    }
+
+    /// Where `command` is carried out: a program with a window opens over
+    /// what windows lie on, everything else prints in the terminal.
+    pub(super) fn stage_of(&self, command: &super::ShellCommandV1) -> ShellViewV1 {
+        if self.desk && command.opens_window() {
+            self.ground()
+        } else {
+            ShellViewV1::Terminal
+        }
+    }
 
     pub(super) fn touch(&self, part: ShellHitV1) -> Touch {
         if self.hover != part {
@@ -900,6 +1009,9 @@ fn hit_in_units(layout: &ShellLayoutV1, snap: &ShellSnapshotV1, x: i32, y: i32) 
             return ShellHitV1::Divider(divider.split);
         }
     }
+    if let Some(sign) = super::bar::hit(layout, snap, x, y) {
+        return ShellHitV1::Sign(sign);
+    }
     if let Some(hit) = views::hit(layout, snap, x, y) {
         return hit;
     }
@@ -1022,12 +1134,14 @@ pub fn shell_click(cfg: ShellConfigV1, edit: bool, hit: ShellHitV1) -> (ShellCon
         // Opening the palette is a change of the pointer state, not of the
         // composition; `shell_release` does it.
         ShellHitV1::Tool(ShellToolV1::Palette)
+        | ShellHitV1::Sign(_)
         | ShellHitV1::None
         | ShellHitV1::Header(_)
         | ShellHitV1::Card(_)
         | ShellHitV1::Fix(_)
         | ShellHitV1::Task(_)
         | ShellHitV1::View(_)
+        | ShellHitV1::Leave
         | ShellHitV1::Spatial(_)
         | ShellHitV1::Tab(_)
         | ShellHitV1::TabClose(_)
@@ -1039,10 +1153,14 @@ pub fn shell_click(cfg: ShellConfigV1, edit: bool, hit: ShellHitV1) -> (ShellCon
         | ShellHitV1::Scroll
         | ShellHitV1::ScrollTo(_)
         | ShellHitV1::SettingsSection(_)
+        | ShellHitV1::SettingsFound(_)
         | ShellHitV1::SettingsRow(_)
+        | ShellHitV1::SettingsPick(..)
         | ShellHitV1::SettingsStep(..)
         | ShellHitV1::SettingsButton(_)
         | ShellHitV1::Updates(_)
+        | ShellHitV1::SystemPage(_)
+        | ShellHitV1::SystemSecond(_)
         | ShellHitV1::PartsTab(_)
         | ShellHitV1::PartsReplay
         | ShellHitV1::PartsCell(..)
@@ -1084,7 +1202,7 @@ fn released(cfg: ShellConfigV1, mut ui: ShellUiV1, hit: ShellHitV1) -> ShellOutc
     let pressed = core::mem::take(&mut ui.pressed);
     let unchanged = ShellOutcomeV1::of(cfg, ui);
     // The settings view's own parts act where the press was let go.
-    if super::settings::is_own(hit) && pressed == hit {
+    if super::settings::takes(&ui, pressed, hit) {
         return super::settings::released(cfg, ui, hit);
     }
     // So do the updates view's and the parts view's.
@@ -1093,25 +1211,16 @@ fn released(cfg: ShellConfigV1, mut ui: ShellUiV1, hit: ShellHitV1) -> ShellOutc
     {
         return super::updates::pressed(cfg, ui, press);
     }
+    if let ShellHitV1::SystemPage(page) = hit
+        && pressed == hit
+    {
+        return ShellOutcomeV1::of(cfg, super::system::turned(ui, page));
+    }
     if super::parts::is_own(hit) && pressed == hit {
         return super::parts::released(cfg, ui, hit);
     }
     if matches!(hit, ShellHitV1::Fix(_)) && pressed == hit {
         return super::palette::shell_act(cfg, ui, super::ShellActionV1::Fix);
-    }
-    // Leaving the settings with changes not saved asks first.
-    let unsaved =
-        ui.view == ShellViewV1::Settings && ui.settings.is_some_and(|open| open.changed() > 0);
-    if unsaved && pressed == hit {
-        match hit {
-            ShellHitV1::View(view) if view != ShellViewV1::Settings => {
-                return super::settings::shell_settings_leave(cfg, ui, view);
-            }
-            ShellHitV1::Tab(_) | ShellHitV1::WindowCard(_) => {
-                return super::settings::shell_settings_leave(cfg, ui, ShellViewV1::Terminal);
-            }
-            _ => {}
-        }
     }
     // A tab that was carried onto the work area: what it names goes into
     // a pane there. Near an edge of a pane a new one opens on that side;
@@ -1187,6 +1296,7 @@ fn released(cfg: ShellConfigV1, mut ui: ShellUiV1, hit: ShellHitV1) -> ShellOutc
             palette::shell_palette_toggled(cfg, ui)
         }
         (ShellHitV1::Notices, _) => palette::shell_messages_toggled(cfg, ui),
+        (ShellHitV1::Sign(sign), _) => super::bar::pressed(cfg, ui, sign),
         (ShellHitV1::Open(open), _) => {
             palette::shell_act(cfg, ui, palette::ShellActionV1::Open(open))
         }
@@ -1217,7 +1327,7 @@ fn released(cfg: ShellConfigV1, mut ui: ShellUiV1, hit: ShellHitV1) -> ShellOutc
             }
         }
         (ShellHitV1::Task(super::task::TaskAction::Back), _) => {
-            ui.view = ShellViewV1::Terminal;
+            ui.view = ui.stage();
             ShellOutcomeV1 {
                 ui,
                 focus: Some(
@@ -1240,23 +1350,19 @@ fn released(cfg: ShellConfigV1, mut ui: ShellUiV1, hit: ShellHitV1) -> ShellOutc
             super::spatial::Navigation::apply(&mut ui, action);
             ShellOutcomeV1 { ui, ..unchanged }
         }
+        // Pressed again at home, it clears the home of its windows, or
+        // brings back those that went.
         (ShellHitV1::View(view), _) => {
-            // The settings open afresh on what is in effect.
-            if view != ui.view {
-                ui.settings = None;
-            }
-            ui.view = view;
-            ShellOutcomeV1 {
-                ui,
-                focus: (view == ShellViewV1::Terminal).then_some(ShellFocusV1::Terminal),
-                ..unchanged
-            }
+            palette::shell_act(cfg, ui, palette::ShellActionV1::View(view))
+        }
+        (ShellHitV1::Leave, _) => {
+            palette::shell_act(cfg, ui, palette::ShellActionV1::View(ui.stage()))
         }
         // Picking a window, or the terminal, by its tab or by its card in
         // the windows view, brings the work area back to the terminal: the
         // window lies over it.
         (ShellHitV1::Tab(tab) | ShellHitV1::WindowCard(tab), _) => {
-            ui.view = ShellViewV1::Terminal;
+            ui.view = tab.map_or(ShellViewV1::Terminal, |_| ui.ground());
             // The terminal has no pane: it gets the whole work area back.
             if tab.is_none()
                 && ui
@@ -1298,6 +1404,13 @@ static UI: spin::Mutex<ShellUiV1> = spin::Mutex::new(ShellUiV1::REST);
 /// Where the pointer is on the shell right now.
 pub fn shell_ui() -> ShellUiV1 {
     *UI.lock()
+}
+
+/// The look what floats over the views is drawn in: the composition's, as
+/// the frame around it is a desk or the bench.
+pub fn shell_look() -> ShellThemeV1 {
+    let look = super::config::shell_config().theme;
+    if UI.lock().desk { look.at_desk() } else { look }
 }
 
 /// Do not copy the entire shell and its command palette on every pointer tick.

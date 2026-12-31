@@ -65,14 +65,15 @@ pub const SIGSUSPEND_POLL_V1: u64 = 1;
 pub const SIGSUSPEND_CANCEL_V1: u64 = 2;
 /// x1 = signal set, x2 = [`TakenV1`] buffer, x3 = 0 or [`TAKE_INTERRUPT_V1`],
 /// x4..x5 = 0 (rt_sigtimedwait and signalfd, the libOS's: stage B2-3). Take
-/// the calling thread's lowest pending signal of the set, whatever its mask
-/// and disposition, write its record and return its number. When none of
+/// the lowest pending member-directed number in the set, then, if there
+/// is none, the lowest pending group-directed number. Ignore mask and
+/// disposition, write its record and return its number. When none of
 /// the set is pending: 0, or with `TAKE_INTERRUPT_V1` `EINTR` when a signal
 /// outside the set is deliverable to the thread (selected for its next
 /// application return, as a poll arming's `FLAG_SIGNAL_V1` selects one).
-/// With x2 = 0 and x3 = [`TAKE_PEEK_V1`] nothing is taken: the lowest
-/// pending number of the set, or 0. SIGKILL and SIGSTOP are in no set. A
-/// record the copy refuses stays pending.
+/// With x2 = 0 and x3 = [`TAKE_PEEK_V1`] report the same member-first
+/// choice, or 0, without consuming it. SIGKILL and SIGSTOP are in no set.
+/// A refused copy does not consume the record or undo a concurrent discard.
 pub const OP_TAKE_V1: u64 = 5;
 pub const TAKE_INTERRUPT_V1: u64 = 1 << 0;
 pub const TAKE_PEEK_V1: u64 = 1 << 1;
@@ -96,6 +97,83 @@ pub const OP_MASK_V1: u64 = 8;
 /// libOS hands back a signal whose disposition changed after the Kernel
 /// took it (the Kernel then acts on the class it now has).
 pub const OP_RAISE_V1: u64 = 10;
+
+/// Replace one one-shot counter event of the caller's own execution group.
+/// x1 = slot, x2 = deliverable channel, x3 = absolute CNTVCT_EL0 tick,
+/// x4 = opaque nonzero cookie, x5 = flags. Zero x2..x5 cancels the slot.
+/// COUNTER_KEEP_READY_V1 preserves one already eligible event across a
+/// replacement or stop. Return 1 when the previous arm moved to the
+/// ready slot, 2 if only a previously retained event remains, otherwise
+/// 0. A full cancellation removes even a retained event. Simultaneously
+/// eligible edges in the same slot and channel form one claim. Its newest
+/// cookie identifies the last arm, the first arrival determines queue
+/// position, and status holds the number of extra
+/// edges as a saturating u32. Slots claim independently unless they
+/// explicitly request [COUNTER_JOIN_EARLIER_V1].
+/// No user pointers or other execution identities are accepted. Threads
+/// share the slot. A new process, or a new image, starts with no slots.
+/// Eligible at or after the tick, once, either through a take or a handler.
+/// A counter event has info_tag 0 and code COUNTER_EVENT_V1. In both
+/// TakenV1 and RecordV1, pid/uid hold low/high cookie words, not a sender.
+pub const OP_COUNTER_EVENT_V1: u64 = 12;
+// Slots are materialized on demand. Leave room for independent
+// notification sources in addition to a full bank of software timers.
+pub const COUNTER_SLOTS_V1: usize = 64;
+pub const COUNTER_EVENT_V1: i32 = i32::MIN;
+pub const COUNTER_KEEP_READY_V1: u64 = 2;
+/// An ordinary group offer to a channel may share this already eligible
+/// edge. Never folds an earlier offer, a peer slot or a thread-only offer.
+pub const COUNTER_FOLD_OFFER_V1: u64 = 4;
+/// A due edge can follow an earlier shared, timestamped event on the same
+/// channel. Both retire only if the earlier event is successfully claimed.
+/// Private offers never collect these edges. A replacement after selection
+/// cannot join the claim, even if its timestamp is in the past.
+pub const COUNTER_JOIN_EARLIER_V1: u64 = 8;
+/// x1 = slot, x2 = cookie, x3..x5 = 0. Was this exact current or retained event
+/// discarded on delivery? Never takes an event or reads a peer's bank.
+pub const OP_COUNTER_DISCARDED_V1: u64 = 13;
+/// x1 is a channel mask for independent queued deliveries; x2..x5 = 0.
+/// Other channels coalesce separately at each address. Group events are
+/// claimable by any member. Member events have priority over group events.
+/// Independent channels may occupy at most CAPTURE_BURST_V1 entries per
+/// destination, with a separate reservation for coalescing channels.
+/// Request origin information on subsequent directly offered
+/// events in the registered execution. Each child starts with empty pending
+/// state and inherits the request. A replacement image must opt in again.
+/// Credentials and group numbers use the receiver's view at offer time.
+pub const OP_CAPTURE_ORIGIN_V1: u64 = 14;
+/// x1 = slot, x2 = cookie, x3..x5 = 0. Was the exact current or retained
+/// edge delivered as part of a different shared event? Non-consuming.
+pub const OP_COUNTER_JOINED_V1: u64 = 15;
+/// Same arguments as [OP_CAPTURE_ORIGIN_V1]. Where both images register
+/// V2 and the same mask, retain pending direct records over a single
+/// owner's image replacement. Before registration only ordinary pending
+/// bits are visible. A taken or discarded bit cannot recover its origin.
+/// This never transfers counters, a peer's mailbox, or an in-flight claim.
+pub const OP_CAPTURE_ORIGIN_V2: u64 = 16;
+pub const CAPTURE_BURST_V1: usize = 64;
+/// The sender addressed an individual member, not its execution group.
+/// The libOS owns the translation to the application's signal cause.
+pub const MEMBER_OFFER_V1: i32 = i32::MIN + 1;
+
+pub const fn counter_event_valid_v1(
+    slot: u64,
+    channel: u64,
+    tick: u64,
+    cookie: u64,
+    flags: u64,
+) -> bool {
+    slot < COUNTER_SLOTS_V1 as u64
+        && flags & !(COUNTER_KEEP_READY_V1 | COUNTER_FOLD_OFFER_V1 | COUNTER_JOIN_EARLIER_V1) == 0
+        && (channel != 0 || flags & (COUNTER_FOLD_OFFER_V1 | COUNTER_JOIN_EARLIER_V1) == 0)
+        && ((channel == 0 && tick == 0 && cookie == 0)
+            || (channel > 0
+                && channel <= 64
+                && channel != SIGKILL as u64
+                && channel != SIGSTOP as u64
+                && tick != 0
+                && cookie != 0))
+}
 pub const DISPOSITION_DEFAULT_V1: u64 = 0;
 pub const DISPOSITION_IGNORE_V1: u64 = 1;
 pub const DISPOSITION_HANDLER_V1: u64 = 2;
@@ -160,8 +238,11 @@ pub const fn take_valid_v1(out: u64, flags: u64) -> bool {
 
 /// What [`OP_TAKE_V1`] writes: the signal, and a SIGCHLD's child record
 /// (code and status are the kind and full status from child_exit::RecordV1,
-/// plus the visible PID and UID). Another signal has
-/// `SI_USER` and zeros: the Kernel keeps no sender of a pending signal.
+/// plus the visible PID and UID). A counter event carries its opaque cookie
+/// as described by [OP_COUNTER_EVENT_V1]. With [OP_CAPTURE_ORIGIN_V1],
+/// sender records have the visible group number in pid, real uid and code
+/// [SI_USER] or [MEMBER_OFFER_V1]. Without it ordinary events have
+/// [SI_USER] and zeros.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TakenV1 {

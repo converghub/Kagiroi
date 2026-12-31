@@ -37,7 +37,7 @@ impl Action {
     const fn words(self) -> &'static str {
         match self {
             Self::Copy => "写す",
-            Self::Memo => "Memo に残す",
+            Self::Memo => "ノートに残す",
             Self::Open => "記録を開く",
         }
     }
@@ -182,9 +182,9 @@ const ENDS: [&str; 2] = [
     "…前の版には pkg undo で戻せます。",
 ];
 const SAID_COPY: &str = "答えを写しました";
-const SAID_MEMO: &str = "Memo「accept4 の調べ」に残しました";
+const SAID_MEMO: &str = "ノート「accept4 の調べ」に残しました";
 const SAID_OPEN: &str = "transcript.jsonl の 212 行目を開きました";
-const SAID_NO_MEMO: &str = "Memo を開いていないので残せません";
+const SAID_NO_MEMO: &str = "ノートを開いていないので残せません";
 const SAID_WAIT: &str = "答えが届き終わってから使えます";
 
 fn width(th: &ShellThemeV1) -> i32 {
@@ -495,7 +495,7 @@ pub(in super::super) const PART: PartV1 = PartV1 {
     id: "message-actions",
     group: ShellPartGroupV1::Chat,
     name: "発言への操作",
-    role: "答えそのものへの操作: 写す、Memo に残す、実行の記録を開く、言い直した版を行き来する",
+    role: "答えそのものへの操作: 写す、ノートに残す、実行の記録を開く、言い直した版を行き来する",
     status: ShellPartStatusV1::Done,
     states: &[
         ShellPartStateV1::Idle,

@@ -115,16 +115,19 @@ static TERMINAL_INTENTS: [RetainedExitSlot; abi::proc::PID_SLOT_COUNT_V1] =
 
 #[cfg(all(target_arch = "aarch64", kagiroi_linux_personality_active))]
 pub(crate) fn retain(pid: u32, scope: RetainedExit, status: i32) {
-    // Hold the process table across installation: a late publisher cannot
-    // replace the retained intent of a newer occupant of this same slot.
-    let retained = {
-        let table = crate::proc::PROC_TABLE.lock();
-        table.get_opt(pid).is_some()
-            && TERMINAL_INTENTS[abi::proc::pid_slot_v1(pid)].retain(pid, scope, status)
-    };
-    if !retained {
+    if !try_retain(pid, scope, status) {
         crate::proc::proc_group_exit_preclaimed_fail_stop();
     }
+}
+
+/// `retain` for a thread that may end at any moment: `false` once it did.
+#[cfg(all(target_arch = "aarch64", kagiroi_linux_personality_active))]
+pub(crate) fn try_retain(pid: u32, scope: RetainedExit, status: i32) -> bool {
+    // Hold the process table across installation: a late publisher cannot
+    // replace the retained intent of a newer occupant of this same slot.
+    let table = crate::proc::PROC_TABLE.lock();
+    table.get_opt(pid).is_some()
+        && TERMINAL_INTENTS[abi::proc::pid_slot_v1(pid)].retain(pid, scope, status)
 }
 
 #[cfg(all(target_arch = "aarch64", kagiroi_linux_personality_active))]

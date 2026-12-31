@@ -51,7 +51,7 @@ type Images = OwnImageTableV1<OwnStageV1, BootBuildSourceV1>;
 static OWN_IMAGES: Mutex<Images> = Mutex::new(Images::new());
 
 /// Completed swaps the bound server has not taken yet (a leaf lock).
-const SWAPPED_RECORDS_V1: usize = 64;
+const SWAPPED_RECORDS_V1: usize = abi::image_replacement::SWAPPED_CAPACITY_V2;
 static OWN_SWAPPED: Mutex<SwappedRecordsV1<ImageSwappedRecordV2, SWAPPED_RECORDS_V1>> =
     Mutex::new(SwappedRecordsV1::new());
 
@@ -138,7 +138,7 @@ fn begin(caller: u32, server_built: bool) -> Result<isize, isize> {
         .lock()
         .reserve(group, caller, builder, server_origin)
         .map_err(table_errno)?;
-    let stage = match OwnStageV1::prepare_own(caller) {
+    let stage = match OwnStageV1::prepare_own(super::succession::subject(caller)) {
         Ok(stage) => stage,
         Err(_) => {
             OWN_IMAGES.lock().unreserve(caller);
@@ -163,6 +163,23 @@ fn discard(owner: u32) -> Result<(), isize> {
     let stage = OWN_IMAGES.lock().remove_owner(owner).map_err(table_errno)?;
     drop(stage);
     Ok(())
+}
+
+/// Whether `leader` could swap to the finished image `heir` built.
+pub(crate) fn inheritable(heir: u32, leader: u32) -> Result<(), isize> {
+    check_exec_context(heir)?;
+    OWN_IMAGES
+        .lock()
+        .inheritable(heir, |stage| stage.subject() == leader)
+        .map_err(table_errno)
+}
+
+/// The leader owns the finished image `heir` built for it.
+pub(crate) fn succeed(heir: u32, leader: u32) -> bool {
+    OWN_IMAGES
+        .lock()
+        .succeed(heir, leader, |stage| stage.subject() == leader)
+        .is_ok()
 }
 
 fn take_swapped(caller: u32, args: [u64; 6]) -> Result<isize, isize> {
@@ -223,6 +240,12 @@ fn swap(caller: u32, tf: &mut TrapFrame) -> Result<(), isize> {
             drop(stage);
         }
     };
+    // The leader's image: the caller goes on as the leader first
+    // (`succession`).
+    if stage.subject() != caller {
+        put_back(stage);
+        return Err(-EBUSY);
+    }
     if let Some(expected) = server_origin {
         match build_origin(caller) {
             Ok(actual) if actual == expected => {}
@@ -314,14 +337,7 @@ fn swap(caller: u32, tf: &mut TrapFrame) -> Result<(), isize> {
     let values = committed.receipt_values();
     drop(binding);
     committed.release_target_infallible();
-    if let Some(parent) = source.vfork_parent {
-        crate::sched::execution_clone_origin::release_image_parent_exact(parent, caller);
-    }
     retired.finish();
-    if source.vfork_parent.is_none() {
-        // A private-image CLONE_VFORK child: its closes finish first.
-        let _ = crate::sched::execution_clone_origin::release_vfork_parent_for_child_v1(caller);
-    }
     OWN_IMAGES.lock().finish_swap(owner);
     if recorded {
         OWN_SWAPPED.lock().fill(|sequence| ImageSwappedRecordV2 {
@@ -340,6 +356,14 @@ fn swap(caller: u32, tf: &mut TrapFrame) -> Result<(), isize> {
         });
         crate::sched::waitset::signal(server, abi::waitset::WAITSET_EXECUTION_LIFECYCLE);
         crate::sched::wake_pid(server);
+    }
+    // fill assigns the sequence number. A resumed parent can replace
+    // itself on another CPU immediately, so publish the child's record
+    // before either form of release. No queue guard crosses the wake.
+    if let Some(parent) = source.vfork_parent {
+        crate::sched::execution_clone_origin::release_image_parent_exact(parent, caller);
+    } else {
+        let _ = crate::sched::execution_clone_origin::release_vfork_parent_for_child_v1(caller);
     }
     parked.enter(values.new_root);
     if !crate::arch::aarch64::usermode::context::load_own_swapped_context(caller, tf) {
@@ -577,6 +601,12 @@ where
     }
     fn write(&mut self, address: u64, bytes: &[u8]) -> Result<(), isize> {
         self.image.fill(address, bytes).map_err(|e| -e)
+    }
+    fn map_zero(&mut self, address: u64, len: u64) -> Result<(), isize> {
+        if self.server_origin.is_some() {
+            return Err(-EINVAL);
+        }
+        self.image.stage_zero_range(address, len).map_err(|e| -e)
     }
     /// The server selects a range of the executable pinned by its grant.
     fn map_boot(

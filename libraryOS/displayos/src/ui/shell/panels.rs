@@ -1,11 +1,13 @@
 //! What each part of the shell shows. Every part has a static layer (drawn
 //! once into the cached base) and a value layer that reads the snapshot.
 
+use super::bar;
 use super::boot;
 use super::config::{SHELL_PANEL_KIND_COUNT, ShellPanelKindV1};
 use super::custom::{SHELL_CUSTOM_VALUES, ShellCustomPanelV1};
 use super::dots::{self, Share, Shares, Stir};
 use super::format::{self, ShellText};
+use super::home;
 use super::input_line;
 use super::keys;
 use core::fmt::Write as _;
@@ -49,6 +51,9 @@ pub(super) const INPUT_BUDGET_US: u32 = 4_000;
 
 const STATE_W: i32 = 240;
 const CLOCK_W: i32 = 84;
+const DESK_STATE_W: i32 = 150;
+/// The mark and the title of a desk's bar lead home.
+const HOME_PRESS: ShellHitV1 = ShellHitV1::View(ShellViewV1::Home);
 
 pub(super) const REGION_STATE: usize = 0;
 pub(super) const REGION_CLOCK: usize = 1;
@@ -66,7 +71,9 @@ pub(super) const REGION_TERMINAL: usize = 8;
 pub(super) const REGION_SCROLL: usize = 9;
 /// The mark of what the Mac recorded, left of the state.
 pub(super) const REGION_MAC: usize = 10;
-pub(super) const REGION_PANEL0: usize = 11;
+/// The sea of a desk's home, while a wave runs over it.
+pub(super) const REGION_SEA: usize = 11;
+pub(super) const REGION_PANEL0: usize = 12;
 pub(super) const REGION_COUNT: usize = REGION_PANEL0 + SHELL_PANEL_KIND_COUNT;
 
 /// How long a changed value takes to settle.
@@ -87,7 +94,7 @@ const DIGIT_PITCH: f32 = 4.0;
 
 /// The wave from the last press, while it runs.
 fn ripple_of(snap: &ShellSnapshotV1) -> Option<dots::Ripple> {
-    let press = snap.ui.ripple?;
+    let press = snap.ui.ripple.filter(|press| !press.sea)?;
     if snap.anim_ms == 0 || snap.anim_ms < press.at_ms {
         return None;
     }
@@ -144,13 +151,20 @@ fn region_stirs(layout: &ShellLayoutV1, region: usize, s: &ShellSnapshotV1) -> b
         }
     }
     match region {
-        REGION_MARK => true,
+        // A desk where nothing happens stands still, its mark too.
+        REGION_MARK => layout.desk.is_none(),
         REGION_VIEW => match layout.view {
             ShellViewV1::City => s.ui.palette.is_none(),
             ShellViewV1::Updates => super::updates::shell_updates_stir(s),
+            ShellViewV1::Settings => super::settings::shell_settings_moving(s),
+            ShellViewV1::System | ShellViewV1::Processes => super::system::shell_system_moving(s),
             _ => false,
         },
         REGION_MAC => layout.mac && mac::lamp_stirs(s),
+        REGION_SEA => {
+            s.ui.ripple
+                .is_some_and(|press| press.sea && s.anim_ms >= press.at_ms && press.runs(s.anim_ms))
+        }
         REGION_STATUS => {
             !s.ui.edit
                 && !s.input.speaks()
@@ -500,7 +514,7 @@ pub(super) fn summary(s: &ShellSnapshotV1) -> Summary {
                 "起動中 \u{b7} 準備完了 {}",
                 count(ServiceClass::Ok)
             )),
-            message: format::text(format_args!("{} を起動中", row.name)),
+            message: format::text(format_args!("{}を起動中", format::Named(row.name))),
         };
     }
     // What runs needs no names; what a person would miss does.
@@ -533,6 +547,11 @@ pub(super) fn region_rect(layout: &ShellLayoutV1, region: usize) -> ShellRect {
         } else {
             ShellRect::EMPTY
         };
+    }
+    if layout.desk.is_some()
+        && let Some(r) = desk_region_rect(layout, region)
+    {
+        return r;
     }
     let tools = pointer::tools_rect(layout);
     let clock_x = tools.x - 12 - CLOCK_W;
@@ -573,8 +592,14 @@ pub(super) fn region_rect(layout: &ShellLayoutV1, region: usize) -> ShellRect {
             w: layout.rail.w - 1,
             ..layout.rail
         },
+        // A desk has no rail: there the terminal's page has the sign that
+        // closes it, which every other page draws itself.
+        REGION_RAIL if layout.view == ShellViewV1::Terminal => {
+            views::leave_rect(layout).unwrap_or(ShellRect::EMPTY)
+        }
         REGION_RAIL => ShellRect::EMPTY,
         REGION_TABS => views::tabs_region(layout),
+        REGION_VIEW if layout.view == ShellViewV1::Home => home::values_rect(layout),
         // Only another view than the terminal draws in the work area. In
         // the terminal view this region is empty, so no refresh ever
         // touches the terminal's text.
@@ -592,6 +617,10 @@ pub(super) fn region_rect(layout: &ShellLayoutV1, region: usize) -> ShellRect {
         // Beside the text, never over it.
         REGION_SCROLL => layout.term_scroll(),
         REGION_MAC => mac::lamp_rect(layout),
+        REGION_SEA if layout.desk.is_some() && layout.view == ShellViewV1::Home => {
+            home::sea_rect(layout)
+        }
+        REGION_SEA => ShellRect::EMPTY,
         REGION_MARK => ShellRect {
             x: MARK_CX - MARK_SIZE / 2 - 2,
             y: TOP_H / 2 - MARK_SIZE / 2 - 2,
@@ -603,6 +632,36 @@ pub(super) fn region_rect(layout: &ShellLayoutV1, region: usize) -> ShellRect {
             .and_then(|kind| layout.panel_rect(*kind))
             .unwrap_or(ShellRect::EMPTY),
     }
+}
+
+/// `region_rect` for what stands in a desk's bar.
+fn desk_region_rect(layout: &ShellLayoutV1, region: usize) -> Option<ShellRect> {
+    let in_bar = |x: i32, w: i32| ShellRect {
+        x,
+        y: 4,
+        w: w.max(0),
+        h: TOP_H - 8,
+    };
+    let strip = bar::strip_rect(layout);
+    Some(match region {
+        REGION_TOOLS => in_bar(strip.x, layout.w - strip.x),
+        // The time is one of the signs.
+        REGION_CLOCK => ShellRect::EMPTY,
+        REGION_STATE if layout.w < 760 => ShellRect {
+            x: strip.x,
+            ..ShellRect::EMPTY
+        },
+        // The tag stands there only while it has something to say
+        // (`draw_region_values`), and the news keeps the middle of the bar.
+        REGION_STATE => in_bar(strip.x - 12 - DESK_STATE_W, DESK_STATE_W),
+        REGION_STATUS => {
+            let left = views::tabs_region(layout).right() + 12;
+            in_bar(left, region_rect(layout, REGION_MAC).x - 12 - left)
+        }
+        // The light behind the mark is there too.
+        REGION_MARK => in_bar(bar::MARK_SEAT.x - 1, bar::MARK_SEAT.w + 2),
+        _ => return None,
+    })
 }
 
 /// Which regions render differently between two snapshots. Each entry
@@ -637,7 +696,17 @@ pub(super) fn region_changes(
     out[REGION_SCROLL] = scroll_state(layout, a) != scroll_state(layout, b)
         || a.term_lines.found != b.term_lines.found;
     out[REGION_MAC] = layout.mac && mac::lamp_state(a) != mac::lamp_state(b);
+    if layout.desk.is_some() {
+        out[REGION_RAIL] = a.ui.touch(ShellHitV1::Leave) != b.ui.touch(ShellHitV1::Leave);
+        out[REGION_TABS] = views::desk_title(a) != views::desk_title(b)
+            || a.ui.touch(HOME_PRESS) != b.ui.touch(HOME_PRESS);
+        // Not the seconds since the start: they are nowhere on a desk.
+        out[REGION_STATUS] = a.input != b.input;
+        out[REGION_TOOLS] = bar::state(layout, a) != bar::state(layout, b);
+        out[REGION_MARK] = bar::mark_state(layout, a) != bar::mark_state(layout, b);
+    }
     out[REGION_VIEW] = match layout.view {
+        ShellViewV1::Home => home::state(layout, a) != home::state(layout, b),
         #[cfg(all(
             debug_assertions,
             feature = "reader-restart",
@@ -660,21 +729,7 @@ pub(super) fn region_changes(
                 || a.windows != b.windows
                 || views::view_state(a) != views::view_state(b)
         }
-        ShellViewV1::System => {
-            sum_a != sum_b
-                || a.wall_clock_s / 60 != b.wall_clock_s / 60
-                || a.uptime_ms / 1000 != b.uptime_ms / 1000
-                || a.fps != b.fps
-                || a.frame_us != b.frame_us
-                || a.input_latency != b.input_latency
-                || a.history(&a.frame_us_hist) != b.history(&b.frame_us_hist)
-                || a.history(&a.faults_per_s) != b.history(&b.faults_per_s)
-                || a.history(&a.doorbells_per_s) != b.history(&b.doorbells_per_s)
-                || a.process_count != b.process_count
-                || a.caps_total != b.caps_total
-                || service_rows(a) != service_rows(b)
-                || a.startup != b.startup
-        }
+        ShellViewV1::System | ShellViewV1::Processes => super::system::changes(a, b),
         ShellViewV1::Task => {
             a.ui.task != b.ui.task
                 || a.mac.facts != b.mac.facts
@@ -682,11 +737,11 @@ pub(super) fn region_changes(
                 || a.mac.hidden != b.mac.hidden
                 || a.mac.shown != b.mac.shown
         }
-        ShellViewV1::Processes => {
-            a.process_list != b.process_list || a.process_count != b.process_count
-        }
         ShellViewV1::Settings => {
-            a.ui.settings != b.ui.settings || views::view_state(a) != views::view_state(b)
+            a.ui.settings != b.ui.settings
+                || views::view_state(a) != views::view_state(b)
+                || a.wall_clock_s / 60 != b.wall_clock_s / 60
+                || a.storage_label != b.storage_label
         }
         // Without motion the seconds of a trial still count.
         ShellViewV1::Updates => {
@@ -777,6 +832,76 @@ pub(super) fn draw_region_values(
         return;
     }
     let live = layout.accent;
+    if let Some(desk) = layout.desk
+        && region < REGION_PANEL0
+    {
+        // What stands on the sky itself is drawn in the sky's inks.
+        let look = surface.th;
+        let on_sky = region != REGION_VIEW || layout.view == ShellViewV1::Home;
+        if on_sky {
+            surface.th = home::over_sky(&look);
+        }
+        let drawn = match region {
+            REGION_VIEW if on_sky => {
+                home::draw(surface, layout, desk, snap);
+                true
+            }
+            REGION_SEA => {
+                home::draw_wave(surface, layout, desk, snap);
+                true
+            }
+            REGION_TABS => {
+                views::draw_desk_title(surface, r, snap);
+                true
+            }
+            REGION_STATE => {
+                if summary(snap).class != ServiceClass::Ok {
+                    draw_state(surface, r, snap, live);
+                }
+                true
+            }
+            REGION_TOOLS => {
+                bar::draw(surface, layout, snap, live);
+                true
+            }
+            REGION_MARK => {
+                bar::draw_mark_seat(surface, layout, snap);
+                false
+            }
+            REGION_STATUS => {
+                draw_desk_news(surface, r, snap, live);
+                true
+            }
+            REGION_RAIL => {
+                surface.th = look;
+                views::draw_leave(surface, r, snap.ui.touch(ShellHitV1::Leave));
+                true
+            }
+            // These stand on the sheet and keep its look.
+            REGION_TERMINAL | REGION_SCROLL => {
+                surface.th = look;
+                false
+            }
+            _ => false,
+        };
+        if !drawn {
+            draw_region(surface, layout, region, (r, snap), motion);
+        }
+        surface.th = look;
+        return;
+    }
+    draw_region(surface, layout, region, (r, snap), motion);
+}
+
+/// What `region`, which stands at `r`, shows of a snapshot.
+fn draw_region(
+    surface: &mut Surface<'_>,
+    layout: &ShellLayoutV1,
+    region: usize,
+    (r, snap): (ShellRect, &ShellSnapshotV1),
+    motion: Motion<'_>,
+) {
+    let live = layout.accent;
     match region {
         REGION_STATE => draw_state(surface, r, snap, live),
         REGION_CLOCK => draw_clock(surface, r, snap, layout.utc_offset_min),
@@ -803,7 +928,11 @@ pub(super) fn draw_region_values(
             surface,
             (MARK_CX as f32, (TOP_H / 2) as f32),
             MARK_SIZE as f32,
-            snap.anim_ms,
+            if layout.desk.is_some() {
+                0
+            } else {
+                snap.anim_ms
+            },
             layout.mark,
             1.0,
         ),
@@ -852,6 +981,13 @@ pub(super) fn draw_base(
         // No hidden chrome, wallpaper samples or glyphs in the GPU list.
         return;
     }
+    if let Some(desk) = layout.desk {
+        home::draw_sky(surface, layout, desk);
+        if !layout.sea_lies_open() {
+            draw_sheet(surface, layout);
+        }
+        return;
+    }
     if let Some((side, pixels)) = backdrop.filter(|(side, pixels)| {
         layout.takes_dawn_backdrop()
             && *side > 0
@@ -877,35 +1013,14 @@ pub(super) fn draw_base(
         draw_dawn_light(surface, layout);
     }
 
-    paint::fill_rect(surface, layout.top, th.bar);
-    hairline(surface, layout.top.x, layout.top.bottom() - 1, layout.top.w);
+    // The bars and the rail stand on the ground itself: the light goes on
+    // under them, and the cards are the only surfaces there are.
+    if th.outlined() {
+        hairline(surface, layout.top.x, layout.top.bottom() - 1, layout.top.w);
+    }
     // The mark at the left end is a value layer: its light moves.
-
-    // Split into panes, the work area is one tile for each: a window fills
-    // its own, and the terminal's is drawn below as `main`.
-    for place in layout.panes.iter().flatten() {
-        if place.shows != super::panes::ShellPaneV1::Terminal {
-            paint::fill_round_rect(surface, place.rect, th.radius(), th.tile, 255);
-            paint::stroke_round_rect(surface, place.rect, th.radius(), th.line, th.line_alpha);
-        }
-    }
-    // The terminal stands in the work area as a card like the panels, and
-    // keeps its text on the card's own color. Framed like a window among
-    // windows instead, its pane gets its border and title band from the
-    // value layer, which knows who has the keyboard.
-    if let Some(grid) = layout.term {
-        if layout.terminal_frame().is_empty() {
-            draw_terminal_card(surface, layout.main, grid, layout.cell);
-        } else {
-            paint::fill_round_rect(surface, layout.main, th.radius(), th.card, 255);
-        }
-    } else {
-        paint::fill_round_rect(surface, layout.main, th.radius(), th.tile, 255);
-        if layout.terminal_frame().is_empty() {
-            paint::stroke_round_rect(surface, layout.main, th.radius(), th.line, th.line_alpha);
-        }
-    }
-    if !layout.rail.is_empty() {
+    draw_sheet(surface, layout);
+    if !layout.rail.is_empty() && th.outlined() {
         paint::blend_rect(
             surface,
             ShellRect {
@@ -918,6 +1033,42 @@ pub(super) fn draw_base(
             th.line_alpha,
         );
     }
+
+    draw_cards(surface, layout);
+
+    if th.outlined() {
+        hairline(surface, layout.status.x, layout.status.y, layout.status.w);
+    }
+}
+
+/// The surface of the work area: the terminal's card, the panes, or the
+/// ground of the view that is shown.
+fn draw_sheet(surface: &mut Surface<'_>, layout: &ShellLayoutV1) {
+    let th = surface.th;
+    // Split into panes, the work area is one tile for each: a window fills
+    // its own, and the terminal's is drawn below as `main`.
+    for place in layout.panes.iter().flatten() {
+        if place.shows != super::panes::ShellPaneV1::Terminal {
+            paint::fill_round_rect(surface, place.rect, th.radius(), th.tile, 255);
+            widgets::outline(surface, place.rect, th.radius());
+        }
+    }
+    // The terminal stands in the work area as a card like the panels, and
+    // keeps its text on the card's own color. Framed like a window among
+    // windows instead, its pane gets its border and title band from the
+    // value layer, which knows who has the keyboard.
+    if let Some(grid) = layout.term {
+        if layout.terminal_frame().is_empty() {
+            draw_terminal_card(surface, layout, grid);
+        } else {
+            paint::fill_round_rect(surface, layout.main, th.radius(), th.card, 255);
+        }
+    } else {
+        paint::fill_round_rect(surface, layout.main, th.radius(), th.tile, 255);
+        if layout.terminal_frame().is_empty() {
+            widgets::outline(surface, layout.main, th.radius());
+        }
+    }
     if layout.term.is_none() && layout.view == ShellViewV1::Terminal {
         let _ = paint::text(
             surface,
@@ -928,17 +1079,14 @@ pub(super) fn draw_base(
             layout.main.w - 32,
         );
     }
-
-    draw_cards(surface, layout);
-
-    paint::blend_rect(surface, layout.status, th.bar, th.status_alpha);
-    hairline(surface, layout.status.x, layout.status.y, layout.status.w);
 }
 
-/// The terminal's card around its text `grid` of `cell`-sized cells: the
-/// panels' outline and header, its title where theirs stand and a tag with
-/// the shell's name and the size of the grid in characters.
-fn draw_terminal_card(surface: &mut Surface<'_>, r: ShellRect, grid: ShellRect, cell: (i32, i32)) {
+/// The terminal's card around its text `grid`: the panels' outline and
+/// header, its title where theirs stand and a tag with the shell's name and
+/// the size of the grid in characters. On a desk the sign that closes the
+/// page stands there instead.
+fn draw_terminal_card(surface: &mut Surface<'_>, layout: &ShellLayoutV1, grid: ShellRect) {
+    let (r, cell) = (layout.main, layout.cell);
     let th = surface.th;
     widgets::solid_card(surface, r);
     let _ = paint::text(
@@ -949,6 +1097,9 @@ fn draw_terminal_card(surface: &mut Surface<'_>, r: ShellRect, grid: ShellRect, 
         super::SHELL_TERMINAL_TITLE,
         r.w / 2,
     );
+    if layout.desk.is_some() {
+        return;
+    }
     let mut tag = ShellText::EMPTY;
     let _ = write!(tag, "kagi-sh · {}×{}", grid.w / cell.0, grid.h / cell.1);
     widgets::tag(surface, r, tag.as_str(), th.ink_soft);
@@ -1044,12 +1195,9 @@ pub(super) fn draw_cards(surface: &mut Surface<'_>, layout: &ShellLayoutV1) {
     }
 }
 
-/// The light of dawn behind the side column: three soft glows low on the
-/// horizon. Static, so it costs nothing after the base is cached. Only the
-/// column and the strip under the work area are lit; the opaque work area
-/// and top bar would hide the rest.
+/// The light of dawn: three soft glows low on the horizon behind the side
+/// column. Static, so it costs nothing after the base is cached.
 fn draw_dawn_light(surface: &mut Surface<'_>, layout: &ShellLayoutV1) {
-    let th = surface.th;
     let Some([low, outer_glow, high]) = layout.glows else {
         return;
     };
@@ -1073,85 +1221,43 @@ fn draw_dawn_light(surface: &mut Surface<'_>, layout: &ShellLayoutV1) {
     let outer = if toward_center > 0.0 { 0.0 } else { w };
     let inner = (column.x + column.w / 2) as f32 + toward_center * column.w as f32 * 0.5;
     let reach = h * 0.62;
-    // Both strips reach one corner radius into the work area's rectangle so
-    // that the light also shows outside its rounded corners.
-    let column_strip = ShellRect {
-        x: if toward_center > 0.0 {
-            0
-        } else {
-            column.x - th.gap() - th.radius()
-        },
-        y: TOP_H,
-        // From the surface's edge to one corner radius past the column.
-        w: if toward_center > 0.0 {
-            column.right() + th.gap() + th.radius()
-        } else {
-            layout.w - (column.x - th.gap() - th.radius())
-        },
-        h: layout.h - TOP_H,
+    // Over the whole surface, so that it ends nowhere but in the dark.
+    let clip = ShellRect {
+        x: 0,
+        y: 0,
+        w: layout.w,
+        h: layout.h,
     };
-    let under_y = layout.main.bottom() - th.radius();
-    let under_work_area = ShellRect {
-        x: if toward_center > 0.0 {
-            column_strip.right()
-        } else {
-            0
-        },
-        y: under_y,
-        // Up to the column's strip, wherever that begins: the two strips
-        // leave no unlit gap between them, also without a column.
-        w: if toward_center > 0.0 {
-            layout.w - column_strip.right()
-        } else {
-            column_strip.x
-        },
-        h: layout.h - under_y,
-    };
-    // The rail keeps the plain ground: on a narrow display the light would
-    // otherwise reach it in part and end at a hard edge inside it.
-    let past_rail = |strip: ShellRect| {
-        let x = strip.x.max(layout.rail.right());
-        ShellRect {
-            x,
-            w: (strip.right() - x).max(0),
-            ..strip
-        }
-    };
-    for clip in [past_rail(column_strip), past_rail(under_work_area)] {
-        if clip.is_empty() {
-            continue;
-        }
-        paint::radial_glow(
-            surface,
-            clip,
-            inner,
-            h + reach * 0.30,
-            reach,
-            low,
-            60,
-            (0.0, 0.0),
-        );
-        paint::radial_glow(
-            surface,
-            clip,
-            outer - toward_center * 40.0,
-            h + reach * 0.12,
-            reach * 0.95,
-            outer_glow,
-            72,
-            (0.0, 0.0),
-        );
-        paint::radial_glow(
-            surface,
-            clip,
-            outer + toward_center * 30.0,
-            h * 0.42,
-            reach * 1.05,
-            high,
-            76,
-            (0.0, 0.0),
-        );
-    }
+    paint::radial_glow(
+        surface,
+        clip,
+        inner,
+        h + reach * 0.30,
+        reach,
+        low,
+        60,
+        (0.0, 0.0),
+    );
+    paint::radial_glow(
+        surface,
+        clip,
+        outer - toward_center * 40.0,
+        h + reach * 0.12,
+        reach * 0.95,
+        outer_glow,
+        72,
+        (0.0, 0.0),
+    );
+    paint::radial_glow(
+        surface,
+        clip,
+        outer + toward_center * 30.0,
+        h * 0.42,
+        reach * 1.05,
+        high,
+        76,
+        (0.0, 0.0),
+    );
 }
 
 fn hairline(surface: &mut Surface<'_>, x: i32, y: i32, w: i32) {
@@ -1520,6 +1626,17 @@ fn draw_state(surface: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1, l
     widgets::pill(surface, r, sum.tag.as_str(), color);
 }
 
+/// What a desk's bar says between its title and its signs: what is being
+/// typed. What arrived, and how the keys are read, is among the signs.
+fn draw_desk_news(surface: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1, live: Rgb) {
+    let right = r.right() - 4;
+    if snap.input.speaks() {
+        input_line::draw(surface, r, r.x + 4, right - 12, &snap.input, live);
+        return;
+    }
+    let _ = input_line::draw_hint(surface, r, right, (right - r.x) / 2, &snap.input);
+}
+
 fn draw_clock(surface: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1, offset: i16) {
     let th = surface.th;
     // Without a realtime clock there is nothing true to show here; uptime
@@ -1800,9 +1917,12 @@ const GAP_MODE: i32 = 14;
 pub(super) const SHELL_STATUS_HINT_GAP: i32 = 16;
 /// The status bar's end towards the messages: everything right of what it
 /// says about the system. A click there opens the messages; a click on what
-/// it says about the system shows the System view.
+/// it says about the system shows the System view. A desk has signs for both.
 pub(super) fn status_parts(layout: &ShellLayoutV1, snap: &ShellSnapshotV1) -> [ShellRect; 2] {
     let r = region_rect(layout, REGION_STATUS);
+    if layout.desk.is_some() {
+        return [ShellRect::EMPTY; 2];
+    }
     let host = super::layout::shell_status_host_slot(layout);
     let style = layout.theme.text(12, [0; 3]);
     let message_w = paint::measure(summary(snap).message.as_str(), style).min(r.w / 3);
@@ -2021,6 +2141,9 @@ fn mac_sentence(snap: &ShellSnapshotV1) -> Option<(mac::Mark, mac::MacText<192>)
 /// The part of the bottom bar that speaks of the Mac in this snapshot: a
 /// press there opens the copy. Empty while nothing there does.
 pub(super) fn mac_status_rect(layout: &ShellLayoutV1, snap: &ShellSnapshotV1) -> ShellRect {
+    if layout.desk.is_some() {
+        return ShellRect::EMPTY;
+    }
     let th = &layout.theme;
     let status = region_rect(layout, REGION_STATUS);
     let sentence = mac_sentence(snap);

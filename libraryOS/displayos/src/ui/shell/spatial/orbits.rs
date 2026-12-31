@@ -492,6 +492,7 @@ mod tests {
             waiting: pid % 2 == 0,
             name: ShellNameV1::EMPTY,
             kind: ShellProcessKindV1::Program,
+            stamp: None,
             cpu_permille: None,
         }
     }

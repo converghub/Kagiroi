@@ -118,6 +118,45 @@ fn value(response: codex_app_server::host::HttpResponse) -> Value {
 }
 
 #[test]
+fn verification_preview_accepts_only_scopes_and_never_creates_a_request() {
+    let fixture = Fixture::new();
+    for (method, path, body, status) in [
+        ("GET", "/verification-preview", None, 405),
+        (
+            "POST",
+            "/verification-preview?run",
+            Some(json!(["src"])),
+            400,
+        ),
+        (
+            "POST",
+            "/verification-preview",
+            Some(json!({"apply": true})),
+            400,
+        ),
+        (
+            "POST",
+            "/verification-preview",
+            Some(json!(["../src"])),
+            400,
+        ),
+        ("POST", "/verification-preview", Some(json!([])), 400),
+    ] {
+        let response = fixture.api.handle(&request(method, path, body));
+        assert_eq!(response.status, status);
+    }
+    let answer = value(fixture.api.handle(&request(
+        "POST",
+        "/verification-preview",
+        Some(json!(["src"])),
+    )));
+    // This empty test repository has no HEAD.
+    assert_eq!(answer["ok"], true);
+    assert!(answer["preview"].is_null() && answer["reason"].is_string());
+    assert!(fs::read_dir(&fixture.repository).unwrap().next().is_none());
+}
+
+#[test]
 fn durable_submission_idempotency_and_reopen_share_one_task() {
     let fixture = Fixture::new();
     let id = fixture.submit("request-one");
@@ -633,6 +672,7 @@ fn server_config(root: &Path, listen: SocketAddr, max_requests: usize) -> HostSe
         resident_public_url: None,
         resident_relay_secret_file: None,
         claude_api_key_file: None,
+        max_parallel_runs: None,
     }
 }
 
@@ -786,6 +826,11 @@ fn real_http_responses_carry_document_and_inert_csp() {
     }
     server.join().unwrap().unwrap();
     assert_eq!(bodies[0], WORKBENCH_HTML.as_bytes());
+    let context: Value = serde_json::from_slice(&bodies[2]).unwrap();
+    assert_eq!(
+        context["capabilities"]["verification_scope"],
+        kagiroi_task_runtime::runner::verification_scope()
+    );
     for (index, code) in [(3, "repository_scope_mismatch"), (4, "request_too_large")] {
         let refused: Value = serde_json::from_slice(&bodies[index]).unwrap();
         assert_eq!(refused["error"], code);
@@ -1128,6 +1173,7 @@ fn task_view_judges_records_and_keeps_the_shown_profile() {
         ))
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/web/task_view.js"))
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/web/task_api.js"))
+        .arg(kagiroi_task_runtime::runner::verification_scope().to_string())
         .env_clear()
         .output()
         .unwrap();
@@ -1136,10 +1182,10 @@ fn task_view_judges_records_and_keeps_the_shown_profile() {
         output.status.success()
             && stdout
                 .lines()
-                .any(|line| line == "task_view checks passed: 33")
+                .any(|line| line == "task_view checks passed: 58")
             && stdout
                 .lines()
-                .any(|line| line == "task_api presence checks passed: 7"),
+                .any(|line| line == "task_api presence checks passed: 9"),
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1546,12 +1592,17 @@ mod owner_presence {
         /// Submits a Task over HTTP, runs it to review and returns the exact
         /// approval of that review.
         fn review(&self, request_id: &str) -> (TaskSnapshotV1, Value) {
+            self.review_of(request_id, "answer = 2")
+        }
+
+        /// The same with the line the Task changes the answer to.
+        fn review_of(&self, request_id: &str, line: &str) -> (TaskSnapshotV1, Value) {
             let body = json!({
                 "schema": "kagiroi.task.create.v2", "request_id": request_id,
                 "intent": "Fix arithmetic", "service": "calculator",
                 "source": {"repository": self.repository, "commit": git(&self.repository, &["rev-parse", "HEAD"])},
                 "work": {"kind": "explicit_patch", "allowed_paths": ["calculator.py"],
-                         "proposal_diff": "diff --git a/calculator.py b/calculator.py\n--- a/calculator.py\n+++ b/calculator.py\n@@ -1 +1 @@\n-answer = 1\n+answer = 2\n",
+                         "proposal_diff": format!("diff --git a/calculator.py b/calculator.py\n--- a/calculator.py\n+++ b/calculator.py\n@@ -1 +1 @@\n-answer = 1\n+{line}\n"),
                          "verification": {"program": PYTHON, "args": ["-I", "-S", "-B", "verify.py"]},
                          "expected_failure_exit": 1},
                 "budget": {"max_wall_time_ms": 60000, "max_output_bytes": 262144,
@@ -1787,6 +1838,73 @@ mod owner_presence {
             "exact_local_operator_approval"
         );
         assert!(granted.get("owner_presence").is_none());
+    }
+
+    /// `GET /integration` over real records: two accepted Tasks whose branches
+    /// each fit HEAD and collide, and two open ones that may write the same
+    /// file. It changes nothing, and answers only this page's own requests.
+    #[test]
+    fn the_integration_view_reads_the_accepted_branches_and_open_scopes() {
+        let fixture = Review::new(false);
+        let mut ids = Vec::new();
+        for (name, line) in [("first", "answer = 2"), ("second", "answer = 1 + 1")] {
+            let (review, approval) = fixture.review_of(name, line);
+            let id = review.task_id;
+            assert_eq!(approve(&fixture.api, &id, &approval, None).0, 202);
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            runner::dispatch_reflection_with_stop(&fixture.store, &id, &stop, false).unwrap();
+            assert_eq!(fixture.store.load(&id).unwrap().state, TaskState::Completed);
+            ids.push(id);
+        }
+        let open = ["third", "fourth"].map(|name| fixture.review(name).0.task_id);
+        let refs = || git(&fixture.repository, &["for-each-ref"]);
+        let objects = || git(&fixture.repository, &["count-objects", "-v"]);
+        let before = (refs(), objects());
+        let (status, answer) = call(&fixture.api, "GET", "/integration", None);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!((refs(), objects()), before);
+        let view = &answer["integration"];
+        assert_eq!(view["schema"], "kagiroi.task.integration_view.v1");
+        assert_eq!(view["status"], "checked", "{view:#}");
+        let rows = view["branches"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{view:#}");
+        for ((row, id), name) in rows.iter().zip(&ids).zip(["first", "second"]) {
+            assert_eq!(row["task_id"], id.as_str());
+            assert_eq!(row["target_ref"], format!("refs/heads/kagiroi/{name}"));
+            assert_eq!(row["ref_commit"], row["commit"]);
+            assert_eq!(row["base"], view["head"]["commit"]);
+            assert_eq!(row["state"], "fits_head");
+        }
+        assert_eq!(view["together"]["tasks"], json!([ids[0]]));
+        let left = &view["together"]["left_out"];
+        assert_eq!(left.as_array().unwrap().len(), 1);
+        assert_eq!(left[0]["task_id"], ids[1].as_str());
+        assert_eq!(left[0]["collides_with"]["task_id"], ids[0].as_str());
+        assert_eq!(left[0]["paths"], json!(["calculator.py"]));
+        // The ended ones are no longer open.
+        let pairs = &view["overlaps"]["pairs"];
+        assert_eq!(view["overlaps"]["pairs_total"], 1, "{pairs}");
+        assert_eq!(pairs[0]["places"], json!(["calculator.py"]));
+        let tasks = pairs[0]["tasks"].as_array().unwrap();
+        assert!(open.iter().all(|id| tasks.contains(&json!(id))));
+
+        assert_eq!(call(&fixture.api, "GET", "/integration?x=1", None).0, 400);
+        assert_eq!(
+            call(&fixture.api, "POST", "/integration", Some(json!({}))).0,
+            405
+        );
+        for (header, value) in [
+            ("origin", "http://attacker.example"),
+            ("host", "attacker.example:12081"),
+            ("sec-fetch-site", "cross-site"),
+        ] {
+            let mut foreign = request("GET", "/integration", None);
+            foreign.headers.insert(header.into(), value.into());
+            assert_eq!(fixture.api.handle(&foreign).status, 403, "{header}");
+        }
+        let (_, description) = call(&fixture.api, "GET", "/api", None);
+        let listed = description["endpoints"].as_array().unwrap();
+        assert!(listed.iter().any(|entry| entry["path"] == "/integration"));
     }
 
     /// Registration is open only while no passkey is registered. A further key

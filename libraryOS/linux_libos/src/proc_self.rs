@@ -1,7 +1,7 @@
 //! The libOS's `/proc` (stages 5d-1 and 5d-2, `image/procself.rs`): which
 //! names it answers and the bytes it answers with, tested on the host.
 //!
-//! `/proc` itself lists `self`, `thread-self` and the thread groups the
+//! `/proc` itself lists `meminfo`, `self`, `thread-self` and the groups the
 //! Kernel says the caller sees. The caller's own process: `/proc/self` (a
 //! link to the group id), `/proc/thread-self` (a link to the calling
 //! thread's task directory), `/proc/<group id>` and its `task/<thread id>`
@@ -11,7 +11,7 @@
 //! and (process only) `task`. Another id is another process (or thread):
 //! its `cmdline`, `environ`, `exe` and `status`, from the Kernel's facts and
 //! what that process published (`abi::proc_self::OP_PEER_V1`). The names
-//! the libOS does not answer (`ns`, `uid_map`, `..`, `/proc/meminfo`) are
+//! the libOS does not answer (`ns`, `uid_map`, `..`, `/proc/version`) are
 //! the Kernel's: the walk stops with [`Lookup::Other`]. Nothing here
 //! allocates or reads memory it is not given.
 
@@ -69,6 +69,7 @@ impl FileKind {
 pub enum Node {
     /// `/proc` itself.
     Root,
+    MemInfo,
     SelfLink,
     ThreadSelfLink,
     Process(Option<u32>),
@@ -142,13 +143,17 @@ pub fn under_proc(raw: &[u8]) -> Option<&[u8]> {
 }
 
 /// Whether the first component of `rest` (a name below `/proc`) can be
-/// ours: none (`/proc` itself), `self`, `thread-self` or a number.
+/// ours: none (`/proc` itself), a resource file, a self link or a number.
 pub fn may_be_own(rest: &[u8]) -> bool {
     let first = rest
         .split(|&b| b == b'/')
         .find(|part| !part.is_empty())
         .unwrap_or(b"");
-    first.is_empty() || first == b"self" || first == b"thread-self" || decimal(first).is_some()
+    first.is_empty()
+        || first == b"self"
+        || first == b"thread-self"
+        || first == b"meminfo"
+        || decimal(first).is_some()
 }
 
 /// One step from directory `dir` to its entry `name`.
@@ -156,6 +161,7 @@ fn step(dir: Node, name: &[u8], ids: Ids<'_>) -> Lookup {
     use Lookup::{Errno, Found, Other};
     match dir {
         Node::Root => match name {
+            b"meminfo" => Found(Node::MemInfo),
             b"self" => Found(Node::SelfLink),
             b"thread-self" => Found(Node::ThreadSelfLink),
             _ => match decimal(name) {
@@ -195,7 +201,9 @@ fn step(dir: Node, name: &[u8], ids: Ids<'_>) -> Lookup {
         // Through a link's target: the Kernel's (or another name of ours,
         // which the caller would have spelled directly).
         Node::Exe(_) | Node::FdLink(..) | Node::PeerExe(_) => Other,
-        Node::File(..) | Node::FdinfoFile(..) | Node::PeerFile(..) => Errno(ENOTDIR),
+        Node::MemInfo | Node::File(..) | Node::FdinfoFile(..) | Node::PeerFile(..) => {
+            Errno(ENOTDIR)
+        }
         Node::SelfLink | Node::ThreadSelfLink => Other,
     }
 }
@@ -213,7 +221,24 @@ fn follow(node: Node, ids: Ids<'_>) -> Node {
 /// with `ids`. `follow_final`: the last component's link is followed (to
 /// one of our directories; `Exe` and `FdLink` are left for the caller).
 pub fn resolve(start: Node, rest: &[u8], ids: Ids<'_>, follow_final: bool) -> Lookup {
-    let trailing = rest.last() == Some(&b'/');
+    resolve_with_fds(start, rest, ids, follow_final, |_| None)
+}
+
+/// A slash after a descriptor link requires a directory even when the
+/// remaining components are empty or dots. Ask for the visible descriptor's
+/// class only on that edge. Without a definite negative answer keep the
+/// original path traversal, including the rest of the name.
+pub fn resolve_with_fds(
+    start: Node,
+    rest: &[u8],
+    ids: Ids<'_>,
+    follow_final: bool,
+    class_of: impl FnOnce(i32) -> Option<u16>,
+) -> Lookup {
+    // A final dot still traverses the preceding component as a
+    // directory. Keep this requirement when removing interior dots,
+    // including for a relative lookup from an open proc directory.
+    let trailing = rest.ends_with(b"/") || rest.ends_with(b"/.");
     let mut node = start;
     let mut parts = rest
         .split(|&b| b == b'/')
@@ -231,7 +256,16 @@ pub fn resolve(start: Node, rest: &[u8], ids: Ids<'_>, follow_final: bool) -> Lo
             Lookup::Found(next) => next,
             other => return other,
         };
-        if parts.peek().is_none() {
+        let last = parts.peek().is_none();
+        if (!last || trailing)
+            && let Node::FdLink(number, _) = node
+        {
+            return match class_of(number) {
+                Some(class) if fchdir_route(class, &[]) == Fchdir::NotDir => Lookup::Errno(ENOTDIR),
+                _ => Lookup::Other,
+            };
+        }
+        if last {
             break;
         }
     }
@@ -260,6 +294,59 @@ pub fn memory_reopen_mark(name: &[u8], from_label: bool, number: i32, flags: u32
         return None;
     }
     Some(flags & wire::O_CLOEXEC != 0)
+}
+
+/// An immutable boot member pinned by an ordinary readable description.
+/// Ephemeral private files share its class, but have no archive inode.
+pub fn same_boot_file(held: &wire::FdRecordV1, path: &[u8], entry: &abi::boot_view::Entry) -> bool {
+    held.class == wire::CLASS_FILE
+        && held.state == 0
+        && held.flags & (3 | abi::boot_view::O_PATH) == 0
+        && held.inode != 0
+        && held.inode == abi::boot_view::path_inode(path)
+        && held.inode == entry.ino
+        && entry.kind == abi::boot_view::KIND_FILE
+        && held.size == entry.size
+        && held.uid == entry.uid
+        && held.gid == entry.gid
+        && held.mode == if entry.mode == 0 { 0o755 } else { entry.mode }
+}
+
+/// Reopen only an already resolved descriptor link, for either direction or
+/// both. A one-way stream has no extent to truncate. Creation is harmless only without exclusivity.
+/// An ordinary dup would make F_SETFL affect the original description.
+/// The ARM64 open path reports O_LARGEFILE even for this non-seekable end.
+pub fn stream_reopen_word(name: &[u8], from_label: bool, number: i32, flags: u32) -> Option<u32> {
+    const CREATE: u32 = 0o100;
+    const TRUNCATE: u32 = 0o1000;
+    memory_reopen_mark(name, from_label, number, 0)?;
+    let word = (flags & !(CREATE | TRUNCATE)) | wire::O_LARGEFILE;
+    let (_, request) = wire::reopen_stream_v1(number as u64, word.into())?;
+    Some(request.word())
+}
+
+/// The word of the sending end a read-write number of a stream keeps for
+/// its writes; `None` for a number of one direction.
+pub fn stream_sender_word(word: u32) -> Option<u32> {
+    const ACCESS: u32 = 3;
+    (word & ACCESS == 2).then_some(word & !(ACCESS | wire::O_CLOEXEC) | 1 | wire::O_CLOEXEC)
+}
+
+/// An open that may create, of a descriptor link whose descriptor is there:
+/// nothing is left to create. `Ok`: the flags of the open that remains;
+/// `Err`: the errno of one that insists on a new file. `None`: no creation,
+/// or a directory is asked for as well, which the ordinary open judges.
+pub fn creating_link_open(flags: u32) -> Option<Result<u32, i64>> {
+    const CREATE: u32 = 0o100;
+    const EXCLUSIVE: u32 = 0o200;
+    if flags & CREATE == 0 || flags & wire::O_DIRECTORY != 0 {
+        return None;
+    }
+    Some(if flags & EXCLUSIVE != 0 {
+        Err(abi::errno::EEXIST as i64)
+    } else {
+        Ok(flags & !CREATE)
+    })
 }
 
 /// Bytes written into a fixed buffer; `None` once it would overflow.
@@ -314,6 +401,7 @@ pub fn path_of(node: Node, ids: Ids<'_>, w: &mut Writer<'_>) -> Option<()> {
     };
     match node {
         Node::Root => w.bytes(b"/proc"),
+        Node::MemInfo => w.bytes(b"/proc/meminfo"),
         Node::SelfLink => w.bytes(b"/proc/self"),
         Node::ThreadSelfLink => w.bytes(b"/proc/thread-self"),
         Node::Process(t) => process(w, t),
@@ -396,6 +484,27 @@ pub fn kernel_name(label: &[u8], rest: &[u8], ids: Ids<'_>, w: &mut Writer<'_>) 
     w.bytes(rest)
 }
 
+/// A read-only memory snapshot in Linux's KiB units. Only pages available
+/// for user faults are counted. No reclaimable caches are assumed, so the
+/// conservative available estimate is the allocator's free count.
+pub fn meminfo_text(total: u64, free: u64, w: &mut Writer<'_>) -> Option<()> {
+    if free > total {
+        return None;
+    }
+    let kib = crate::loader::PAGE / 1024;
+    for (name, pages) in [
+        (&b"MemTotal:"[..], total),
+        (b"MemFree:", free),
+        (b"MemAvailable:", free),
+    ] {
+        w.bytes(name)?;
+        w.bytes(b" ")?;
+        w.number(pages.checked_mul(kib)?)?;
+        w.bytes(b" kB\n")?;
+    }
+    Some(())
+}
+
 /// Linux's permission bits and file type of `node` (links not followed).
 pub fn mode_of(node: Node, fd_flags: u32) -> u32 {
     match node {
@@ -411,7 +520,7 @@ pub fn mode_of(node: Node, fd_flags: u32) -> u32 {
                     _ => 0o700,
                 }
         }
-        Node::FdinfoFile(..) => S_IFREG | 0o444,
+        Node::MemInfo | Node::FdinfoFile(..) => S_IFREG | 0o444,
         Node::File(kind, _) | Node::PeerFile(kind, _) => S_IFREG | kind.mode(),
     }
 }

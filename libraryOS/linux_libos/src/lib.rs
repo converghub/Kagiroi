@@ -212,27 +212,36 @@ pub const fn eventfd_read(counter: u64, semaphore: bool) -> Option<(u64, u64)> {
 pub mod child_wait;
 pub mod clock;
 pub mod credentials;
+pub mod demand;
 pub mod descriptor;
+#[cfg(test)]
+#[path = "image/numbers.rs"]
+mod descriptor_pages;
 pub mod file_sync;
 pub mod files_name;
 pub mod futex;
 pub mod image_batch;
 pub mod inet;
+pub mod interfaces;
 pub mod jail;
 pub mod linux_values;
 pub mod loader;
 pub mod own_image;
 pub mod proc_self;
 pub mod process_group;
+pub mod projection;
+pub mod recipe;
 pub mod recovery;
 pub mod refusal;
 pub mod refusal_ledger;
+pub mod reopen;
 pub mod run_names;
 pub mod signal_frame;
 pub mod signal_wait;
 pub mod standard_terminal;
 pub mod statx;
 pub mod thread_registry;
+pub mod timer_object;
 pub mod transfer;
 pub mod uevent;
 pub mod vma;
@@ -437,6 +446,8 @@ pub mod random_device {
 /// host. Every input may come from a page other processes write; no value
 /// panics or leaves its range.
 pub mod wait_rules {
+    use core::sync::atomic::Ordering;
+
     use super::EVENTFD_MAX;
 
     pub const EPOLLIN: u32 = 0x001;
@@ -451,6 +462,188 @@ pub mod wait_rules {
     pub const EPOLL_CTL_ADD: u64 = 1;
     pub const EPOLL_CTL_DEL: u64 = 2;
     pub const EPOLL_CTL_MOD: u64 = 3;
+    /// The even key is a public number in the full descriptor namespace.
+    /// A temporary reduction of the soft bound does not close old numbers.
+    pub fn kernel_number(key: u64) -> Option<u64> {
+        (key & 1 == 0 && key >> 1 < super::linux_values::NOFILE_LIMIT).then_some(key >> 1)
+    }
+
+    /// A slot is either free, live with a count of users, or retiring with
+    /// a count that includes the closer until it has left the number lock.
+    /// Only the last retiring user owns the pins, handles and mapping.
+    #[derive(Default)]
+    pub struct SetLease(core::sync::atomic::AtomicU32);
+
+    impl SetLease {
+        const LIVE: u32 = 1 << 31;
+        const DYING: u32 = 1 << 30;
+        const COUNT: u32 = Self::DYING - 1;
+
+        pub const fn new() -> Self {
+            Self(core::sync::atomic::AtomicU32::new(0))
+        }
+
+        pub fn free(&self) -> bool {
+            self.0.load(Ordering::Acquire) == 0
+        }
+
+        pub fn live(&self) -> bool {
+            self.0.load(Ordering::Acquire) & Self::LIVE != 0
+        }
+
+        /// The publisher owns a free slot under the number lock.
+        pub fn publish(&self) {
+            self.0.store(Self::LIVE, Ordering::Release);
+        }
+
+        pub fn enter(&self) -> bool {
+            self.0
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                    // Reserve one count for the closer.
+                    (word & Self::LIVE != 0 && word & Self::COUNT < Self::COUNT - 1)
+                        .then(|| word + 1)
+                })
+                .is_ok()
+        }
+
+        /// After the last number and loan go away under the number lock,
+        /// no new user can join. The closer also holds one use.
+        pub fn retire(&self) -> bool {
+            self.0
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                    (word & Self::LIVE != 0).then(|| Self::DYING | ((word & Self::COUNT) + 1))
+                })
+                .is_ok()
+        }
+
+        /// Only a successful entrant or the closer can call this. A
+        /// retiring slot stays unavailable throughout final cleanup.
+        pub fn leave(&self) -> bool {
+            self.0.fetch_sub(1, Ordering::AcqRel) == Self::DYING + 1
+        }
+
+        pub fn finish(&self) {
+            self.0.store(0, Ordering::Release);
+        }
+
+        /// The private copy has no users. A retirement interrupted in
+        /// the parent must drain the child's remaining local holds too.
+        pub fn after_fork(&self) -> bool {
+            self.0.fetch_and(!Self::COUNT, Ordering::AcqRel) & Self::DYING != 0
+        }
+    }
+
+    /// A shared child can use an unchanged inherited number. Its private
+    /// close or replacement cannot invalidate the parent's registration.
+    #[derive(Clone, Copy)]
+    pub enum NumberView {
+        Local,
+        Child(Option<u64>),
+    }
+
+    impl NumberView {
+        pub fn visible(self, n: u64) -> bool {
+            match self {
+                Self::Local => true,
+                Self::Child(original) => original == Some(n),
+            }
+        }
+
+        pub fn owns_close(self) -> bool {
+            matches!(self, Self::Local)
+        }
+    }
+
+    /// The low generation byte alone wraps after 256 slot reuses.
+    /// The page revision also changes on MOD, including data-only MOD.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Registration {
+        pub tag: u32,
+        pub key: u64,
+    }
+
+    impl Registration {
+        pub fn current(self, found: Self, armed: u64, observed: u64) -> bool {
+            self.tag & (1 << 31) != 0 && self == found && armed == observed
+        }
+
+        /// Only a hint for finding a public alias of a shared object.
+        /// The retained reader must also match the full object key.
+        pub const fn alias_hint(self) -> u64 {
+            ((self.tag & 0x3fff_ff00) >> 8) as u64
+        }
+
+        /// A Kernel row in a wait carries its own full descriptor number.
+        /// A bell or an eventfd registration cannot stand in for it.
+        pub fn kernel_row(self, fd: i32, generation: u8) -> bool {
+            fd >= 0
+                && self.tag == ((1 << 31) | u32::from(generation))
+                && self.key == (fd as u64) << 1
+        }
+    }
+
+    /// One waiter announces each event object once, independently of the
+    /// number of pollfd rows, aliases and epoll registrations naming it.
+    /// Each row still gets its own requested mask and its own ready count.
+    pub struct Announcements<const N: usize> {
+        keys: [u64; N],
+        active: [bool; N],
+        high: usize,
+    }
+
+    impl<const N: usize> Announcements<N> {
+        pub const fn new() -> Self {
+            Self {
+                keys: [0; N],
+                active: [false; N],
+                high: 0,
+            }
+        }
+
+        pub fn arm(&mut self, index: u16, enroll: impl FnOnce(u16) -> Option<u64>) {
+            let i = index as usize;
+            if i < N
+                && !self.active[i]
+                && let Some(key) = enroll(index)
+            {
+                self.keys[i] = key;
+                self.active[i] = true;
+                self.high = self.high.max(i + 1);
+            }
+        }
+
+        pub fn disarm(&mut self, mut withdraw: impl FnMut(u16, u64)) {
+            for i in 0..self.high {
+                if self.active[i] {
+                    withdraw(i as u16, self.keys[i]);
+                    self.active[i] = false;
+                }
+            }
+            self.high = 0;
+        }
+    }
+
+    impl<const N: usize> Default for Announcements<N> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// The key of a native entry already contains the descriptor.
+    /// An event object has an odd key shared by all of its aliases.
+    /// Retain the number separately in bits 8..30 of a registration's
+    /// tag, leaving the generation and publication state intact.
+    pub fn registration_number(key: u64, fd: u64) -> Option<u32> {
+        if key & 1 == 0 {
+            Some(0)
+        } else {
+            (fd < 1 << 22).then_some((fd as u32) << 8)
+        }
+    }
+
+    pub fn same_registration(tag: u32, found: u64, wanted: u64, fd: u64) -> bool {
+        found == wanted && registration_number(wanted, fd) == Some(tag & 0x3fff_ff00)
+    }
     pub const EINVAL: i64 = 22;
     /// `poll` bits (the same values as the epoll ones they share).
     pub const POLLIN: u32 = 0x001;
@@ -667,6 +860,21 @@ pub mod wait_rules {
         }
     }
 
+    /// An outer EPOLLET interest remembers the inner revision it reported.
+    /// A MOD can rearm a consumed ONESHOT between two outer scans without
+    /// either scan seeing an empty inner set. Only an actual ready entry
+    /// can make the changed revision reportable.
+    pub const fn nested_report(
+        events: u32,
+        ready: bool,
+        fresh: bool,
+        seen: u64,
+        revision: u64,
+    ) -> Option<u32> {
+        let bits = if ready { EPOLLIN } else { 0 };
+        level_report(events, bits, fresh || seen != revision, EPOLLIN)
+    }
+
     /// Whether a level-triggered reader of the doorbell may need its byte:
     /// an entry that reports readability while the counter is non-zero.
     pub const fn keeps_doorbell(events: u32, disabled: bool) -> bool {
@@ -806,8 +1014,6 @@ pub mod clone {
     pub const CLONE_SETTLS: u64 = 0x8_0000;
     /// `struct clone_args` bytes up to and including `tls` (CLONE_ARGS_SIZE_VER0).
     pub const CLONE3_ARGS_MIN: u64 = 64;
-    /// Word index of `tls` in `struct clone_args`.
-    pub const CLONE3_TLS_WORD: usize = 7;
     /// PSTATE bits a frame the libOS rebuilds carries (the Kernel takes the
     /// others from the current entry).
     pub const NZCV: u64 = 0xf000_0000;
@@ -878,6 +1084,25 @@ pub mod clone {
 /// its own table differs from the parent's (`image/clone.rs`): unchanged, no
 /// longer the libOS's, or a copy of another number of the parent's view.
 pub mod child_view {
+    pub const FREE: u32 = 0;
+    pub const BUSY: u32 = 1;
+    pub const LIVE: u32 = 2;
+
+    /// Try each entry once. Another child may depend on this caller
+    /// returning to its application, so waiting for a free slot can deadlock.
+    pub fn claim_entry<'a>(
+        mut states: impl Iterator<Item = &'a core::sync::atomic::AtomicU32>,
+    ) -> Result<usize, isize> {
+        use core::sync::atomic::Ordering;
+        states
+            .position(|state| {
+                state
+                    .compare_exchange(FREE, BUSY, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            })
+            .ok_or(abi::errno::EAGAIN)
+    }
+
     pub const UNCHANGED: u16 = 0;
     pub const GONE: u16 = 1;
 
@@ -898,6 +1123,250 @@ pub mod child_view {
             w => Some((w - 2) as u64),
         }
     }
+
+    // The high bit separates device markers from event indices. The top
+    // byte of a device word is its presence bit and seven-bit minor. Its
+    // eight status bits fit in the low byte. The all-ones entry remains
+    // empty because open_flags rejects access mode 3 for these devices.
+    pub const DEVICE_TAG: u16 = 1 << 15;
+    const DEVICE_BITS: [u32; 8] = {
+        use super::random_device::*;
+        [
+            1,
+            2,
+            O_NOCTTY,
+            O_APPEND,
+            O_NONBLOCK,
+            O_NOFOLLOW,
+            O_LARGEFILE,
+            O_PATH,
+        ]
+    };
+
+    fn pack_device(word: u32) -> u16 {
+        if word >> 31 == 0 || word & 3 == 3 {
+            return u16::MAX;
+        }
+        let mut value = ((word >> 16) & 0xff00) as u16;
+        let mut rest = word & 0x00ff_ffff;
+        for (i, bit) in DEVICE_BITS.into_iter().enumerate() {
+            if rest & bit != 0 {
+                rest &= !bit;
+                value |= 1 << i;
+            }
+        }
+        if rest == 0 { value } else { u16::MAX }
+    }
+
+    fn unpack_device(value: u16) -> Option<u32> {
+        if value & DEVICE_TAG == 0 || value & 3 == 3 {
+            return None;
+        }
+        let mut word = u32::from(value & 0xff00) << 16;
+        for (i, bit) in DEVICE_BITS.into_iter().enumerate() {
+            if value & (1 << i) != 0 {
+                word |= bit;
+            }
+        }
+        Some(word)
+    }
+
+    /// A child resolves aliases against its own copy of the original
+    /// number-to-object map, including holes. Each entry holds either
+    /// an event index, a device marker or neither, in the same 16 bits.
+    pub struct EventNumbers<const N: usize>([core::sync::atomic::AtomicU16; N]);
+
+    impl<const N: usize> EventNumbers<N> {
+        #[cfg(test)]
+        pub fn empty() -> Self {
+            Self([const { core::sync::atomic::AtomicU16::new(u16::MAX) }; N])
+        }
+
+        pub fn capture(&self, source: &[core::sync::atomic::AtomicU16; N]) {
+            use core::sync::atomic::Ordering;
+            for (dest, src) in self.0.iter().zip(source) {
+                dest.store(src.load(Ordering::Acquire), Ordering::Relaxed);
+            }
+        }
+
+        /// Overlay only holes in a newly captured event map. In particular
+        /// a parent that later adopts a device cannot fill a child's hole.
+        pub fn capture_devices(&self, source: &[core::sync::atomic::AtomicU32; N]) {
+            use core::sync::atomic::Ordering;
+            for (dest, src) in self.0.iter().zip(source) {
+                let word = src.load(Ordering::Acquire);
+                if word != 0 && dest.load(Ordering::Relaxed) == u16::MAX {
+                    dest.store(pack_device(word), Ordering::Relaxed);
+                }
+            }
+        }
+
+        /// A descriptor may have changed between the issuer's copy and
+        /// clone. Use the actual child's table only to reject stale marks.
+        pub fn check_devices(&self, mut class: impl FnMut(u64) -> Option<u16>) {
+            use core::sync::atomic::Ordering;
+            for (index, slot) in self.0.iter().enumerate() {
+                let entry = slot.load(Ordering::Acquire);
+                if entry >= DEVICE_TAG
+                    && entry != u16::MAX
+                    && !super::clone::inherited_device(class(index as u64))
+                {
+                    slot.store(u16::MAX, Ordering::Release);
+                }
+            }
+        }
+
+        fn entry(&self, original: u64) -> Option<&core::sync::atomic::AtomicU16> {
+            self.0.get(usize::try_from(original).ok()?)
+        }
+
+        pub fn index(&self, original: u64) -> Option<u16> {
+            use core::sync::atomic::Ordering;
+            let value = self.entry(original)?.load(Ordering::Acquire);
+            (value < DEVICE_TAG).then_some(value)
+        }
+
+        pub fn device(&self, original: u64) -> Option<u32> {
+            use core::sync::atomic::Ordering;
+            unpack_device(self.entry(original)?.load(Ordering::Acquire))
+        }
+    }
+
+    /// Keep the counter's page and the child's own descriptor numbers
+    /// together, independent of later changes to the parent's table.
+    /// Page zero cannot be a libOS allocation.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Event {
+        pub page: u64,
+        pub writer: i32,
+        pub memory: i32,
+        pub handle: i32,
+    }
+
+    pub struct EventSlot {
+        page: core::sync::atomic::AtomicU64,
+        ends: [core::sync::atomic::AtomicI32; 3],
+    }
+
+    impl EventSlot {
+        #[cfg(test)]
+        pub fn empty() -> Self {
+            Self {
+                page: core::sync::atomic::AtomicU64::new(0),
+                ends: [const { core::sync::atomic::AtomicI32::new(-1) }; 3],
+            }
+        }
+
+        /// Only at the start of the entry, before publishing its view.
+        pub fn set(&self, event: Option<Event>) {
+            use core::sync::atomic::Ordering;
+            if let Some(event) = event {
+                let ends = [event.writer, event.memory, event.handle];
+                for (slot, n) in self.ends.iter().zip(ends) {
+                    slot.store(n, Ordering::Relaxed);
+                }
+                self.page.store(event.page, Ordering::Release);
+            } else {
+                self.page.store(0, Ordering::Release);
+            }
+        }
+
+        pub fn get(&self) -> Option<Event> {
+            use core::sync::atomic::Ordering;
+            let page = self.page.load(Ordering::Acquire);
+            (page != 0).then(|| Event {
+                page,
+                writer: self.ends[0].load(Ordering::Acquire),
+                memory: self.ends[1].load(Ordering::Acquire),
+                handle: self.ends[2].load(Ordering::Acquire),
+            })
+        }
+
+        pub fn contains(&self, fd: i32) -> bool {
+            use core::sync::atomic::Ordering;
+            fd >= 0
+                && self.page.load(Ordering::Acquire) != 0
+                && self
+                    .ends
+                    .iter()
+                    .any(|end| end.load(Ordering::Acquire) == fd)
+        }
+
+        /// One child owns the view. A failed dup3 must not get here.
+        pub fn relocated(&self, old: i32, new: i32) {
+            use core::sync::atomic::Ordering;
+            if self.contains(old) && new >= 0 {
+                for end in &self.ends {
+                    if end.load(Ordering::Acquire) == old {
+                        end.store(new, Ordering::Release);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same four bytes cover suspended issuers and operations that
+    /// still use the page after dropping the table lock. Neither counts as
+    /// a public number or an epoll registration.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct EventLoans {
+        children: u16,
+        users: u16,
+    }
+
+    impl EventLoans {
+        pub const CHILDREN: usize = u16::BITS as usize;
+        pub const EMPTY: Self = Self {
+            children: 0,
+            users: 0,
+        };
+
+        pub fn retain(&mut self, bit: u32) {
+            debug_assert!(bit <= u16::MAX as u32);
+            self.children |= bit as u16;
+        }
+
+        /// A private fork inherits neither sibling views nor operations
+        /// on other threads.
+        pub fn after_fork(&mut self) -> bool {
+            let held = !self.idle(0, 0);
+            *self = Self::EMPTY;
+            held
+        }
+
+        /// Child releases cannot consume an operation on another thread.
+        pub fn release(&mut self, mask: u32) -> bool {
+            let held = self.children & mask as u16 != 0;
+            self.children &= !(mask as u16);
+            held
+        }
+
+        pub fn begin_use(&mut self) -> bool {
+            let Some(next) = self.users.checked_add(1) else {
+                return false;
+            };
+            self.users = next;
+            true
+        }
+
+        pub fn end_use(&mut self) -> bool {
+            let Some(next) = self.users.checked_sub(1) else {
+                return false;
+            };
+            self.users = next;
+            true
+        }
+
+        pub fn idle(self, numbers: u32, pins: u32) -> bool {
+            self.children == 0 && self.users == 0 && numbers == 0 && pins == 0
+        }
+
+        /// Detach just the retained reader when public numbers still own
+        /// the rest of the object, and no registration or operation needs it.
+        pub fn reader_idle(self, numbers: u32, pins: u32) -> bool {
+            numbers != 0 && self.idle(0, pins)
+        }
+    }
 }
 
 /// The fd operations of a workspace descriptor over the compatibility
@@ -906,6 +1375,7 @@ pub mod child_view {
 /// Kernel's ring answer and the server's response.
 pub mod direct_read {
     use abi::compat_connection as ring;
+    use core::sync::atomic::AtomicU32;
 
     pub const NR_FCNTL: u64 = 25;
     pub const NR_FSTATFS: u64 = 44;
@@ -972,6 +1442,27 @@ pub mod direct_read {
     pub struct Cached;
 
     impl Cached {
+        /// Only low numbers have a durable hint. Higher numbers must be
+        /// queried on each call, including after dup3, close and exec. A
+        /// caller-owned word lets them use exactly the ordinary adoption
+        /// and rebind rules without aliasing any other descriptor's hint.
+        pub fn entry<'a>(
+            table: &'a [AtomicU32],
+            number: u64,
+            local: &'a mut AtomicU32,
+        ) -> Option<&'a AtomicU32> {
+            if number > i32::MAX as u64 {
+                return None;
+            }
+            Some(match table.get(number as usize) {
+                Some(entry) => entry,
+                None => {
+                    *local.get_mut() = Self::CANDIDATE;
+                    local
+                }
+            })
+        }
+
         /// Not asked about in this image: a number it inherited (fork, exec)
         /// or received (SCM_RIGHTS) may be a workspace description its
         /// connection does not bind yet. Its first fd operation adopts it
@@ -1473,6 +1964,32 @@ pub mod pty {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_high_file_is_queried_again_without_reusing_another_alias_binding() {
+        use super::direct_read::Cached;
+        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        let table = [
+            AtomicU32::new(Cached::bound(13)),
+            AtomicU32::new(Cached::NOT_BOUND),
+        ];
+        let mut local = AtomicU32::new(Cached::bound(85));
+        assert_eq!(
+            Cached::entry(&table, 1, &mut local).unwrap().load(Relaxed),
+            Cached::NOT_BOUND
+        );
+        for fd in [2, 4096, 8191, i32::MAX as u64, 2] {
+            let slot = Cached::entry(&table, fd, &mut local).unwrap();
+            assert_eq!(slot.load(Relaxed), Cached::CANDIDATE);
+            slot.store(Cached::bound(41), Relaxed);
+            assert_eq!(Cached::reference(slot.load(Relaxed)), Some(41));
+            assert_eq!(table[0].load(Relaxed), Cached::bound(13));
+            assert_eq!(table[1].load(Relaxed), Cached::NOT_BOUND);
+        }
+        for fd in [i32::MAX as u64 + 1, u64::MAX, (-100i64) as u64] {
+            assert!(Cached::entry(&table, fd, &mut local).is_none());
+        }
+    }
+
+    #[test]
     fn direct_read_keeps_references_and_reads_answers_within_bounds() {
         use super::direct_read::*;
         use abi::compat_connection::{OP_READ_V1, RESULT_REFUSED_V1, SLOT_DATA_BYTES_V1};
@@ -1921,6 +2438,327 @@ mod tests {
     }
 
     #[test]
+    fn a_fifth_vfork_must_return_to_the_caller_without_waiting_for_a_sibling() {
+        use super::child_view::*;
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        let states = [const { AtomicU32::new(FREE) }; 4];
+        for i in 0..4 {
+            assert_eq!(claim_entry(states.iter()), Ok(i));
+            if i % 2 == 0 {
+                states[i].store(LIVE, Ordering::Release);
+            }
+        }
+        assert_eq!(claim_entry(states.iter()), Err(abi::errno::EAGAIN));
+        assert_eq!(
+            states.each_ref().map(|s| s.load(Ordering::Acquire)),
+            [LIVE, BUSY, LIVE, BUSY]
+        );
+        states[2].store(FREE, Ordering::Release);
+        assert_eq!(claim_entry(states.iter()), Ok(2));
+        assert_eq!(claim_entry(states.iter()), Err(abi::errno::EAGAIN));
+    }
+
+    #[test]
+    fn a_second_issuer_replacing_an_event_number_cannot_redirect_prior_children() {
+        use super::child_view::*;
+        use core::sync::atomic::{AtomicU16, Ordering};
+        let parent = [const { AtomicU16::new(u16::MAX) }; 8];
+        parent[4].store(2, Ordering::Release);
+        parent[5].store(2, Ordering::Release); // saved duplicate
+        parent[6].store(3, Ordering::Release);
+        let first = EventNumbers::empty();
+        first.capture(&parent);
+        let copy = alias(resolve(UNCHANGED, 4), 8);
+        parent[4].store(3, Ordering::Release); // dup3(6, 4, 0)
+        parent[5].store(u16::MAX, Ordering::Release); // last parent close
+        let second = EventNumbers::empty();
+        second.capture(&parent);
+        assert_eq!(first.index(4), Some(2));
+        assert_eq!(first.index(5), Some(2));
+        assert_eq!(resolve(copy, 7).and_then(|n| first.index(n)), Some(2));
+        assert_eq!(second.index(4), Some(3));
+        assert_eq!(second.index(5), None);
+        assert_eq!(second.index(6), Some(3));
+        assert_eq!(second.index(8), None);
+        assert_eq!(second.index(u64::MAX), None);
+        first.capture(&parent);
+        assert_eq!(first.index(5), None); // reused view erased the old alias
+    }
+
+    #[test]
+    fn device_snapshots_keep_the_minor_and_every_admitted_open_flag() {
+        use super::{child_view::*, random_device::*};
+        use core::sync::atomic::AtomicU32;
+        let snapshot = EventNumbers::<1>::empty();
+        assert_eq!(core::mem::size_of::<EventNumbers<4096>>(), 8192);
+        for minor in [MINOR_NULL, MINOR_ZERO, MINOR_RANDOM, MINOR_URANDOM, 0x7f] {
+            for access in [O_RDONLY, O_WRONLY, 2] {
+                for mask in 0..64 {
+                    let mut flags = access;
+                    for (i, bit) in [
+                        O_NOCTTY,
+                        O_APPEND,
+                        O_NONBLOCK,
+                        O_NOFOLLOW,
+                        O_LARGEFILE,
+                        O_PATH,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if mask & (1 << i) != 0 {
+                            flags |= bit;
+                        }
+                    }
+                    let word = (1u32 << 31) | (u32::from(minor) << 24) | open_flags(flags).unwrap();
+                    snapshot.capture(&[core::sync::atomic::AtomicU16::new(u16::MAX)]);
+                    snapshot.capture_devices(&[AtomicU32::new(word)]);
+                    assert_eq!(snapshot.device(0), Some(word));
+                    assert_eq!(snapshot.index(0), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn device_aliases_use_the_childs_original_table_even_after_parent_replacement() {
+        use super::{child_view::*, random_device::*};
+        use abi::proc_self::{CLASS_CHANNEL, CLASS_MEMFD};
+        use core::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+        let events = [const { AtomicU16::new(u16::MAX) }; 8];
+        let devices = [const { AtomicU32::new(0) }; 8];
+        let null = 0x8300_0000 | O_RDONLY;
+        let zero = 0x8500_0000 | O_WRONLY;
+        devices[4].store(null, Ordering::Release);
+        events[6].store(3, Ordering::Release);
+        devices[6].store(zero, Ordering::Release);
+        let first = EventNumbers::empty();
+        first.capture(&events);
+        first.capture_devices(&devices);
+        let saved = alias(resolve(UNCHANGED, 4), 8);
+        devices[4].store(0, Ordering::Release);
+        devices[5].store(zero, Ordering::Release);
+        let second = EventNumbers::empty();
+        second.capture(&events);
+        second.capture_devices(&devices);
+        first.check_devices(|fd| {
+            assert_eq!(fd, 4);
+            Some(CLASS_MEMFD)
+        });
+        assert_eq!(first.device(4), Some(null));
+        assert_eq!(first.device(5), None);
+        assert_eq!(second.device(4), None);
+        assert_eq!(second.device(5), Some(zero));
+        assert_eq!(first.device(6), None);
+        assert_eq!(first.index(6), Some(3));
+        let original = first.device(resolve(saved, 7).unwrap()).unwrap();
+        assert_eq!(original, null);
+        let observed = abi::linux_descriptor::set_word(original, O_NONBLOCK | O_WRONLY | O_CLOEXEC);
+        assert_eq!(observed, null | O_NONBLOCK);
+        assert_eq!(abi::linux_descriptor::set_word(observed, 0), null);
+        assert_eq!(first.device(4), Some(null));
+        assert_eq!(resolve(GONE, 4).and_then(|fd| first.device(fd)), None);
+        assert_eq!(first.device(u64::MAX), None);
+        first.capture(&events);
+        first.capture_devices(&devices);
+        assert_eq!(first.device(4), None);
+        assert_eq!(first.device(5), Some(zero));
+        first.check_devices(|_| Some(CLASS_CHANNEL));
+        assert_eq!(first.device(5), None);
+        second.check_devices(|_| None);
+        assert_eq!(second.device(5), None);
+    }
+
+    #[test]
+    fn event_aliases_keep_their_original_page_and_each_child_moves_only_its_own_ends() {
+        use super::child_view::*;
+        let original = Event {
+            page: 0x1000,
+            writer: 768,
+            memory: 769,
+            handle: 770,
+        };
+        let replacement = Event {
+            page: 0x2000,
+            writer: 771,
+            memory: 772,
+            handle: -1,
+        };
+        let first = EventSlot::empty();
+        let second = EventSlot::empty();
+        first.set(Some(original));
+        second.set(Some(original));
+        let source = resolve(UNCHANGED, 4);
+        let copy = alias(source, 4096);
+        let chained = alias(resolve(copy, 5), 4096);
+        assert_eq!(resolve(chained, 6), Some(4));
+        assert_eq!(resolve(GONE, 4), None);
+        first.relocated(768, 801);
+        first.relocated(769, 802);
+        first.relocated(770, 803);
+        assert_eq!(
+            first.get(),
+            Some(Event {
+                writer: 801,
+                memory: 802,
+                handle: 803,
+                ..original
+            })
+        );
+        assert!(!first.contains(768));
+        assert_eq!(second.get(), Some(original));
+        // Reusing one entry must not expose a stale number or affect a sibling.
+        second.set(None);
+        assert_eq!(second.get(), None);
+        assert!(!second.contains(768));
+        second.set(Some(replacement));
+        second.relocated(-1, 901);
+        second.relocated(771, -1);
+        assert_eq!(second.get(), Some(replacement));
+        assert_eq!(first.get().unwrap().page, original.page);
+    }
+
+    #[test]
+    fn event_loans_do_not_release_a_page_while_any_number_pin_or_sibling_remains() {
+        use super::child_view::EventLoans;
+        for (a, b) in [(1, 8), (8, 1)] {
+            let mut loans = EventLoans::EMPTY;
+            loans.retain(a);
+            loans.retain(a); // aliased number, still a single view
+            loans.retain(b);
+            let mut forked = loans;
+            assert!(forked.release(u32::MAX));
+            assert!(forked.idle(0, 0));
+            assert!(!loans.release(2));
+            assert!(loans.release(a));
+            assert!(!loans.release(a));
+            assert!(!loans.idle(0, 0));
+            assert!(loans.release(b));
+            assert!(!loans.idle(1, 0));
+            assert!(!loans.idle(0, 1));
+            assert!(loans.idle(0, 0));
+            assert!(!loans.release(u32::MAX));
+        }
+    }
+
+    #[test]
+    fn event_operations_outlast_close_del_and_child_exit_in_either_order() {
+        use super::child_view::EventLoans;
+        assert_eq!(core::mem::size_of::<EventLoans>(), 4);
+        for child_first in [false, true] {
+            let mut loans = EventLoans::EMPTY;
+            loans.retain(1);
+            assert!(loans.begin_use());
+            assert!(loans.begin_use());
+            assert!(!loans.idle(0, 0));
+            if child_first {
+                assert!(loans.release(1));
+            }
+            assert!(loans.end_use());
+            assert!(!loans.idle(0, 0));
+            let mut forked = loans;
+            assert_eq!(forked.release(u32::MAX), !child_first);
+            assert!(!forked.idle(0, 0));
+            assert!(forked.after_fork());
+            assert!(forked.idle(0, 0));
+            assert!(!forked.end_use());
+            assert!(!loans.idle(0, 0));
+            assert!(loans.end_use());
+            if !child_first {
+                assert!(!loans.idle(0, 0));
+                assert!(loans.release(1));
+            }
+            assert!(loans.idle(0, 0));
+        }
+    }
+
+    #[test]
+    fn event_reader_detach_after_del_waits_for_the_last_use() {
+        use super::child_view::EventLoans;
+        let mut loans = EventLoans::EMPTY;
+        assert!(loans.begin_use());
+        assert!(!loans.reader_idle(2, 1));
+        assert!(!loans.reader_idle(2, 0));
+        loans.retain(1);
+        assert!(loans.end_use());
+        assert!(!loans.reader_idle(1, 0));
+        assert!(loans.release(1));
+        assert!(!loans.reader_idle(1, 1));
+        assert!(loans.reader_idle(1, 0));
+        assert!(!loans.idle(1, 0));
+        assert!(!loans.reader_idle(0, 0));
+        assert!(loans.idle(0, 0));
+    }
+
+    #[test]
+    fn event_operations_cannot_wrap_onto_an_idle_slot() {
+        use super::child_view::EventLoans;
+        let mut loans = EventLoans::EMPTY;
+        for _ in 0..u16::MAX {
+            assert!(loans.begin_use());
+        }
+        assert!(!loans.begin_use());
+        for _ in 0..u16::MAX {
+            assert!(!loans.idle(0, 0));
+            assert!(loans.end_use());
+        }
+        assert!(loans.idle(0, 0));
+    }
+
+    #[test]
+    fn vfork_owns_the_event_view_from_publication_to_return_even_on_a_clone_error() {
+        let code = include_str!("image/clone.rs");
+        fn body<'a>(source: &'a str, start: &str) -> &'a str {
+            source
+                .split_once(start)
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0
+        }
+        let claim = body(code, "fn claim_vfork(");
+        assert!(claim.find("claim_entry(").unwrap() < claim.find("work::reserve(").unwrap());
+        assert!(claim.contains("release_work(work_base);"));
+        assert_eq!(claim.matches("return Err(abi::errno::ENOMEM)").count(), 3);
+        let failed = claim.split_once(".capture(i)").unwrap().1;
+        assert!(
+            failed.find("child.sets().capture(").unwrap()
+                < failed.find("epoll::release_loans(").unwrap()
+        );
+        assert!(
+            failed.find("epoll::release_loans(").unwrap()
+                < failed.find("eventfd::release_loans(").unwrap()
+        );
+        assert!(failed.find("prepare_aliases(").unwrap() < failed.find("release_loans(").unwrap());
+        assert!(
+            failed.find("release_loans(").unwrap()
+                < failed.find("release_work(work_base)").unwrap()
+        );
+        assert!(
+            failed.find("release_work(work_base)").unwrap() < failed.find(".store(FREE").unwrap()
+        );
+        assert!(claim.find(".capture(i)").unwrap() < claim.find(".store(LIVE").unwrap());
+        let release = body(code, "fn release_vfork(");
+        assert!(
+            release.find("epoll::release_loans(").unwrap()
+                < release.find("eventfd::release_loans(").unwrap()
+        );
+        assert!(release.find("release_loans(").unwrap() < release.find(".store(FREE").unwrap());
+        assert!(code.contains("eventfd::after_fork();"));
+        let handler = code.split_once("fn child_call(").unwrap().1;
+        assert!(!handler.contains("eventfd::object_at"));
+        assert!(handler.contains("view.events().object("));
+        let events = include_str!("image/eventfd.rs");
+        let exec = body(events, "fn prepare_exec(");
+        assert!(exec.contains("Some(v) => v.event(n)"));
+        assert!(exec.contains("Some(v) => v.events().slot(index)"));
+        let failed = body(events, "fn exec_failed(");
+        assert!(failed.contains("view.events().slot(index)"));
+    }
+
+    #[test]
     fn eventfd_rules_accept_any_counter_a_sharer_may_write() {
         // The shared page is writable by every process sharing the object:
         // no value may panic, and results stay within the eventfd's range.
@@ -2137,6 +2975,192 @@ mod tests {
     }
 
     #[test]
+    fn retiring_set_waits_for_the_last_add_even_after_an_earlier_leave_saw_zero() {
+        use super::wait_rules::SetLease;
+
+        let set = SetLease::new();
+        assert!(set.free());
+        set.publish();
+        assert!(set.enter());
+        assert!(!set.leave());
+        // The former zero-user observation must not authorize cleanup
+        // after this new entrant starts an ADD and another thread closes.
+        assert!(set.enter());
+        assert!(set.retire());
+        assert!(!set.live());
+        assert!(!set.enter());
+        assert!(!set.leave()); // closer
+        assert!(!set.free());
+        let mut late_pin = Some(31);
+        assert!(set.leave()); // ADD publishes its pin, then leaves
+        assert_eq!(late_pin.take(), Some(31));
+        assert!(!set.enter());
+        assert!(!set.free());
+        set.finish();
+        assert!(set.free());
+        set.publish();
+        assert!(set.retire());
+        assert!(set.leave());
+    }
+
+    #[test]
+    fn two_users_and_last_close_have_exactly_one_cleanup_in_every_order() {
+        use super::wait_rules::SetLease;
+
+        // All 6! / (2!)^3 schedules preserving each participant's two
+        // steps. An ADD publishes its pin immediately before its leave.
+        let mut schedules = 0;
+        for mut order in 0..729usize {
+            let mut steps = [0; 6];
+            let mut counts = [0; 3];
+            for step in &mut steps {
+                *step = order % 3;
+                order /= 3;
+                counts[*step] += 1;
+            }
+            if counts != [2, 2, 2] {
+                continue;
+            }
+            schedules += 1;
+            let set = SetLease::new();
+            set.publish();
+            let mut started = [false; 3];
+            let mut held = [false; 3];
+            let mut pins = 0;
+            let mut releases = 0;
+            for who in steps {
+                if !started[who] {
+                    started[who] = true;
+                    if who == 2 {
+                        assert!(set.retire());
+                        held[who] = true;
+                    } else {
+                        held[who] = set.enter();
+                        assert_eq!(held[who], !started[2]);
+                    }
+                } else if held[who] {
+                    if who == 1 {
+                        pins += 1;
+                    }
+                    held[who] = false;
+                    let cleanup = set.leave();
+                    assert_eq!(cleanup, started[2] && !held.contains(&true));
+                    if cleanup {
+                        assert!(!set.enter());
+                        assert!(!set.free());
+                        pins = 0;
+                        releases += 1;
+                        set.finish();
+                    }
+                }
+            }
+            assert_eq!((pins, releases, set.free()), (0, 1, true));
+        }
+        assert_eq!(schedules, 90);
+    }
+
+    #[test]
+    fn private_fork_drops_copied_users_and_drains_interrupted_retirement() {
+        use super::wait_rules::SetLease;
+
+        let set = SetLease::new();
+        set.publish();
+        assert!(set.enter());
+        assert!(!set.after_fork());
+        assert!(set.retire());
+        assert!(set.leave());
+        set.finish();
+        set.publish();
+        assert!(set.enter());
+        assert!(set.retire());
+        assert!(set.after_fork());
+        assert!(!set.enter());
+        set.finish();
+        assert!(set.free());
+    }
+
+    #[test]
+    fn a_shared_child_cannot_remove_parent_interests_even_with_a_matching_owner() {
+        use super::wait_rules::NumberView::*;
+
+        for fd in [0, 17, 4096, 8193] {
+            for view in [Child(None), Child(Some(fd + 1))] {
+                assert!(!view.visible(fd)); // close or dup3 onto the watched pipe
+                assert!(!view.owns_close());
+            }
+            assert!(Child(Some(fd)).visible(fd));
+            // Even a CLOSED fact on an inherited number is local to that child.
+            assert!(!Child(Some(fd)).owns_close());
+            assert!(Local.visible(fd));
+            assert!(Local.owns_close());
+        }
+    }
+
+    #[test]
+    fn ready_rows_cannot_consume_a_reused_or_rearmed_oneshot() {
+        use super::wait_rules::Registration;
+
+        let a = Registration {
+            tag: 0x8000_0031,
+            key: 7 << 1,
+        };
+        let b = Registration {
+            tag: a.tag + 1,
+            key: 9 << 1,
+        };
+        assert!(a.kernel_row(7, 0x31));
+        assert!(!a.kernel_row(7, 0x32));
+        assert!(!b.kernel_row(7, 0x32));
+        assert!(!a.kernel_row(-1, 0x31));
+        let object = Registration { key: 15, ..a };
+        assert!(!object.kernel_row(7, 0x31));
+        assert!(!a.current(Registration { key: b.key, ..a }, 8, 8));
+        assert!(!a.current(Registration { tag: b.tag, ..a }, 8, 8));
+        assert!(!a.current(a, 8, 9)); // MOD changed data and rearmed the same key
+        assert!(!a.current(a, 8, 8 + 2 * 256)); // generation byte wrapped
+        let mut enabled = true;
+        let mut take = |armed: Registration, revision| {
+            if !enabled || !armed.current(b, revision, 10) {
+                return None;
+            }
+            enabled = false;
+            Some(0xbbaa)
+        };
+        // A was ready, then DEL(A) and ADD(B) reused its slot. Neither
+        // the data nor B's one-shot may be touched until a fresh scan.
+        assert_eq!(take(a, 8), None);
+        assert_eq!(take(b, 10), Some(0xbbaa));
+        assert_eq!(take(b, 10), None);
+    }
+
+    #[test]
+    fn nested_edges_survive_immediate_rearm_without_consuming_the_inner_oneshot() {
+        use super::wait_rules::*;
+
+        let edge = EPOLLET | EPOLLIN;
+        let first = u64::MAX - 1;
+        assert_eq!(nested_report(edge, true, true, 0, first), Some(EPOLLIN));
+        assert_eq!(nested_report(edge, true, false, first, first), None);
+        assert_eq!(
+            nested_report(EPOLLIN, true, false, first, first),
+            Some(EPOLLIN)
+        );
+        // Inner ONESHOT was consumed, then rearmed before the next outer scan.
+        for revision in [u64::MAX, 0, first - 256] {
+            assert_eq!(nested_report(edge, false, false, first, revision), None);
+            assert_eq!(
+                nested_report(edge, true, false, first, revision),
+                Some(EPOLLIN)
+            );
+            assert_eq!(nested_report(edge, true, false, revision, revision), None);
+            assert_eq!(nested_report(EPOLLOUT, true, true, first, revision), None);
+        }
+        // Seeing an empty inner set also rearms without a MOD.
+        assert_eq!(nested_report(edge, false, true, first, first), None);
+        assert_eq!(nested_report(edge, true, true, first, first), Some(EPOLLIN));
+    }
+
+    #[test]
     fn epoll_pwait2_timeouts_round_up_to_epoll_pwait_milliseconds() {
         use super::wait_rules::*;
         assert_eq!(pwait2_timeout_ms(0, 0), Some(0));
@@ -2147,6 +3171,94 @@ mod tests {
         assert_eq!(pwait2_timeout_ms(-1, 0), None);
         assert_eq!(pwait2_timeout_ms(0, 1_000_000_000), None);
         assert_eq!(pwait2_timeout_ms(0, -1), None);
+    }
+
+    #[test]
+    fn native_registration_keys_do_not_turn_into_event_keys_above_the_fast_table() {
+        use super::linux_values::NOFILE_LIMIT;
+        use super::wait_rules::*;
+        for n in [0, 4095, 4096, 5000, 8191, NOFILE_LIMIT - 1] {
+            let key = n << 1;
+            assert_eq!(kernel_number(key), Some(n));
+            assert_eq!(kernel_number(key | 1), None);
+            assert!(same_registration(0x8000_0033, key, key, n));
+            assert!(!same_registration(0x8000_0033, key, key ^ 2, n ^ 1));
+        }
+        assert_eq!(kernel_number(NOFILE_LIMIT << 1), None);
+        assert_eq!(kernel_number(u64::MAX - 1), None);
+    }
+
+    #[test]
+    fn a_poll_wait_announces_every_counter_once_even_past_a_set_page() {
+        use super::wait_rules::*;
+        let mut armed = Announcements::<512>::new();
+        let mut arrivals = [0; 512];
+        armed.arm(511, |_| None);
+        armed.arm(512, |_| panic!());
+        for pass in 1..=2 {
+            for n in (0..512u16).rev() {
+                for _ in 0..3 {
+                    armed.arm(n, |id| {
+                        arrivals[id as usize] += 1;
+                        Some(u64::from(id) * 2 + 1)
+                    });
+                }
+            }
+            assert_eq!(arrivals, [pass; 512]);
+            let mut departures = [0; 512];
+            armed.disarm(|id, key| {
+                assert_eq!(key, u64::from(id) * 2 + 1);
+                departures[id as usize] += 1;
+            });
+            armed.disarm(|_, _| panic!());
+            assert_eq!(departures, [1; 512]);
+        }
+    }
+
+    #[test]
+    fn duplicate_poll_rows_request_independent_masks_under_one_announcement() {
+        use super::wait_rules::*;
+        for rows in [100, 101, 129, 256, 1024] {
+            let mut armed = Announcements::<512>::new();
+            let mut arrivals = 0;
+            let ready = eventfd_ready(1);
+            let mut count = 0;
+            for i in 0..rows {
+                let mask = [POLLIN, 0, POLLOUT, POLLIN | POLLOUT][i % 4];
+                armed.arm(511, |_| {
+                    arrivals += 1;
+                    Some(19)
+                });
+                let bits = poll_revents(mask as u16, ready);
+                assert_eq!(u32::from(bits), mask);
+                count += usize::from(bits != 0);
+            }
+            assert_eq!(count, rows - (rows + 2) / 4);
+            assert_eq!(arrivals, 1);
+            let mut released = Vec::new();
+            armed.disarm(|id, key| released.push((id, key)));
+            assert_eq!(released, [(511, 19)]);
+        }
+    }
+
+    #[test]
+    fn shared_event_keys_still_require_the_registered_descriptor_number() {
+        use super::wait_rules::*;
+        for fd in [0, 1, 4095, 4096, 8192, (1 << 22) - 1] {
+            for object in [1, 7, u64::MAX] {
+                let record = registration_number(object, fd).unwrap();
+                assert_eq!(record & 0xc000_00ff, 0);
+                let tag = record | (1 << 31) | 0xff;
+                assert_eq!(Registration { tag, key: object }.alias_hint(), fd);
+                assert!(same_registration(tag, object, object, fd));
+                assert!(!same_registration(tag, object, object, fd ^ 1));
+                assert!(!same_registration(tag, object, object ^ 2, fd));
+            }
+        }
+        assert_eq!(registration_number(7, 1 << 22), None);
+        assert_eq!(registration_number(7, u64::MAX), None);
+        assert!(same_registration(0x8000_00fe, 8, 8, 4));
+        assert!(!same_registration(0x8000_00fe, 8, 6, 3));
     }
 
     #[test]
@@ -2659,6 +3771,78 @@ mod wait_routes {
 
     fn at(source: &str, needle: &str) -> usize {
         source.find(needle).expect(needle)
+    }
+
+    #[test]
+    fn a_rejected_dup3_keeps_the_target_metadata_and_epoll_registration() {
+        let dispatch = between(MOD, "fn serve(", "\n}\n");
+        let route = between(dispatch, "if nr == eventfd::NR_DUP3 {", "\n    }");
+        assert!(at(dispatch, "clone::child_call(") < at(dispatch, "return duplicate_onto("));
+        assert!(at(route, "patch::judged_call(") < at(route, "return duplicate_onto("));
+        assert!(!dispatch.contains("epoll::closed(b)"));
+        assert!(!dispatch.contains("pipe::forget(b)"));
+        assert!(!dispatch.contains("direct::closing(b)"));
+        let replace = between(MOD, "fn duplicate_onto(", "\n}\n");
+        let called = at(
+            replace,
+            "let ret = eventfd::replace_number(old, new, flags);",
+        );
+        let guard = at(replace, "if ret != new as i64 {\n        return ret;");
+        assert!(called < guard);
+        assert!(at(replace, "epoll::reserve(new)") < called);
+        for update in [
+            "epoll::closed(new)",
+            "pipe::forget(new)",
+            "named::forget(new)",
+            "fifo::forget(new)",
+            "eventfd::replaced(old, new)",
+            "pty::replaced(old, new)",
+            "random::forget(new)",
+            "uevent::replaced(old, new)",
+            "inet::replaced(old, new)",
+            "pipe_duplicated(",
+            "direct::duplicated(",
+        ] {
+            assert!(guard < at(replace, update), "{update}");
+        }
+        assert!(at(replace, "pipe::forget(new)") < at(replace, "pipe_duplicated("));
+        let events = include_str!("image/eventfd.rs");
+        let native = between(events, "fn replace_number(", "\n}\n");
+        assert!(native.contains("replace_hidden(old, new, flags, relocated)"));
+        let hidden = between(events, "fn replace_hidden(", "\n}\n");
+        assert!(at(hidden, "if is_error(result)") < at(hidden, "commit(new as i32, moved as i32)"));
+        let direct = include_str!("image/direct.rs");
+        let bound = between(direct, "fn before_replacement(", "\n}\n");
+        assert!(at(bound, "!outside_table(new)") < at(bound, "closing(new)"));
+        assert!(at(bound, "eventfd::F_GETFD") < at(bound, "closing(new)"));
+    }
+
+    /// Another thread's exec ends the rest first: only a process that is not
+    /// a vfork child asks, no lock the hand-off note takes is left with a
+    /// thread that ended, and past that point nothing returns.
+    #[test]
+    fn an_exec_of_several_threads_goes_on_alone_or_changes_nothing() {
+        let exec = include_str!("image/exec.rs");
+        let swap = between(exec, "fn swap(view: Option<ChildView>)", "\n}\n");
+        let guard = at(swap, "if ret != -EBUSY || view.is_some() || !alone() {");
+        assert!(at(swap, "let ret = swap_once(view);") < guard);
+        assert!(guard < at(swap, "NR_EXIT_GROUP"));
+        assert_eq!(swap.matches("swap_once(view)").count(), 2);
+        let alone = between(exec, "fn alone() -> bool", "\n}\n");
+        let asked = at(alone, "SUCCESSION_FORM_V1");
+        for (part, file) in [
+            ("eventfd", include_str!("image/eventfd.rs")),
+            ("epoll", include_str!("image/epoll.rs")),
+            ("pty", include_str!("image/pty.rs")),
+            ("console", include_str!("image/console.rs")),
+        ] {
+            assert!(at(alone, &format!("{part}::hold();")) < asked, "{part}");
+            assert!(asked < at(alone, &format!("{part}::free();")), "{part}");
+            assert!(file.contains("pub(super) fn hold() {"), "{part}");
+        }
+        // An image a server built for one thread is not another's.
+        let server = between(exec, "fn server_built(", "\n}\n");
+        assert!(server.contains("swap_once(None)") && server.contains("[ESTALE, EBUSY]"));
     }
 
     #[test]

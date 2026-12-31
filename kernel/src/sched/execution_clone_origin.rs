@@ -506,6 +506,16 @@ pub(crate) fn begin_clone_execution_v1(
     Ok((capture, child))
 }
 
+/// Before the commit that lets a vfork child run: the child finds its parent
+/// (`vfork_parent_of_v1`) from its first instruction. Until this was so, a
+/// name it asked for before the admission below was refused as a stranger's.
+pub(crate) fn announce_vfork_child_v1(parent_pid: u32, child_pid: u32) {
+    PRODUCTION_EXECUTION_CLONE_ORIGIN_V1
+        .lock()
+        .announce_vfork_child(parent_pid, child_pid)
+        .unwrap_or_else(|_| clone_origin_fail_stop());
+}
+
 /// Admission resolves the executing capture; a non-vfork parent resumes with
 /// the child TID now, a vfork parent stays parked for its child's exec/exit.
 pub(crate) fn admit_clone_capture_v1(
@@ -627,6 +637,11 @@ pub(crate) fn release_image_parent_exact(parent: u32, child: u32) {
     if origin.vfork_parent_of(child) != Some(parent) {
         return;
     }
+    if origin.parked_vfork_parent_of(child).is_none() {
+        // The admission has not parked it yet, and resumes it instead.
+        origin.note_early_child_completion(child);
+        return;
+    }
     origin
         .release_vfork_parent(parent, child)
         .unwrap_or_else(|_| clone_origin_fail_stop());
@@ -634,7 +649,7 @@ pub(crate) fn release_image_parent_exact(parent: u32, child: u32) {
     resume_parked_parent(parent);
 }
 
-/// The parked parent of vfork child `child_pid`, while it is parked.
+/// The parent of vfork child `child_pid`, while it waits for the child.
 pub(crate) fn vfork_parent_of_v1(child_pid: u32) -> Option<u32> {
     PRODUCTION_EXECUTION_CLONE_ORIGIN_V1
         .lock()
@@ -648,7 +663,7 @@ pub(crate) fn vfork_parent_of_v1(child_pid: u32) -> Option<u32> {
 pub(crate) fn release_vfork_parent_for_child_v1(child_pid: u32) -> bool {
     let parent_pid = {
         let mut origin = PRODUCTION_EXECUTION_CLONE_ORIGIN_V1.lock();
-        let Some(parent_pid) = origin.vfork_parent_of(child_pid) else {
+        let Some(parent_pid) = origin.parked_vfork_parent_of(child_pid) else {
             origin.note_early_child_completion(child_pid);
             return false;
         };

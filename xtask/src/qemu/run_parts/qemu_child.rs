@@ -19,8 +19,26 @@ pub(super) struct QemuChildCommand {
     lifecycle_observation: Option<Arc<QemuChildLifecycleObservation>>,
 }
 
+// A covered Cocoa window can otherwise put the guest to sleep halfway
+// through a desktop operation. Keep the assertion bound to this child,
+// including on QMP shutdown and on early returns from the runner.
+#[cfg(target_os = "macos")]
+struct DesktopActivity(Child);
+
+#[cfg(target_os = "macos")]
+impl Drop for DesktopActivity {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 pub(super) struct QemuChild {
     child: Child,
+    #[cfg(target_os = "macos")]
+    activity: Option<DesktopActivity>,
     process_id: u32,
     process_start_identity: Option<String>,
     terminal_status: Option<ExitStatus>,
@@ -59,6 +77,8 @@ impl QemuChildCommand {
         let process_id = child.id();
         let mut child = QemuChild {
             child,
+            #[cfg(target_os = "macos")]
+            activity: None,
             process_id,
             process_start_identity: None,
             terminal_status: None,
@@ -73,6 +93,26 @@ impl QemuChildCommand {
 }
 
 impl QemuChild {
+    #[cfg(target_os = "macos")]
+    pub(super) fn keep_desktop_active(&mut self) {
+        use std::process::Stdio;
+        if self.activity.is_some() || self.terminal_status.is_some() {
+            return;
+        }
+        // -w targets just the unreaped process we spawned. -i allows the
+        // display to sleep. Do not change global defaults or wrap QEMU.
+        match Command::new("/usr/bin/caffeinate")
+            .env_clear()
+            .args(["-i", "-w", &self.process_id.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            Ok(guard) => self.activity = Some(DesktopActivity(guard)),
+            Err(err) => eprintln!("desktop: macOS の App Nap を抑制できませんでした ({err})"),
+        }
+    }
+
     pub(super) fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
         if let Some(status) = self.terminal_status {
             return Ok(Some(status));
@@ -80,6 +120,8 @@ impl QemuChild {
         let observed = self.child.try_wait()?;
         if let Some(status) = observed {
             self.terminal_status = Some(status);
+            #[cfg(target_os = "macos")]
+            drop(self.activity.take());
             if let Some(observation) = self.lifecycle_observation.as_ref() {
                 observation.mark_terminal_observed();
             }
@@ -298,6 +340,28 @@ mod tests {
         let status = child.wait_bounded(Duration::from_secs(2)).unwrap().unwrap();
         assert_eq!(status.code(), Some(3));
         assert_eq!(child.finish().unwrap().code(), Some(3));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn desktop_activity_follows_only_the_owned_child_and_ends_with_it() {
+        for normal_stop in [true, false] {
+            let (mut child, _) = sleeping_child();
+            assert!(child.activity.is_none());
+            child.keep_desktop_active();
+            let id = child.activity.as_ref().unwrap().0.id();
+            let identity = process_start_identity(id).unwrap();
+            child.keep_desktop_active();
+            assert_eq!(child.activity.as_ref().unwrap().0.id(), id);
+            if normal_stop {
+                child.kill().unwrap();
+                assert!(child.wait_bounded(MAX_WAIT).unwrap().is_some());
+                child.keep_desktop_active();
+                assert!(child.activity.is_none());
+            }
+            drop(child);
+            assert_reaped(id, &identity);
+        }
     }
 
     #[test]

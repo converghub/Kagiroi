@@ -920,6 +920,45 @@
   // typed refusal is shown as it came (residentCreateRefusal). Allowing a
   // run means the owner accepts that it sees the whole base tree, not only
   // the read scope (`base_tree_visible_to_execute`, true exactly then).
+  // Only explicit Task references group work. A missing predecessor, a cycle
+  // or a different repository has no trustworthy goal. Resolve each link once.
+  function linkedGoals(tasks) {
+    const known = new Map((tasks || []).map(t => [t.task_id, t]));
+    const roots = new Map();
+    for (const start of known.values()) {
+      const path = new Set();
+      let t = start, root = null;
+      while (t && !path.has(t)) {
+        if (roots.has(t)) { root = roots.get(t); break; }
+        path.add(t);
+        const w = t.request && t.request.work, prev = w && w.follows;
+        if (!prev) { root = t; break; }
+        const parent = known.get(prev.task_id);
+        if (!parent || !parent.request || !parent.request.source || !t.request.source ||
+            !t.request.source.repository || t.request.source.repository !== parent.request.source.repository) break;
+        t = parent;
+      }
+      for (const p of path) roots.set(p, root);
+    }
+    return Array.from(known.values(), task => [task, roots.get(task)]);
+  }
+  function goalChoices(tasks, repository) {
+    if (!repository) return [];
+    return linkedGoals(tasks).filter(([t, root]) => root && t.request && t.request.source &&
+      t.request.source.repository === repository).map(([t]) => t);
+  }
+  function goalGroups(tasks, label = t => t.state) {
+    const groups = new Map();
+    for (const [start, root] of linkedGoals(tasks)) {
+      if (!root || start === root) continue;
+      if (!groups.has(root)) groups.set(root, [root]);
+      groups.get(root).push(start);
+    }
+    return [...groups.values()].map(list => ({
+      root: list[0].task_id, completed: list.filter(t => t.state === 'completed').length,
+      items: list.map(t => ({ id: t.task_id, title: titleOf(t.request.intent), state: label(t) }))
+    }));
+  }
   function residentCreate(form) {
     const f = form || {};
     const intent = String(f.intent || '').trim();
@@ -943,13 +982,14 @@
     const now = Number(f.now), hours = Number(f.hours);
     if (!Number.isFinite(hours) || hours <= 0 || hours * 3600000 > RESIDENT_LIFETIME_MAX_MS) return { error: { field: 'hours', text: '期限は作成から30日以内です。' } };
     if (!f.repository || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(f.commit || ''))) return { error: { field: 'source', text: 'repositoryとcommitを確認できていません。' } };
+    if (f.follows && (typeof f.follows !== 'string' || !/^task-[0-9a-f]{64}$/.test(f.follows))) return { error: { field: 'follows', text: '先のTaskを選び直してください。' } };
     return { body: {
       schema: RESIDENT_SCHEMA, request_id: String(f.requestId), intent, service: String(f.service || 'external_resident'),
       source: { repository: f.repository, commit: f.commit },
       work: {
         kind: 'external_resident', profile, path_scope: pathScope, read_scope: readScope,
         execute_profiles: f.executeTests ? ['rust_cargo_test'] : [], base_tree_visible_to_execute: !!f.executeTests, max_candidates: max,
-        expires_at_unix_ms: Math.floor(now + hours * 3600000), follows: null,
+        expires_at_unix_ms: Math.floor(now + hours * 3600000), follows: f.follows ? { task_id: f.follows } : null,
       },
       budget: Object.assign({}, RESIDENT_BUDGET),
     } };
@@ -960,7 +1000,7 @@
   // new request with a new ID (#449 review).
   function residentDraft(previous, form, newId) {
     const f = form || {};
-    const key = JSON.stringify([f.intent, f.pathScope, f.readScope, f.profile, !!f.executeTests, !!f.baseVisible, f.maxCandidates, f.hours, f.repository, f.commit, f.service]);
+    const key = JSON.stringify([f.intent, f.pathScope, f.readScope, f.profile, !!f.executeTests, !!f.baseVisible, f.maxCandidates, f.hours, f.repository, f.commit, f.service, f.follows || null]);
     if (previous && previous.key === key && previous.body) return previous;
     const made = residentCreate(Object.assign({}, f, { requestId: newId() }));
     return made.error ? { error: made.error } : { key, body: made.body };
@@ -973,6 +1013,12 @@
       operation_id: x.operation_id,
       text: '実行に使える時間（' + min(x.allowance_ms) + '）と余裕の60秒が、このサーバーの残り（' + (x.generation_remaining_ms == null ? '—' : min(x.generation_remaining_ms)) + '）に収まりません。始めずに、次の起動を待っています。失敗ではありません。',
     }));
+  }
+  // An allowed run outside the isolation that waits for the next server.
+  function bootHoldText(hold) {
+    if (!hold || hold.reason !== 'generation_lifetime_insufficient') return null;
+    const min = ms => Math.max(1, Math.ceil(Number(ms) / 60000)) + '分';
+    return '隔離の外での検査に使う時間（最長' + min(hold.allowance_ms) + '）が、このサーバーの残り（' + (hold.generation_remaining_ms == null ? '—' : min(hold.generation_remaining_ms)) + '）に収まりません。許可は残したまま、次の起動を待っています。';
   }
   // The server's typed refusal of a create v4 request, in words.
   const RESIDENT_CREATE_REASONS = {
@@ -1012,6 +1058,89 @@
     if (r.run_outcome === 'exited') return r.exit_code === 0 ? '成功（終了コード 0）' : '失敗（終了コード ' + r.exit_code + '）';
     return { timed_out: '時間切れ', cancelled: '止まった', output_budget_exceeded: '出力が上限を超えた', outcome_unknown: '結果不明', dependencies_unavailable: '依存を用意できなかった', toolchain_unavailable: '道具を用意できなかった', stopped_before_run: '始まる前に止まった' }[r.run_outcome] || '終わった（理由の記録あり）';
   }
+  // Fixes are appended in submission order. Count them within a revision,
+  // separately from the owner's runs of the boot check for one fix.
+  function fixLabel(ext, f) {
+    const same = (ext.fixed || []).filter(x => x.workspace_revision === f.workspace_revision);
+    const n = same.findIndex(x => x.fix_id === f.fix_id) + 1;
+    return '版' + f.workspace_revision + (same.length > 1 && n ? '・検証' + n + '回目' : '');
+  }
+  // A shared Task is a roster of grants, not proof of two distinct people
+  // or providers. Number grants in admission order, never by display name.
+  // The handover and progress panels keep the full operation audit trail.
+  function residentCollaboration(task) {
+    if (!isResidentTask(task)) return null;
+    const ext = task.external, roster = new Map();
+    for (const r of ext.residents || []) {
+      if (!r || !r.subject_id || roster.has(r.subject_id)) continue;
+      const role = r.state !== 'active' ? ({ revoked: '許可取消', left: '退出', expired: '期限切れ' }[r.state] || '状態不明')
+        : taskEnded(task) ? '参加終了' : ext.writer === r.subject_id ? '書き込み担当' : r.role === 'writer' ? '書き込み候補' : '読み取り';
+      roster.set(r.subject_id, { number: roster.size + 1, name: r.display_name || '名前なし', role, source: residentExecutor(r).label });
+    }
+    if (roster.size < 2) return null;
+    const entries = [], operations = new Map(), fixed = new Map(), results = new Map();
+    const member = id => roster.get(id)?.number;
+    const revision = n => Number.isSafeInteger(n) && n > 0;
+    const record = (sequence, kind, label, detail = {}) => {
+      const row = { sequence, kind, label, ...detail };
+      entries.push(row);
+      return row;
+    };
+    function verdict(sequence, f, result, by) {
+      const { outcome, passed } = result;
+      const ok = outcome === 'completed' && passed === true;
+      const failed = passed === false && ['failed', 'evaluator_changed'].includes(outcome);
+      const label = ok ? '合格' : failed ? verificationText(result)
+        : passed === false && outcome === 'boot_check_remaining' ? '残りの検査待ち'
+        : passed === false && outcome === 'boot_inconclusive' ? '未判定（OSの起動を確認できず）'
+        : passed === false && ['cancelled', 'cancelled_generation_end'].includes(outcome) ? verificationText(result) : '結果不明';
+      const row = record(sequence, 'verified', fixLabel(ext, f) + ' · ' + label, { by, tone: ok ? 'green' : failed ? 'red' : '' });
+      results.set(f.fix_id, { row, outcome, passed });
+    }
+    let last = 0;
+    for (const e of task.events || []) {
+      if (!Number.isSafeInteger(e.sequence) || e.sequence <= last) continue;
+      const sequence = e.sequence, p = e.payload || {};
+      last = sequence;
+      if (p.type === 'resident_candidate_fixed' && p.fix_id && p.verification_id && revision(p.workspace_revision)) {
+        if (fixed.has(p.fix_id)) continue;
+        fixed.set(p.fix_id, p);
+        record(sequence, 'fixed', fixLabel(ext, p) + ' · 検証に提出');
+      } else if (p.type === 'resident_verification_finished' || p.type === 'resident_boot_check_progressed') {
+        const f = fixed.get(p.fix_id);
+        if (!f || f.verification_id !== p.verification_id) continue;
+        // A later boot check can replace the verdict under the very same IDs.
+        if (p.type === 'resident_verification_finished') verdict(sequence, f, p);
+        else if (p.stage === 'started' || p.stage === 'stopped') {
+          record(sequence, 'boot', fixLabel(ext, f) + ' · 起動検査' + p.run + '回目を' + (p.stage === 'started' ? '開始' : '停止'));
+        }
+      } else if (p.type === 'resident_operation_accepted' && p.operation_id && !operations.has(p.operation_id)) {
+        operations.set(p.operation_id, p);
+      } else if (p.type === 'resident_operation_finished') {
+        const a = operations.get(p.operation_id);
+        if (!a) continue;
+        operations.set(p.operation_id, null);
+        const by = member(a.subject_id), input = a.input || {}, r = p.result || {};
+        if (!by || p.outcome !== 'succeeded') continue;
+        if (a.operation === 'interact' && input.panel === 'progress' && input.action === 'message' &&
+            r.kind === 'message_posted' && r.panel === 'progress' && typeof input.text === 'string' && input.text.trim()) {
+          record(sequence, 'message', 'AIの発言', { by, text: input.text });
+        } else if (a.operation === 'write' && r.kind === 'saved' && revision(r.revision)) {
+          record(sequence, 'saved', '版' + r.revision + 'を保存', { by, path: typeof input.path === 'string' ? input.path : '' });
+        } else if (a.operation === 'handoff' && r.kind === 'handed_off' && member(r.to_subject)) {
+          record(sequence, 'handoff', '書き込み担当を交代', { by, to: member(r.to_subject) });
+        } else if (a.operation === 'validate' && r.kind === 'validated' && r.fix_id && r.verification_id && revision(r.workspace_revision)) {
+          // The operation reports the requester's identity and repeats the
+          // verification result. Never count that as a second check.
+          const f = fixed.get(r.fix_id), result = results.get(r.fix_id);
+          if (f && (f.verification_id !== r.verification_id || f.workspace_revision !== r.workspace_revision)) continue;
+          if (!result) verdict(sequence, r, r, by);
+          else if (!result.row.by && result.outcome === r.outcome && result.passed === r.passed) result.row.by = by;
+        }
+      }
+    }
+    return { members: Array.from(roster.values()), entries: entries.reverse() };
+  }
   // The record of a v4 Task, from its events: facts (accepted, started, saved,
   // stop requested, stop confirmed, unknown, refused, ...) and, apart from
   // them, the other side's own messages as 「AIの説明」. A message only ever
@@ -1025,6 +1154,9 @@
     const by = subject => { const x = executors.get(subject); return x ? { scope: x.id, scopeLabel: x.label } : {}; };
     const nameOf = subject => names.get(subject) || '名前の記録なし';
     const opOf = new Map();
+    const labels = new Map((ext.fixed || []).map(f => [f.fix_id, fixLabel(ext, f)]));
+    const bootRuns = new Map();
+    const attempt = (id, run) => [labels.get(id), run && '起動検査' + run + '回目'].filter(Boolean).join('・');
     const out = [];
     const word = a => (a.operation === 'execute' ? 'テストの実行' : OPERATION_LABEL[a.operation] || '操作');
     const fact = (e, cat, label, extra) => out.push(Object.assign({ kind: 'fact', cat, sequence: e.sequence, at: observedAt(observed, e.sequence), label, codes: [] }, extra || {}));
@@ -1039,7 +1171,8 @@
           const who = nameOf(p.subject_id);
           const seen = { operation_id: p.operation_id, subject: p.subject_id, who, request: p.request_id || null };
           if (p.operation === 'interact' && p.input && typeof p.input.text === 'string') {
-            out.push(Object.assign({ kind: 'ai', cat: 'ai', sequence: e.sequence, at: observedAt(observed, e.sequence), label: 'AIの説明', text: p.input.text, codes: [] }, seen, by(p.subject_id)));
+            const next = p.input.panel === 'next_work' && Array.isArray(p.input.path_scope);
+            out.push(Object.assign({ kind: 'ai', cat: 'ai', sequence: e.sequence, at: observedAt(observed, e.sequence), label: next ? '次の仕事の提案' : 'AIの説明', text: p.input.text, codes: [] }, next ? { proposal: { places: p.input.path_scope.map(String) } } : {}, seen, by(p.subject_id)));
           } else fact(e, 'other', '受け付けた: ' + word(p) + (p.operation === 'write' && p.input && p.input.path ? '（' + p.input.path + '）' : ''), Object.assign(seen, by(p.subject_id)));
           break;
         }
@@ -1050,6 +1183,7 @@
           const r = p.result || {};
           const codes = [p.outcome, p.effect, p.reclaim, r.kind, r.reason, r.run_outcome, r.cause, r.fix_id, r.stop && r.stop.requested_by].filter(Boolean);
           const id = { operation_id: p.operation_id };
+          if (r.kind === 'validated') id.attempt = labels.get(r.fix_id);
           if (a.operation === 'interact' && r.kind === 'message_posted') break;
           if (r.kind === 'advice' && r.advice) {
             const advice = r.advice;
@@ -1094,13 +1228,21 @@
           if (p.reclaim === 'failed') fact(e, 'stop', '後片付けができなかった: ' + what, Object.assign({ tone: 'orange' }, id));
           break;
         }
-        case 'resident_candidate_fixed': fact(e, 'change', '検証に出した: 版' + p.workspace_revision, { codes: [p.fix_id] }); break;
+        case 'resident_candidate_fixed': fact(e, 'change', '検証に出した: ' + fixLabel(ext, p), { codes: [p.fix_id] }); break;
         case 'approval_requested':
-          if (p.review && p.review.work_kind === 'external_resident') fact(e, 'change', 'レビューに出した: 版' + p.review.workspace_revision, { codes: [p.review.fix_id] });
+          if (p.review && p.review.work_kind === 'external_resident') fact(e, 'change', 'レビューに出した: ' + fixLabel(ext, p.review), { codes: [p.review.fix_id] });
           break;
         case 'resident_review_withdrawn': fact(e, 'stop', 'レビューを取り下げた'); break;
         case 'approval_granted': fact(e, 'change', 'あなたが承認した' + (p.approval && p.approval.owner_presence ? '（パスキー）' : ''), { tone: 'green' }); break;
-        case 'resident_verification_finished': fact(e, 'change', '検証の結果: ' + verificationText(p), { tone: p.passed ? 'green' : p.outcome === 'cancelled_generation_end' ? '' : 'red', codes: [p.outcome] }); break;
+        case 'resident_verification_finished':
+          fact(e, 'change', '検証の結果: ' + verificationText(p), { attempt: attempt(p.fix_id, bootRuns.get(p.fix_id)), tone: p.passed ? 'green' : verificationPending(p.outcome) ? '' : 'red', codes: [p.outcome] });
+          bootRuns.delete(p.fix_id);
+          break;
+        case 'resident_boot_check_progressed':
+          if (p.stage === 'started') bootRuns.set(p.fix_id, p.run);
+          if (p.stage === 'stopped') bootRuns.delete(p.fix_id);
+          fact(e, p.stage === 'stop_requested' || p.stage === 'stopped' ? 'stop' : 'change', BOOT_STAGE_FACT[p.stage] ? BOOT_STAGE_FACT[p.stage] + (p.stage === 'stopped' ? '（' + bootStopWord(p.reason) + '）' : '') : '隔離の外での検査: 段の記録あり', { attempt: attempt(p.fix_id, p.run), codes: [p.fix_id, p.reason] });
+          break;
         case 'resident_handoff_progressed': fact(e, 'change', '引き継ぎ: ' + (HANDOFF_STAGE[p.stage] || { label: '段の記録あり' }).label, { codes: [p.stage] }); break;
         default: break;
       }
@@ -1131,14 +1273,68 @@
       fixed: (ext.fixed || []).map(f => {
         const current = f.workspace_revision === rev;
         const passed = !!(f.verification && f.verification.passed === true);
-        return { fix_id: f.fix_id, revision: f.workspace_revision, outcome: f.verification ? f.verification.outcome : null, passed,
-          verification: f.verification ? verificationText(f.verification) : '検証中',
-          tone: !f.verification ? '' : passed ? 'green' : f.verification.outcome === 'cancelled_generation_end' ? 'amber' : 'red',
+        const boot = bootCheckOf(task, f);
+        return { fix_id: f.fix_id, revision: f.workspace_revision, label: fixLabel(ext, f), outcome: boot.open ? null : f.verification ? f.verification.outcome : null, passed, boot,
+          failureReport: !boot.open && !passed && f.failure_report ? f.failure_report.name : null,
+          canBoot: boot.due && current && !boot.anyOpen && !!task && task.state === 'ready' && !task.cancel_requested && ext.expired !== true,
+          verification: boot.open ? boot.text : f.verification ? verificationText(f.verification) + (boot.text ? '。' + boot.text : '') : '検証中',
+          tone: !f.verification || boot.open ? '' : passed ? 'green' : verificationPending(f.verification.outcome) ? 'amber' : 'red',
           current, note: current ? null : 'この結果は版 ' + f.workspace_revision + ' のもの（現在の版ではない）',
-          canReview: passed && current && reviewable };
+          canReview: passed && current && reviewable && !boot.anyOpen };
       }),
       lastExecute: lastExecuteOf(task),
     };
+  }
+  // The run outside the isolation the owner allows with a passkey: only for
+  // a fix whose every check the server runs on its own passed. Where it
+  // stands, in words; a run that ended without a result says why, and the
+  // fix keeps the result it had.
+  const verificationPending = outcome => ['cancelled_generation_end', 'boot_check_remaining', 'boot_inconclusive'].includes(outcome);
+  const BOOT_STAGE_FACT = { granted: '隔離の外での検査を許可した（パスキー）', started: '隔離の外での検査を始めた', stop_requested: '隔離の外での検査を止めるよう頼んだ', stopped: '隔離の外での検査が、結果なしで終わった' };
+  const BOOT_STOP_REASON = { owner_stopped: 'あなたが止めた', server_restarted: 'サーバーが起動し直した', server_stopped: 'サーバーが終わった', task_ended: '作業が終わった', boot_check_vm_busy: 'このMacの仮想マシンが、ほかの作業で使用中だった', timed_out: '時間切れ',
+    supervisor_cleanup_unknown: '動かしたものが止まったか確かめられなかった', fixed_candidate_diff_changed: '検証した候補と差分が一致しなかった', candidate_unreadable: '候補を読めなかった' };
+  const bootStopWord = code => BOOT_STOP_REASON[code] || '理由の記録あり';
+  const bootOpen = x => !!x.boot_check && ['granted', 'started', 'stop_requested'].includes(x.boot_check.stage);
+  function bootCheckOf(task, f) {
+    const check = f.boot_check || null, v = f.verification || null;
+    const due = !bootOpen(f) && !!v && (v.outcome === 'boot_check_remaining' || (['failed', 'boot_inconclusive'].includes(v.outcome) && !!check));
+    let reason = null;
+    for (const e of (task && task.events) || []) { const p = e.payload || {}; if (check && p.type === 'resident_boot_check_progressed' && p.fix_id === f.fix_id && p.run === check.run && p.stage === 'stopped') reason = p.reason; }
+    const text = !check ? null : { granted: '隔離の外での検査を待っています', started: '隔離の外で検査しています（OSの起動を含みます）', stop_requested: '隔離の外での検査を止めています', stopped: '前の回は、結果なしで終わりました（' + bootStopWord(reason) + '）' }[check.stage] || null;
+    return { open: bootOpen(f), anyOpen: ((task && task.external && task.external.fixed) || []).some(bootOpen), due, stage: check ? check.stage : null, run: check ? check.run : 0, text, canStop: bootOpen(f) && check.stage !== 'stop_requested' };
+  }
+  // The owner can run or review a fix other than the last one submitted
+  // for this revision. Never use a sibling fix's verdict for that review.
+  function currentFix(task) {
+    const ext = (task && task.external) || {};
+    const current = (ext.fixed || []).filter(f => f.workspace_revision === ext.workspace_revision);
+    const review = task && ['awaiting_approval', 'applying', 'completed'].includes(task.state) && lastReview(task);
+    if (review) {
+      if (review.work_kind !== 'external_resident' || !review.fix_id || !review.verification_id) return null;
+      return current.find(f => f.fix_id === review.fix_id && f.verification_id === review.verification_id && f.workspace_revision === review.workspace_revision);
+    }
+    return current.find(bootOpen) || current.pop();
+  }
+  // The run_boot_check binding the server recomputes: exactly the diff the
+  // owner read, on the base commit, and which run of the check it is.
+  function bootCheckBinding(task, fixId) {
+    const f = (((task && task.external) || {}).fixed || []).find(x => x.fix_id === fixId);
+    if (!f) return null;
+    return { task_id: task.task_id, fix_id: f.fix_id, verification_id: f.verification_id, diff_sha256: f.diff_sha256,
+      source_commit: task.request.source.commit, run: f.boot_check ? f.boot_check.run + 1 : 1 };
+  }
+  // The recorded diff of a fixed candidate, which the owner reads before
+  // allowing that run: its last verification's own artifact, and only while
+  // it is the diff the binding names.
+  function fixedDiffOf(task, fixId) {
+    const f = (((task && task.external) || {}).fixed || []).find(x => x.fix_id === fixId);
+    let found = null;
+    for (const e of (task && task.events) || []) {
+      const p = e.payload || {};
+      if (p.type !== 'resident_verification_finished' || p.fix_id !== fixId) continue;
+      found = (p.evidence_refs || []).find(r => r && typeof r.name === 'string' && r.name.endsWith('-proposal.diff')) || found;
+    }
+    return f && found && found.sha256 === f.diff_sha256 ? { name: found.name, sha256: found.sha256 } : null;
   }
   // The last run of an execute as the record ends it (runbook 06A step 6:
   // the owner checks the execute and the verification results), with the
@@ -1177,7 +1373,8 @@
   function residentFacts(task) {
     if (!isResidentTask(task)) return null;
     const cand = candidateOf(task);
-    const fix = cand.fixed.filter(f => f.current).pop() || null;
+    const active = currentFix(task);
+    const fix = active && cand.fixed.find(f => f.fix_id === active.fix_id);
     let reviewDiff = null;
     if (fix) {
       for (const e of task.events || []) {
@@ -1188,26 +1385,42 @@
       }
     }
     const run = cand.lastExecute;
-    const verdict = !fix ? null : fix.passed ? '合格' : !fix.outcome ? '検証中' : fix.outcome === 'cancelled_generation_end' ? '未完了' : '不合格';
+    const verdict = !fix ? null : fix.passed ? '合格' : fix.boot.open ? '隔離の外で検査中' : !fix.outcome ? '検証中' : fix.outcome === 'cancelled_generation_end' ? '未完了' : fix.outcome === 'boot_check_remaining' ? '残りの検査待ち' : fix.outcome === 'boot_inconclusive' ? '起動未確認' : '不合格';
     return {
       revision: cand.revision,
       candidate: { value: cand.revision ? '版 ' + cand.revision : 'base のまま', text: cand.savedLabel, st: cand.revision ? 'ok' : 'no' },
       execute: run
         ? { value: run.result + (run.revision != null ? '（版 ' + run.revision + '）' : ''), text: run.text, sequence: run.sequence,
           st: run.tone === 'green' ? 'ok' : run.tone === 'red' ? 'bad' : 'warn' }
-        : { value: '未実行', text: 'テストの実行は、まだ記録されていません。', sequence: null, st: 'no' },
+        : { value: '未実行', text: '外部AIが個別に実行したテストの記録はありません。候補の検証結果は別に表示します。', sequence: null, st: 'no' },
       verification: fix
-        ? { value: verdict + '（版 ' + fix.revision + '）', text: '版 ' + fix.revision + ' · ' + fix.verification, fixId: fix.fix_id, revision: fix.revision,
-          st: fix.passed ? 'ok' : !fix.outcome ? 'run' : fix.outcome === 'cancelled_generation_end' ? 'warn' : 'bad' }
+        ? { value: verdict + '（版 ' + fix.revision + '）', text: fix.label + ' · ' + fix.verification, fixId: fix.fix_id, revision: fix.revision,
+          st: fix.passed ? 'ok' : !fix.outcome ? 'run' : verificationPending(fix.outcome) ? 'warn' : 'bad' }
         : { value: '未検証', fixId: null, revision: null, st: 'no',
           text: cand.fixed.length ? '現在の版（' + (cand.revision ? '版 ' + cand.revision : 'base') + '）を検証に出した候補はありません。' : '検証に出した候補はまだありません。' },
       reviewDiff,
     };
   }
   // A verification's result in words: a stop by the generation's end is
-  // not a failure (it runs again), a changed evaluator never passes (A25).
+  // not a failure (it runs again), a changed evaluator never passes (A25),
+  // and what is left for a run outside the isolation (the OS booted, a check
+  // the isolation refuses) has not passed, nor failed a check.
+  function failureLines(report) {
+    if (!report || report.schema !== 'kagiroi.task.cycle_failure.v1' || report.role !== 'diagnostic_fallback'
+        || report.acceptance_eligible !== false || report.release_proof !== false || !Array.isArray(report.failed_gates)) return [];
+    const lines = [];
+    if (report.target_reason === 'PERSISTENT_TARGET_ARTIFACT_STREAM_WINDOW_FAILED') {
+      lines.push('OSが起動時に送る記録を確認できませんでした。', report.target_reason);
+    } else if (report.target_reason) lines.push('OSの起動確認 · ' + report.target_reason);
+    for (const gate of report.failed_gates) {
+      lines.push([gate.gate_id, gate.reason].filter(Boolean).join(' · '));
+      for (const name of gate.failed_tests || []) lines.push('失敗したテスト · ' + name);
+    }
+    if (!lines.length && report.reason) lines.push(report.reason);
+    return lines;
+  }
   const VERIFICATION_TEXT = { completed: '合格', failed: '不合格', cancelled: '取消', unknown: '結果不明',
-    evaluator_changed: '不合格（検証の材料そのものが変わっています）', cancelled_generation_end: '未完了（起動の終わりで止まりました。次の起動で同じ検証をやり直します）' };
+    evaluator_changed: '不合格（検証の材料そのものが変わっています）', boot_inconclusive: '未判定（OSの起動を確認できず、変更の動作を検査できませんでした）', boot_check_remaining: 'まだ合格ではありません（隔離の中で走る検査はすべて合格。残りは、OSの起動など隔離の外で走らせる検査です）', cancelled_generation_end: '未完了（起動の終わりで止まりました。次の起動で同じ検証をやり直します）' };
   const verificationText = v => (v.passed === true ? '合格' : VERIFICATION_TEXT[v.outcome] || '不合格');
   // The record's last review request of a v4 Task (`approval_requested`).
   function lastReview(task) {
@@ -1228,7 +1441,7 @@
     if (!isResidentTask(task) || task.state !== 'awaiting_approval') return null;
     const r = lastReview(task);
     if (!r || r.work_kind !== 'external_resident') return null;
-    return { fixId: r.fix_id, revision: r.workspace_revision, verificationId: r.verification_id,
+    return { fixId: r.fix_id, revision: r.workspace_revision, label: fixLabel(task.external, r), verificationId: r.verification_id,
       changedPaths: Array.isArray(r.changed_paths) ? r.changed_paths : [], reviewDiff: r.review_diff || null,
       verifiedTree: r.verified_git_tree || null, evaluatorTouched: r.evaluator_inputs_touched === true,
       canWithdraw: !task.cancel_requested, canApprove: !task.cancel_requested };
@@ -1312,7 +1525,9 @@
   // entrance's rule for names), and control characters other than a tab:
   // in a resident's file they are shown as marks, never as themselves
   // (Trojan Source, #449 review). Text only; the page renders the marks.
-  const HIDDEN_CHAR = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
+  // Blank letters, line and paragraph separators and variation selectors
+  // too; the one that makes an emoji of the character before it is plain.
+  const HIDDEN_CHAR = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]|(?<!\p{Extended_Pictographic})(?!\ufe0f\u20e3)\ufe0f/gu;
   const codeOf = ch => 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
   // A line as plain text and marks ({mark: 'U+202E'}), or null when it has none.
   function hiddenMarks(text) {
@@ -1332,6 +1547,14 @@
   }
   const hiddenCount = text => (hiddenMarks(text) || []).filter(x => typeof x !== 'string').length;
   const hiddenWarning = n => (n ? 'このファイルには、見えない文字・表示の向きを変える文字が ' + n + ' 個あります（⟨U+202E⟩ のように示しています）。読み違いに注意してください。' : null);
+  // What a diff section says of its file beside its lines: made, deleted, its
+  // mode or name changed. An empty file has nothing else to show.
+  function diffFacts(meta) {
+    const of = head => { const line = (meta || []).find(x => x.startsWith(head)); return line == null ? null : line.slice(head.length); };
+    const made = of('new file mode '), gone = of('deleted file mode '), mode = [of('old mode '), of('new mode ')], from = of('rename from ') ?? of('copy from ');
+    return [made != null ? '新しいファイルです' + (made === '100755' ? '（実行できます）' : '') : null, gone != null ? 'ファイルを消します' : null,
+      mode[0] != null || mode[1] != null ? '権限が ' + mode[0] + ' から ' + mode[1] + ' に変わります' : null, from != null ? '元の名前は ' + from + ' です' : null].filter(Boolean);
+  }
   // The path of a diff section header the server wrote for one of `paths`
   // (`diff --git a/P b/P`, compared whole), or null: a path with spaces is
   // never split at the wrong place (#449 review).
@@ -1407,16 +1630,21 @@
   // The providers an owner may name. Kagiroi verifies none of them.
   const RESIDENT_PROVIDERS = Object.freeze([
     Object.freeze({ id: 'openai_dots', label: 'OpenAI dots' }), Object.freeze({ id: 'meta_muse', label: 'Meta Muse' }),
+    Object.freeze({ id: 'mac_muse', label: 'このMacのMuse', macClient: true }),
+    Object.freeze({ id: 'mac_claude_code', label: 'このMacのClaude Code', macClient: true }),
+    Object.freeze({ id: 'mac_codex', label: 'このMacのCodex', macClient: true }),
     Object.freeze({ id: 'local_test', label: '模擬クライアント' }), Object.freeze({ id: 'other', label: 'その他' }),
   ]);
   const providerName = id => (RESIDENT_PROVIDERS.find(p => p.id === id) || { label: String(id || '不明') }).label;
-  // An application that returns to this Mac, or that came by the direct flow,
-  // may be recorded only as a test client or as その他 (the server enforces it).
+  // A direct application has no OAuth return. Only a loopback return
+  // offers the owner's local client labels (enforced by the server).
   const loopbackHost = host => /^(127(\.\d{1,3}){3}|([^/]+\.)?localhost|\[?::1\]?)(:\d+)?$/i.test(String(host || ''));
   function providersFor(row) {
     if (!row) return [];
-    const local = row.via !== 'oauth' || loopbackHost(row.redirectHost);
-    return RESIDENT_PROVIDERS.filter(p => (local ? p.id === 'local_test' || p.id === 'other' : p.id !== 'local_test'));
+    const local = row.via === 'oauth' && loopbackHost(row.redirectHost);
+    const remote = row.via === 'oauth' && row.redirectHost && !local;
+    return RESIDENT_PROVIDERS.filter(p => p.macClient ? local
+      : remote ? p.id !== LOCAL_TEST_PROVIDER : p.id === LOCAL_TEST_PROVIDER || p.id === 'other');
   }
   // The entrance's rule for a name a person reads: the runtime's label rule
   // (not blank, at most 128 bytes, no control character), no surrounding
@@ -1502,10 +1730,10 @@
           + (a.stage === 'wrong_code' ? '（' + a.count + '回）' : a.stage === 'registration_refused' ? ' ' + a.count + '回' : '') + (a.via_relay_proof === true ? '・中継を通った要求' : '') }))
       .sort((a, b) => b.at - a.at).slice(0, limit || 8);
   }
-  const arrived = (roster, stage) => ((roster && roster.activity) || []).some(a => a && a.stage === stage && Number(a.count) > 0);
-  function reachedStage(roster) {
+  const arrived = (roster, stage, since) => ((roster && roster.activity) || []).some(a => a && a.stage === stage && Number(a.count) > 0 && (!since || Number(a.last_unix_ms) > since));
+  function reachedStage(roster, since) {
     let last = null;
-    for (const [stage, text] of REACHED) if (arrived(roster, stage)) last = { stage, text };
+    for (const [stage, text] of REACHED) if (arrived(roster, stage, since)) last = { stage, text };
     return last;
   }
   function reachOf(roster, entrance, now) {
@@ -1530,6 +1758,22 @@
   }
 
   // ---- Operations, grants and what they cannot do.
+  // Both codes travel together to one local supervisor. Neither is a grant.
+  function teamInvites(t, mode = 'mac') {
+    const w = t && t.request && t.request.work, x = t && t.external;
+    if (!x || !w || w.kind !== 'external_resident' || w.profile !== 'kagiroi_development_cycle' ||
+        !Array.isArray(w.path_scope) || w.path_scope.length !== 1 || !Array.isArray(w.read_scope) ||
+        w.read_scope.length !== 1 || w.path_scope[0] !== w.read_scope[0] || !safeRelativePath(w.path_scope[0]) ||
+        x.writer || x.workspace_revision !== 0 || x.expired || x.handoff || t.cancel_requested || TERMINAL.has(t.state) ||
+        (x.blocked_by_unknown || []).length || (x.residents || []).some(p => p.state === 'active')) return null;
+    if (mode !== 'mac' && mode !== 'guest') return null;
+    if (mode === 'guest' && (!Number.isInteger(w.max_candidates) || w.max_candidates < 2 ||
+        !w.path_scope[0].endsWith('.rs'))) return null;
+    const [writer, reader] = mode === 'guest' ? ['Sora', 'Nagi'] : ['Muse', 'Qwen'];
+    const base = ['observe', 'read', 'interact'];
+    return [{ task_id: t.task_id, role: 'writer', label: { display_name: writer, provider: 'other' }, operations: base.concat('write', 'validate') },
+      { task_id: t.task_id, role: 'reader', label: { display_name: reader, provider: 'other' }, operations: base }];
+  }
   const INVITABLE = Object.freeze(['observe', 'read', 'interact', 'cancel', 'write', 'execute', 'validate', 'handoff', 'consult', 'consult_codex', 'report_measurement']);
   const WRITER_ONLY = new Set(['write', 'execute', 'validate', 'handoff', 'consult', 'consult_codex', 'report_measurement']);
   const INVITATION_SECONDS_MAX = 300;
@@ -1637,7 +1881,7 @@
         id: a.admission_id, taskId: a.task_id, name: String(a.client_name_as_typed == null ? '' : a.client_name_as_typed), via, confirmation,
         clientId: via !== 'invitation' && a.oauth_client_id ? String(a.oauth_client_id) : null,
         redirectHost: via !== 'invitation' && a.redirect_host ? String(a.redirect_host) : null,
-        offline: a.oauth_offline === true,
+        offline: typeof a.oauth_offline === 'boolean' ? a.oauth_offline : null,
         label: { displayName: typeof label.display_name === 'string' ? label.display_name : null, provider: typeof label.provider === 'string' ? label.provider : null },
         role: a.role, operationIds: (a.operations || []).slice(),
         appliedAt: a.applied_at_unix_ms, expiresAt: a.expires_unix_ms == null ? null : Number(a.expires_unix_ms), grantExpiresAt: a.grant_expires_at_unix_ms,
@@ -1691,7 +1935,7 @@
     if (!b || b.admission_request_id !== shown.id || b.role !== shown.role) return false;
     const ops = Array.isArray(b.operations) ? b.operations : [];
     if (ops.length !== shown.operationIds.length || ops.some((op, i) => op !== shown.operationIds[i])) return false;
-    if (shown.grantExpiresAt !== now.grantExpiresAt) return false;
+    if (shown.grantExpiresAt !== now.grantExpiresAt || shown.offline !== now.offline) return false;
     if (shown.via === 'invitation') return b.oauth_client_id == null && b.oauth_redirect_host == null;
     if ((b.oauth_client_id == null ? null : b.oauth_client_id) !== shown.clientId || (b.oauth_redirect_host == null ? null : b.oauth_redirect_host) !== shown.redirectHost) return false;
     if (now.clientId !== shown.clientId || now.redirectHost !== shown.redirectHost) return false;
@@ -1824,20 +2068,22 @@
 
   // The path of a 作業: five stations in order. It shows order, never
   // duration; the record has no times.
-  function verificationAt(ext) {
+  function verificationAt(task) {
+    const ext = (task && task.external) || {};
     const rev = ext.workspace_revision || 0, fixed = ext.fixed || [];
-    const current = fixed.filter(f => f.workspace_revision === rev).pop() || null;
+    const current = currentFix(task);
     const older = fixed.filter(f => f.workspace_revision !== rev && f.verification && f.verification.passed === true).pop() || null;
     if (!current) return older ? { id: 'old', label: '古い版に合格', revision: older.workspace_revision } : { id: 'none', label: 'なし', revision: null };
     const v = current.verification;
-    const id = !v ? 'running' : v.passed === true ? 'passed' : { evaluator_changed: 'evaluator', cancelled_generation_end: 'interrupted', unknown: 'unknown', cancelled: 'cancelled' }[v.outcome] || 'failed';
-    const label = { running: '実行中', passed: 'いまの版に合格', failed: 'いまの版に不合格', evaluator: '検証の材料が変わった', interrupted: '起動の終わりで取り消し', unknown: '結果不明', cancelled: '取り消し' }[id];
+    const boot = bootCheckOf({ external: ext }, current);
+    const id = !v ? 'running' : boot.open ? 'booting' : v.passed === true ? 'passed' : { evaluator_changed: 'evaluator', boot_check_remaining: 'boot', boot_inconclusive: 'unavailable', cancelled_generation_end: 'interrupted', unknown: 'unknown', cancelled: 'cancelled' }[v.outcome] || 'failed';
+    const label = { running: '実行中', booting: '隔離の外で検査中', passed: 'いまの版に合格', failed: 'いまの版に不合格', evaluator: '検証の材料が変わった', boot: '残りは隔離の外での検査', unavailable: '未判定（OSの起動を確認できず）', interrupted: '起動の終わりで取り消し', unknown: '結果不明', cancelled: '取り消し' }[id];
     return { id, label, revision: current.workspace_revision };
   }
   function pathOf(task) {
     const ext = (task && task.external) || {};
     const state = task ? task.state : null;
-    const v = verificationAt(ext);
+    const v = verificationAt(task);
     const unknown = (ext.blocked_by_unknown || []).length > 0;
     const approved = state === 'applying' || state === 'completed';
     const reviewing = state === 'awaiting_approval';
@@ -1845,7 +2091,7 @@
     const doneOps = Array.isArray(ext.operations) ? ext.operations.length : ext.operations ? Number(ext.operations.recorded) || 0 : 0;
     const open = taskEnded(task);
     const work = unknown ? 'unknown' : v.id !== 'none' && v.id !== 'old' ? 'done' : open ? (worked ? 'done' : 'todo') : worked || doneOps || (ext.residents || []).length ? 'now' : 'todo';
-    const check = { running: 'now', passed: 'done', failed: 'failed', evaluator: 'failed', interrupted: 'waiting', unknown: 'unknown', cancelled: 'todo', old: 'old', none: 'todo' }[v.id];
+    const check = { running: 'now', booting: 'now', passed: 'done', failed: 'failed', evaluator: 'failed', boot: 'waiting', unavailable: 'waiting', interrupted: 'waiting', unknown: 'unknown', cancelled: 'todo', old: 'old', none: 'todo' }[v.id];
     const yours = approved ? 'done' : reviewing ? 'waiting' : 'todo';
     const reflect = state === 'completed' ? 'done' : state === 'applying' ? 'now' : task && task.reflection_hold ? 'waiting' : approved ? 'now' : 'todo';
     const word = { todo: 'まだ', now: 'いま', done: '済み', failed: '不合格', old: '古い版の合格', waiting: '待っている', unknown: '分かりません' };
@@ -1874,11 +2120,16 @@
   // the detail names is null until it is at hand, never guessed.
   const PRACTICE = '練習: ';
   const isPractice = t => !!(t && t.request && typeof t.request.intent === 'string' && t.request.intent.startsWith(PRACTICE));
+  function redirectHostOf(connection, record) {
+    const oauth = record && record.admitted && record.admitted.p.oauth;
+    return (oauth && oauth.redirect_host) || (connection && connection.redirect_host) || null;
+  }
+  // Whether the program at that destination is on this Mac; null: not recorded.
+  const onThisMac = host => (host ? loopbackHost(host) : null);
   function provenanceOf(o) {
     const { entry, connection, record } = o || {};
     if (!entry) return [];
-    const oauth = record && record.admitted && record.admitted.p.oauth;
-    const host = (oauth && oauth.redirect_host) || (connection && connection.redirect_host) || null;
+    const host = redirectHostOf(connection, record);
     const typed = connection && connection.client_name_as_typed ? String(connection.client_name_as_typed) : null;
     const facts = [{ mark: 'confirmed', text: 'あなたが パスキー で許可' + (record && record.admitted ? '（記録 #' + record.admitted.sequence + '）' : '') }];
     facts.push(entry.provider_verified === true ? { mark: 'owner', text: '提供元を確認済み: ' + providerName(entry.provider) }
@@ -1956,7 +2207,7 @@
     const local = entry.provider === LOCAL_TEST_PROVIDER;
     const ended = ENDED_STATES.has(state);
     const writer = ext.writer === subject && !ended;
-    const v = verificationAt(ext);
+    const v = verificationAt(task);
     const lastText = record && record.last ? operationWord(record.last.operation) + '、' + OP_STATE[record.last.state] : null;
     const lastAt = record && record.last ? observedAt(opts.observed, record.last.op.accepted) : null;
     const line = !connection && opts.rosterKnown === false ? { id: 'unknown', text: '確認しています', at: null, tone: '' } : connectionLine(connection, opts.now);
@@ -1964,7 +2215,7 @@
     return {
       key: task.task_id + ':' + subject, taskId: task.task_id, subject, connectionId: connection ? connection.connection_id : entry.connection_id || null,
       tag: tagOf(subject), name: String(entry.display_name || ''), provider: entry.provider, practice: local || isPractice(task), kind: residentExecutor(entry),
-      role: entry.role, writer, penLabel: writer ? '書き込み担当' : '読むだけ', canWrite: entry.role === 'writer',
+      onThisMac: onThisMac(redirectHostOf(connection, record)), role: entry.role, writer, penLabel: writer ? '書き込み担当' : '読むだけ', canWrite: entry.role === 'writer',
       state, stateLabel: label, shape, tone, ended,
       // A loss shows no state word of its own; only when it was last known.
       facts: provenanceOf({ entry, connection, record }),
@@ -2104,26 +2355,117 @@
   // Every step is derived from /context, the roster, the Task record and the
   // passkey's state; nothing is ticked by hand, and a step on the other side
   // (a terminal, OpenAI, Meta) is never shown as done.
+  // The local guides record an owner-selected application label. Neither
+  // the return address nor the application's name establishes its identity.
   const GUIDES = Object.freeze({
-    practice: Object.freeze({ id: 'practice', title: 'このMacで練習する', name: '練習の相手', provider: 'local_test', card: '5分ほど。アカウントは要りません。許可から停止まで、本番と同じ画面で一度通します。' }),
-    dots: Object.freeze({ id: 'dots', title: 'アシスタント（OpenAI dots）を迎える', short: 'アシスタント（OpenAI dots）', name: 'アシスタント', provider: 'openai_dots', card: 'OpenAIのトンネルを使います。許可の画面まで届くかは、まだ試していません。' }),
-    muse: Object.freeze({ id: 'muse', title: 'Muse（Meta）を迎える', short: 'Muse（Meta）', name: 'Muse', provider: 'meta_muse', card: '公開の入口が要ります。まだ決まっていないので、いまは準備と練習までです。' }),
-    other: Object.freeze({ id: 'other', title: 'ほかの外部AIを迎える', short: 'ほかの外部AI', name: '', provider: 'other', card: 'MCP と OAuth に対応したもの。公開の入口が要ります。' }),
+    practice: Object.freeze({ id: 'practice', place: 'mac', route: 'command', title: 'このMacで練習する', name: '練習の相手', provider: 'local_test', card: '5分ほど。アカウントは要りません。許可から停止まで、本番と同じ画面で一度通します。' }),
+    'mac-muse': Object.freeze({ id: 'mac-muse', place: 'mac', route: 'terminal', title: 'このMacのMuseを迎える', short: 'このMacのMuse', name: 'Muse', provider: 'mac_muse', card: 'Hermesで動くMuse。専用のプロファイルを作ってつなぎます。' }),
+    'mac-claude': Object.freeze({ id: 'mac-claude', place: 'mac', route: 'terminal', title: 'このMacのClaude Codeを迎える', short: 'このMacのClaude Code', name: 'Claude Code', provider: 'mac_claude_code', card: '専用のフォルダを作り、ターミナルからつなぎます。' }),
+    'mac-codex': Object.freeze({ id: 'mac-codex', place: 'mac', route: 'terminal', title: 'このMacのCodexを迎える', short: 'このMacのCodex', name: 'Codex', provider: 'mac_codex', card: '専用のフォルダを作り、ターミナルからつなぎます。' }),
+    'mac-other': Object.freeze({ id: 'mac-other', place: 'mac', route: 'terminal', title: 'このMacのほかのAIを迎える', short: 'このMacのほかのAI', name: '', provider: 'other', card: 'MCP と OAuth に対応した、このMacで動くもの。' }),
+    dots: Object.freeze({ id: 'dots', place: 'cloud', route: 'tunnel', title: 'アシスタント（OpenAI dots）を迎える', short: 'アシスタント（OpenAI dots）', name: 'アシスタント', provider: 'openai_dots', card: 'OpenAIのトンネルを使います。許可の画面まで届くかは、まだ試していません。' }),
+    muse: Object.freeze({ id: 'muse', place: 'cloud', route: 'public', title: 'クラウドのMuse（Meta）を迎える', short: 'クラウドのMuse（Meta）', name: 'Muse', provider: 'meta_muse', card: '公開の入口が要ります。まだ決まっていないので、いまは準備と練習までです。' }),
+    other: Object.freeze({ id: 'other', place: 'cloud', route: 'public', title: 'クラウドのほかのAIを迎える', short: 'クラウドのほかのAI', name: '', provider: 'other', card: 'MCP と OAuth に対応したもの。公開の入口が要ります。' }),
   });
+  const GUIDE_PLACES = Object.freeze([
+    Object.freeze({ id: 'mac', label: 'このMacで動くAI', note: '公開の入口は要りません' }),
+    Object.freeze({ id: 'cloud', label: 'クラウドで動くAI', note: 'トンネルか、公開の入口が要ります' }),
+  ]);
+  // Older choices of その他 stay その他 even if the display name happens
+  // to match a local application's name.
+  function guideKindOf(o) {
+    const x = o || {};
+    if (x.provider === 'other') return x.onThisMac ? 'mac-other' : 'other';
+    return Object.keys(GUIDES).find(k => GUIDES[k].provider === x.provider) || 'other';
+  }
+  function guideOwns(kind, o) {
+    const g = GUIDES[kind], x = o || {};
+    if (!g || x.provider !== g.provider) return false;
+    if (x.provider === 'other') return guideKindOf(x) === kind;
+    return typeof x.onThisMac !== 'boolean' || x.onThisMac === (g.place === 'mac');
+  }
+  // A name nobody uses now: Muse, then Muse 2.
+  function nextName(name, permits) {
+    if (!name) return '';
+    for (let n = 1; ; n++) { const next = n === 1 ? name : name + ' ' + n; if (!nameClash(next, permits)) return next; }
+  }
+  // The lines the owner runs for one AI on this Mac, with this server's own
+  // loopback address; null for any other address. The page neither runs them
+  // nor knows whether they were run. The number at the end of the name keeps
+  // two of the same AI apart: one connection each.
+  const LOCAL_MCP = /^http:\/\/127\.0\.0\.1:\d{1,5}\/mcp$/;
+  function localSteps(kind, o) {
+    const x = o || {}, url = String(x.mcpUrl || '');
+    if (!GUIDES[kind] || GUIDES[kind].route !== 'terminal' || !LOCAL_MCP.test(url)) return null;
+    const n = /(\d{1,2})$/.exec(String(x.name || '')), tag = n ? '-' + n[1] : '', id = 'kagiroi' + tag;
+    const step = (text, command) => ({ text, command });
+    const folder = dir => step('このAIのための、空のフォルダへ移ります。', 'mkdir -p ~/kagiroi-ai/' + dir + tag + ' && cd ~/kagiroi-ai/' + dir + tag);
+    if (kind === 'mac-muse') {
+      const profile = 'kagiroi-muse' + tag, make = (x.setup || 'local_ai_setup.py') + ' hermes --url ' + url + ' --profile ' + profile;
+      return { url, connect: [step('何を作るかを見ます。まだ何も変えません。', make), step('よければ、Kagiroi専用のプロファイルを作ります。いつものプロファイルは変えません。', make + ' --apply'),
+        step('つなぎます。ブラウザに許可の画面が開きます。', 'hermes -p ' + profile + ' mcp login kagiroi')],
+        start: step('専用のプロファイルで始めます。', 'hermes -p ' + profile + ' chat'),
+        undo: [step('鍵を消します。', 'hermes -p ' + profile + ' mcp logout kagiroi'), step('専用のプロファイルを消します。', 'hermes profile delete ' + profile)] };
+    }
+    if (kind === 'mac-claude') return { url, connect: [folder('claude-code'), step('入口を登録します。このフォルダだけの設定です。', 'claude mcp add --transport http ' + id + ' ' + url), step('つなぎます。ブラウザに許可の画面が開きます。', 'claude mcp login ' + id)],
+      start: step('同じフォルダで始めます。', 'claude'), undo: [step('鍵を消します。', 'claude mcp logout ' + id), step('登録を消します。', 'claude mcp remove ' + id)] };
+    if (kind === 'mac-codex') return { url, connect: [folder('codex'), step('入口を登録します。Codexの設定に1件増えます。登録に続けて、許可の画面が開きます。', 'codex mcp add ' + id + ' --url ' + url), step('許可の画面が開かなかったときと、つなぎ直すときだけ使います。', 'codex mcp login ' + id + ' --scopes resident,offline_access')],
+      start: step('同じフォルダで始めます。', 'codex'), undo: [step('鍵を消します。', 'codex mcp logout ' + id), step('登録を消します。', 'codex mcp remove ' + id)] };
+    return { url, connect: [], start: null, undo: [] };
+  }
+  // What the owner sends once the AI may write. The request itself is not
+  // repeated: the AI reads it where the entrance says it, so that both have
+  // the same words.
+  const WORK_ASK = 'Kagiroi の kagiroi_describe を呼んでください。participant.task.intent が、私からの依頼です。読んで、その変更をしてください。変えてよいのは path_scope の中だけです。できれば試験も足し、終わったら kagiroi_validate で検証を受け、kagiroi_observe で結果を確かめてください。使うかどうかは、私が変更を見て決めます。最後に、何を変え、検証がどうなったかを短く報告してください。できなかったことは、できなかったと書いてください。別の作業にしたほうがよいことを見つけたら、kagiroi_interact の panel を next_work、action を propose にして、内容と場所（path_scope）を1件だけ提案してください。';
+  // A resident's proposal as a draft of the owner's form (create v4). It fills
+  // the request and the places only: what may run, how long and who joins stay
+  // the owner's, and nothing is sent until the owner sends the form.
+  function proposalDraft(entry) {
+    if (!entry || !entry.proposal || !entry.proposal.places.length) return null;
+    const places = entry.proposal.places.join('\n');
+    return { operation: entry.operation_id, intent: entry.text, pathScope: places, readScope: places, from: (entry.who || '参加したAI') + 'の提案（記録 #' + entry.sequence + '）から写しました。内容と場所を確かめて、直してから用意してください。' };
+  }
+  // The proposals of every listed Task that no Task came of yet and that this
+  // tab did not put aside. `made` counts the ones a Task came of.
+  function proposalsModel(tasks, aside) {
+    const used = new Set((tasks || []).map(t => t.from_proposal).filter(Boolean)), hidden = new Set(aside || []);
+    const all = (tasks || []).flatMap(t => (t.proposals || []).map(p => ({ operation_id: p.operation_id, sequence: p.sequence, who: p.display_name || '参加したAI', text: p.text, proposal: { places: p.path_scope || [] }, task: { id: t.task_id, title: titleOf(t.request.intent) } })));
+    const open = all.filter(p => !used.has(p.operation_id));
+    return { items: open.filter(p => !hidden.has(p.operation_id)), hidden: open.filter(p => hidden.has(p.operation_id)).length, made: all.length - open.length };
+  }
+  // A Task made from a proposal says so in its request ID, so the list can
+  // tell a proposal that was taken up.
+  const proposalRequestId = (operation, unique) => (/^rop-[0-9a-f]{64}$/.test(String(operation)) ? 'next-' + operation + '-u' : 'resident-') + unique;
+  const INTENT_NOTE = '参加を許可したAIは、この文をそのまま読みます。見せたくないことは書かないでください。';
   const GUIDE_STEPS = Object.freeze({
     prep: 'このMacの準備', grant: '任せること', route: '通り道', register: '相手の側で登録', invite: '招待コード', match: '照らして許可', first: '最初の操作', write: '書き込みを任せる（あとでもよい）', stop: '止める練習',
   });
+  const ROUTE_TITLE = Object.freeze({ command: '練習コマンド', terminal: 'ターミナルでつなぐ', tunnel: '通り道（トンネル）', public: '公開の入口' });
+  const lastDecision = roster => ((roster && roster.decided) || []).reduce((at, d) => Math.max(at, Number(d && d.decided_unix_ms) || 0), 0);
+  // Whether a request of this path's own attempt came: for an AI on this Mac,
+  // one after the last decision or the permit's own contact, so that another
+  // AI's requests are never drawn as this one's.
+  function guideHeard(kind, roster, permit) {
+    const g = GUIDES[kind];
+    if (g && g.place === 'mac' && permit) return !!(permit.ladder && (permit.ladder.contact || permit.ladder.first));
+    const since = g && g.place === 'mac' ? lastDecision(roster) : 0;
+    return ((roster && roster.activity) || []).some(a => a && arrived(roster, a.stage, since));
+  }
   function guideModel(kind, facts) {
     const g = GUIDES[kind], f = facts || {};
     if (!g) return null;
-    const practice = kind === 'practice', needsPublic = kind === 'muse' || kind === 'other';
+    const practice = kind === 'practice', terminal = g.route === 'terminal', needsPublic = g.route === 'public';
     const { pageOk, presence, gate, reach, roster, task, permit, admission, invitation, restarted } = f;
     const ended = !!task && (TERMINAL.has(task.state) || task.cancel_requested || (task.external && task.external.expired === true));
     const hasTask = !!task && !ended;
     const ready = !!pageOk && !!presence && presence.registered > 0 && !!reach && reach.open === true;
-    const decided = !needsPublic || (reach && reach.reach === 'declared_public');
-    const stage = reachedStage(roster);
-    const ids = ['prep', 'grant', 'route', 'register', 'invite', 'match', 'first', practice ? 'stop' : 'write'].filter(id => !(practice && id === 'register'));
+    const declared = !!reach && reach.reach === 'declared_public';
+    const decided = !needsPublic || declared;
+    // On this Mac each attempt opens its own page, so what came before the
+    // last decision belongs to another AI, not to this one.
+    const since = g.place === 'mac' ? lastDecision(roster) : 0;
+    const stage = reachedStage(roster, since);
+    const ids = ['prep', 'grant', 'route', 'register', 'invite', 'match', 'first', practice ? 'stop' : 'write'].filter(id => !(g.place === 'mac' && id === 'register'));
     const steps = new Map();
     const set = (id, state, result, lock) => steps.set(id, { id, state, result: result || null, lock: lock || null });
     set('prep', ready && gate && gate.open ? 'done' : 'yours', ready && gate && gate.open ? 'このMacで許可できます' : !pageOk ? 'この住所ではパスキーを使えません' : gate && !gate.open ? gate.text
@@ -2134,15 +2476,17 @@
     else set('grant', permit || hasTask ? 'done' : steps.get('prep').state === 'done' ? 'yours' : 'todo', hasTask || permit ? titleOf(task.request && task.request.intent) : ended ? '前の作業は終わりました。もう一度用意します' : '何を見せて、何を許すかを決めます');
     const needTask = !hasTask && !permit ? '「任せること」を用意すると進めます。' : null;
     const lockAll = lockPage || lockGate || needTask;
-    if (lockAll && !permit) set('route', 'locked', null, lockAll);
+    // Started under a public name, the entrance calls itself by that name only.
+    const lockMac = terminal && declared ? 'この起動は公開の名前を名乗っています。このMacのAIは、--public-url を付けずに起動し直してからつなぎます。' : null;
+    if ((lockAll || lockMac) && !permit) set('route', 'locked', null, lockAll || lockMac);
     else if (needsPublic && !decided) set('route', 'yours', '公開の入口は未決定');
-    else set('route', 'outside', practice ? (stage ? stage.text + '届きました' : 'ターミナルで1行を実行します') : needsPublic ? reach.text : stage ? stage.text + '届きました' : 'トンネルの状態は、Kagiroiからは見えません');
+    else set('route', 'outside', g.place === 'mac' ? (stage ? stage.text + '届きました' : permit && terminal ? 'つなぐ手順は終わりました' : practice ? 'ターミナルで1行を実行します' : kind === 'mac-other' ? '相手に、下のURLを登録します' : 'ターミナルで、上から順に実行します') : needsPublic ? reach.text : stage ? stage.text + '届きました' : 'トンネルの状態は、Kagiroiからは見えません');
     const lockPublic = needsPublic && !decided ? '公開の入口が決まるまで、ここから先は進みません。' : null;
-    const lockNext = lockAll || lockPublic || (reach && !reach.open ? reach.text : null);
+    const lockNext = lockAll || lockMac || lockPublic || (reach && !reach.open ? reach.text : null);
     if (ids.includes('register')) set('register', permit ? 'outside' : lockNext ? 'locked' : 'outside', lockNext && !permit ? null : stage ? stage.text + '届きました' : 'まだ、入口には何も届いていません', permit ? null : lockNext);
     if (permit || admission) set('invite', 'done', 'コードは使われました');
     else if (lockNext) set('invite', 'locked', null, lockNext);
-    else set('invite', invitation && invitation.state === 'live' ? 'yours' : arrived(roster, 'authorize_opened') || restarted ? 'yours' : 'todo',
+    else set('invite', invitation && invitation.state === 'live' ? 'yours' : arrived(roster, 'authorize_opened', since) || restarted ? 'yours' : 'todo',
       restarted && !(invitation && invitation.state === 'live') ? 'サーバーが起動し直されたため、招待は使えません。許可の画面からやり直せます' : invitation && invitation.state === 'live' ? 'コードは有効です' : invitation && invitation.state === 'elsewhere' ? invitation.text : '許可の画面が開いてから作ります');
     if (permit) set('match', 'done', '許可しました' + (permit.admittedAt ? '（記録 #' + permit.admittedAt + '）' : ''));
     else if (admission) set('match', 'yours', '申請が1件届いています');
@@ -2162,7 +2506,7 @@
     else if (permit.ended) set('write', 'locked', permit.stateLabel, permit.stateLabel);
     else if (!permit.canWrite) set('write', 'todo', '読むだけの許可です。書き込みは任せていません');
     else set('write', permit.ladder.contact || permit.ladder.first ? 'yours' : 'todo', permit.ladder.contact || permit.ladder.first ? 'あとでもかまいません' : '最初の連絡のあとに決めます。いまでも任せられます');
-    const list = ids.map((id, i) => Object.assign({ n: i + 1, title: id === 'route' ? (practice ? '練習コマンド' : kind === 'dots' ? '通り道（トンネル）' : '公開の入口') : GUIDE_STEPS[id] }, steps.get(id)));
+    const list = ids.map((id, i) => Object.assign({ n: i + 1, title: id !== 'route' ? GUIDE_STEPS[id] : kind === 'mac-other' ? GUIDE_STEPS.register : ROUTE_TITLE[g.route] }, steps.get(id)));
     // The same reason is said once in the list; the opened step says it again.
     list.forEach((s, i) => { s.brief = s.lock && list.slice(0, i).some(x => x.lock === s.lock) ? '' : s.lock || s.result || ''; });
     const at = id => list.find(s => s.id === id);
@@ -2175,7 +2519,7 @@
     else if (invitation && invitation.state === 'live') current = at('invite');
     else if (restarted) current = at('invite');
     else if (needsPublic && !decided) current = at('route');
-    else if (arrived(roster, 'authorize_opened')) current = at('invite');
+    else if (arrived(roster, 'authorize_opened', since)) current = at('invite');
     else if (stage && at('register')) current = at('register');
     else current = at('route');
     const status = permit ? permit.ladder.text : admission ? '申請が届いています。まだ何も許していません。' : 'まだ、だれにも何も許していません。';
@@ -2192,10 +2536,12 @@
       const verbs = [['read', '読むこと'], ['interact', '発言すること']].filter(([op]) => ops.includes(op)).map(([, t]) => t);
       const later = [['write', '書き込み'], ['validate', '検証'], ['execute', 'テスト']].filter(([op]) => ops.includes(op)).map(([, t]) => t);
       const starts = verbs.length ? verbs.join('と、') : '見ること';
+      const lifetime = d.offline ? OFFLINE_NOTE : d.via === 'oauth' && d.offline === false
+        ? '相手は鍵の自動更新を求めていません。鍵の期限は発行から10分（600秒）です。その後も続けるには、もう一度つないでください。' : null;
       const not = ['書き込み', 'テスト', '反映'];
       return { kind, title: (d.name || '相手') + 'を、この作業に参加させます', begins: starts, notBegins: not.join('、'),
         more: later.length ? later.join('・') + 'は、書き込み担当にしたあとに始まります（もう一度 パスキー）。' : null,
-        warnings: [ops.includes('handoff') ? HANDOFF_NOTE : null, d.offline ? OFFLINE_NOTE : null].filter(Boolean), confirm: '許可する（パスキー）', note: SHEET_NOTE, lost: ['許可されていました', '許可されていません', 'まだ分かりません'] };
+        warnings: [ops.includes('handoff') ? HANDOFF_NOTE : null, lifetime].filter(Boolean), confirm: '許可する（パスキー）', note: SHEET_NOTE, lost: ['許可されていました', '許可されていません', 'まだ分かりません'] };
     }
     if (kind === 'attach') {
       const made = signingSheet('admit', d);
@@ -2207,6 +2553,12 @@
       return { kind, title: '書き込み担当を、' + (d.name || '相手') + 'にします（いま: ' + (d.holder || 'だれもいません') + '）', begins: (d.name || '相手') + 'の' + (verbs.join('・') || '書き込み'), notBegins: '反映（別のパスキーが要ります）',
         more: '同時に任せられるのは1人です。', warnings: [ops.includes('execute') ? EXECUTE_NOTE : null, ops.includes('handoff') ? HANDOFF_NOTE : null].filter(Boolean),
         before: d.holder || 'だれもいません', after: d.name || '相手', confirm: '任せる（パスキー）', note: SHEET_NOTE, lost: ['任せてありました', '任せていません', 'まだ分かりません'] };
+    }
+    if (kind === 'boot') {
+      return { kind, title: 'この変更を、このMacで動かして検査します', begins: 'AIが書いたこの変更を、隔離なしでビルドして動かし、OSを起動する検査（1回だけ）', notBegins: '反映（別のパスキーが要ります）',
+        more: '合格すると、レビューに出せます。不合格なら、そのことがAIにも伝わります。途中で止められます。合否を決める道具も、この変更を入れたソースから作ります。合格は、差分を読んだあなたの判断とあわせて使ってください。',
+        warnings: ['隔離の外では、この変更のコードが、あなたと同じ権限で動きます。差分を最後まで読んでから決めてください。'],
+        confirm: '検査を走らせる（パスキー）', note: SHEET_NOTE, lost: ['受け付けていました', '始まっていません', 'まだ分かりません'] };
     }
     return { kind: 'reflect', title: 'この変更を、新しいブランチに反映します', begins: '新しいブランチを1つ作ること', notBegins: 'push、PR、いまの作業ツリーの変更', more: null,
       warnings: d.evaluatorTouched ? ['この検証は、検証の材料そのものが変わっています。'] : [], confirm: d.presence === false ? '反映する' : '反映する（パスキー）', note: d.presence === false ? null : SHEET_NOTE, lost: ['反映を受け付けていました', '反映していません', 'まだ分かりません'] };
@@ -2268,7 +2620,8 @@
     const grant = !gone && dead ? '鍵は無効にしました。許可が残っている作業があります' : gone ? (level === 'pen' ? '書き込み担当を外しました' : level === 'task' ? 'この作業の許可を終わらせました' : '鍵を無効にし、許可を終わらせました') + (seq ? '（記録 #' + seq + '）' : '')
       : lost ? 'まだ分かりません' : refused || notRecorded ? '変わっていません' : '依頼を送りました。記録を確かめています';
     const who = provider === LOCAL_TEST_PROVIDER ? (name || '相手') + 'は、このMacの模擬クライアントです。'
-      : (name || '相手') + (/[!-~]$/.test(name || '') ? ' ' : '') + 'そのものは' + ({ openai_dots: 'OpenAI', meta_muse: 'Meta' }[provider] || '提供元') + 'のサーバーで動いています。';
+      : (name || '相手') + (/[!-~]$/.test(name || '') ? ' ' : '') + 'そのものは' + (connection && onThisMac(connection.redirect_host) ? '止めていません（このMacで動くプログラムです）。'
+        : ({ openai_dots: 'OpenAI', meta_muse: 'Meta' }[provider] || '提供元') + 'のサーバーで動いています。');
     return { id, verdict, tone, final: ['refused', 'unconfirmed', 'pen', 'stopped', 'partial'].includes(id), done, nothing: done && level === 'pen' && ms < 0,
       failed, checks: checks.length, taskIds: tasks.map(t => t.task_id),
       lines: [
@@ -2330,6 +2683,269 @@
     return { now, before };
   }
 
+  // ---- Do the accepted changes fit together, and may open Tasks collide?
+  // GET /integration checks; this puts its answer into words. What was not
+  // checked never reads as fitting, and no code of the answer is shown.
+  const UNREACHED = '時間内に調べきれませんでした。', UNREADABLE_HEAD = '原本の状態を読めませんでした。';
+  const UNCHECKED = {
+    record_invalid: '記録の中身が正しくないため、調べられません。', commit_missing: '承認した変更のcommitが、原本に見つかりません。',
+    no_common_history: '原本と共通の履歴がないため、合わせられません。', being_checked: 'いま調べています。',
+    not_reached: UNREACHED, deadline_passed: UNREACHED, output_limit: '変更が大きく、調べきれませんでした。',
+    head_unreadable: UNREADABLE_HEAD, refs_unreadable: UNREADABLE_HEAD, git_unavailable: 'gitを使えませんでした。',
+  };
+  const uncheckedText = reason => UNCHECKED[reason] || '調べられませんでした。';
+  // The places an open Task may write, by the server's rule (integration.rs
+  // OpenScope): not ended, not being cancelled, its record verified.
+  function openScope(task) {
+    const w = (task && task.request && task.request.work) || {}, seal = task && task.record_integrity;
+    if (!w.kind || TERMINAL.has(task.state) || task.cancel_requested || (seal && seal.status !== 'verified')) return null;
+    return w.kind === 'explicit_patch' ? w.allowed_paths || [] : w.kind === 'agent' || w.kind === 'external_resident' ? w.path_scope || [] : null;
+  }
+  // Where two scopes meet: the same path, or one inside the other. The place
+  // is the inner one and counts once.
+  function scopesMeet(a, b) {
+    const met = new Set();
+    for (const x of a) for (const y of b) if (x === y || x.startsWith(y + '/')) met.add(x); else if (y.startsWith(x + '/')) met.add(y);
+    return [...met].sort();
+  }
+  const placesOf = (paths, total) => { const shown = (paths || []).slice(0, 3); return { paths: shown, more: Math.max(0, (Number(total) || (paths || []).length) - shown.length) }; };
+  // A scope is permission to change files, not a diff. Show restrictions
+  // only where this server's evaluator rules intersect the requested paths.
+  // The Task alone selects gates and can ask an owner to run what remains.
+  function scopePreview(paths, profile, resident, ctx) {
+    const mine = [...new Set((paths || []).map(p => String(p).trim().replace(/\/+$/, '')).filter(Boolean))];
+    if (!mine.length || (profile !== CANONICAL && profile !== CARGO)) return null;
+    const cycle = profile === CANONICAL;
+    const note = text => ({ text, warnings: [] });
+    if (mine.length > 32 || !mine.every(safeRelativePath)) return note('変更範囲をリポジトリ内の相対パスで32件以内に絞ると、検査の見通しが分かります。');
+    if (cycle && !canonicalAvailable(ctx)) return note('このサーバーでは、現在、開発サイクルを選べません。');
+    const r = ctx && ctx.capabilities && ctx.capabilities.verification_scope;
+    if (!r || !Array.isArray(r.planner_prefixes) || !Array.isArray(r.manifests)
+        || ![...r.planner_prefixes, ...r.manifests, r.impact_manifest, r.scripts_prefix, r.cycle_script, r.build_script,
+          r.cargo_config_dir, r.toolchain_prefix].every(p => typeof p === 'string' && p)) {
+      return note('サーバーから検査の対象範囲を取得できません。');
+    }
+    const dirs = cycle ? r.planner_prefixes.map(p => p.replace(/\/$/, '')) : [];
+    const files = cycle ? [r.impact_manifest] : [];
+    if (resident && cycle) {
+      files.push(r.cycle_script, ...r.manifests);
+      dirs.push(r.cargo_config_dir);
+    }
+    // A directory in the form may cover only a few restricted paths.
+    // Name those paths rather than declaring the entire directory blocked.
+    const inputs = new Set([...scopesMeet(mine, dirs), ...files.filter(f => covers(mine, f))]);
+    if (resident) {
+      for (const path of mine) {
+        const parts = path.split('/'), name = parts[parts.length - 1];
+        const restricted = cycle ? path.startsWith(r.toolchain_prefix)
+          : r.manifests.includes(name) || name === r.build_script || parts.includes(r.cargo_config_dir) || name.startsWith(r.toolchain_prefix);
+        if (restricted) inputs.add(path);
+      }
+    }
+    const scripts = resident && cycle ? scopesMeet(mine, [r.scripts_prefix.replace(/\/$/, '')]).filter(p => !inputs.has(p)) : [];
+    const warnings = [];
+    if (inputs.size) warnings.push({ paths: [...inputs].sort(), text: 'は検査の仕組みに関わります。変更する場合は手動での検査が必要です。' });
+    if (scripts.length) warnings.push({ paths: scripts, text: 'を変えると、この画面からは起動検査を実行できません。必要なときは手動で確認してください。' });
+    // A resident cannot amend the evaluator's inventory. Explain the
+    // owner's separate review even when a parent scope also covers tests.
+    const ledger = resident && cycle && [r.kernel_source, r.kernel_build].every(p => typeof p === 'string' && p)
+      ? [...new Set([...scopesMeet(mine, [r.kernel_source]), ...(covers(mine, r.kernel_build) ? [r.kernel_build] : [])])]
+        .filter(p => !inputs.has(p) && !scripts.includes(p)) : [];
+    if (ledger.length) warnings.push({ paths: ledger, text: 'を変えると、カーネルの台帳も確認が必要です。台帳を更新する場合は、所有者が手元で差分全体を確認して再検査します。' });
+    const other = mine.some(p => !inputs.has(p) && !scripts.includes(p) && !ledger.includes(p));
+    let text = '';
+    if (other) {
+      const intro = warnings.length ? '上記の場所を変えない場合の見通しです。' : '';
+      if (!cycle) text = intro + '隔離した環境で cargo test を実行します。OSの起動は確認しません。';
+      else if (!resident) text = intro + '必要な検査は差分で決まります。OSの起動など、隔離の外で行う検査が必要なら、この依頼の検証はそこで止まります。';
+      else text = intro + '必要な検査は差分で決まります。隔離内の検査が1件以上あり、すべて通ると、残った起動検査などは所有者が1回ずつ許可できます。';
+    }
+    return { text, warnings };
+  }
+  function forecastQuery(paths, profile, resident, ctx) {
+    if (!resident || profile !== CANONICAL || !canonicalAvailable(ctx)
+        || !ctx.capabilities || ctx.capabilities.verification_preview !== true) return null;
+    return Array.isArray(paths) && paths.length && paths.length <= 32 && paths.every(safeRelativePath)
+      && new Set(paths).size === paths.length ? paths.slice() : null;
+  }
+  const ROUTES = ['isolated_only', 'outside', 'manual', 'unknown'];
+  const ROUTE_LABELS = ['隔離内のみ', '隔離外も必要', '手動で確認', '未判定'];
+  const WHY = new Map([
+    ['isolated', ['isolated_only', '隔離内の検査だけを予定しています。']],
+    ['os', ['outside', '隔離内の検査の後に、OS上での確認が必要です。']],
+    ['host', ['outside', 'このMacでの検査も必要です。実行時に確認を求めます。']],
+    ['evaluator', ['manual', '検査の仕組み自体が変わるため、別の場所で検査してください。']],
+    ['scripts', ['manual', 'scripts/ の変更では、隔離外の検査をこの画面から実行できません。']],
+    ['no_isolated_gate', ['manual', '隔離内で実行できる検査がないため、別の場所で検査してください。']],
+    ['unplanned', ['unknown', '必要な検査をまだ決められません。']],
+  ]);
+  function forecastGatesValid(row) {
+    const ids = new Set();
+    for (const g of row.gates) {
+      if (!g || typeof g.id !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(g.id) || ids.has(g.id)
+          || typeof g.isolated !== 'boolean'
+          || !(g.package === null || (typeof g.package === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(g.package)))) return false;
+      ids.add(g.id);
+    }
+    const inside = row.gates.some(g => g.isolated), host = row.gates.some(g => !g.isolated);
+    if ((row.route === 'isolated_only' && (host || row.live)) || (row.route === 'unknown' && row.live)
+        || (row.route === 'outside' && (!inside || row.live !== (row.reason === 'os') || (!host && !row.live)))
+        || (row.reason === 'no_isolated_gate' && inside)) return false;
+    return true;
+  }
+  function combinedForecast(raw, items) {
+    if (!raw || items.length < 2 || items.length > 32 || items.some(i => i.route === 'unknown')
+        || !WHY.has(raw.reason) || WHY.get(raw.reason)[0] !== raw.route || raw.route === 'unknown'
+        || raw.live !== items.some(i => i.live) || !Array.isArray(raw.gates) || !raw.gates.length
+        || raw.gates.length > 8192 || !forecastGatesValid(raw)) return null;
+    const seen = new Map();
+    let individual = 0;
+    for (const item of items) for (const g of item.gates) {
+      individual++;
+      const old = seen.get(g.id);
+      if (old && (old.isolated !== g.isolated || old.package !== g.package)) return null;
+      seen.set(g.id, g);
+    }
+    for (const g of raw.gates) {
+      const old = seen.get(g.id);
+      if (old && (old.isolated !== g.isolated || old.package !== g.package)) return null;
+    }
+    return { label: ROUTE_LABELS[ROUTES.indexOf(raw.route)], why: WHY.get(raw.reason)[1],
+      live: raw.live, individual, inside: raw.gates.filter(g => g.isolated).length,
+      added: raw.gates.filter(g => !seen.has(g.id)).map(g => g.id), gates: raw.gates };
+  }
+  // A list can narrow a draft. Require every row and the aggregate to agree
+  // with the exact request. A name must round-trip through this form's parser.
+  function forecastItems(p, query) {
+    if (!Array.isArray(p.items) || p.items.length !== p.files || p.files > 512
+        || !Array.isArray(query) || !query.length || query.length > 32 || !query.every(safeRelativePath)) return null;
+    const named = new Set(), items = [];
+    let total = 0;
+    for (const row of p.items) {
+      if (!row || !safeRelativePath(row.path) || named.has(row.path) || !covers(query, row.path)
+          || typeof row.live !== 'boolean' || !WHY.has(row.reason) || WHY.get(row.reason)[0] !== row.route
+          || !Array.isArray(row.gates) || (row.gates.length === 0) !== (row.route === 'unknown')) return null;
+      named.add(row.path);
+      if ((total += row.gates.length) > 8192) return null;
+      if (!forecastGatesValid(row)) return null;
+      const parsed = pathList(row.path);
+      items.push({ path: row.path, route: row.route, live: row.live, gates: row.gates,
+        label: ROUTE_LABELS[ROUTES.indexOf(row.route)], why: WHY.get(row.reason)[1],
+        selectable: parsed.length === 1 && parsed[0] === row.path });
+    }
+    return ROUTES.every(k => p[k] === items.filter(i => i.route === k).length)
+      && p.live === items.filter(i => i.live).length
+      && query.every(q => items.some(i => covers([q], i.path))) ? items : null;
+  }
+
+  function forecastSubset(items, chosen) {
+    if (!Array.isArray(items) || !Array.isArray(chosen) || !chosen.length || chosen.length > 32) return null;
+    const wanted = new Set(chosen);
+    if (wanted.size !== chosen.length) return null;
+    const picked = items.filter(i => i.selectable && wanted.has(i.path)).map(i => i.path);
+    return picked.length === wanted.size && new Set(picked).size === picked.length ? picked : null;
+  }
+  function forecastView(reply, query) {
+    const p = reply && reply.preview;
+    const failed = { message: '今は見積もれません。範囲を確かめてから、もう一度お試しください。' };
+    if (!p) {
+      if (reply && reply.reason === 'planner_unavailable') return { message: 'この版には検査計画を作るためのファイルがそろっていません。' };
+      if (reply && reply.reason === 'source_not_admitted') return { message: 'この版のファイル構成では、依頼用のコピーを作れません。' };
+      if (reply && reply.reason === 'narrow_scope') return { message: '対象を512ファイル以内、検査の合計が8,192項目以内になるように絞ってください。' };
+      if (reply && reply.reason === 'no_tracked_match') return { message: '原本にまだない場所が含まれています。既存のファイルやフォルダだけを指定してください。' };
+      if (reply && reply.reason === 'base_changed') return { message: '調べている間に原本が変わりました。もう一度見積もってください。' };
+      return failed;
+    }
+    const rows = ROUTES.map((k, i) => [ROUTE_LABELS[i], p[k], k]);
+    if (p.schema !== 'kagiroi.task.verification_preview.v1' || p.role !== 'diagnostic_candidate'
+        || p.acceptance_eligible !== false || p.release_proof !== false
+        || typeof p.base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(p.base)
+        || ![p.files, p.live, ...rows.map(r => r[1])].every(n => Number.isSafeInteger(n) && n >= 0)
+        || p.files === 0 || rows.reduce((s, r) => s + r[1], 0) !== p.files || p.live > p.outside + p.manual) return failed;
+    const items = query ? forecastItems(p, query) : null;
+    if (query && !items) return failed;
+    const combined = items && combinedForecast(p.combined, items);
+    if (items && p.combined != null && !combined) return failed;
+    return { base: p.base, items, combined, title: '原本 ' + p.base.slice(0, 9) + ' の' + p.files + 'ファイルを個別に見積もりました。', rows,
+      note: (p.live ? 'このうち' + p.live + '件はOS上の検査も必要です。' : '')
+        + '検査はまだ実行していません。複数の変更をまとめると、必要な検査が変わる場合があります。' };
+  }
+
+  // The warning beside the scope of a new Task that an open one may write
+  // too, or null. It decides nothing and blocks nothing.
+  function scopeWarning(paths, tasks) {
+    const mine = (paths || []).map(p => String(p).trim().replace(/\/+$/, '')).filter(Boolean);
+    const met = (tasks || []).map(t => ({ task: t, places: scopesMeet(mine, openScope(t) || []) })).filter(x => x.places.length);
+    if (!met.length) return null;
+    return { items: met.slice(0, 3).map(x => Object.assign({ id: x.task.task_id, title: titleOf(x.task.request.intent) }, placesOf(x.places))), more: Math.max(0, met.length - 3),
+      text: '同じところを両方が変えると、あとから終わる方が合わなくなることがあります。このまま頼むこともできます。' };
+  }
+  // Whether the list holds anything the answer could be about.
+  const integrationWanted = tasks => (tasks || []).some(t => t.state === 'completed') || (tasks || []).filter(openScope).length > 1;
+  // When to ask: only while the part is on screen, for a list that changed
+  // since the last answer or an answer that was not finished. The server
+  // keeps an unfinished check for 60 s, so asking sooner brings nothing.
+  const INTEGRATION_AGAIN = { checking: 3000, incomplete: 61000, failed: 61000 }, INTEGRATION_APART_MS = 5000;
+  function integrationDue(o) {
+    if (!o.visible || o.busy || !o.wanted) return false;
+    if (!o.last) return true;
+    const wait = o.last.generation !== o.generation ? INTEGRATION_APART_MS : INTEGRATION_AGAIN[o.last.status];
+    return wait !== undefined && o.now - o.last.at >= wait;
+  }
+  // The part as the page draws it, or null when there is nothing to say: no
+  // accepted branch waits and no two open Tasks meet. `o`: now, renewing (a
+  // newer answer is on its way), failed (the last request brought none).
+  function integrationModel(view, tasks, o) {
+    const opt = o || {};
+    if (!view) return opt.failed || opt.renewing ? { mark: ['dotted', 'amber'], text: '承認した変更どうしが合うかを、' + (opt.failed ? '読めませんでした。' : 'いま調べています。'), names: [], more: 0, when: null, note: null, groups: [], hand: null, foot: null } : null;
+    const together = view.together || null, accepted = view.accepted || {}, over = view.overlaps || {};
+    const waiting = (view.branches || []).filter(b => b.state !== 'in_head');
+    // Those beyond the limit: without a check, any of them may be waiting.
+    const beyond = Number(together ? accepted.not_shown_not_in_head : accepted.not_shown) || 0, all = waiting.length + beyond;
+    const pairs = over.pairs || [], pairsTotal = Number(over.pairs_total) || pairs.length;
+    if (!all && !pairsTotal) return null;
+    const left = new Map(((together && together.left_out) || []).map(x => [x.task_id, x])), taken = new Set((together && together.tasks) || []);
+    // Two Tasks with one title are told apart by the end of their IDs.
+    const byId = new Map((tasks || []).map(t => [t.task_id, titleOf(t.request && t.request.intent)])), seen = new Map();
+    for (const id of new Set(waiting.map(b => b.task_id).concat(...pairs.map(p => p.tasks)))) { const t = byId.get(id); seen.set(t, (seen.get(t) || 0) + 1); }
+    const name = id => { const t = byId.get(id); return { id, title: !t ? '一覧にない作業（…' + id.slice(-6) + '）' : seen.get(t) > 1 ? t + '（…' + id.slice(-6) + '）' : t }; };
+    const row = (id, say, x) => Object.assign({ tasks: [name(id)], say }, placesOf(x && x.paths, x && x.paths_total));
+    const apart = [], moved = [], unsure = [];
+    let fits = 0;
+    for (const b of waiting) {
+      const id = b.task_id, x = left.get(id);
+      if (b.state === 'conflicts_with_head') apart.push(row(id, ['いまの原本とぶつかります'], b));
+      else if (b.state === 'ref_missing') moved.push(row(id, ['branchがなくなっています。合うかは分かりません']));
+      else if (b.state === 'ref_moved') moved.push(row(id, ['branchの先が、承認した変更と違います。合うかは分かりません']));
+      else if (b.state === 'fits_head' && x && x.reason === 'conflict') apart.push(row(id, x.collides_with ? [name(x.collides_with.task_id), 'とぶつかります'] : ['一緒に入れる変更のどれかとぶつかります。相手は調べきれていません'], x));
+      else if (b.state === 'fits_head' && taken.has(id)) fits++;
+      else unsure.push(row(id, [b.state === 'fits_head' ? '原本には入ります。ほかの変更と一緒に入るかは、まだ分かりません' : uncheckedText(b.reason).replace(/。$/, '')]));
+    }
+    const groups = [], group = (id, label, unit, count, rows, notes) => { if (count) groups.push({ id, label, unit, count: count + unit, rows, notes: notes.filter(Boolean) }); };
+    group('apart', '合わない', '件', apart.length, apart, [[...left.values()].some(x => x.collides_with) ? 'ぶつかる相手は1つだけ出しています。ほかにもあるかもしれません。' : null]);
+    group('moved', 'branchが変わった', '件', moved.length, moved, []);
+    // Where nothing was checked, the first line says so for all of them.
+    if (together) group('unsure', 'まだ分からない', '件', unsure.length + beyond, unsure, [beyond ? (unsure.length ? 'ほかに' : '') + beyond + '件は、一度に調べる数を超えたため、調べていません。' : null]);
+    group('overlap', '進行中の重なり', '組', pairsTotal, pairs.map(p => Object.assign({ tasks: p.tasks.map(name), say: ['どちらも変えられる場所'] }, placesOf(p.places, p.places_total))),
+      ['止めてはいません。あとから終わる方が、合わなくなることがあります。', pairsTotal > pairs.length ? 'ほかに' + (pairsTotal - pairs.length) + '組あります。' : null]);
+    const of = fits < all ? '承認した変更 ' + all + '件のうち、' : '承認した変更 ', again = '1分ほどあとに調べ直します。';
+    const text = !all ? null
+      : view.status === 'checking' ? '承認した変更 ' + all + '件が合うかを、いま調べています。まだ分かりません。'
+      : !together ? '承認した変更 ' + all + '件が合うかは、まだ分かりません。' + uncheckedText((waiting[0] || {}).reason) + again
+      : (fits > 1 ? of + fits + '件は、ぶつからずに原本へまとめて入れられます。' : fits ? of + '1件は、ぶつからずに原本へ入れられます。' : '承認した変更 ' + all + '件のうち、ぶつからずに原本へ入れられると分かったものは、まだありません。')
+        + (view.status === 'checked' ? '' : '調べ残しがあります。' + again);
+    const mark = view.status !== 'checked' || !together ? ['dotted', 'amber'] : fits === all ? ['solid', 'green'] : ['triangle', 'amber'];
+    const ready = [...taken].map(name), when = view.checked_at_unix_ms ? whenOf(view.checked_at_unix_ms, opt.now) + ' に調べた結果' : null;
+    const c = view.candidate, before = when ? '下は ' + when + 'です。' : '下は前の答えです。';
+    return { mark, text, names: ready.slice(0, 3), more: Math.max(0, ready.length - 3), when, groups,
+      note: opt.failed ? '新しい答えを読めませんでした。' + before : opt.renewing ? 'いまの状態で調べ直しています。' + before : null,
+      hand: c && ready.length ? { names: ready, commands: c.commands.join('\n'), verify: c.verify, tree: c.tree,
+        text: 'あなたがターミナルで実行します。原本の隣に新しいフォルダとbranchを作り、この' + ready.length + '件を順に入れます。この画面は何も実行せず、pushもしません。入れたあとに動くかは調べていないので、次に内容を照合します。',
+        check: 'この1行を実行し、結果と下の値が一致することを確認してください。',
+        next: '一致したら、同じコミットを検査用の独立した作業場所で開き、統合検査を通してください。ブランチを作った段階では、稼働中のOSは変わりません。更新を届けた後も、OSの「更新」画面で適用を確認してください。' } : null,
+      foot: Number(view.unverifiable_records) ? '読めない記録 ' + view.unverifiable_records + '件は、ここに入れていません。' : null };
+  }
+
   // ---- What waits behind an unknown result, in words for the owner's record.
   function resolutionSentence(operation, outcome, effect) {
     const o = RESOLVE_OUTCOMES.find(x => x.id === outcome), e = RESOLVE_EFFECTS.find(x => x.id === effect);
@@ -2342,14 +2958,14 @@
   function reviewCheck(task) {
     const r = reviewOf(task), ext = (task && task.external) || {};
     if (!r) return { ok: false, text: null };
-    const v = verificationAt(ext);
+    const v = verificationAt(task);
     if (Number.isInteger(ext.workspace_revision) && r.revision !== ext.workspace_revision) return { ok: false, text: '検証に合格したのは版' + r.revision + 'です。いまは版' + ext.workspace_revision + 'です。' };
     if (v.id !== 'passed') return { ok: false, text: 'いまの版の検証は「' + v.label + '」です。' };
     return { ok: true, text: r.evaluatorTouched ? 'この検証は、検証の材料そのものが変わっています。' : null };
   }
 
   window.KagiroiTaskView = Object.freeze({
-    capabilityModel, capabilityOf, capabilityUsable, agentContract, startMode, startSteps, usageTerms,
+    goalChoices, goalGroups, capabilityModel, capabilityOf, capabilityUsable, agentContract, startMode, startSteps, usageTerms,
     SCOPE_TEXT_MAX, DRAFT_TEXT_MAX, sessionKeep, sessionRestore, scopePaths, createPoller, POLL_MS, composingKey, sentenceOf, titleOf, TITLE_MAX, nowOf, reflectionOf,
     TERMINAL, stopPending, isCanonical, STEPS, AGENT_STEPS, CANONICAL_LANE_STEPS, CANONICAL_TAIL, canonicalSteps, isAgentTask,
     OUTCOMES, REFLECT_LABELS, expectedExit, RECORDED_OUTCOME, judge, recordedSteps, analyze,
@@ -2359,14 +2975,15 @@
     CODEX, CLAUDE, adapterName, adapterList, selectedAdapter, adapterContext, adapterOfContext, adapterOfTask, agentLive, pinRequest, pinnedWork,
     unreadableRecord,
     RESIDENT_SCHEMA, LOCAL_TEST_PROVIDER, isResidentTask, pathList, safeRelativePath, residentCreate, residentCreateRefusal,
-    writerBinding, residentTimeline, TIMELINE_FILTERS, candidateOf, residentScope, presencePanel, residentState,
-    residentExecutor, SCOPE_NOTE, timeLeft, INVITABLE, invitationOptions, invitationRequest, invitationView, admissionsOf,
+    writerBinding, residentCollaboration, residentTimeline, TIMELINE_FILTERS, candidateOf, failureLines, residentScope, presencePanel, residentState,
+    residentExecutor, SCOPE_NOTE, timeLeft, INVITABLE, teamInvites, invitationOptions, invitationRequest, invitationView, admissionsOf,
     hiddenMarks, hiddenCount, hiddenWarning, diffHeaderPath, residentDraft, startHoldsOf,
+    scopeWarning, scopePreview, forecastQuery, forecastView, forecastSubset, integrationWanted, integrationDue, integrationModel,
     reviewOf, reviewDiffName, handoffOf, RESOLVE_OUTCOMES, RESOLVE_EFFECTS, resolutionRequest, resolutionSentence, reviewCheck,
     lastExecuteOf, approveEnabled, admissionUnchanged, residentFacts,
     RESIDENT_PROVIDERS, providersFor, admissionApproval, GENERATION_CLOSING_MS, START_MIN_MS, serverGeneration,
     clockOf, whenOf, agoOf, tagOf, stampDots, provenanceOf, PROVENANCE, permitOf, permitsOf, permitState, rosterSentence, rosterChip, decisionsOf, DECISIONS,
-    ladderOf, LADDER, connectionLine, pathOf, guideModel, GUIDES, startGate, reachOf, reachedStage, activityOf, confirmationMatches, targetOf, loopbackHost, nameClash, signingSheet, writerUnchanged,
+    ladderOf, LADDER, connectionLine, pathOf, guideModel, GUIDES, GUIDE_PLACES, guideKindOf, guideOwns, guideHeard, nextName, localSteps, WORK_ASK, INTENT_NOTE, proposalDraft, proposalsModel, proposalRequestId, startGate, reachOf, reachedStage, activityOf, confirmationMatches, targetOf, loopbackHost, nameClash, signingSheet, bootCheckBinding, fixedDiffOf, bootHoldText, diffFacts, writerUnchanged,
     stopReceipt, stopLevelsOf, stopDefault, STOP_LEVELS, handoverOf, writersByVersion, lostAnswer, LOST_WAIT_MS, isDetail, isPractice, PRACTICE, canOf, cannotOf, grantSentence, observedAt, operationWord,
   });
 })();

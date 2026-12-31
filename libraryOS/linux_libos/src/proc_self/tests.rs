@@ -71,6 +71,230 @@ fn read_only_reopen_keeps_the_original_descriptor_link_spelling_and_mode() {
 }
 
 #[test]
+fn reopening_a_boot_file_requires_the_same_readable_archive_member() {
+    use abi::boot_view as boot;
+    let path = b"/etc/issue";
+    let entry = boot::Entry {
+        parent: 1,
+        name_off: 0,
+        name_len: 5,
+        kind: boot::KIND_FILE,
+        bits: 0,
+        mode: 0o644,
+        uid: 0,
+        gid: 0,
+        size: 12,
+        ino: boot::path_inode(path),
+        a: 0,
+        b: 0,
+    };
+    let held = wire::FdRecordV1 {
+        number: 7,
+        class: wire::CLASS_FILE,
+        flags: wire::O_CLOEXEC,
+        position: 8,
+        mode: entry.mode,
+        size: entry.size,
+        inode: entry.ino,
+        ..Default::default()
+    };
+    assert!(same_boot_file(&held, path, &entry));
+    assert!(!same_boot_file(&held, b"/etc/passwd", &entry));
+    let mut changed = [held; 6];
+    changed[0].inode = 0;
+    changed[1].state = wire::FD_STATE_STALE_V1;
+    changed[2].flags = boot::O_PATH;
+    changed[3].flags = 1;
+    changed[4].size += 1;
+    changed[5].class = wire::CLASS_CONTENT_FILE;
+    for record in changed {
+        assert!(!same_boot_file(&record, path, &entry));
+    }
+}
+
+#[test]
+fn final_dot_requires_directory_traversal_before_reopening_a_link() {
+    for follow in [true, false] {
+        for tail in [b"9/.".as_slice(), b"9/./.", b"./9//./", b"9/"] {
+            assert_eq!(resolve(Node::Fd(None), tail, ids(), follow), Lookup::Other);
+        }
+        assert_eq!(at(b"/proc/self/fd/9/.", follow), Lookup::Other);
+        assert_eq!(at(b"/proc/self/maps/./.", follow), Lookup::Errno(ENOTDIR));
+        assert_eq!(
+            at(b"/proc/self/fd/.", follow),
+            Lookup::Found(Node::Fd(None))
+        );
+        assert_eq!(
+            resolve(Node::Fd(None), b"./9", ids(), follow),
+            Lookup::Found(Node::FdLink(9, None)),
+        );
+    }
+}
+
+#[test]
+fn a_visible_non_directory_cannot_be_traversed_even_by_dot() {
+    for follow in [true, false] {
+        for tail in [
+            b"9/.".as_slice(),
+            b"9/./.",
+            b"./9//./",
+            b"9/",
+            b"9/name",
+            b"9/..",
+        ] {
+            for class in [
+                wire::CLASS_PIPE,
+                wire::CLASS_CHANNEL,
+                wire::CLASS_FILE,
+                wire::CLASS_MEMFD,
+            ] {
+                assert_eq!(
+                    resolve_with_fds(Node::Fd(None), tail, ids(), follow, |fd| {
+                        assert_eq!(fd, 9);
+                        Some(class)
+                    }),
+                    Lookup::Errno(ENOTDIR)
+                );
+            }
+            for class in [None, Some(wire::CLASS_DIR), Some(wire::CLASS_WORKSPACE)] {
+                assert_eq!(
+                    resolve_with_fds(Node::Fd(None), tail, ids(), follow, |_| class),
+                    Lookup::Other
+                );
+            }
+        }
+        assert_eq!(
+            resolve_with_fds(Node::Root, b"self/fd/5001/.", ids(), follow, |n| {
+                assert_eq!(n, 5001);
+                Some(wire::CLASS_CHANNEL)
+            }),
+            Lookup::Errno(ENOTDIR)
+        );
+        assert_eq!(
+            resolve_with_fds(Node::Fd(None), b"./9", ids(), follow, |_| panic!()),
+            Lookup::Found(Node::FdLink(9, None))
+        );
+    }
+}
+
+#[test]
+fn a_stream_link_carries_only_a_direction_status_and_the_exec_mark() {
+    let name = b"/proc/self/fd/9";
+    for access in [0, 1, 2] {
+        for status in [
+            0,
+            wire::O_CLOEXEC,
+            wire::O_NONBLOCK,
+            0o6000,
+            wire::O_CLOEXEC | 0o6000,
+        ] {
+            let word = access | status | wire::O_LARGEFILE;
+            for extra in [0, 0o100, 0o1000, 0o1100, wire::O_LARGEFILE] {
+                assert_eq!(
+                    stream_reopen_word(name, false, 9, access | status | extra),
+                    Some(word)
+                );
+                assert_eq!(
+                    stream_reopen_word(b"./9", true, 9, access | status | extra),
+                    Some(word)
+                );
+            }
+        }
+    }
+    for flags in [
+        3,
+        0o300,
+        wire::O_DIRECTORY,
+        wire::O_NOFOLLOW,
+        1 << 21,
+        1 << 31,
+    ] {
+        assert_eq!(stream_reopen_word(name, false, 9, flags), None);
+    }
+    for invalid in [
+        &b"/proc/self/fd/8"[..],
+        b"/proc/self/fd/09",
+        b"/proc/40/fd/9",
+        b"/proc/self/fd/9/",
+    ] {
+        assert_eq!(stream_reopen_word(invalid, false, 9, 1), None);
+    }
+    assert_eq!(stream_reopen_word(b"-1", true, -1, 0), None);
+}
+
+#[test]
+fn only_a_read_write_stream_number_keeps_a_sending_end_of_its_own() {
+    for status in [0, wire::O_NONBLOCK, 0o2000, wire::O_LARGEFILE] {
+        for mark in [0, wire::O_CLOEXEC] {
+            assert_eq!(stream_sender_word(status | mark), None);
+            assert_eq!(stream_sender_word(1 | status | mark), None);
+            // The hidden end never survives an exec, whatever the number does.
+            assert_eq!(
+                stream_sender_word(2 | status | mark),
+                Some(1 | status | wire::O_CLOEXEC)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_that_is_there_is_opened_not_created() {
+    for rest in [0, 1, 2, 0o1000, 0o1001, 0o2002, wire::O_CLOEXEC | 1] {
+        assert_eq!(creating_link_open(rest), None);
+        assert_eq!(creating_link_open(rest | 0o100), Some(Ok(rest)));
+        assert_eq!(creating_link_open(rest | 0o300), Some(Err(17)));
+        // Exclusivity means nothing without creation.
+        assert_eq!(creating_link_open(rest | 0o200), None);
+        assert_eq!(creating_link_open(rest | 0o100 | wire::O_DIRECTORY), None);
+    }
+}
+
+#[test]
+fn reopening_a_shared_file_adopts_an_inherited_number_before_matching_the_issuer() {
+    let image = include_str!("../image/files.rs");
+    let mut path = image.split_once("fn reopen_file(").unwrap().1;
+    for step in [
+        "issuer @ (id, base) = connection()?",
+        "expected = direct::reference(fd)?",
+        "reference = direct::child_reference(fd, issuer)?",
+        "if reference != expected",
+        "return None",
+        "linux_libos::reopen::frame(reference, flags)",
+        "direct::ring_name(id, base",
+        "bind_file(file",
+    ] {
+        path = path.split_once(step).unwrap_or_else(|| panic!("{step}")).1;
+    }
+}
+
+#[test]
+fn stream_reopen_checks_the_recipe_and_context_before_replacing_any_cache() {
+    let image = include_str!("../image/procself.rs");
+    let mut path = image.split_once("fn reopen_stream(").unwrap().1;
+    for step in [
+        "rules::stream_reopen_word",
+        "!super::recipe::streams()",
+        "super::clone::vfork_active()",
+        "wire::OP_REOPEN_STREAM_V1",
+        "if ret == -(abi::errno::EOPNOTSUPP as i64)",
+        "return None",
+        "if ret >= 0",
+        "super::direct::forget",
+        "super::pipe::forget",
+        "super::pipe::learn",
+        "rules::stream_sender_word(word)",
+        "super::fifo::pair(ret as u64, reopen(sender))",
+        "super::dispatch(NR_CLOSE, ret as u64",
+        "return Some(errno)",
+    ] {
+        path = path
+            .split_once(step)
+            .unwrap_or_else(|| panic!("missing {step}"))
+            .1;
+    }
+}
+
+#[test]
 fn reopened_memory_never_uses_the_parent_cache_or_replaces_a_filtered_call() {
     let image = include_str!("../image/procself.rs");
     let mut path = image.split_once("let deferred_absolute =").unwrap().1;
@@ -183,7 +407,9 @@ fn own_and_other_process_names_resolve_and_the_rest_is_the_kernels() {
         (b"/proc", true, Found(Node::Root)),
         (b"/proc/", true, Found(Node::Root)),
         (b"/proc/.", true, Found(Node::Root)),
-        (b"/proc/meminfo", true, Other),
+        (b"/proc/meminfo", true, Found(Node::MemInfo)),
+        (b"/proc/meminfo/", true, Errno(ENOTDIR)),
+        (b"/proc/version", true, Other),
     ] {
         assert_eq!(at(name, follow), want, "{}", String::from_utf8_lossy(name));
     }
@@ -191,7 +417,24 @@ fn own_and_other_process_names_resolve_and_the_rest_is_the_kernels() {
     assert_eq!(under_proc(b"/proc"), Some(&b""[..]));
     assert!(may_be_own(b"/self/x") && may_be_own(b"/thread-self") && may_be_own(b"//40/"));
     assert!(may_be_own(b"") && may_be_own(b"/") && may_be_own(b"/1/status"));
-    assert!(!may_be_own(b"/meminfo") && !may_be_own(b"/sys/kernel") && !may_be_own(b"/./1"));
+    assert!(may_be_own(b"/meminfo"));
+    assert!(!may_be_own(b"/version") && !may_be_own(b"/sys/kernel") && !may_be_own(b"/./1"));
+}
+
+#[test]
+fn memory_snapshot_is_read_only_bounded_and_uses_allocator_pages() {
+    assert_eq!(mode_of(Node::MemInfo, 0), S_IFREG | 0o444);
+    let mut buf = [0u8; 128];
+    let mut w = Writer::new(&mut buf);
+    meminfo_text(256, 33, &mut w).unwrap();
+    let n = w.len;
+    assert_eq!(
+        &buf[..n],
+        b"MemTotal: 1024 kB\nMemFree: 132 kB\nMemAvailable: 132 kB\n"
+    );
+    assert!(meminfo_text(256, 33, &mut Writer::new(&mut buf[..n - 1])).is_none());
+    assert!(meminfo_text(1, 2, &mut Writer::new(&mut buf)).is_none());
+    assert!(meminfo_text(u64::MAX, 0, &mut Writer::new(&mut buf)).is_none());
 }
 
 #[test]
@@ -208,6 +451,7 @@ fn canonical_names_labels_and_the_kernels_spelling_round_trip() {
         (Node::Exe(Some(41)), "/proc/40/task/41/exe"),
         (Node::SelfLink, "/proc/self"),
         (Node::Root, "/proc"),
+        (Node::MemInfo, "/proc/meminfo"),
         (Node::Peer(7), "/proc/7"),
         (Node::PeerFile(FileKind::Status, 7), "/proc/7/status"),
         (Node::PeerExe(7), "/proc/7/exe"),

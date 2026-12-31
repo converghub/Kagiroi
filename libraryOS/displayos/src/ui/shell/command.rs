@@ -98,6 +98,7 @@ const MISUSED: &str = "書き方が違います";
 
 /// How `shell` is used: what stands behind its name, one form a line.
 pub(crate) const SHELL_COMMAND_FORMS: &str = "[show]
+shell frame <auto|desk|bench>   （ホームとドックか、端末とパネルか。auto ならディスクがあるときホーム）
 shell side <left|right|hidden>
 shell light <dawn|aurora|ember|off|custom>
 shell light <low|outer|high|accent> <color>   （自分で決める光）
@@ -148,7 +149,7 @@ pub const SHELL_WORD_GROUPS: [&str; 7] = [
 /// Every word that can stand behind `shell`, the group it stands in
 /// (`SHELL_WORD_GROUPS`) and what it does, in the order they are listed.
 #[rustfmt::skip]
-pub const SHELL_WORDS: [(&str, usize, &str); 29] = [
+pub const SHELL_WORDS: [(&str, usize, &str); 30] = [
     ("theme", 0, "テーマ、色の値、書体と文字の大きさ"),
     ("themes", 0, "テーマと、色の語と値を並べる"),
     ("light", 1, "画面の下から差す光"),
@@ -158,6 +159,7 @@ pub const SHELL_WORDS: [(&str, usize, &str); 29] = [
     ("boot", 1, "測った時間で起動をもう一度見せる"),
     ("prompt", 2, "プロンプトの名前・矢印・結果・時間"),
     ("history", 2, "入力の履歴を残す・残さない・消す"),
+    ("frame", 3, "ホームとドックか、端末とパネルか"),
     ("side", 3, "側列の置き場所"),
     ("rail", 3, "レールを入・切"),
     ("tool", 3, "上のバーのボタン"),
@@ -621,6 +623,9 @@ pub fn shell_composition_command(
                 return;
             }
             changed
+        }
+        (Some("frame"), Some(name), None) => {
+            super::ShellFrameV1::from_name(name).map(|frame| current.with_frame(frame))
         }
         (Some("side"), Some(name), None) => {
             ShellSideV1::from_name(name).map(|side| current.with_side(side))

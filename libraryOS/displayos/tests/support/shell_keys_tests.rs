@@ -81,6 +81,66 @@ fn a_city_over_a_tty_owns_input_until_the_return_is_visible() {
     }
 }
 
+/// On a desk the terminal may stand behind the home with a line in it that
+/// was never entered: no key but those that work from anywhere goes past.
+#[test]
+fn nothing_typed_beside_a_terminal_reaches_the_line_that_stands_in_it() {
+    let chord = |held: u8, key: u8| {
+        let mut decoder = KeyDecoder::new();
+        let mut one = None;
+        for sc in [held, key, key | UP, held | UP] {
+            one = one.or(decoder.decode(sc, KeyLayout::Us));
+        }
+        one.unwrap()
+    };
+    let key = |sc: u8| KeyDecoder::new().decode(sc, KeyLayout::Us).unwrap();
+    // Enter, Backspace, Tab, Esc, the arrows, F2, F7 to F9; and with Ctrl
+    // the ones that paste, clear, search, end the terminal and edit.
+    for sc in [
+        0x1C, 0x0E, 0x0F, 0x01, 0x48, 0x50, 0x4B, 0x4D, 0x3C, 0x41, 0x42, 0x43, 0x1E, 0x39,
+    ] {
+        let event = key(sc);
+        assert!(route::ends_on_desk(&event), "{event:?}");
+    }
+    for ch in [0x2F, 0x26, 0x13, 0x21, 0x20, 0x2E, 0x16, 0x25, 0x2C, 0x15] {
+        let event = chord(CTRL, ch);
+        assert!(!matches!(event, KeyEvent::Char(_)), "{event:?}");
+        assert!(route::ends_on_desk(&event), "{event:?}");
+    }
+    // Another window, the nth sign, closing, the look.
+    for event in [
+        chord(ALT, 0x0F),
+        chord(ALT, 0x04),
+        chord(ALT, 0x3E),
+        chord(CTRL, 0x3F),
+    ] {
+        assert!(!route::ends_on_desk(&event), "{event:?}");
+    }
+    assert!(!route::ends_on_desk(&KeyEvent::PrintScreen {
+        window: false
+    }));
+}
+
+/// The settings take every key they are given: the list of keys and what is
+/// open come before them, unless a terminal reads.
+#[test]
+fn the_keys_and_the_windows_open_over_every_page() {
+    use route::{OverAll, over_all};
+    let key = |sc: u8| KeyDecoder::new().decode(sc, KeyLayout::Us).unwrap();
+    assert_eq!(over_all(&key(0x3B), false), Some(OverAll::Keys));
+    assert_eq!(over_all(&key(0x3D), false), Some(OverAll::Windows));
+    for sc in [0x3B, 0x3D] {
+        assert_eq!(over_all(&key(sc), true), None);
+    }
+    for sc in 1..=0x44u8 {
+        if let Some(event) = KeyDecoder::new().decode(sc, KeyLayout::Us)
+            && !matches!(sc, 0x3B | 0x3D)
+        {
+            assert_eq!(over_all(&event, false), None, "{event:?}");
+        }
+    }
+}
+
 const CTRL: u8 = 0x1D;
 const ALT: u8 = 0x38;
 const SHIFT: u8 = 0x2A;
@@ -276,6 +336,35 @@ fn the_tab_some_hosts_repeat_after_alt_tab_is_dropped_only_then() {
     assert_eq!(seen(&[ALT, 0x0F, 0x8F]), ["AltTab"]);
     assert_eq!(seen(&[ALT | UP, 0x1E]), ["Char('a')"]);
     assert_eq!(seen(&[0x0F]), ["Tab"], "a later Tab is a Tab");
+}
+
+#[test]
+fn a_lap_of_the_windows_lasts_as_long_as_its_press_of_alt() {
+    let mut decoder = KeyDecoder::new();
+    let mut press = |bytes: &[u8]| -> (Vec<String>, u32, bool) {
+        let seen = bytes
+            .iter()
+            .filter_map(|sc| decoder.decode(*sc, KeyLayout::Jis))
+            .map(|event| format!("{event:?}"))
+            .collect();
+        (seen, decoder.alt_presses(), decoder.alt_held())
+    };
+    // Every Tab while it is down is one more of the same press, also one
+    // that the host repeats, and with Shift it goes the other way.
+    assert_eq!(press(&[ALT, 0x0F]), (vec!["AltTab".into()], 1, true));
+    assert_eq!(press(&[0x0F, 0x8F]), (vec!["AltTab".into()], 1, true));
+    let back = [SHIFT, 0x0F, 0x8F, SHIFT | UP, 0x0F];
+    let both = vec!["AltShiftTab".into(), "AltTab".into()];
+    assert_eq!(press(&back), (both, 1, true));
+    // The other Alt beside it is no new press; the last one up ends it.
+    assert_eq!(press(&[0xE0, ALT, ALT | UP]), (vec![], 1, true));
+    assert_eq!(press(&[0xE0, ALT | UP]), (vec![], 1, false));
+    // A whole chord that comes at once is over when it is read, and is
+    // another press.
+    let chord = [ALT, 0x0F, 0x8F, ALT | UP];
+    assert_eq!(press(&chord), (vec!["AltTab".into()], 2, false));
+    // What a host repeats of a held Alt does not count.
+    assert_eq!(press(&[ALT, ALT, ALT]), (vec![], 3, true));
 }
 
 #[test]

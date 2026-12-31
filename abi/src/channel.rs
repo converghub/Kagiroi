@@ -31,16 +31,20 @@
 //!   creating thread group is charged the channel and its capacities until
 //!   the channel is gone (`GROUP_CHANNELS_V1`, `GROUP_BYTES_V1`: ENOBUFS).
 //! - `OP_SEND_V1`: x1 = end, x2 = bytes, x3 = length, x4 = flags
-//!   (`SEND_ALL_OR_NOTHING_V1`, `SEND_STAMP_V1`, `SEND_RECORD_V1`) | the
+//!   (`SEND_ALL_OR_NOTHING_V1`, `SEND_STAMP_V1`, `SEND_RECORD_V1`,
+//!   `SEND_GROUPS_V1`) | the
 //!   count of objects << `COUNT_SHIFT_V1`, x5 = the objects: that many i32
 //!   numbers of the caller's own table (0 without objects). Returns the
 //!   bytes queued for the peer (a prefix: `abi::fifo_bytes::write_prefix`);
 //!   `-WOULD_BLOCK_V1` when none fit (or the record queue is full);
 //!   `-EPIPE` when no holder keeps a peer that may receive. Objects, a
 //!   stamp or `SEND_RECORD_V1` make the queued bytes one record (it may be
-//!   empty).
+//!   empty). With `SEND_GROUPS_V1` a number tagged `OBJECT_TRIPLE_V1`
+//!   starts three inseparable numbers. Both following numbers are
+//!   untagged. All three count towards the object and room limits.
 //! - `OP_RECV_V1`: x1 = end, x2 = buffer, x3 = length, x4 = flags
-//!   (`RECV_PEEK_V1`, `RECV_TRUNCATE_V1`, `RECV_CLOEXEC_V1`) | the room for
+//!   (`RECV_PEEK_V1`, `RECV_TRUNCATE_V1`, `RECV_CLOEXEC_V1`,
+//!   `RECV_GROUPS_V1`) | the room for
 //!   objects << `COUNT_SHIFT_V1`, x5 = output `RecvInfoV1` followed by that
 //!   many i32 numbers (0: no output, no room). Returns the bytes taken (0
 //!   with no `RECV_RECORD_V1` in the output: the queue is empty and no
@@ -50,6 +54,12 @@
 //!   the next one. The first receive of a record gets its objects (new
 //!   numbers in the caller's table, as many as there is room for; the rest
 //!   are released) and its stamp, as the caller's PID namespace sees it.
+//!   A group is delivered only to a receiver using `RECV_GROUPS_V1`,
+//!   tagged at its first number. A group that cannot be delivered stops
+//!   publication there and sets `RECV_DROPPED_V1`. The receiver gets the
+//!   complete prefix. A native pair of companions stays private in the
+//!   receiver, subject to its own independent limit. No sender-supplied
+//!   tag grants companion status.
 //!   `RECV_TRUNCATE_V1` drops what is left of the record after the copy.
 //! - `OP_QUERY_V1`: x1 = end, x2 = output `QueryV1`, x3 = `QUERY_BYTES_V1`.
 //! - `OP_NARROW_V1`: x1 = end, x2 = the rights the end keeps (a subset).
@@ -318,14 +328,57 @@ pub const SEND_ALL_OR_NOTHING_V1: u64 = 1;
 pub const SEND_STAMP_V1: u64 = 2;
 /// `OP_SEND_V1`: the bytes are one record even without objects or stamp.
 pub const SEND_RECORD_V1: u64 = 4;
-const SEND_FLAGS_V1: u64 = SEND_ALL_OR_NOTHING_V1 | SEND_STAMP_V1 | SEND_RECORD_V1;
+/// `OP_SEND_V1`: accept `OBJECT_TRIPLE_V1` tags in the object array.
+pub const SEND_GROUPS_V1: u64 = 8;
+const SEND_FLAGS_V1: u64 = SEND_ALL_OR_NOTHING_V1 | SEND_STAMP_V1 | SEND_RECORD_V1 | SEND_GROUPS_V1;
 /// `OP_RECV_V1`: copy without taking (received objects are copies).
 pub const RECV_PEEK_V1: u64 = 1;
 /// `OP_RECV_V1`: drop the rest of the record after the copy.
 pub const RECV_TRUNCATE_V1: u64 = 2;
 /// `OP_RECV_V1`: the received numbers are close-on-exec.
 pub const RECV_CLOEXEC_V1: u64 = 4;
-const RECV_FLAGS_V1: u64 = RECV_PEEK_V1 | RECV_TRUNCATE_V1 | RECV_CLOEXEC_V1;
+/// `OP_RECV_V1`: accept and report complete groups, including their tags.
+pub const RECV_GROUPS_V1: u64 = 8;
+const RECV_FLAGS_V1: u64 = RECV_PEEK_V1 | RECV_TRUNCATE_V1 | RECV_CLOEXEC_V1 | RECV_GROUPS_V1;
+
+/// Bit on the first number of a group. All numbers are nonnegative once
+/// this bit is removed. The two following numbers have no tag.
+pub const OBJECT_TRIPLE_V1: i32 = i32::MIN;
+
+/// One element of an array of object numbers, after decoding its tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectNumbersV1 {
+    Single(i32),
+    Triple([i32; 3]),
+}
+
+/// Decode exactly one element before any number in it is looked up.
+/// Leaves the input unchanged on failure. As for `check_v1`, errors
+/// are positive errno values.
+pub fn take_object_v1(input: &mut &[u8], grouped: bool) -> Result<ObjectNumbersV1, isize> {
+    use crate::errno::{EBADF, EINVAL};
+
+    let word = |bytes: &[u8]| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let first = word(input.get(..4).ok_or(EINVAL)?);
+    if first >= 0 {
+        *input = &input[4..];
+        return Ok(ObjectNumbersV1::Single(first));
+    }
+    if !grouped {
+        return Err(EBADF);
+    }
+    let second = word(input.get(4..8).ok_or(EINVAL)?);
+    let third = word(input.get(8..12).ok_or(EINVAL)?);
+    if second < 0 || third < 0 {
+        return Err(EBADF);
+    }
+    *input = &input[12..];
+    Ok(ObjectNumbersV1::Triple([
+        first & !OBJECT_TRIPLE_V1,
+        second,
+        third,
+    ]))
+}
 
 /// `OP_RECV_V1`'s output, followed by `objects` i32 numbers.
 #[repr(C)]
@@ -409,11 +462,13 @@ pub const fn check_v1(x: &[u64; 6]) -> Result<(), isize> {
         }
         OP_SEND_V1 => {
             x[4] & ((1 << COUNT_SHIFT_V1) - 1) & !SEND_FLAGS_V1 == 0
+                && (x[4] & SEND_GROUPS_V1 == 0 || count_v1(x[4]) >= 3)
                 && count_v1(x[4]) <= MAX_OBJECTS_V1
                 && (count_v1(x[4]) == 0) == (x[5] == 0)
         }
         OP_RECV_V1 => {
             x[4] & ((1 << COUNT_SHIFT_V1) - 1) & !RECV_FLAGS_V1 == 0
+                && (x[4] & RECV_GROUPS_V1 == 0 || count_v1(x[4]) != 0)
                 && count_v1(x[4]) <= MAX_OBJECTS_V1
                 && (x[5] != 0 || count_v1(x[4]) == 0)
         }
@@ -556,6 +611,53 @@ mod tests {
         assert_eq!(check_v1(&[9, 0, 0, 0, 0, 0]), Err(22));
         assert_eq!(QUERY_BYTES_V1, 64);
         assert_eq!(RECV_INFO_BYTES_V1, 32);
+    }
+
+    #[test]
+    fn group_tags_are_opt_in_and_never_cover_partial_or_nested_groups() {
+        let frame = |op: u64, count: u64| [op, 3, 0, 0, 8 | count << COUNT_SHIFT_V1, 0x1000];
+        for n in 0..=2 {
+            assert_eq!(check_v1(&frame(OP_SEND_V1, n)), Err(22));
+        }
+        assert_eq!(check_v1(&frame(OP_RECV_V1, 0)), Err(22));
+        for (op, count) in [(OP_SEND_V1, 3), (OP_RECV_V1, 1), (OP_RECV_V1, 3)] {
+            let args = frame(op, count);
+            assert_eq!(check_v1(&args), Ok(()));
+            assert_eq!(judgment_v1(&args), (judged_objects_v1(op), Some(3)));
+        }
+        let mut raw = [0u8; 20];
+        for (chunk, word) in raw.chunks_exact_mut(4).zip([4, OBJECT_TRIPLE_V1, 7, 9, 5]) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        let mut data = raw.as_slice();
+        assert_eq!(
+            take_object_v1(&mut data, true),
+            Ok(ObjectNumbersV1::Single(4))
+        );
+        let start = data;
+        assert_eq!(take_object_v1(&mut data, false), Err(crate::errno::EBADF));
+        assert_eq!(data, start);
+        for len in 0..12 {
+            let mut short = &start[..len];
+            assert_eq!(take_object_v1(&mut short, true), Err(crate::errno::EINVAL));
+            assert_eq!(short, &start[..len]);
+        }
+        assert_eq!(
+            take_object_v1(&mut data, true),
+            Ok(ObjectNumbersV1::Triple([0, 7, 9]))
+        );
+        assert_eq!(
+            take_object_v1(&mut data, true),
+            Ok(ObjectNumbersV1::Single(5))
+        );
+        assert!(data.is_empty());
+        for i in [11, 15] {
+            let mut invalid = raw;
+            invalid[i] |= 0x80;
+            let mut data = &invalid[4..];
+            assert_eq!(take_object_v1(&mut data, true), Err(crate::errno::EBADF));
+            assert_eq!(data, &invalid[4..]);
+        }
     }
 
     #[test]

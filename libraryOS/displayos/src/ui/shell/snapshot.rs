@@ -253,6 +253,85 @@ impl ShellWindowV1 {
     };
 }
 
+/// How busy the machine is, as far as it is measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShellWorkV1 {
+    /// Processors that programs run on; zero while that is not known.
+    pub cores: u8,
+    /// How busy they were in each of the last seconds, in thousandths of all
+    /// of them together, the newest last. The last `len` of them count.
+    busy: [u16; SHELL_HISTORY_LEN],
+    len: u8,
+    /// Where the newest second stands on a dial of a minute.
+    second: u8,
+    /// Memory there is for programs, and how much of it nobody has, in MiB;
+    /// zero while that is not known.
+    pub memory_mib: u32,
+    pub free_mib: u32,
+    /// When the machine was started, in seconds since 1970; zero while its
+    /// clock is not set.
+    pub started_s: u64,
+}
+
+impl ShellWorkV1 {
+    pub const UNKNOWN: Self = Self {
+        cores: 0,
+        busy: [0; SHELL_HISTORY_LEN],
+        len: 0,
+        second: 0,
+        memory_mib: 0,
+        free_mib: 0,
+        started_s: 0,
+    };
+
+    /// The clock says `now_s` (zero: it is not set), `since_ms` after the
+    /// start. Both count whole seconds on their own, so that their
+    /// difference goes to and fro by one: that is no other start.
+    pub fn started(&mut self, now_s: u64, since_ms: u64) {
+        let at = match now_s {
+            0 => 0,
+            now => now.saturating_sub(since_ms / 1000),
+        };
+        if at == 0 || self.started_s.abs_diff(at) > 1 {
+            self.started_s = at;
+        }
+    }
+
+    /// One more second, in which programs ran for `core_permille`
+    /// thousandths of one processor, all together.
+    pub fn push(&mut self, core_permille: u32) {
+        let of_all = core_permille / u32::from(self.cores.max(1));
+        self.busy.rotate_left(1);
+        self.busy[SHELL_HISTORY_LEN - 1] = of_all.min(1000) as u16;
+        self.len = (self.len + 1).min(SHELL_HISTORY_LEN as u8);
+        self.second = (self.second + 1) % super::system::DIAL as u8;
+    }
+
+    /// How busy the processors were in the last second, in thousandths;
+    /// `None` until that was measured.
+    pub fn busy(&self) -> Option<u16> {
+        (self.len > 0).then(|| self.busy[SHELL_HISTORY_LEN - 1])
+    }
+
+    /// What was measured, a second each, the newest last.
+    pub(super) fn last(&self) -> &[u16] {
+        &self.busy[SHELL_HISTORY_LEN - usize::from(self.len)..]
+    }
+
+    /// Where the newest second stands on the dial.
+    pub(super) fn newest(&self) -> usize {
+        usize::from(self.second)
+    }
+
+    /// The second that stands at `at` on the dial: how many seconds ago it
+    /// was and how busy.
+    pub(super) fn at(&self, at: usize) -> Option<(usize, u16)> {
+        let dial = super::system::DIAL;
+        let age = (self.newest() + dial - at % dial) % dial;
+        (age < usize::from(self.len)).then(|| (age, self.busy[SHELL_HISTORY_LEN - 1 - age]))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShellEventV1 {
     pub label: &'static str,
@@ -378,6 +457,9 @@ pub struct ShellSnapshotV1 {
     /// heard or is not listened to.
     pub orch_age_ms: Option<u64>,
     pub storage_label: &'static str,
+    /// What a person changes in the settings is kept without being asked
+    /// for. In a browser it is saved by `shell save`.
+    pub keeps: bool,
     pub gate_open: bool,
     pub net: ShellNetV1,
     pub diagnostics: ShellPulseV1,
@@ -440,6 +522,8 @@ pub struct ShellSnapshotV1 {
     pub updates: u32,
     /// An update waits for the person's word.
     pub update_waits: bool,
+    /// How busy the processors are and how much memory is taken.
+    pub work: ShellWorkV1,
     /// Snapshot of just the DisplayOS end of the storage channel.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) channel: Option<super::spatial::wires::Observation>,
@@ -481,6 +565,7 @@ impl ShellSnapshotV1 {
         orch_label: "--",
         orch_age_ms: None,
         storage_label: "--",
+        keeps: true,
         gate_open: false,
         net: ShellNetV1::Unknown,
         diagnostics: ShellPulseV1::Absent,
@@ -522,6 +607,7 @@ impl ShellSnapshotV1 {
         process_list: 0,
         updates: 0,
         update_waits: false,
+        work: ShellWorkV1::UNKNOWN,
         #[cfg(not(target_arch = "wasm32"))]
         channel: None,
         messages: 0,
@@ -543,7 +629,7 @@ impl ShellSnapshotV1 {
     };
 
     /// Milliseconds since this boot began.
-    pub(super) const fn since_boot_ms(&self) -> u64 {
+    pub(crate) const fn since_boot_ms(&self) -> u64 {
         self.uptime_ms.saturating_sub(self.boot_ms)
     }
 

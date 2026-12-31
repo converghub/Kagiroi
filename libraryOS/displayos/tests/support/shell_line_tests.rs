@@ -1,6 +1,6 @@
 //! Which lines the system's shell runs, and the folder a terminal is in.
 
-use crate::shell_line::{self, folder, label, shown};
+use crate::shell_line::{self, folder, folder_from, label, shown};
 use crate::{chain, completion};
 
 fn takes(line: &[char]) -> bool {
@@ -134,6 +134,22 @@ fn tab_completes_the_names_in_the_folder() {
     // Into a folder it goes on; behind a file comes the next word.
     assert_eq!(insert("cd ph"), missing("otos/"));
     assert_eq!(insert("cat no"), missing("tes.txt "));
+}
+
+/// What stands behind `files` names a folder as it does behind `cd`.
+#[test]
+fn a_folder_is_named_from_where_the_terminal_is() {
+    for (here, said, folder) in [
+        ("/home", "写真", "/home/写真"),
+        ("/home/写真", "../絵/", "/home/絵"),
+        ("/home/写真", "~", "/home"),
+        ("/media", "~/写真/./旅行", "/home/写真/旅行"),
+        ("/home/写真", "/media//usb", "/media/usb"),
+        ("/home", "../../..", "/"),
+        ("/home", "~x", "/home/~x"),
+    ] {
+        assert_eq!(folder_from(here, said), folder, "{said} in {here}");
+    }
 }
 
 #[test]

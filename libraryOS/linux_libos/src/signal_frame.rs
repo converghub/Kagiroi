@@ -58,9 +58,21 @@ pub fn encode(
     out.fill(0);
     put32(out, 0, record.signo);
     match cause {
+        None if record.code == crate::signal_wait::SI_TIMER => {
+            let info = abi::signal_upcall::TakenV1 {
+                signo: record.signo,
+                code: record.code,
+                pid: record.pid,
+                uid: record.uid,
+                status: record.status,
+                reserved: record.info_extra,
+            };
+            out[..crate::signal_wait::SIGINFO_BYTES]
+                .copy_from_slice(&crate::signal_wait::siginfo(&info));
+        }
         None => {
             let (code, status) =
-                crate::child_wait::signal_fields(record.signo, record.code, record.status);
+                crate::signal_wait::fields(record.signo, record.code, record.status);
             put32(out, 8, code);
             put32(out, 16, record.pid);
             put32(out, 20, record.uid);

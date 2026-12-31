@@ -8,9 +8,10 @@ use std::path::{Component, Path};
 
 use crate::guest_build::{self, GuestBuildInputV1, GuestBuildOutcomeV1, GuestBuildReceiptV1};
 use crate::resident::{
-    ExternalResidentStateV1, ResidentAdmittedV1, ResidentCandidateFixedV1, ResidentGrantChangedV1,
-    ResidentHandoffProgressedV1, ResidentOperationAcceptedV1, ResidentOperationFinishedV1,
-    ResidentOperationStartedV1, ResidentVerificationFinishedV1, ResidentWriterAssignedV1,
+    ExternalResidentStateV1, ResidentAdmittedV1, ResidentBootCheckProgressedV1,
+    ResidentCandidateFixedV1, ResidentGrantChangedV1, ResidentHandoffProgressedV1,
+    ResidentOperationAcceptedV1, ResidentOperationFinishedV1, ResidentOperationStartedV1,
+    ResidentVerificationFinishedV1, ResidentWriterAssignedV1,
 };
 
 // Format contract for Task records (#138 PR2-reader).
@@ -397,6 +398,8 @@ pub enum TaskEventV1 {
     ResidentCandidateFixed(ResidentCandidateFixedV1),
     ResidentVerificationFinished(ResidentVerificationFinishedV1),
     ResidentHandoffProgressed(ResidentHandoffProgressedV1),
+    /// The owner's boot check of a fixed candidate moved on.
+    ResidentBootCheckProgressed(ResidentBootCheckProgressedV1),
     /// The owner took the review request back; the Task is Ready again.
     ResidentReviewWithdrawn,
     /// The Task's deadline passed: no new effect, then it ends cancelled.
@@ -406,7 +409,7 @@ pub enum TaskEventV1 {
 impl TaskEventV1 {
     /// Every `type` tag this reader decodes. A well-formed envelope of
     /// `TASK_EVENT_SCHEMA` with another kind is a newer writer's event.
-    pub const KINDS: [&'static str; 27] = [
+    pub const KINDS: [&'static str; 28] = [
         "task_submitted",
         "task_admitted",
         "workspace_created",
@@ -432,6 +435,7 @@ impl TaskEventV1 {
         "resident_candidate_fixed",
         "resident_verification_finished",
         "resident_handoff_progressed",
+        "resident_boot_check_progressed",
         "resident_review_withdrawn",
         "resident_task_expired",
     ];
@@ -464,6 +468,7 @@ impl TaskEventV1 {
             Self::ResidentCandidateFixed(_) => "resident_candidate_fixed",
             Self::ResidentVerificationFinished(_) => "resident_verification_finished",
             Self::ResidentHandoffProgressed(_) => "resident_handoff_progressed",
+            Self::ResidentBootCheckProgressed(_) => "resident_boot_check_progressed",
             Self::ResidentReviewWithdrawn => "resident_review_withdrawn",
             Self::ResidentTaskExpired => "resident_task_expired",
         }
@@ -482,6 +487,7 @@ impl TaskEventV1 {
                 | Self::ResidentCandidateFixed(_)
                 | Self::ResidentVerificationFinished(_)
                 | Self::ResidentHandoffProgressed(_)
+                | Self::ResidentBootCheckProgressed(_)
                 | Self::ResidentReviewWithdrawn
                 | Self::ResidentTaskExpired
         )
@@ -888,7 +894,7 @@ pub fn validate_request_at(
 }
 
 /// Non-empty, bounded, safe, relative and unique.
-fn validate_paths(paths: &[String], limit: usize) -> Result<(), ()> {
+pub(crate) fn validate_paths(paths: &[String], limit: usize) -> Result<(), ()> {
     if paths.is_empty() || paths.len() > limit || paths.iter().any(|path| !safe_relative_path(path))
     {
         return Err(());
@@ -1013,6 +1019,7 @@ pub(crate) fn apply_event_with_digest(
         | TaskEventV1::ResidentCandidateFixed(_)
         | TaskEventV1::ResidentVerificationFinished(_)
         | TaskEventV1::ResidentHandoffProgressed(_)
+        | TaskEventV1::ResidentBootCheckProgressed(_)
         | TaskEventV1::ResidentReviewWithdrawn
         | TaskEventV1::ResidentTaskExpired => return Err(invalid()),
         TaskEventV1::TaskAdmitted => {

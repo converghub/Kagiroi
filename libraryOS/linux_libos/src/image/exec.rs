@@ -6,10 +6,14 @@
 //! builds the new image itself in the Kernel's unpublished image of this
 //! process (652's own form: BEGIN, APPLY, FINISH, ABORT) with the loader
 //! core (`linux_libos::loader`): whole read-only and executable pages of a
-//! boot archive file by reference (MapFd), every other byte written, and
-//! this image's libOS and vDSO copied in. Then it leaves the hand-off note
+//! boot archive file by reference (MapFd), large private zero areas on demand
+//! (MapZero), the remaining pages filled and this image's libOS and vDSO
+//! copied in. Then it leaves the hand-off note
 //! (`eventfd::prepare_exec`) and asks the Kernel to swap to the new image
 //! (221's fixed form; a swap that cannot be done at once is asked again).
+//! An exec of a process with other threads goes on as Linux's does, alone and
+//! as the group's leader (`alone`). Once it is, a failure ends the process:
+//! no thread is left to return to.
 //! Only a failed exec returns, its unpublished image discarded. Linux's
 //! answers: the open's errors (ENOENT, ENOTDIR, ELOOP, ...), EACCES (not a
 //! regular file, no execute permission, a set-id file), ENOEXEC, ELOOP past
@@ -39,8 +43,8 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use abi::image_replacement::{
     BEGIN_SERVER_BUILT_V1, INITIAL_STACK_MAP_RW_V1, INITIAL_STACK_PAGES_V1, MAX_OWN_LAZY_SPANS_V1,
     MAX_OWN_MAP_FD_COPY_BYTES_V1, OP_ABORT_V1, OP_APPLY_IMAGE_BATCH_V1, OP_BEGIN_V1, OP_COMMIT_V1,
-    OP_FINISH_IMAGE_V1, OWN_MAP_FD_LAZY_END_V1, OWN_MAP_FD_LAZY_START_V1, SWAP_FORM_V1,
-    SWAP_RETRY_V1,
+    OP_FINISH_IMAGE_V1, OWN_MAP_FD_LAZY_END_V1, OWN_MAP_FD_LAZY_START_V1, SUCCESSION_FORM_V1,
+    SWAP_FORM_V1, SWAP_RETRY_V1,
 };
 use abi::self_resource_facts::{
     SELF_FACT_NETWORK_CANDIDATE_V1, SELF_RESOURCE_FACTS_BYTES_V1, SelfResourceFactsV1,
@@ -65,6 +69,8 @@ const NR_FSTAT: u64 = 80;
 const NR_GETRESUID: u64 = 148;
 const NR_GETRESGID: u64 = 150;
 const NR_GETGROUPS: u64 = 158;
+const NR_EXIT_GROUP: u64 = 94;
+const SIGKILL: u64 = 9;
 const AT_FDCWD: u64 = -100i64 as u64;
 const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 const AT_EMPTY_PATH: u64 = 0x1000;
@@ -79,6 +85,7 @@ const EINVAL: Errno = 22;
 const ENAMETOOLONG: Errno = 36;
 const ELOOP: Errno = 40;
 const ENOENT: Errno = 2;
+const ESTALE: Errno = abi::errno::ESTALE as Errno;
 /// Linux's first-line buffer of a script (`BINPRM_BUF_SIZE`).
 const HEAD: usize = 256;
 /// Linux follows five interpreter rewrites, then ELOOP.
@@ -305,8 +312,10 @@ fn server_built(nr: u64, path: u64, argv: u64, envp: u64, flags: u64) -> Option<
     let built = ask_build(begun as u64, given, argv, envp)
         == Some(abi::compat_connection::IMAGE_BUILD_ENDORSED_V1);
     let ret = built
-        .then(|| swap(None))
-        .filter(|rc| *rc != -(abi::errno::ESTALE as i64));
+        .then(|| swap_once(None))
+        // EBUSY: other threads run, and only an image of the process's own
+        // building goes on without them.
+        .filter(|rc| ![ESTALE, EBUSY].contains(&-*rc));
     // Only a failed exec returns.
     image(OP_ABORT_V1, 0, 0);
     ret
@@ -347,10 +356,42 @@ fn ask_build(ticket: u64, path: &[u8], argv: u64, envp: u64) -> Option<i64> {
     })
 }
 
-/// The finished image's swap: the hand-off note, then 221's fixed form
-/// until it is not refused for a moment. Returns only on failure.
+/// The finished image's swap. Refused because other threads of the process
+/// run, it is asked again without them. Returns only on failure.
 fn swap(view: Option<ChildView>) -> i64 {
-    let note = eventfd::prepare_exec(view);
+    let ret = swap_once(view);
+    if ret != -EBUSY || view.is_some() || !alone() {
+        return ret;
+    }
+    let ret = swap_once(view);
+    // Linux too ends a process whose exec fails past this point.
+    super::svc6(NR_EXIT_GROUP, 128 + SIGKILL, 0, 0, 0, 0, 0);
+    ret
+}
+
+/// Ask that the calling thread go on alone, as the leader of its group. No
+/// thread that ends may hold what the hand-off note reads, so those locks
+/// are held here meanwhile.
+fn alone() -> bool {
+    eventfd::hold();
+    super::epoll::hold();
+    super::pty::hold();
+    super::console::hold();
+    let ret = super::svc6_raw(NR_EXECVE, 0, 0, SUCCESSION_FORM_V1, 0, 0, 0);
+    super::console::free();
+    super::pty::free();
+    super::epoll::free();
+    eventfd::free();
+    ret == 0
+}
+
+/// The hand-off note, then 221's fixed form until it is not refused for a
+/// moment. Returns only on failure.
+fn swap_once(view: Option<ChildView>) -> i64 {
+    let staged = match eventfd::prepare_exec(view) {
+        Ok(staged) => staged,
+        Err(errno) => return errno,
+    };
     let ret = loop {
         let ret = super::svc6_raw(NR_EXECVE, 0, 0, SWAP_FORM_V1, 0, 0, 0);
         if ret != SWAP_RETRY_V1 {
@@ -359,8 +400,8 @@ fn swap(view: Option<ChildView>) -> i64 {
         super::yield_hint();
     };
     refusal::note(Site::ExecImage, OP_COMMIT_V1, ret, 0);
-    if note.is_some() {
-        eventfd::exec_failed(note, view);
+    if staged {
+        eventfd::exec_failed(view);
     }
     ret
 }
@@ -592,7 +633,7 @@ impl lc::Strings for Argv<'_> {
 struct Own<'a> {
     batch: Batch<'a>,
     files: [Option<i64>; 2],
-    /// Spans the Kernel keeps as references so far for this image.
+    /// File and zero spans the Kernel keeps for this image.
     lazy: usize,
 }
 
@@ -633,6 +674,18 @@ impl lc::Image for Own<'_> {
     }
     fn map_stack(&mut self, page: u64) -> Result<(), Errno> {
         self.push(|b| b.map(page, INITIAL_STACK_MAP_RW_V1))
+    }
+    fn map_zero(&mut self, pages: core::ops::Range<u64>) -> Result<bool, Errno> {
+        let len = pages.end.checked_sub(pages.start).ok_or(EIO)?;
+        if !abi::image_replacement::own_zero_range_v1(pages.start, len) {
+            return Err(EIO);
+        }
+        if self.lazy >= MAX_OWN_LAZY_SPANS_V1 {
+            return Ok(false);
+        }
+        self.push(|b| b.map_zero(pages.start, len))?;
+        self.lazy += 1;
+        Ok(true)
     }
     fn write(&mut self, address: u64, bytes: &[u8]) -> Result<(), Errno> {
         let mut done = 0;
@@ -820,6 +873,16 @@ fn carry_libos(own: &mut Own<'_>, vdso: Option<u64>) -> Result<(), Errno> {
         data.start,
         &linux_libos::LibosConfigV1::new(flags).to_bytes(),
     )?;
+    if let Some((at, bytes)) = super::recipe::exec_interval() {
+        if at < data.start
+            || at
+                .checked_add(bytes.len() as u64)
+                .is_none_or(|end| end > data.end)
+        {
+            return Err(EIO);
+        }
+        lc::Image::write(own, at, &bytes)?;
+    }
     for page in tramp.step_by(PAGE as usize) {
         lc::Image::map(own, page, PERM_R | PERM_W | PERM_X)?;
     }

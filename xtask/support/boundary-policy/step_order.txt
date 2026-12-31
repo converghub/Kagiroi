@@ -664,10 +664,32 @@ step crate::sched::arch::resume_cpu_time();
 file kernel/src/arch/aarch64/usermode/context.rs
 in pub(crate) fn park_core_for_revoked_current(
 why a core leaves an ended process, and its address space, before it goes idle
+step crate::proc::current_pid_for_core(core) != Some(pid)
 step save_user_context(pid, tf)
+step direct_dispatch_fail_stop();
+step park_core_with_saved_context(core);
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in pub(crate) fn retirement_safe_point_before_exception_return(
+why a new CPU may resume a selected thread only once the old CPU has saved and published its return
+step crate::sched::config::selection_excludes_core(current, core)
+step if !super::super::exception::withdraw_unexecuted_return(current) || !save_user_context(current, tf)
+step crate::sched::arch::wake_pid_with_outcome(current)
+step crate::sched::timer_wake_core::WakePublicationV1::Rejected(_)
+step park_core_with_saved_context(core);
+
+file kernel/src/arch/aarch64/usermode/context.rs
+in fn park_core_with_saved_context(
+why both exits clear the process and detach its address space before reporting quiescence and parking
 step crate::proc::clear_current_pid();
 step if !crate::arch::aarch64::paging::install_parked_ttbr0_for_idle_core() {
+step crate::sched::execution_retirement::record_current_core_quiescence()
 step crate::arch::aarch64::entry::arm_retirement_park(core)
+step crate::stop::stamp_progress(abi::stop_record::ProgressPhase::Idle, None);
+
+only park_core_with_saved_context
+why only the two checked paths that have already saved the outgoing execution may park it
+at 3 kernel/src/arch/aarch64/usermode/context.rs
 
 file kernel/src/arch/aarch64/usermode/context.rs
 in pub(crate) fn switch_after_current_retirement(

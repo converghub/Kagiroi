@@ -35,6 +35,9 @@ pub mod guest_build;
 pub mod host_ram;
 #[cfg(unix)]
 pub mod index;
+// Whether accepted Tasks' branches fit HEAD and one another, for the owner.
+#[cfg(unix)]
+pub mod integration;
 #[cfg(unix)]
 pub mod isolated;
 #[cfg(unix)]

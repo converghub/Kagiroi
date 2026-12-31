@@ -32,6 +32,8 @@ pub struct KeyDecoder {
     toggled: bool,
     /// Some hosts send the Tab of an Alt+Tab once more after it.
     suppress_tab: bool,
+    /// How often Alt went down until now.
+    alt_presses: u32,
 }
 
 impl KeyDecoder {
@@ -44,6 +46,7 @@ impl KeyDecoder {
             extended: false,
             toggled: false,
             suppress_tab: false,
+            alt_presses: 0,
         }
     }
 
@@ -51,15 +54,24 @@ impl KeyDecoder {
         self.held & HELD_SHIFT != 0
     }
 
-    const fn ctrl_held(&self) -> bool {
+    pub const fn ctrl_held(&self) -> bool {
         self.held & HELD_CTRL != 0
     }
 
-    const fn alt_held(&self) -> bool {
+    pub const fn alt_held(&self) -> bool {
         self.held & HELD_ALT != 0
     }
 
+    /// Which press of Alt this is, or the last one was: what was begun with
+    /// one press is over when another one came.
+    pub const fn alt_presses(&self) -> u32 {
+        self.alt_presses
+    }
+
     fn hold(&mut self, key: u8, down: bool) {
+        if key & HELD_ALT != 0 && down && !self.alt_held() {
+            self.alt_presses = self.alt_presses.wrapping_add(1);
+        }
         if down {
             self.held |= key;
         } else {
@@ -132,7 +144,11 @@ impl KeyDecoder {
             '\n' => return Some(KeyEvent::Enter),
             '\t' if self.alt_held() => {
                 self.suppress_tab = true;
-                return Some(KeyEvent::AltTab);
+                return Some(if self.shift_held() {
+                    KeyEvent::AltShiftTab
+                } else {
+                    KeyEvent::AltTab
+                });
             }
             '\t' if core::mem::take(&mut self.suppress_tab) => return None,
             '\t' => return Some(KeyEvent::Tab),

@@ -1,0 +1,150 @@
+#!/usr/bin/python3.11 -I
+"""Preview one local HTML document and select its text, links or structure."""
+from pathlib import Path
+import sys
+import tempfile
+from threading import Thread
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from reader import HEIGHT, LAYOUT, PREVIEW, VIEWS, WIDTH, render, toggle_example
+from kagi_gtk import *
+
+STYLE = """
+.badge { color: @tone; font-size: 13px; }
+.sheet { background: alpha(white, 0.05); border-radius: 12px; border: none; }
+.page { color: #f2eee3; font-size: 17px; padding: 19px 24px; }
+.sheet .title { color: mix(white, @tone, 0.55); font-weight: bold; font-size: 23px; padding: 20px 24px 0; }
+"""
+
+
+def build(window):
+    field = gtk_entry_new()
+    gtk_widget_set_hexpand(field, 1)
+    gtk_entry_set_placeholder_text(field, "/home の HTML ファイル、または <h1>…</h1> など".encode())
+    initial = " ".join(sys.argv[1:])
+    gtk_editable_set_text(field, initial.encode())
+    headline = label(css="title", left=True)
+    body = label(css="page", left=True)
+    for part in (headline, body):
+        gtk_label_set_selectable(part, 1)
+        gtk_label_set_wrap(part, 1)
+        gtk_label_set_wrap_mode(part, 2)
+        gtk_label_set_max_width_chars(part, 66)
+    status = label(css="soft small", left=True)
+    gtk_label_set_ellipsize(status, 2)
+    gtk_widget_set_hexpand(status, 1)
+    scroll = gtk_scrolled_window_new()
+    gtk_scrolled_window_set_policy(scroll, 2, 1)
+    image = gtk_picture_new()
+    gtk_picture_set_can_shrink(image, 1)
+    gtk_picture_set_content_fit(image, 1)
+    seen(image, False)
+    buttons = {}
+    current = ["本文"]
+
+    def preview(data):
+        try:
+            with tempfile.TemporaryDirectory(dir=HOME) as folder:
+                path = Path(folder) / "page.png"
+                path.write_bytes(data)
+                pixels = small_picture(path, WIDTH, HEIGHT)
+        except OSError:
+            return False
+        if not pixels:
+            return False
+        gtk_picture_set_pixbuf(image, pixels)
+        g_object_unref(pixels)
+        return True
+
+    def show_result(view, title, text, size):
+        pictured_page = isinstance(text, bytes)
+        if pictured_page and not preview(text):
+            title, text, size = "表示できません", "画像を開けません。本文を選んでください。", 0
+            pictured_page = False
+        seen(image, pictured_page)
+        seen(scroll, not pictured_page)
+        if pictured_page:
+            say(status, f"{title}   /   {WIDTH} × {HEIGHT}    日本語は「本文」で読めます")
+            return
+        if view == "本文" and size:
+            first, _, rest = text.partition("\n")
+            if rest.strip() and len(first) <= 45:
+                headline_text, text = first, rest.strip()
+            else:
+                headline_text = title
+        else:
+            headline_text = view if size else title
+        say(headline, headline_text)
+        say(body, text)
+        say(status, f"{title}   /   {size:,} B   /   {view}" if size else title)
+
+    # One callback per window. A new every() for each document would keep
+    # the callback and its page alive for as long as the window is open.
+    busy = False
+    result = []
+
+    @C.CFUNCTYPE(C.c_int, P)
+    def display(_):
+        nonlocal busy
+        try:
+            show_result(current[0], *result.pop())
+        finally:
+            busy = False
+            gtk_widget_set_sensitive(toolbar, 1)
+            gtk_widget_grab_focus(field)
+        return 0
+
+    def load(view=None):
+        nonlocal busy
+        if busy:
+            return
+        busy = True
+        if not view:
+            view = current[0]
+        current[0] = view
+        value = gtk_editable_get_text(field).decode()
+        for name, part in buttons.items():
+            change = gtk_widget_add_css_class if name == view else gtk_widget_remove_css_class
+            change(part, b"live")
+        say(status, "Assemblium で読み取り中…")
+        gtk_widget_set_sensitive(toolbar, 0)
+
+        def read():
+            try:
+                result.append(render(value, view))
+            finally:
+                if not result:
+                    result.append(("開けません", "処理が中断されました。", 0))
+                # GLib dispatches on the GTK thread, only when the page is ready.
+                g_timeout_add(0, C.cast(display, P), None)
+
+        Thread(target=read).start()
+
+    saved = ("", "本文")
+
+    def sample_label():
+        showing = gtk_editable_get_text(field) == LAYOUT.encode()
+        gtk_button_set_label(sample, ("元に戻す" if showing else "CSS 見本").encode())
+
+    def example():
+        nonlocal saved
+        value, view, saved = toggle_example(gtk_editable_get_text(field).decode(), current[0], saved)
+        gtk_editable_set_text(field, value.encode())
+        load(view)
+
+    for name in VIEWS:
+        buttons[name] = button(name, lambda name=name: load(name))
+    on(field, "activate", load)
+    sample = button("CSS 見本", example)
+    on(field, "changed", sample_label)
+    sample_label()
+    toolbar = box(box(field, button("開く", load, "main"), sample, down=False),
+                  box(*buttons.values(), down=False), gap=12)
+    gtk_scrolled_window_set_child(scroll, box(headline, body, gap=0))
+    page = box(toolbar, dressed(scroll, "sheet", grow=True), dressed(image, grow=True),
+               box(status, label("オフライン   /   外部通信なし", "badge"), down=False), css="pad", gap=14)
+    after(PREVIEW if initial == LAYOUT else "本文", load)
+    return page
+
+
+show("assemblium", "Assemblium  ·  HTML リーダー", build, 742, 540, STYLE, "#89d0e8")

@@ -507,4 +507,37 @@ def partial_write_never_publishes_a_terminal_name():
 
 check('published receipt is whole, single-linked, and never replaced', receipt_publication_preserves_existing_bytes_and_link_count)
 check('partial terminal JSON is never published', partial_write_never_publishes_a_terminal_name)
+
+def cpu_budget_is_in_mach_time_and_is_owner_only():
+    import struct
+    raw = bytes(16) + struct.pack('QQ', 18_000_000, 6_000_000)
+    ns['peak_cpu_ns'] = ns['cpu_ns'](raw, (125, 3))
+    ns['applied'] = {'cpu_seconds': 1}
+    assert ns['peak_cpu_ns'] == 1_000_000_000
+    assert not ns['cpu_exhausted']()
+    ns['watch_cpu'] = True
+    assert ns['cpu_exhausted']()
+    ns['peak_cpu_ns'] -= 1
+    assert not ns['cpu_exhausted']()
+    ns['watch_cpu'] = False
+
+
+def cpu_watch_never_lifts_an_inherited_limit():
+    resource = ns['resource']
+    ns['watch_cpu'] = True
+    ns['resource'] = types.SimpleNamespace(
+        RLIMIT_CPU=0, RLIMIT_FSIZE=1, RLIMIT_CORE=2, RLIMIT_NOFILE=3,
+        RLIM_INFINITY=-1, getrlimit=lambda kind: (1, 2))
+    try:
+        ns['apply_limits']()
+        raise AssertionError('a finite inherited timer must stop launch')
+    except OSError as e:
+        assert str(e) == 'owner_boot_inherited_cpu_limit'
+    finally:
+        ns['resource'] = resource
+        ns['watch_cpu'] = False
+
+
+check('the CPU threshold converts both counters and is opt-in', cpu_budget_is_in_mach_time_and_is_owner_only)
+check('the owner CPU watch refuses finite inherited limits', cpu_watch_never_lifts_an_inherited_limit)
 print('supervisor_tree checks passed: %d' % checks)

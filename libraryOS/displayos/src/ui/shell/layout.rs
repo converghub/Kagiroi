@@ -19,6 +19,8 @@ pub const SHELL_MIN_W: usize = 900;
 pub const SHELL_MIN_H: usize = 380;
 
 pub(super) const TOP_H: i32 = 40;
+/// The top bar's height, for what stands beside it above the windows.
+pub const SHELL_TOP_BAR_H: i32 = TOP_H;
 pub(super) const STATUS_H: i32 = 28;
 pub(super) const CARD_HEAD_H: i32 = 36;
 /// Width of the rail at the left edge.
@@ -181,6 +183,9 @@ pub struct ShellLayoutV1 {
     pub view: ShellViewV1,
     /// The city occupies the complete client. No saved panel or pane is changed.
     pub(crate) cinema: bool,
+    /// The shell is a desk (`with_desk`): a home under a dock, without the
+    /// rail, the column and the bottom bar.
+    pub desk: Option<super::home::ShellDeskV1>,
     /// The whole work area. Without panes `main` is all of it; with panes
     /// that show the terminal, `main` is the terminal's pane.
     pub area: ShellRect,
@@ -418,6 +423,19 @@ impl ShellLayoutV1 {
     /// True while the work area is split into panes.
     pub fn paned(&self) -> bool {
         self.panes[0].is_some()
+    }
+
+    /// Whether nothing but windows lies over the sea of a desk: at home, and
+    /// where one window takes the whole work area. That window covers the
+    /// sea once it is there; while it is on its way, or has not drawn itself
+    /// as large yet, an empty page would flash in its place.
+    pub(super) fn sea_lies_open(&self) -> bool {
+        self.desk.is_some()
+            && match self.view {
+                ShellViewV1::Home => true,
+                ShellViewV1::Tile => !self.paned(),
+                _ => false,
+            }
     }
 
     /// Where the window with this id stands as a tile: the pane that shows
@@ -666,7 +684,79 @@ impl ShellLayoutV1 {
             self.main = self.area;
             self.panes = [None; SHELL_MAX_PANES];
             self.dividers = [None; SHELL_MAX_PANES - 1];
+            // On a desk the settings and the system take no more than they
+            // fill: the sea shows around them.
+            let sheet = match view {
+                ShellViewV1::Settings => Some(super::settings::SHEET),
+                ShellViewV1::System | ShellViewV1::Processes => Some(super::system::SHEET),
+                _ => None,
+            };
+            if let Some((w, h)) = sheet.filter(|_| self.desk.is_some()) {
+                let (w, h) = (w.min(self.area.w), h.min(self.area.h));
+                self.main = ShellRect {
+                    x: self.area.x + (self.area.w - w) / 2,
+                    y: self.area.y + (self.area.h - h) / 2,
+                    w,
+                    h,
+                };
+            }
         }
+        self
+    }
+
+    /// The same surface as a desk: the top bar over the sky, and what a view
+    /// shows on a sheet between it and the dock. The composition's panels,
+    /// rail and tools are the bench's and stay as they are there. Before
+    /// `with_panes` and `with_view`, which lay out what the sheet holds.
+    pub fn with_desk(mut self, desk: Option<super::home::ShellDeskV1>) -> Self {
+        use super::home::ShellDockPlaceV1 as Place;
+        let Some(desk) = desk else {
+            return self;
+        };
+        if self.units.is_some() {
+            return self.through_units(|own| own.with_desk(Some(desk)));
+        }
+        let room = i32::from(desk.room);
+        let side = DESK_MARGIN;
+        let (left, right, bottom) = match desk.place {
+            Place::Bottom => (side, side, room.max(side)),
+            Place::Left => (room.max(side), side, side),
+            Place::Right => (side, room.max(side), side),
+        };
+        self.desk = Some(desk);
+        self.theme = self.theme.at_desk();
+        self.rail = ShellRect::EMPTY;
+        self.side = ShellRect::EMPTY;
+        self.panels = [None; SHELL_PANEL_KIND_COUNT];
+        self.tray = [None; SHELL_PANEL_KIND_COUNT];
+        self.trial = None;
+        // Its bar has signs of its own (`bar.rs`).
+        self.tools = [None; SHELL_TOOL_SLOTS];
+        // Without a bottom bar: cards rise from where the dock begins.
+        self.status = ShellRect {
+            x: 0,
+            y: self.h - bottom,
+            w: self.w,
+            h: 0,
+        };
+        self.area = ShellRect {
+            x: left,
+            y: TOP_H,
+            w: self.w - left - right,
+            h: self.h - TOP_H - bottom,
+        };
+        self.main = self.area;
+        self.term = self.term.and_then(|_| {
+            term_grid(
+                self.area,
+                TERM_HEAD_H,
+                self.theme.card_pad(),
+                TERM_INSET_BOTTOM,
+                self.cell.0,
+                self.cell.1,
+                16,
+            )
+        });
         self
     }
 
@@ -863,6 +953,8 @@ pub(super) fn panel_height(kind: ShellPanelKindV1, cfg: &ShellConfigV1) -> Optio
 /// The smallest pane a tile is given.
 const PANE_MIN_W: i32 = 200;
 const PANE_MIN_H: i32 = 140;
+/// Between a sheet on a desk and the edges of the surface.
+const DESK_MARGIN: i32 = 18;
 
 /// The terminal's text grid inside a work area, `top` below its upper edge
 /// and `inset` in from its sides: a whole number of cells, its top on a
@@ -979,23 +1071,16 @@ fn units_layout(
         cell_h.min(i32::MAX as usize) as i32,
     );
     let (pad, gap) = (cfg.theme.pad(), cfg.theme.gap());
-    let body_y = TOP_H + pad;
-    let body_bottom = h - STATUS_H - pad;
+    // The bars have no ground of their own: what stands in them keeps its
+    // distance to the cards already.
+    let (body_y, body_bottom) = (TOP_H, h - STATUS_H);
     let side_w = side_width(w, cfg.theme.side_percent);
     // The rail takes its width from the left; everything else moves over.
-    let left = if cfg.rail { RAIL_W } else { 0 };
+    let left = if cfg.rail { RAIL_W } else { pad };
     let (main_x, main_w, side_x) = match cfg.side {
-        ShellSideV1::Right => (
-            left + pad,
-            w - left - pad * 2 - side_w - gap,
-            w - pad - side_w,
-        ),
-        ShellSideV1::Left => (
-            left + pad + side_w + gap,
-            w - left - pad * 2 - side_w - gap,
-            left + pad,
-        ),
-        ShellSideV1::Hidden => (left + pad, w - left - pad * 2, 0),
+        ShellSideV1::Right => (left, w - left - pad - side_w - gap, w - pad - side_w),
+        ShellSideV1::Left => (left + side_w + gap, w - left - pad - side_w - gap, left),
+        ShellSideV1::Hidden => (left, w - left - pad, 0),
     };
     let main = ShellRect {
         x: main_x,
@@ -1071,6 +1156,7 @@ fn units_layout(
         w,
         h,
         cinema: false,
+        desk: None,
         top: ShellRect {
             x: 0,
             y: 0,
@@ -1104,7 +1190,7 @@ fn units_layout(
         rail: ShellRect {
             x: 0,
             y: TOP_H,
-            w: left,
+            w: if cfg.rail { RAIL_W } else { 0 },
             h: h - TOP_H - STATUS_H,
         },
         view: ShellViewV1::Terminal,

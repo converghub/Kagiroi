@@ -57,11 +57,13 @@ fn run_target_start_for_profile(args: &TargetStartArgs, profile: AutogenesisProf
         Err(err) => {
             let reason = persistent_target_typed_start_failure(&err)
                 .unwrap_or_else(|| classify_persistent_target_failure(&err.to_string()));
+            let diagnostic = ownership.failure_diagnostic();
             let cleanup = ownership.cleanup_failure(reason);
             let session = json!({
                 "schema": "kagiroi.autogenesis.persistent_reactor_target.v1",
                 "run_id": run_id,
                 "parent_cycle_id": ownership.parent_cycle_id,
+                "build_source_generation": ownership.build_source_generation,
                 "pid": ownership.pid,
                 "process_start_identity": ownership.process_start_identity(),
                 "run_process_identity": ownership.run_process_identity(),
@@ -81,6 +83,7 @@ fn run_target_start_for_profile(args: &TargetStartArgs, profile: AutogenesisProf
                 "error": format!("{err:#}"),
                 "error_chain": persistent_target_error_chain(&err),
                 "raw_kernel_image_step": persistent_target_raw_kernel_image_step_failure_record(&err),
+                "start_failure_diagnostic": diagnostic,
                 "start_failure_cleanup": cleanup,
             });
             let baseline_receipt = json!({
@@ -107,6 +110,7 @@ fn run_target_start_for_profile(args: &TargetStartArgs, profile: AutogenesisProf
         target_start_requires_unready_cleanup(live_verified, child_guard.is_some());
     if local_readiness_rejected && failure_cleanup.is_none() {
         drop(child_guard.take());
+        let diagnostic = ownership.failure_diagnostic();
         let cleanup = ownership.cleanup_failure(&lifecycle_reason);
         live_verified = false;
         if let Some(object) = session.as_object_mut() {
@@ -114,6 +118,7 @@ fn run_target_start_for_profile(args: &TargetStartArgs, profile: AutogenesisProf
             object.insert("qmp_connected".to_string(), json!(false));
             object.insert("acceptance_eligible".to_string(), json!(false));
             object.insert("fast_path_acceptance_eligible".to_string(), json!(false));
+            object.insert("start_failure_diagnostic".to_string(), diagnostic);
             object.insert("start_failure_cleanup".to_string(), cleanup.clone());
         }
         if let Some(object) = baseline_receipt.as_object_mut() {
@@ -356,6 +361,11 @@ struct TargetStartOwnership {
     intent_identity: Value,
     session_identity: Option<Value>,
     resources: Vec<TargetStartOwnedResource>,
+    #[cfg(unix)]
+    serial_log: Option<fs::File>,
+    publication_failure: Value,
+    cpu_snapshot: Option<Result<Value>>,
+    build_source_generation: Option<String>,
     pid: Option<u32>,
     os_process_start_identity: Option<String>,
     cleanup_armed: bool,
@@ -444,6 +454,11 @@ impl TargetStartOwnership {
             intent_identity,
             session_identity: None,
             resources: Vec::new(),
+            #[cfg(unix)]
+            serial_log: None,
+            publication_failure: Value::Null,
+            cpu_snapshot: None,
+            build_source_generation: None,
             pid: None,
             os_process_start_identity: None,
             cleanup_armed: true,
@@ -544,6 +559,36 @@ impl TargetStartOwnership {
                 })
             })
             .collect()
+    }
+
+    /// Collected only on a failed start, before exact cleanup removes the
+    /// log. Neither a missing diagnostic nor a successful pause is a verdict.
+    fn failure_diagnostic(&self) -> Value {
+        #[cfg(unix)]
+        let serial = self.serial_log.as_ref().and_then(|file| {
+            let log = self.resources.iter().find(|r| r.kind == "serial_log")?;
+            super::target_runtime::target_serial_tail(file, &log.path, &log.creation_identity)
+        });
+        #[cfg(not(unix))]
+        let serial: Option<(u64, String)> = None;
+        let (serial_bytes, serial_tail) = serial.unzip();
+        let (cpu_snapshot, cpu_snapshot_error) = match &self.cpu_snapshot {
+            Some(Ok(snapshot)) => (Some(snapshot), None),
+            Some(Err(_)) => (None, Some("QMP_REGISTER_SNAPSHOT_FAILED")),
+            None => (None, None),
+        };
+        json!({
+            "schema": "kagiroi.autogenesis.target_start_failure_diagnostic.v1",
+            "run_id": self.run_id,
+            "role": DIAGNOSTIC_ROLE,
+            "acceptance_eligible": false,
+            "release_proof": false,
+            "serial_bytes": serial_bytes,
+            "serial_tail": serial_tail,
+            "export_publication": self.publication_failure,
+            "cpu_snapshot": cpu_snapshot,
+            "cpu_snapshot_error": cpu_snapshot_error,
+        })
     }
 
     fn cleanup_failure(&mut self, reason: &str) -> Value {
@@ -681,6 +726,7 @@ impl Drop for TargetStartOwnership {
         if !self.cleanup_armed {
             return;
         }
+        let diagnostic = self.failure_diagnostic();
         let cleanup = self.cleanup_failure("TARGET_START_ABORTED_BEFORE_COMMIT");
         let session_path = self
             .intent_path
@@ -692,6 +738,7 @@ impl Drop for TargetStartOwnership {
                 "schema": "kagiroi.autogenesis.persistent_reactor_target.v1",
                 "run_id": self.run_id,
                 "parent_cycle_id": self.parent_cycle_id,
+                "build_source_generation": self.build_source_generation,
                 "pid": self.pid,
                 "process_start_identity": self.process_start_identity(),
                 "run_process_identity": self.run_process_identity(),
@@ -711,6 +758,9 @@ impl Drop for TargetStartOwnership {
                 object.insert("qmp_connected".to_string(), json!(false));
                 object.insert("acceptance_eligible".to_string(), json!(false));
                 object.insert("fast_path_acceptance_eligible".to_string(), json!(false));
+                object
+                    .entry("start_failure_diagnostic")
+                    .or_insert(diagnostic);
                 object.insert("start_failure_cleanup".to_string(), cleanup.clone());
             }
             if let Some(identity) = self.session_identity.as_ref() {
@@ -839,7 +889,7 @@ fn start_persistent_target(
     let stderr_path = args.artifact_dir.join("target-qemu-stderr.log");
     // Bind the target to the source it is built from; read before the build
     // so an edit during the build cannot be attributed to this image.
-    let build_source_generation = super::target_runtime::current_source_generation();
+    ownership.build_source_generation = super::target_runtime::current_source_generation();
     let super::target_runtime::PreparedAutogenesisKernelImage {
         path: kernel_path,
         hello_inputs: hello_hotload_inputs,
@@ -916,7 +966,7 @@ fn start_persistent_target(
         &args.artifact_dir,
         run_id,
         &qemu_args,
-        build_source_generation.as_deref(),
+        ownership.build_source_generation.as_deref(),
     )?;
     let child = match command.spawn() {
         Ok(child) => child,
@@ -950,7 +1000,12 @@ fn start_persistent_target(
         return Err(err).context("PERSISTENT_TARGET_HOST_ADMISSION_BIND_FAILED");
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    serial.start_diagnostic_drain(serial_log)?;
+    {
+        // Keep the created file without changing QEMU's inherited descriptors.
+        // Lost diagnostics cannot block an otherwise valid start.
+        ownership.serial_log = serial_log.try_clone().ok();
+        serial.start_diagnostic_drain(serial_log)?;
+    }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     drop(serial_log);
     let pid = child_guard.pid();
@@ -1011,6 +1066,7 @@ fn start_persistent_target(
                 backend_path: &host_ram_backend_path,
                 backend_len: autogenesis_host_ram_backend_size_bytes(),
             },
+            &mut ownership.publication_failure,
         )?
     };
     #[cfg(not(unix))]
@@ -1071,7 +1127,7 @@ fn start_persistent_target(
         "kernel_image": path_str(&kernel_path),
         "raw_kernel_image_step": raw_kernel_image_step,
         "hello_hotload_inputs": hello_hotload_inputs,
-        "build_source_generation": build_source_generation,
+        "build_source_generation": ownership.build_source_generation,
         "serial_log": path_str(&serial_path),
         "serial_input": {
             "contract": "exact_primary_serial_socketpair",
@@ -1124,6 +1180,12 @@ fn start_persistent_target(
     }
     if !process_is_live(pid) {
         bail!("PERSISTENT_TARGET_PROCESS_EXITED_AFTER_BASELINE_ATTEMPT:{pid}");
+    }
+    // The receipt has already failed and the guard will reap this QEMU.
+    // Do not stop the guest or issue any extra QMP requests on success.
+    #[cfg(unix)]
+    if !target_start_fast_path_accepted {
+        ownership.cpu_snapshot = Some(conn.capture_target_failure_cpus());
     }
     Ok(PersistentTargetStart {
         session,
@@ -2369,6 +2431,95 @@ mod target_start_ownership_tests {
         assert!(target_start_requires_unready_cleanup(false, true));
         assert!(!target_start_requires_unready_cleanup(true, true));
         assert!(!target_start_requires_unready_cleanup(false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn target_start_failure_keeps_bounded_serial_after_cleanup_without_authority() -> Result<()> {
+        use std::io::{Seek as _, Write as _};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("target-serial.log");
+        let mut owner = TargetStartOwnership::establish(dir.path(), "failed-start")?;
+        assert!(owner.failure_diagnostic()["serial_bytes"].is_null());
+        let (mut log, _) = super::super::target_runtime::prepare_target_log_file(
+            &path,
+            "serial_log",
+            |path, identity| owner.record_identity("serial_log", path, identity),
+        )?;
+        owner.serial_log = Some(log.try_clone()?);
+        let empty = owner.failure_diagnostic();
+        assert_eq!(empty["serial_bytes"], 0);
+        assert_eq!(empty["serial_tail"], "");
+        assert!(empty["export_publication"].is_null());
+        log.write_all(&[b'a'; 9000])?;
+        assert_eq!(owner.failure_diagnostic()["serial_tail"], "a".repeat(8192));
+        assert_eq!(log.stream_position()?, 9000);
+        log.write_all(b"\xffdone")?;
+        drop(log);
+        owner.build_source_generation = Some("generation-before-start".into());
+        owner.publication_failure = json!("unpublished");
+        owner.cpu_snapshot = Some(Err(anyhow::anyhow!("unavailable")));
+        drop(owner);
+
+        assert!(!path.exists());
+        let session = read_json(&dir.path().join("target-session.json"))?;
+        assert_eq!(
+            session["build_source_generation"],
+            "generation-before-start"
+        );
+        let diagnostic = &session["start_failure_diagnostic"];
+        assert_eq!(diagnostic["run_id"], session["run_id"]);
+        assert_eq!(diagnostic["role"], "diagnostic_fallback");
+        assert_eq!(diagnostic["acceptance_eligible"], false);
+        assert_eq!(diagnostic["release_proof"], false);
+        assert_eq!(diagnostic["serial_bytes"], 9005);
+        let text = diagnostic["serial_tail"].as_str().unwrap();
+        assert_eq!(text.len(), 8192);
+        assert!(text.ends_with("\u{fffd}done"));
+        assert_eq!(diagnostic["export_publication"], "unpublished");
+        assert!(diagnostic["cpu_snapshot"].is_null());
+        assert_eq!(
+            diagnostic["cpu_snapshot_error"],
+            "QMP_REGISTER_SNAPSHOT_FAILED"
+        );
+        assert_eq!(
+            session["blocking_reason"],
+            "TARGET_START_ABORTED_BEFORE_COMMIT"
+        );
+        assert_eq!(
+            session["start_failure_cleanup"]["acceptance_eligible"],
+            true
+        );
+        assert!(!target_start_fast_path_acceptance_eligible(&session));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn target_start_failure_does_not_read_or_remove_replaced_serial() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("target-serial.log");
+        let mut owner = TargetStartOwnership::establish(dir.path(), "replaced-serial")?;
+        let (log, _) = super::super::target_runtime::prepare_target_log_file(
+            &path,
+            "serial_log",
+            |path, identity| owner.record_identity("serial_log", path, identity),
+        )?;
+        owner.serial_log = Some(log);
+        fs::rename(&path, dir.path().join("original.log"))?;
+        fs::write(&path, b"replacement")?;
+        drop(owner);
+        let session = read_json(&dir.path().join("target-session.json"))?;
+        let diagnostic = &session["start_failure_diagnostic"];
+        assert!(diagnostic["serial_bytes"].is_null());
+        assert!(diagnostic["serial_tail"].is_null());
+        assert_eq!(
+            session["start_failure_cleanup"]["acceptance_eligible"],
+            false
+        );
+        assert_eq!(fs::read(path)?, b"replacement");
+        Ok(())
     }
 
     #[test]

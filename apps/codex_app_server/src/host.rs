@@ -12,8 +12,8 @@ use kagiroi_task_runtime::maintenance_budget::{MaintenanceBudget, MaintenanceLim
 use kagiroi_task_runtime::model::TaskEventV1;
 use kagiroi_task_runtime::model::{
     AgentAdapterV1, CreateTaskRequestV1, MAX_PROPOSAL_DIFF_BYTES, MAX_REQUEST_BYTES, TaskError,
-    TaskSnapshotV1, TaskState, TaskWorkV1, UnreadableClass, task_id_for_request,
-    validate_request_at,
+    TaskSnapshotV1, TaskState, TaskWorkV1, UnreadableClass, VerificationProfileV1,
+    task_id_for_request, validate_request_at,
 };
 use kagiroi_task_runtime::presence;
 use kagiroi_task_runtime::resident;
@@ -370,7 +370,7 @@ mod maintenance {
         }
 
         #[test]
-        fn status_writer_rejects_root_replacement_and_unsafe_modes() {
+        fn outside_isolation_status_writer_rejects_root_replacement_and_unsafe_modes() {
             use std::os::unix::fs::PermissionsExt;
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().join("root");
@@ -525,7 +525,7 @@ mod maintenance {
         }
 
         #[test]
-        fn status_writer_write_failure_preserves_cursor_and_retries() {
+        fn outside_isolation_status_writer_write_failure_preserves_cursor_and_retries() {
             for (operation, error) in [
                 (StatusOperation::Write, "maintenance_status_write"),
                 (StatusOperation::FileSync, "maintenance_status_sync"),
@@ -540,7 +540,8 @@ mod maintenance {
         }
 
         #[test]
-        fn status_writer_never_follows_target_symlink_and_keeps_failed_temporary() {
+        fn outside_isolation_status_writer_never_follows_target_symlink_and_keeps_failed_temporary()
+        {
             let temp = tempfile::tempdir().unwrap();
             let path = status_directory(temp.path());
             let outside = temp.path().join("outside.json");
@@ -570,7 +571,7 @@ mod maintenance {
         }
 
         #[test]
-        fn status_handoff_is_bound_to_the_existing_store_before_first_publish() {
+        fn outside_isolation_status_handoff_is_bound_to_the_existing_store_before_first_publish() {
             use kagiroi_task_runtime::FileTaskStore;
             let temp = tempfile::tempdir().unwrap();
             let root = std::fs::canonicalize(temp.path()).unwrap();
@@ -611,7 +612,7 @@ mod maintenance {
         }
 
         #[test]
-        fn status_handoff_rejects_a_valid_directory_from_a_different_store() {
+        fn outside_isolation_status_handoff_rejects_a_valid_directory_from_a_different_store() {
             use kagiroi_task_runtime::FileTaskStore;
             let temp = tempfile::tempdir().unwrap();
             let root = std::fs::canonicalize(temp.path()).unwrap();
@@ -924,6 +925,8 @@ mod maintenance {
     }
 }
 
+use kagiroi_task_runtime::host_ram::{self, RunLimits};
+use kagiroi_task_runtime::integration::{self, shell_word};
 use kagiroi_task_runtime::storage::StorageBudget;
 use kagiroi_task_runtime::store::FileTaskStore;
 use maintenance::MaintenanceWorker;
@@ -1041,23 +1044,6 @@ fn failure_sentence(
     }
 }
 
-/// One word of a shell line, quoted where it needs to be.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b'_' | b'-' | b'.' | b'/' | b':' | b'=' | b'@' | b'%' | b'+'
-                )
-        });
-    if plain {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
-}
-
 /// The line `scripts/kagiroi_workbench.py` would start this server with, from
 /// this process's own configuration; a secret only as the path of its file.
 fn start_hint(config: &HostServerConfig, placement: Option<&Path>, cwd: Option<&Path>) -> Value {
@@ -1089,6 +1075,9 @@ fn start_hint(config: &HostServerConfig, placement: Option<&Path>, cwd: Option<&
         "--minutes",
         config.max_wall_time_ms.div_ceil(60_000).max(1).to_string(),
     );
+    if let Some(runs) = config.max_parallel_runs {
+        option("--max-parallel-runs", runs.to_string());
+    }
     if let Some(url) = &config.resident_public_url {
         option("--public-url", url.clone());
     }
@@ -1271,6 +1260,15 @@ pub struct HostServerConfig {
     /// off: no Task and no resident starts it. The server checks the file's
     /// owner and mode and never reads the key.
     pub claude_api_key_file: Option<PathBuf>,
+    /// The most heavy runs held side by side, 1 up to what this Mac's RAM
+    /// ledger admits. Unset, that is the limit. The runs the ledger does not
+    /// account keep their own smaller cap either way ([`RunLimits`]).
+    pub max_parallel_runs: Option<usize>,
+}
+
+/// What this Mac holds side by side, whatever the start line asks for.
+fn host_run_limits() -> RunLimits {
+    RunLimits::of(&Default::default(), host_ram::host_memory_bytes())
 }
 
 impl HostServerConfig {
@@ -1290,6 +1288,9 @@ impl HostServerConfig {
             // find the account's Rustup proxies under it (#195).
             lane_cargo_bin: None,
             host_ram: Default::default(),
+            run_limits: self
+                .max_parallel_runs
+                .map_or_else(host_run_limits, |runs| host_run_limits().at_most(runs)),
             // The host server never requests verification reuse (#195): a
             // Task it dispatches verifies in full.
             gate_reuse: None,
@@ -1347,6 +1348,12 @@ impl HostServerConfig {
             || !(1..=3_600_000).contains(&self.max_wall_time_ms)
         {
             return Err("server_budget_invalid".into());
+        }
+        if self
+            .max_parallel_runs
+            .is_some_and(|runs| !(1..=host_run_limits().total).contains(&runs))
+        {
+            return Err("invalid_parallel_runs".into());
         }
         self.storage.validate()?;
         canonical_directory(&self.repository)?;
@@ -1446,6 +1453,8 @@ pub struct HostApi {
     /// The owner's candidate views last computed, by Task and candidate head
     /// (a saved manifest's digest decides the view; the base never changes).
     candidate_views: Mutex<Vec<(String, String, Value)>>,
+    /// Whether the accepted branches fit HEAD and one another, last checked.
+    integration: integration::IntegrationViews,
     /// How this server was started, as a line to start the next one with;
     /// null where `serve` did not start it.
     start_hint: Value,
@@ -1595,6 +1604,7 @@ impl HostApi {
             admission: Mutex::new(Value::Null),
             presence: owner_presence,
             resident,
+            integration: Default::default(),
             candidate_views: Mutex::new(Vec::new()),
             start_hint: Value::Null,
         })
@@ -1957,6 +1967,8 @@ impl HostApi {
             // Whether approvals need the owner's passkey and whether one is
             // registered (#445); GET /owner/presence has the details.
             caps["owner_presence"] = self.presence.summary();
+            caps["verification_scope"] = runner::verification_scope();
+            caps["verification_preview"] = Value::Bool(true);
             caps["verification_profiles"] = json!([
                 {"profile": "rust_cargo_test", "available": self.agent["available"] == true || self.claude["available"] == true},
                 runner::canonical_profile(&self.runner),
@@ -1974,6 +1986,9 @@ impl HostApi {
                     "limits": {
                         "max_request_body_bytes": MAX_BODY_BYTES,
                         "max_proposal_diff_bytes": MAX_PROPOSAL_DIFF_BYTES,
+                        "max_parallel_runs": self.runner.run_limits.total,
+                        "max_parallel_runs_outside_ram_ledger":
+                            self.runner.run_limits.outside_ledger,
                     },
                     // The same installation, runtime, generation and target
                     // nonce the residents' description shows (#448, A01).
@@ -2030,6 +2045,37 @@ impl HostApi {
                 "POST" if query.is_empty() => self.submit(&request.body),
                 "POST" => HttpResponse::error(400, "unexpected_query"),
                 "GET" => self.list(query),
+                _ => HttpResponse::error(405, "method_not_allowed"),
+            };
+        }
+        if path == "/verification-preview" {
+            if request.method != "POST" {
+                return HttpResponse::error(405, "method_not_allowed");
+            }
+            if !query.is_empty() {
+                return HttpResponse::error(400, "unexpected_query");
+            }
+            let Some(paths) = strict_json(&request.body)
+                .ok()
+                .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
+            else {
+                return HttpResponse::error(400, "invalid_scope");
+            };
+            return match self
+                .integration
+                .verification_preview(&self.repository, &paths)
+            {
+                Ok(preview) => HttpResponse::json(200, json!({"ok": true, "preview": preview})),
+                Err("invalid_scope") => HttpResponse::error(400, "invalid_scope"),
+                Err(reason) => {
+                    HttpResponse::json(200, json!({"ok": true, "preview": null, "reason": reason}))
+                }
+            };
+        }
+        if path == "/integration" {
+            return match request.method.as_str() {
+                "GET" if query.is_empty() => self.integration(),
+                "GET" => HttpResponse::error(400, "unexpected_query"),
                 _ => HttpResponse::error(405, "method_not_allowed"),
             };
         }
@@ -2323,6 +2369,40 @@ impl HostApi {
         }
     }
 
+    /// `GET /integration`: how the accepted branches of this repository fit
+    /// HEAD and one another, and which open Tasks may write the same place.
+    /// The projection is only read to copy what the check needs: no git runs
+    /// while it is locked.
+    fn integration(&self) -> HttpResponse {
+        if let Err(error) = self.refresh_index() {
+            return HttpResponse::error(503, error.code());
+        }
+        let (mut accepted, mut open, mut unread) = (Vec::new(), Vec::new(), 0);
+        for entry in self.index().tasks() {
+            let Some(task) = entry
+                .snapshot
+                .as_deref()
+                .filter(|_| entry.integrity == RecordIntegrity::Verified)
+            else {
+                unread += 1;
+                continue;
+            };
+            if Path::new(&task.request.source.repository) == self.repository {
+                accepted.extend(integration::AcceptedBranch::of(
+                    task,
+                    entry.changed_at_unix_ms(),
+                ));
+                open.extend(integration::OpenScope::of(task));
+            }
+        }
+        let mut view = self
+            .integration
+            .view(&self.store, &self.repository, accepted);
+        view["overlaps"] = integration::overlaps(&open);
+        view["unverifiable_records"] = json!(unread);
+        HttpResponse::json(200, json!({"ok": true, "integration": view}))
+    }
+
     fn list(&self, query: &str) -> HttpResponse {
         let since = if query.is_empty() {
             None
@@ -2586,6 +2666,7 @@ impl HostApi {
                        // Accepted runs that wait for a generation with
                        // enough time (#446).
                        "resident_start_holds": resident_start_holds(&task, &self.runner),
+                       "boot_check_hold": boot_check_hold(&task, &self.runner),
                        // When this run accepted an operation, by event
                        // sequence; events themselves hold no time (H8).
                        "observed_at": self.observed_at(task_id),
@@ -2783,9 +2864,67 @@ impl Drop for DispatchService {
     }
 }
 
+/// Which of the dispatcher's bounds a dispatch counts toward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunKind {
+    /// A submitted external resident Task's admission: its record only.
+    Admission,
+    /// An approved Task's branch, written into the owner's repository.
+    Reflection,
+    /// A run whose heavy stages each take their memory from the host RAM
+    /// ledger: a resident's `kagiroi_development_cycle` verification, and a
+    /// boot check the owner allowed.
+    InLedger,
+    /// A run with processes the ledger does not account: an agent, a
+    /// consultation, `cargo test` or a proposal's own verification.
+    OutsideLedger,
+}
+
+impl RunKind {
+    fn of((key, task, reflection): &Candidate<'_>) -> Self {
+        if *reflection {
+            return Self::Reflection;
+        }
+        let TaskWorkV1::ExternalResident { profile, .. } = &task.request.work else {
+            return Self::OutsideLedger;
+        };
+        if key.starts_with(BOOT_CHECK_KEY) {
+            return Self::InLedger;
+        }
+        let Some(operation_id) = key.strip_prefix("rop:") else {
+            return Self::Admission;
+        };
+        let validates = task
+            .external
+            .as_ref()
+            .and_then(|state| state.operation(operation_id))
+            .is_some_and(|entry| entry.operation == resident::OperationKindV1::Validate);
+        if validates && *profile == VerificationProfileV1::KagiroiDevelopmentCycle {
+            Self::InLedger
+        } else {
+            Self::OutsideLedger
+        }
+    }
+
+    /// Whether one more of this kind may start beside `running`. The two that
+    /// run nothing heavy go one at a time beside the runs: two reflections
+    /// never write the owner's repository at once.
+    fn has_room(self, running: &[Self], limits: RunLimits) -> bool {
+        let count = |kind| running.iter().filter(|other| **other == kind).count();
+        let outside = count(Self::OutsideLedger);
+        let heavy = outside + count(Self::InLedger);
+        match self {
+            Self::Admission | Self::Reflection => count(self) == 0,
+            Self::InLedger => heavy < limits.total,
+            Self::OutsideLedger => heavy < limits.total && outside < limits.outside_ledger,
+        }
+    }
+}
+
 struct DispatchWorker {
     task_id: String,
     key: String,
+    kind: RunKind,
     handle: JoinHandle<Result<runner::DispatchOutcome, TaskError>>,
     /// Whether the dispatched Task is an external resident one, as its
     /// snapshot said at dispatch: the end of a server never cancels it,
@@ -2794,8 +2933,13 @@ struct DispatchWorker {
 }
 
 struct Dispatcher {
-    worker: Option<DispatchWorker>,
+    /// What runs now: at most one per Task, bounded by [`RunKind::has_room`].
+    workers: Vec<DispatchWorker>,
     dispatched: HashSet<String>,
+    /// Keys whose last attempt did not start (a lock held, storage not
+    /// admitted). They come after the others until something else started, so
+    /// one that cannot start does not keep taking the turn of the rest.
+    deferred: HashSet<String>,
     last_scan: Option<Instant>,
     /// When the dispatcher's own work on an external resident Task failed.
     resident_retry: RetryPacing,
@@ -2903,8 +3047,9 @@ impl Dispatcher {
 
     fn new() -> Self {
         Self {
-            worker: None,
+            workers: Vec::new(),
             dispatched: HashSet::new(),
+            deferred: HashSet::new(),
             last_scan: None,
             resident_retry: RetryPacing::default(),
         }
@@ -2919,26 +3064,28 @@ impl Dispatcher {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| worker.handle.is_finished())
-        {
-            let worker = self.worker.take().expect("checked worker");
-            let outcome = worker
-                .handle
-                .join()
-                .map_err(|_| "task_worker_panicked".to_string())?;
-            // Only an explicit pre-execution outcome permits another attempt.
-            // Preserve the actual key, including reflect:{id}; errors after
-            // entry and unknown effects never become retries based on state.
-            if matches!(outcome, Ok(runner::DispatchOutcome::NotStarted(_))) {
-                self.dispatched.remove(&worker.key);
-                // Contention retries use the regular scan cadence, rather than
-                // spinning new threads while another owner holds the lease.
-            } else {
-                api.dispatch_hint.store(true, Ordering::SeqCst);
+        let (finished, running) = std::mem::take(&mut self.workers)
+            .into_iter()
+            .partition(|worker| worker.handle.is_finished());
+        self.workers = running;
+        let mut panicked = false;
+        for worker in finished {
+            match worker.handle.join() {
+                // Only an explicit pre-execution outcome permits another attempt.
+                // Preserve the actual key, including reflect:{id}; errors after
+                // entry and unknown effects never become retries based on state.
+                Ok(Ok(runner::DispatchOutcome::NotStarted(_))) => {
+                    self.dispatched.remove(&worker.key);
+                    self.deferred.insert(worker.key);
+                    // Contention retries use the regular scan cadence, rather than
+                    // spinning new threads while another owner holds the lease.
+                }
+                Ok(_) => api.dispatch_hint.store(true, Ordering::SeqCst),
+                Err(_) => panicked = true,
             }
+        }
+        if panicked {
+            return Err("task_worker_panicked".into());
         }
         let hinted = api.dispatch_hint.swap(false, Ordering::SeqCst);
         if !hinted
@@ -2950,13 +3097,11 @@ impl Dispatcher {
         }
         self.last_scan = Some(Instant::now());
         // External resident Tasks' ending work runs on every scan, also while
-        // a worker runs: it is never queued behind a long run (#447 review).
+        // workers run: it is never queued behind a long run (#447 review).
         self.resident_work(api)?;
-        if self.worker.is_some() {
-            return Ok(());
-        }
         // A cancellation that arrived while no step ran and no runner owned the
-        // Task (an approved Task waiting for its reflection) is ended here.
+        // Task (an approved Task waiting for its reflection) is ended here; one
+        // a worker owns is left to it (its run lock is held).
         // External resident Tasks are handled by `resident_work`.
         let stranded: Vec<String> = {
             api.refresh_index().map_err(|err| err.code().to_string())?;
@@ -2978,16 +3123,41 @@ impl Dispatcher {
         for id in stranded {
             let _ = runner::finalize_cancelled(&api.store, &id);
         }
-        let (next, waiting) = {
-            api.refresh_index().map_err(|err| err.code().to_string())?;
-            let index = api.index();
-            let candidates = index.tasks().filter_map(|entry| {
+        api.refresh_index().map_err(|err| err.code().to_string())?;
+        while !stop.load(Ordering::SeqCst) {
+            let (next, waiting) = self.next(api);
+            if let Some(waiting) = waiting {
+                api.set_waiting(waiting);
+            }
+            let Some(next) = next else {
+                break;
+            };
+            self.start(api, next, stop);
+        }
+        Ok(())
+    }
+
+    /// What starts next beside the workers there are, and what the list says
+    /// is waiting ([`pick_next`]): the oldest work of a Task none of them
+    /// runs, by when its record says it was accepted (a run) or last changed
+    /// (a submission, an approval).
+    fn next(&self, api: &HostApi) -> (Option<Dispatch>, Option<Value>) {
+        let running: Vec<RunKind> = self.workers.iter().map(|worker| worker.kind).collect();
+        let index = api.index();
+        let mut candidates: Vec<_> = index
+            .tasks()
+            .filter_map(|entry| {
                 let task = entry.snapshot.as_deref()?;
                 if entry.integrity != RecordIntegrity::Verified
                     || Path::new(&task.request.source.repository) != api.repository
+                    || self
+                        .workers
+                        .iter()
+                        .any(|worker| worker.task_id == task.task_id)
                 {
                     return None;
                 }
+                let mut since = entry.changed_at_unix_ms();
                 let approved =
                     runner::reflection_ready(task) && api.reflection_hold(task).is_none();
                 let key = if task.state == TaskState::Submitted {
@@ -2997,73 +3167,84 @@ impl Dispatcher {
                 } else if let Some(operation_id) = resident_run(task, &api.runner) {
                     // An accepted resident run (#447), started here, never
                     // by its request.
+                    since = resident::run_accepted_at_unix_ms(task, operation_id).unwrap_or(since);
                     format!("rop:{operation_id}")
+                } else if let Some(key) = boot_check_key(task, &api.runner) {
+                    key
                 } else {
                     return None;
                 };
-                (!self.dispatched.contains(&key)).then_some((key, task, approved))
-            });
-            let (next, waiting) = pick_next(candidates, |task| {
-                runner::admission(&api.store, task, &api.runner)
-            });
-            (
-                next.map(|(key, task, approved)| {
-                    let resident = matches!(task.request.work, TaskWorkV1::ExternalResident { .. });
-                    (key, task.task_id.clone(), approved, resident)
-                }),
-                waiting,
-            )
-        };
-        if let Some(waiting) = waiting {
-            api.set_waiting(waiting);
-        }
-        if let Some((key, id, approved, resident)) = next {
-            if stop.load(Ordering::SeqCst) {
-                return Ok(());
+                (!self.dispatched.contains(&key)).then_some((since, (key, task, approved)))
+            })
+            .collect();
+        candidates.sort_by(|(since, a), (other, b)| {
+            (self.deferred.contains(&a.0), since, &a.1.task_id).cmp(&(
+                self.deferred.contains(&b.0),
+                other,
+                &b.1.task_id,
+            ))
+        });
+        let (next, waiting) = pick_next(
+            candidates.into_iter().map(|(_, candidate)| candidate),
+            |candidate| RunKind::of(candidate).has_room(&running, api.runner.run_limits),
+            |task| runner::admission(&api.store, task, &api.runner),
+        );
+        let next = next.map(|candidate| Dispatch {
+            kind: RunKind::of(&candidate),
+            resident: matches!(
+                candidate.1.request.work,
+                TaskWorkV1::ExternalResident { .. }
+            ),
+            task_id: candidate.1.task_id.clone(),
+            key: candidate.0,
+        });
+        (next, waiting)
+    }
+
+    /// Starts `next` in a worker of its own.
+    fn start(&mut self, api: &HostApi, next: Dispatch, stop: &Arc<AtomicBool>) {
+        let stop = stop.clone();
+        self.dispatched.insert(next.key.clone());
+        self.deferred.clear();
+        let store = api.store.clone();
+        let worker_id = next.task_id.clone();
+        let config = api.runner.clone();
+        let worker_key = next.key.clone();
+        let kind = next.kind;
+        // The runtime checks the hold again under the run lock.
+        let presence_required = api.presence.required_for_all_approvals();
+        let handle = thread::spawn(move || {
+            let result = if kind == RunKind::Reflection {
+                runner::dispatch_reflection_with_stop(&store, &worker_id, &stop, presence_required)
+            } else if let Some(operation_id) = worker_key.strip_prefix("rop:") {
+                runner::dispatch_resident_operation_with_stop(
+                    &store,
+                    &worker_id,
+                    operation_id,
+                    &config,
+                    &stop,
+                )
+            } else if let Some((fix_id, _run)) = worker_key
+                .strip_prefix(BOOT_CHECK_KEY)
+                .and_then(|check| check.rsplit_once(':'))
+            {
+                runner::dispatch_boot_check_with_stop(&store, &worker_id, fix_id, &config, &stop)
+            } else {
+                runner::dispatch_task_with_stop(&store, &worker_id, &config, &stop)
+            };
+            if let Err(err) = &result {
+                // Never include request, patch, logs or secrets in errors.
+                record(&json!({"task_id": worker_id, "error": err.code(), "release_proof": false}));
             }
-            let stop = stop.clone();
-            self.dispatched.insert(key.clone());
-            let store = api.store.clone();
-            let worker_id = id.clone();
-            let config = api.runner.clone();
-            let worker_key = key.clone();
-            // The runtime checks the hold again under the run lock.
-            let presence_required = api.presence.required_for_all_approvals();
-            let handle = thread::spawn(move || {
-                let result = if approved {
-                    runner::dispatch_reflection_with_stop(
-                        &store,
-                        &worker_id,
-                        &stop,
-                        presence_required,
-                    )
-                } else if let Some(operation_id) = worker_key.strip_prefix("rop:") {
-                    runner::dispatch_resident_operation_with_stop(
-                        &store,
-                        &worker_id,
-                        operation_id,
-                        &config,
-                        &stop,
-                    )
-                } else {
-                    runner::dispatch_task_with_stop(&store, &worker_id, &config, &stop)
-                };
-                if let Err(err) = &result {
-                    // Never include request, patch, logs or secrets in errors.
-                    record(
-                        &json!({"task_id": worker_id, "error": err.code(), "release_proof": false}),
-                    );
-                }
-                result
-            });
-            self.worker = Some(DispatchWorker {
-                task_id: id,
-                key,
-                handle,
-                resident,
-            });
-        }
-        Ok(())
+            result
+        });
+        self.workers.push(DispatchWorker {
+            task_id: next.task_id,
+            key: next.key,
+            kind,
+            handle,
+            resident: next.resident,
+        });
     }
 
     /// External resident Tasks (#444, #447): a recorded cancellation or
@@ -3120,37 +3301,50 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Ends every worker: all cancellations are requested before the first
+    /// one is waited for, and every worker is joined whatever another's end.
     fn shutdown(&mut self, api: &HostApi) -> Result<(), String> {
-        if let Some(worker) = self.worker.take() {
+        let workers = std::mem::take(&mut self.workers);
+        let cancel = |worker: &DispatchWorker| {
             // An external resident Task's dispatch is its admission, and the
             // end of a server is no cancellation of the Task (contract 10):
             // decided from the snapshot it was dispatched on, never from a
             // read now that may fail.
             // A completed Task can reject cancellation. Every other failure is
             // retained, but joining is unconditional and precedes lease release.
-            let cancellation = if worker.resident {
-                Ok(())
-            } else {
-                match api.store.cancel(&worker.task_id) {
-                    Ok(_) => Ok(()),
-                    Err(error) => match api.store.load(&worker.task_id) {
-                        Ok(task) if task.state.is_terminal() => Ok(()),
-                        _ => Err(format!(
-                            "task_shutdown_cancel_failed:{}:{}",
-                            worker.task_id,
-                            error.code()
-                        )),
-                    },
-                }
-            };
-            let joined = worker
-                .handle
-                .join()
-                .map_err(|_| "task_worker_panicked".to_string())
-                .and_then(|result| result.map(|_| ()).map_err(|error| error.to_string()));
-            cancellation.and(joined)?;
+            if worker.resident {
+                return Ok(());
+            }
+            match api.store.cancel(&worker.task_id) {
+                Ok(_) => Ok(()),
+                Err(error) => match api.store.load(&worker.task_id) {
+                    Ok(task) if task.state.is_terminal() => Ok(()),
+                    _ => Err(format!(
+                        "task_shutdown_cancel_failed:{}:{}",
+                        worker.task_id,
+                        error.code()
+                    )),
+                },
+            }
+        };
+        let cancellations: Vec<Result<(), String>> = workers.iter().map(cancel).collect();
+        let failures: Vec<String> = workers
+            .into_iter()
+            .zip(cancellations)
+            .filter_map(|(worker, cancellation)| {
+                let joined = worker
+                    .handle
+                    .join()
+                    .map_err(|_| "task_worker_panicked".to_string())
+                    .and_then(|result| result.map(|_| ()).map_err(|error| error.to_string()));
+                cancellation.and(joined).err()
+            })
+            .collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
         }
-        Ok(())
     }
 }
 
@@ -3186,9 +3380,37 @@ fn resident_run<'a>(task: &'a TaskSnapshotV1, config: &runner::RunnerConfig) -> 
     // left of this generation (#446), and the ones after it wait behind it:
     // nothing is dispatched only to be refused, and the order stays.
     let now = resident::now_unix_ms();
-    let held = resident::execute_allowance(task, next, now)
-        .is_some_and(|(allowance, _)| resident::generation_hold(config, allowance, now));
+    let held = resident::run_allowance(task, next, now)
+        .is_some_and(|allowance| resident::generation_hold(config, allowance, now));
     (!held).then_some(next)
+}
+
+/// The dispatcher's key of a boot check the owner allowed: this, the fix's
+/// ID, `:` and which run it is.
+const BOOT_CHECK_KEY: &str = "boot:";
+
+/// The key of a Task's boot check that may start now: the owner allowed it
+/// and it fits what is left of this generation.
+fn boot_check_key(task: &TaskSnapshotV1, config: &runner::RunnerConfig) -> Option<String> {
+    let now = resident::now_unix_ms();
+    let check = resident::waiting_boot_check(task, now)?;
+    (!resident::generation_hold(config, check.allowance_ms, now))
+        .then(|| format!("{BOOT_CHECK_KEY}{}:{}", check.fix_id, check.run))
+}
+
+/// Why an allowed boot check waits for the next server generation, for the
+/// owner's view, or null.
+fn boot_check_hold(task: &TaskSnapshotV1, config: &runner::RunnerConfig) -> Value {
+    let now = resident::now_unix_ms();
+    let held = resident::waiting_boot_check(task, now)
+        .filter(|check| resident::generation_hold(config, check.allowance_ms, now));
+    json!(held.map(|check| {
+        json!({"fix_id": check.fix_id, "run": check.run,
+               "reason": "generation_lifetime_insufficient",
+               "allowance_ms": check.allowance_ms,
+               "generation_remaining_ms": config.generation_ends_at_unix_ms
+                   .map(|ends| ends.saturating_sub(now))})
+    }))
 }
 
 /// The accepted runs of an external resident Task that wait for a server
@@ -3202,12 +3424,8 @@ fn resident_start_holds(task: &TaskSnapshotV1, config: &runner::RunnerConfig) ->
     let holds: Vec<Value> = state
         .operations
         .iter()
-        .filter(|entry| {
-            entry.operation == resident::OperationKindV1::Execute
-                && entry.state == resident::OperationStateV1::Accepted
-        })
         .filter_map(|entry| {
-            let (allowance, _) = resident::execute_allowance(task, &entry.operation_id, now)?;
+            let allowance = resident::run_allowance(task, &entry.operation_id, now)?;
             resident::generation_hold(config, allowance, now).then(|| {
                 json!({"operation_id": entry.operation_id,
                        "reason": "generation_lifetime_insufficient",
@@ -3232,32 +3450,58 @@ fn resident_refusal(error: &resident::ResidentError) -> HttpResponse {
     HttpResponse::error(status, error.code.as_str())
 }
 
-/// What the dispatcher starts next, from candidates in record order (a key,
-/// the Task, whether it is an approved Task's reflection), and what the list
-/// says is waiting. A new run starts only when its storage is admitted
-/// (#148); while it waits its admission is shown and it is tried again on the
-/// next scan. Reflections write a ref, not large areas: they are not held,
-/// and a run waiting for storage does not hold back the first reflection
-/// after it. `None` for the waiting record leaves the shown one as it is;
-/// with no candidate left nothing is shown as waiting.
+/// What may start: its key, its Task, and whether it is an approved Task's
+/// reflection.
+type Candidate<'a> = (String, &'a TaskSnapshotV1, bool);
+
+/// What the dispatcher starts in a worker.
+struct Dispatch {
+    task_id: String,
+    key: String,
+    kind: RunKind,
+    resident: bool,
+}
+
+/// What the dispatcher starts next, from candidates in their order, and what
+/// the list says is waiting: the first one there is room for beside what
+/// runs. A new run starts only when its storage is admitted (#148); while it
+/// waits its admission is shown, it is tried again on the next scan, and it
+/// holds back nothing after it. Reflections write a ref, not large areas:
+/// they are not held. `None` for the waiting record leaves the shown one as
+/// it is; with no run left waiting for storage nothing is shown.
 fn pick_next<'a>(
-    mut candidates: impl Iterator<Item = (String, &'a TaskSnapshotV1, bool)>,
-    admission: impl FnOnce(&TaskSnapshotV1) -> Value,
-) -> (Option<(String, &'a TaskSnapshotV1, bool)>, Option<Value>) {
-    match candidates.next() {
-        Some((key, task, false)) => {
-            let admitted = admission(task);
-            if admitted["admitted"] == true {
-                return (Some((key, task, false)), Some(Value::Null));
+    candidates: impl Iterator<Item = Candidate<'a>>,
+    has_room: impl Fn(&Candidate<'a>) -> bool,
+    mut admission: impl FnMut(&TaskSnapshotV1) -> Value,
+) -> (Option<Candidate<'a>>, Option<Value>) {
+    // What the first run in line waits for, once one was looked at.
+    let mut shown: Option<Value> = None;
+    for candidate in candidates {
+        let room = has_room(&candidate);
+        if candidate.2 {
+            if room {
+                return (Some(candidate), shown);
             }
-            let mut waiting = admitted;
-            waiting["task_id"] = json!(task.task_id);
-            (candidates.find(|candidate| candidate.2), Some(waiting))
+            continue;
         }
-        Some(reflection) => (Some(reflection), None),
-        // Nothing is waiting any more (it started, or was cancelled).
-        None => (None, Some(Value::Null)),
+        // One there is no room for is asked only to show why the first in
+        // line waits.
+        if !room && shown.is_some() {
+            continue;
+        }
+        let mut admitted = admission(candidate.1);
+        if admitted["admitted"] == true {
+            let shown = shown.get_or_insert(Value::Null);
+            if room {
+                return (Some(candidate), Some(shown.take()));
+            }
+        } else if shown.as_ref().is_none_or(Value::is_null) {
+            admitted["task_id"] = json!(candidate.1.task_id);
+            shown = Some(admitted);
+        }
     }
+    // Nothing is waiting any more (it started, or was cancelled).
+    (None, Some(shown.unwrap_or(Value::Null)))
 }
 
 /// The Task API is the boundary between the server and any client (this web
@@ -3271,10 +3515,12 @@ fn api_description() -> Value {
                       "max_request_body_bytes": MAX_BODY_BYTES, "max_proposal_diff_bytes": MAX_PROPOSAL_DIFF_BYTES,
                       "unreadable_records": "a Task record this server does not verify is kept as it is and listed by task_id, class (unsupported: a newer writer's format | corrupt) and a fixed reason; every effect on it (cancel, approve, artifacts, evidence) is 409 task_record_unsupported | task_record_corrupt and changes nothing"},
         "endpoints": [
-            {"method": "GET", "path": "/context", "returns": "repository, verification_programs, capabilities (agent_models: the models and efforts an agent request may pin, from the installed CLI; agent_adapters: every agent adapter (codex_cli, claude_agent_sdk) with its status and its own models; storage_budget: the free space a run is admitted against), limits; server_generation: this server generation (generation_id, ends_at_unix_ms, remaining_ms, requests_remaining: what is left of the residents' own request budget, closing: a recorded resident operation sent now is refused); start_hint: the line scripts/kagiroi_workbench.py would be started with, from this process's own configuration (a secret only as its file's path), or null; desktop_view_last_read_unix_ms and desktop_view_run: the last read of /owner/desktop-view and the run code it named; the server itself ends at --max-wall-time-ms or after --max-requests owner requests, and the owner starts the next generation with the same start command, nothing restarts it"},
+            {"method": "GET", "path": "/context", "returns": "repository, verification_programs, capabilities (including verification_scope for request previews, agent_models: the models and efforts an agent request may pin, from the installed CLI; agent_adapters: every agent adapter (codex_cli, claude_agent_sdk) with its status and its own models; storage_budget: the free space a run is admitted against), limits (also max_parallel_runs: the heavy runs this server holds side by side, and of them max_parallel_runs_outside_ram_ledger that the host RAM ledger does not account; one run per Task, the oldest accepted first); server_generation: this server generation (generation_id, ends_at_unix_ms, remaining_ms, requests_remaining: what is left of the residents' own request budget, closing: a recorded resident operation sent now is refused); start_hint: the line scripts/kagiroi_workbench.py would be started with, from this process's own configuration (a secret only as its file's path), or null; desktop_view_last_read_unix_ms and desktop_view_run: the last read of /owner/desktop-view and the run code it named; the server itself ends at --max-wall-time-ms or after --max-requests owner requests, and the owner starts the next generation with the same start command, nothing restarts it"},
             {"method": "GET", "path": "/source", "returns": "the configured repository's HEAD commit and whether its tree is clean (re-checked by every Task)"},
+            {"method": "POST", "path": "/verification-preview", "returns": "Read-only forecast per tracked file at HEAD for one to 32 scope paths (JSON array), or null and a reason. No test, admission or approval."},
+            {"method": "GET", "path": "/integration", "returns": "kagiroi.task.integration_view.v1, read-only and owner-only (it names every Task): branches (at most 32, those HEAD lacks first, in completion order): each accepted Task's branch as in_head (in_head_by ancestor | no_change) | fits_head | conflicts_with_head (paths) | ref_missing | ref_moved | unchecked (reason; never counted as fitting); together: the ones that fit HEAD taken one after another, and each left_out with its paths and the Task after which it stopped fitting (collides_with); candidate: the commands that build one local branch of them by hand, as text (this server runs none), and the tree they give; overlaps: pairs of open Tasks whose scopes meet and where; status checked | incomplete (tried again after 60 s) | checking (another request is at it). Merged in a private repository with HEAD's attributes: a merge driver of your own is not run"},
             {"method": "GET", "path": "/health", "returns": "store availability, count of unverifiable records, generation (the list cursor), server_generation (as /context), capabilities"},
-            {"method": "GET", "path": "/tasks?since={generation}", "returns": "kagiroi.task.summary.v1 list (state, step log, changed paths, record integrity) and a generation; {unchanged: true} when the generation matches; admission: why the next submitted Task is waiting for storage, or null; entrance (in both answers): rev (rises with every change GET /owner/roster shows, this run only) and waiting {kind: stop_unconfirmed | unknown_result | application | review | reflection_hold | writer_missing | null, count}: what comes first of what waits for the owner; unreadable_tasks: each record that never verified, by task_id and record_integrity (class unsupported | corrupt, a fixed reason), without its request"},
+            {"method": "GET", "path": "/tasks?since={generation}", "returns": "kagiroi.task.summary.v1 list (state, step log, changed paths, record integrity) and a generation; {unchanged: true} when the generation matches; admission: why the oldest submitted Task that waits for storage waits, or null; entrance (in both answers): rev (rises with every change GET /owner/roster shows, this run only) and waiting {kind: stop_unconfirmed | unknown_result | application | review | reflection_hold | writer_missing | null, count}: what comes first of what waits for the owner; unreadable_tasks: each record that never verified, by task_id and record_integrity (class unsupported | corrupt, a fixed reason), without its request"},
             {"method": "POST", "path": "/tasks", "body": "kagiroi.task.create.v2 (work: explicit_patch | agent; agent work names adapter codex_cli | claude_agent_sdk and pins model {id, reasoning_effort, origin: cli_default | picked} from that adapter's models in agent_adapters) | kagiroi.task.create.v4 (work: external_resident, created by the owner here only; expires_at_unix_ms within 30 days; mac_host_only)", "returns": "202 task (idempotent by request_id); 400 agent_model_required, 409 agent_adapter_unknown (an adapter this build does not have) | agent_models_unavailable | agent_model_not_offered | agent_effort_not_offered | agent_effort_not_available_for_tasks | agent_model_default_changed"},
             {"method": "GET", "path": "/tasks/{task_id}", "returns": "reflection_hold: why an approved Task is not reflected (approval_without_owner_presence: every approval needs the owner's passkey and this one was granted without one; cancel it or confirm it with POST /tasks/{task_id}/approve), or null; presence_warning: held_approval_reflected_without_requirement when a server that required presence held this approval and this one does not, so the hold did not continue (reflected: whether it ran), or null; verified task snapshot with events and record_integrity (an unverifiable record is returned as its last verified snapshot, labelled; one that never verified is 409 task_record_unsupported | task_record_corrupt); storage_outcome: kagiroi.task.storage_outcome.v1 (execution, evidence and reclaim as separate answers, per resource with reasons, the Task's reservation; nothing is walked); resident_start_holds: an external resident Task's accepted runs that wait, unrecorded, for a server generation with enough time (operation_id, reason generation_lifetime_insufficient, allowance_ms, generation_remaining_ms); observed_at: when this run accepted an operation, by event sequence (at most 1,024 of the Task, memory only)"},
             {"method": "GET", "path": "/live/{task_id}", "returns": "tail (<=64 KiB) of the running step's unrecorded stdout; display only, not an artifact"},
@@ -3305,7 +3551,7 @@ fn api_description() -> Value {
                       "owner_presence": "required once a credential is registered: an assertion of a registered credential for purpose register_presence_credential and binding {credential_id_sha256, public_key_spki_sha256} of the new credential"},
              "returns": "the registered credential's summary; 409 presence_required (a credential exists and no assertion was given) | presence_invalid | presence_registration_invalid | presence_credential_exists | presence_credential_limit"},
             {"method": "POST", "path": "/owner/presence/challenge",
-             "body": {"purpose": "approve_reflection | admit_resident | assign_writer | expand_grant | remember_connection | register_presence_credential",
+             "body": {"purpose": "approve_reflection | admit_resident | assign_writer | expand_grant | run_boot_check | remember_connection | register_presence_credential",
                       "binding": "the typed values of that purpose (contract SPEC-EXTERNAL-RESIDENT-V1 section 9); unknown fields are refused"},
              "returns": "{challenge (32 bytes, base64url, valid 120 s, consumed by its first verification attempt), rp_id, allow_credentials, timeout_ms, user_verification: required, purpose, binding_sha256}; 409 presence_not_registered when no credential is registered"}
         ],
@@ -3973,6 +4219,8 @@ fn start_server(
     record(
         &json!({"schema": "kagiroi.task.host_server.v1", "listening": config.listen.to_string(),
                "storage_budget": config.storage.record(), "storage_reservations": reservations,
+               "parallel_runs": {"total": api.runner.run_limits.total,
+                                 "outside_ram_ledger": api.runner.run_limits.outside_ledger},
                "listening_ipv6": ipv6, "owner_presence": summary,
                "localhost": {"resolves_to": resolved.iter().map(|address| address.ip().to_string()).collect::<Vec<_>>(),
                              "not_held": unheld},
@@ -4110,6 +4358,7 @@ fn start_server(
     // waiting for either worker. Maintenance is never detached past the lease.
     say("作業サーバーを終えています。");
     maintenance.request_stop();
+    api.integration.stop();
     dispatch_stop.store(true, Ordering::SeqCst);
     let handler_shutdown = handlers.join();
     let resident_shutdown = residents
@@ -4162,6 +4411,7 @@ mod tests {
             resident_public_url: None,
             resident_relay_secret_file: None,
             claude_api_key_file: None,
+            max_parallel_runs: None,
         };
         let shown = |config: &HostServerConfig| {
             let lines = start_lines(config, &Value::Null, None).join("\n");
@@ -4193,6 +4443,44 @@ mod tests {
         let option = format!("--claude-api-key-file {}", file.display());
         assert!(text.contains(&option), "{text}");
         assert!(!format!("{text}{config:?}").contains("sk-ant"));
+    }
+
+    #[test]
+    fn the_parallel_runs_stay_within_what_this_mac_admits() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let config = |max_parallel_runs| HostServerConfig {
+            state_dir: root.join("state"),
+            repository: root.clone(),
+            listen: "127.0.0.1:12081".parse().unwrap(),
+            max_requests: 1,
+            max_wall_time_ms: 60_000,
+            task_lanes_root: None,
+            storage: StorageBudget::default(),
+            require_presence_for_all_approvals: false,
+            resident_listen: None,
+            resident_public_url: None,
+            resident_relay_secret_file: None,
+            claude_api_key_file: None,
+            max_parallel_runs,
+        };
+        let host = host_run_limits();
+        assert_eq!(config(None).validate(), Ok(()));
+        assert_eq!(config(None).runner().run_limits, host);
+        // The line that starts it again keeps the number it was given.
+        let again = |runs| start_hint(&config(runs), None, None)["command"].to_string();
+        assert!(!again(None).contains("--max-parallel-runs"));
+        assert!(again(Some(1)).contains("--max-parallel-runs 1"));
+        for runs in 1..=host.total {
+            assert_eq!(config(Some(runs)).validate(), Ok(()));
+            assert_eq!(config(Some(runs)).runner().run_limits, host.at_most(runs));
+        }
+        for runs in [0, host.total + 1, usize::MAX] {
+            assert_eq!(
+                config(Some(runs)).validate(),
+                Err("invalid_parallel_runs".to_string())
+            );
+        }
     }
 
     #[test]
@@ -4254,7 +4542,7 @@ mod tests {
     // PR #149 review: a run waiting for storage ahead of an approved Task in
     // record order does not hold back that Task's reflection.
     #[test]
-    fn a_run_waiting_for_storage_does_not_hold_back_a_reflection() {
+    fn outside_isolation_a_run_waiting_for_storage_does_not_hold_back_a_reflection() {
         let (_temp, tasks) = tasks();
         let (waiting, approved) = (&tasks[0], &tasks[1]);
         let refuse = |_: &TaskSnapshotV1| json!({"admitted": false, "reason": "storage_capacity_insufficient"});
@@ -4265,7 +4553,7 @@ mod tests {
             ]
             .into_iter()
         };
-        let (next, shown) = pick_next(candidates(), refuse);
+        let (next, shown) = pick_next(candidates(), |_| true, refuse);
         let (key, task, reflection) = next.expect("the reflection starts");
         assert_eq!(key, format!("reflect:{}", approved.task_id));
         assert_eq!(task.task_id, approved.task_id);
@@ -4275,23 +4563,23 @@ mod tests {
         assert_eq!(shown["task_id"], json!(waiting.task_id));
 
         // Admitted, the run starts in its turn and nothing is shown waiting.
-        let (next, shown) = pick_next(candidates(), |_| json!({"admitted": true}));
+        let (next, shown) = pick_next(candidates(), |_| true, |_| json!({"admitted": true}));
         assert_eq!(next.unwrap().0, waiting.task_id);
         assert_eq!(shown, Some(Value::Null));
 
         // Waiting with no reflection behind it, nothing starts.
         let alone = [(waiting.task_id.clone(), waiting, false)].into_iter();
-        let (next, shown) = pick_next(alone, refuse);
+        let (next, shown) = pick_next(alone, |_| true, refuse);
         assert!(next.is_none());
         assert_eq!(shown.unwrap()["task_id"], json!(waiting.task_id));
 
         // A reflection first starts without an admission; the shown wait is
         // left as it is, and with nothing left nothing is shown waiting.
         let first = [(format!("reflect:{}", approved.task_id), approved, true)].into_iter();
-        let (next, shown) = pick_next(first, |_| panic!("a reflection is not admitted"));
+        let (next, shown) = pick_next(first, |_| true, |_| panic!("a reflection is not admitted"));
         assert!(next.unwrap().2);
         assert!(shown.is_none());
-        let (next, shown) = pick_next(std::iter::empty(), refuse);
+        let (next, shown) = pick_next(std::iter::empty(), |_| true, refuse);
         assert!(next.is_none());
         assert_eq!(shown, Some(Value::Null));
     }
@@ -4321,12 +4609,11 @@ mod dispatch_tests {
 
     fn wait_for_worker(dispatcher: &Dispatcher) {
         let deadline = Instant::now() + Duration::from_secs(15);
+        assert!(!dispatcher.workers.is_empty(), "worker exists");
         while !dispatcher
-            .worker
-            .as_ref()
-            .expect("worker exists")
-            .handle
-            .is_finished()
+            .workers
+            .iter()
+            .all(|worker| worker.handle.is_finished())
         {
             assert!(Instant::now() < deadline, "dispatch worker did not finish");
             thread::sleep(Duration::from_millis(5));
@@ -4334,7 +4621,7 @@ mod dispatch_tests {
     }
 
     #[test]
-    fn dispatcher_keeps_keys_after_busy_unknown_or_unclassified_completion() {
+    fn outside_isolation_dispatcher_keeps_keys_after_busy_unknown_or_unclassified_completion() {
         for case in 0..3 {
             let (temp, tasks) = super::tests::tasks();
             let api = api_for(&temp);
@@ -4348,9 +4635,10 @@ mod dispatch_tests {
             });
             let mut dispatcher = Dispatcher::new();
             dispatcher.dispatched.insert(id.clone());
-            dispatcher.worker = Some(DispatchWorker {
+            dispatcher.workers.push(DispatchWorker {
                 task_id: id.clone(),
                 key: id.clone(),
+                kind: RunKind::OutsideLedger,
                 handle,
                 resident: false,
             });
@@ -4358,22 +4646,151 @@ mod dispatch_tests {
             dispatcher.poll(&api).unwrap();
             assert!(dispatcher.dispatched.contains(&id));
             assert!(
-                dispatcher.worker.is_none(),
+                dispatcher.workers.is_empty(),
                 "an unproven attempt must not be replayed"
             );
             assert_eq!(api.store.load(&id).unwrap().sequence, tasks[0].sequence);
         }
     }
 
+    // Two heavy runs of one kind and one of the other: which kind still has a
+    // place, and that neither light kind takes or waits for a run's.
     #[test]
-    fn shutdown_uses_the_task_id_not_its_reflection_dispatch_key() {
+    fn each_kind_of_dispatch_keeps_to_its_own_bound() {
+        use RunKind::*;
+        let limits = RunLimits {
+            total: 3,
+            outside_ledger: 2,
+        };
+        let room = |running: &[RunKind]| {
+            [Admission, Reflection, InLedger, OutsideLedger]
+                .map(|kind| kind.has_room(running, limits))
+        };
+        assert_eq!(room(&[]), [true; 4]);
+        assert_eq!(
+            room(&[OutsideLedger, OutsideLedger]),
+            [true, true, true, false]
+        );
+        assert_eq!(room(&[InLedger, InLedger]), [true; 4]);
+        assert_eq!(
+            room(&[InLedger, OutsideLedger, InLedger]),
+            [true, true, false, false]
+        );
+        assert_eq!(room(&[Reflection]), [true, false, true, true]);
+        assert_eq!(room(&[Admission]), [false, true, true, true]);
+    }
+
+    // The older record goes first, whichever of the two has the lower ID.
+    #[test]
+    fn outside_isolation_the_oldest_submission_starts_first_whatever_its_task_id() {
+        let (temp, tasks) = super::tests::tasks();
+        let api = api_for(&temp);
+        let now = std::time::SystemTime::now();
+        for (older, newer) in [(0, 1), (1, 0)] {
+            for (task, at) in [(older, now - Duration::from_secs(60)), (newer, now)] {
+                let dir = api.store.task_dir(&tasks[task].task_id).unwrap();
+                let log = OpenOptions::new().append(true).open(dir.join("events.log"));
+                let times = fs::FileTimes::new().set_modified(at);
+                log.unwrap().set_times(times).unwrap();
+            }
+            api.refresh_index().unwrap();
+            let (next, waiting) = Dispatcher::new().next(&api);
+            assert_eq!(next.unwrap().task_id, tasks[older].task_id);
+            assert_eq!(waiting, Some(Value::Null));
+        }
+    }
+
+    // With one place, a Task whose start is refused (its run lock is held)
+    // hands the turn to the next one and gets it back after it.
+    #[test]
+    fn outside_isolation_a_task_that_cannot_start_does_not_keep_the_turn_of_the_others() {
+        let (temp, tasks) = super::tests::tasks();
+        let api = api_for(&temp);
+        assert_eq!(api.runner.run_limits, RunLimits::default());
+        let _held: Vec<File> = tasks
+            .iter()
+            .map(|task| {
+                let dir = api.store.task_dir(&task.task_id).unwrap();
+                let lock = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(dir.join("run.lock"))
+                    .unwrap();
+                // SAFETY: flock on an open descriptor has no memory effects.
+                assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+                lock
+            })
+            .collect();
+        let mut dispatcher = Dispatcher::new();
+        let turns: Vec<String> = (0..4)
+            .map(|_| {
+                dispatcher.last_scan = None;
+                dispatcher.poll(&api).unwrap();
+                wait_for_worker(&dispatcher);
+                assert_eq!(dispatcher.workers.len(), 1, "one place");
+                dispatcher.workers[0].task_id.clone()
+            })
+            .collect();
+        assert_ne!(turns[0], turns[1]);
+        assert_eq!(turns[..2], turns[2..]);
+        dispatcher.shutdown(&api).unwrap();
+    }
+
+    // Every run is told to stop before the first one is waited for: each of
+    // these ends only once both Tasks read as cancelled. A worker that failed
+    // or panicked keeps none of the others from being joined.
+    #[test]
+    fn outside_isolation_a_shutdown_stops_every_run_before_it_waits_and_joins_them_all() {
+        let (temp, tasks) = super::tests::tasks();
+        let api = api_for(&temp);
+        let ids: Vec<String> = tasks.iter().map(|task| task.task_id.clone()).collect();
+        let joined = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut dispatcher = Dispatcher::new();
+        for (index, id) in ids.iter().enumerate() {
+            let (store, ids, joined) = (api.store.clone(), ids.clone(), joined.clone());
+            dispatcher.workers.push(DispatchWorker {
+                task_id: id.clone(),
+                key: id.clone(),
+                kind: RunKind::OutsideLedger,
+                resident: false,
+                handle: thread::spawn(move || {
+                    let until = Instant::now() + Duration::from_secs(15);
+                    let stopped = |id: &String| {
+                        store
+                            .load(id)
+                            .is_ok_and(|task| task.state == TaskState::Cancelled)
+                    };
+                    while !ids.iter().all(stopped) {
+                        assert!(Instant::now() < until, "a run was never told to stop");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    joined.fetch_add(1, Ordering::SeqCst);
+                    if index == 0 {
+                        panic!("a worker's own fault");
+                    }
+                    Err(TaskError::Busy)
+                }),
+            });
+        }
+        let ended = dispatcher.shutdown(&api).unwrap_err();
+        assert_eq!(joined.load(Ordering::SeqCst), 2);
+        assert_eq!(ended, format!("task_worker_panicked; {}", TaskError::Busy));
+        assert!(dispatcher.workers.is_empty());
+    }
+
+    #[test]
+    fn outside_isolation_shutdown_uses_the_task_id_not_its_reflection_dispatch_key() {
         let (temp, tasks) = super::tests::tasks();
         let api = api_for(&temp);
         let id = tasks[0].task_id.clone();
         let mut dispatcher = Dispatcher::new();
-        dispatcher.worker = Some(DispatchWorker {
+        dispatcher.workers.push(DispatchWorker {
             task_id: id.clone(),
             key: format!("reflect:{id}"),
+            kind: RunKind::Reflection,
             handle: thread::spawn(|| {
                 Ok(runner::DispatchOutcome::NotStarted(
                     runner::NotStarted::RunLockBusy,
@@ -4383,14 +4800,14 @@ mod dispatch_tests {
         });
         dispatcher.shutdown(&api).unwrap();
         assert_eq!(api.store.load(&id).unwrap().state, TaskState::Cancelled);
-        assert!(dispatcher.worker.is_none());
+        assert!(dispatcher.workers.is_empty());
     }
 
     // #444: a submitted external resident Task is admitted by the dispatcher
     // without a run; one past its deadline expires; the end of a server is
     // never a cancellation of a resident Task.
     #[test]
-    fn resident_tasks_are_admitted_expired_and_never_cancelled_by_a_shutdown() {
+    fn outside_isolation_resident_tasks_are_admitted_expired_and_never_cancelled_by_a_shutdown() {
         let temp = tempfile::tempdir().unwrap();
         let api = api_for(&temp);
         let root = fs::canonicalize(temp.path()).unwrap();
@@ -4432,9 +4849,10 @@ mod dispatch_tests {
         );
         // A worker still held when the server stops leaves the Task as it is.
         let finished = task.clone();
-        dispatcher.worker = Some(DispatchWorker {
+        dispatcher.workers.push(DispatchWorker {
             task_id: waiting.clone(),
             key: waiting.clone(),
+            kind: RunKind::Admission,
             handle: thread::spawn(move || Ok(runner::DispatchOutcome::Finished(finished))),
             resident: true,
         });
@@ -4444,7 +4862,7 @@ mod dispatch_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn lock_blocked_reflection_is_reselected_and_executes_exactly_once() {
+    fn outside_isolation_lock_blocked_reflection_is_reselected_and_executes_exactly_once() {
         let (temp, tasks) = super::tests::tasks();
         let root = fs::canonicalize(temp.path()).unwrap();
         let api = api_for(&temp);
@@ -4531,11 +4949,14 @@ mod dispatch_tests {
         );
         let mut dispatcher = Dispatcher::new();
         dispatcher.poll(&api).unwrap();
-        assert_eq!(dispatcher.worker.as_ref().unwrap().key, key);
+        assert_eq!(dispatcher.workers[0].key, key);
         wait_for_worker(&dispatcher);
         dispatcher.last_scan = Some(Instant::now());
         dispatcher.poll(&api).unwrap();
-        assert!(dispatcher.worker.is_none(), "contention obeys scan cadence");
+        assert!(
+            dispatcher.workers.is_empty(),
+            "contention obeys scan cadence"
+        );
         assert!(!dispatcher.dispatched.contains(&key));
         assert_eq!(api.store.load(&id).unwrap().sequence, approved.sequence);
         dispatcher.last_scan = None;
@@ -4545,7 +4966,7 @@ mod dispatch_tests {
         drop(maintenance_lease);
         dispatcher.last_scan = None;
         dispatcher.poll(&api).unwrap();
-        assert_eq!(dispatcher.worker.as_ref().unwrap().key, key);
+        assert_eq!(dispatcher.workers[0].key, key);
         wait_for_worker(&dispatcher);
         dispatcher.poll(&api).unwrap();
         let done = api.store.load(&id).unwrap();
@@ -4573,7 +4994,7 @@ mod dispatch_tests {
         for _ in 0..3 {
             dispatcher.last_scan = None;
             dispatcher.poll(&api).unwrap();
-            assert!(dispatcher.worker.is_none());
+            assert!(dispatcher.workers.is_empty());
         }
         assert_eq!(api.store.load(&id).unwrap().sequence, done.sequence);
         assert_eq!(

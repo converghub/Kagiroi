@@ -115,7 +115,7 @@ impl ReverseISearchState {
             }
             let query = &mut self.query;
             let before = query.len();
-            let shift = drivers::keyboard::shift_is_held();
+            let shift = ui_runtime::key_with_shift();
             let taken = crate::ui::text_target::feed(&mut self.composer, &ev, shift, |text| {
                 for ch in text {
                     let _ = query.push(*ch);

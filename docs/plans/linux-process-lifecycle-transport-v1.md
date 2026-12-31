@@ -2172,10 +2172,11 @@ decision.
    write is added for a target root that is not installed. A concurrent
    mapping change of a pinned TID page waits typed; it never succeeds against
    the stale page.
-4. **vfork / posix_spawn.** `ShareRootNewGroup` requires one composite fence
+4. **vfork / posix_spawn (V1).** `ShareRootNewGroup` requires one composite fence
    that owns both the parent and child TGID mutation fences until the child's
    exec or exit. The registry accepts this pair and nothing wider. Wider
-   cross-TGID shared roots stay disabled.
+   cross-TGID shared roots stay disabled in V1. See the opt-in V2 amendment
+   below for the resident endpoint.
 5. **Transitional Kernel mirror until A5.** The Kernel Linux personality
    tables (`THREAD_META`, `THREAD_GROUPS`, exit signal, clear-child-tid, and
    files/fs/sighand state) are updated only from the exact accepted plan's
@@ -2269,7 +2270,7 @@ freeze above left open, or that the implementation changed, are fixed here:
   capture by exact ProcTable liveness; one that exits while the creator is
   executing is orphaned and freed when the execution ends. Lifecycle history
   of an exactly exited creator is released once no live slot names it.
-- **vfork.** An admitted shared-root new group keeps its parent parked until
+- **vfork (V1).** An admitted shared-root new group keeps its parent parked until
   the child's exec commit or exit releases it with the child TID. The legacy
   vfork wait (per-PID waiter tables and timer preemption deferral) is deleted.
   The image-replacement exec keeps the original child, blocked, on the shared
@@ -2309,6 +2310,34 @@ freeze above left open, or that the implementation changed, are fixed here:
   stubs are not on the 220/435 path and remain unconditional-error stubs
   (`acceptance_eligible=false`); they are deleted with the native fork
   replacement, not with this Linux clone cutover.
+
+#### Shared-root siblings V2 (2026-12-27)
+
+The bound LinuxCompat resident opts into `SharedRootSiblingsV2`. V1 remains
+the single-pair contract for callers without this opt-in. The V2 admission
+code in [vfork_siblings.rs](../../libraryOS/linux_compat/src/process_lifecycle/vfork_siblings.rs)
+permits up to four children of one live group, each with a separate suspended
+parent thread. Each child records the exact issuer, including the group
+generation, fence epoch and execution domain. A matching root alone gives no
+permission to add a child. Check the family on reservation, publication,
+acknowledgment, admission, replacement and retirement. Reject a nested family,
+a duplicate issuer, a foreign group in the domain or an unknown generation.
+
+The child can exit or commit an image replacement. The Kernel publishes
+the old and new domain record in the bounded completed-swap FIFO before
+releasing the caller. A new clone can arrive between a poll and dequeue.
+If the recorded parent domain differs, LinuxCompat may consume preceding
+Kernel records until the domains agree, the FIFO is empty, or one capacity
+of records has been read. Only a verified swap record can change the
+registry. The domain captured in the new request is used for comparison.
+Before the parent replaces its own image, reconcile the exits of its
+exact shared-root children. A live or unconfirmed child retains its hold.
+
+The [handoff tests](../../libraryOS/linux_compat/src/process_lifecycle/descriptor_handoff.rs)
+exercise both contracts. The [guest diagnostics](../../apps/abi_resolver/diagnostics/siblings.c)
+cover overlapping children, descriptor reuse, and an immediate parent
+replacement followed by another clone. These diagnostics do not grant
+release acceptance.
 
 ## 8. Crash, exit, and restart rules
 

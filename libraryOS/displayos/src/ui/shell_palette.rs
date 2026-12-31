@@ -4,11 +4,13 @@
 //! part that touches the running system.
 
 use crate::drivers::keyboard::KeyEvent;
+use crate::shell::program_keys::OverAll;
 use crate::ui::ime::Composer;
 use crate::ui::shell::{
     self, ShellChangeSourceV1, ShellCommandV1, ShellConfigV1, ShellFocusV1, ShellIoV1,
     ShellOutcomeV1, ShellPaletteKeyV1, ShellSettingsKeyV1, ShellSheetV1, ShellUiV1, ShellViewV1,
 };
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// A command line the shell handed over and the terminal has not taken yet.
 /// One at a time: a second one before the first is taken replaces it.
@@ -25,9 +27,22 @@ pub fn has_pending_run() -> bool {
     RUN.lock().is_some()
 }
 
+/// A pointer release may happen during rendering. Leave package resolution
+/// for the input step, apart from command lines that stop a terminal's pager.
+static FILE_SEARCH: crate::util::sync::Mutex<Option<shell::ShellFileSearchV1>> =
+    crate::util::sync::Mutex::new(None);
+
+pub(crate) fn take_file_search() -> Option<shell::ShellFileSearchV1> {
+    FILE_SEARCH.lock().take()
+}
+
 /// The composer of the palette's field, while the palette is open.
 static COMPOSER: crate::util::sync::Mutex<Composer> =
     crate::util::sync::Mutex::new(Composer::new());
+
+/// Whether Japanese goes into the search a desk opens next. While no text has
+/// the keyboard, the keys that switch it switch this.
+static DESK_KANA: AtomicBool = AtomicBool::new(false);
 
 /// The composer of what is typed in the settings view.
 static SETTINGS_COMPOSER: crate::util::sync::Mutex<Composer> =
@@ -45,6 +60,13 @@ pub fn is_open() -> bool {
     shell::shell_ui().palette.is_some()
 }
 
+/// True while an open sheet takes the place of the windows, on the shell's
+/// own surface. Over a desk it lies above them, and they stay in view.
+pub fn hides_windows() -> bool {
+    let ui = shell::shell_ui();
+    ui.palette.is_some() && !crate::ui::shell_search::lies_over(&ui)
+}
+
 /// Says what was changed about the desktop and that it can be taken back.
 /// What is typed answers in the terminal; what the pointer or the palette
 /// does has only this.
@@ -56,6 +78,26 @@ fn announce_change() {
     });
     if let Some(what) = what {
         crate::ui::shell_feed::notify(shell::ShellNoticeKindV1::Info, &what);
+    }
+}
+
+/// Keeps what a person changed by hand: it is there at the next start
+/// without being asked for. What is typed at the terminal, or done by a
+/// program, is kept only by `shell save`.
+fn keep(before: &ShellConfigV1, source: ShellChangeSourceV1) {
+    use ShellChangeSourceV1 as From;
+    let by_hand = match source {
+        From::Settings => true,
+        // At the bench the terminal is where one saves.
+        From::Palette | From::Pointer | From::Undo | From::Redo => shell::shell_ui().desk,
+        // The dock keeps its own.
+        From::Dock | From::Typed | From::Program | From::Internal => false,
+    };
+    if by_hand && crate::ui::shell_store::keep(before, &shell::shell_config()).is_err() {
+        crate::ui::shell_feed::notify(
+            shell::ShellNoticeKindV1::Attention,
+            "設定の変更を保存できませんでした",
+        );
     }
 }
 
@@ -71,6 +113,14 @@ fn step(undo: bool) -> bool {
                 alloc::format!("やり直しました: {}", step.what())
             };
             crate::ui::shell_feed::notify(Success, &text);
+            keep(
+                &step.before,
+                if undo {
+                    ShellChangeSourceV1::Undo
+                } else {
+                    ShellChangeSourceV1::Redo
+                },
+            );
             step.before != step.after
         }
         Err(refused) => {
@@ -144,12 +194,21 @@ pub fn carry_out(
                 run(command);
             }
         }
+        Some(ShellIoV1::FindFiles(search)) => {
+            *FILE_SEARCH.lock() = Some(search);
+            crate::ui::runtime::request_render(crate::ui::runtime::RenderRequest::dirty(
+                "shell-find-files",
+            ));
+        }
         Some(ShellIoV1::Again) => crate::runtime::launch_report::reopen(),
         Some(ShellIoV1::Update(press)) => crate::shell::commands::pkg_live_press(press),
         // The palette is off the screen by then.
         Some(ShellIoV1::Picture(window)) => {
             crate::runtime::picture::take(window, 400);
         }
+        Some(ShellIoV1::Overview) => crate::ui::shell_overview::toggle(),
+        Some(ShellIoV1::Welcome) => crate::ui::shell_welcome::open(),
+        Some(ShellIoV1::Files) => crate::ui::files::open(None),
         Some(ShellIoV1::ShutDown | ShellIoV1::Restart) => {
             use crate::runtime::machine_power_core::PowerAction;
             let action = if outcome.io == Some(ShellIoV1::ShutDown) {
@@ -216,6 +275,9 @@ pub fn carry_out(
     if let Some(window) = outcome.minimize {
         let _ = crate::ui::compositor::minimize_window(window);
     }
+    if outcome.clear {
+        crate::ui::compositor::clear_or_restore();
+    }
     if let Some((tab, before)) = outcome.reorder {
         crate::ui::shell_feed::move_tab(tab, before);
     }
@@ -235,8 +297,16 @@ pub fn carry_out(
             if outcome.ui.panes.is_none() {
                 crate::ui::compositor::tiles_step_back();
             }
-            // Neither what lies over it: it would be typed into blind.
-            crate::ui::compositor::floats_uncover_terminal();
+            // Neither what lies over it: it would be typed into blind. A desk
+            // shows it as a page, in front of all windows; on the home
+            // nothing is typed, and windows lie on it.
+            if outcome.ui.view != ShellViewV1::Home {
+                if outcome.ui.desk {
+                    crate::ui::compositor::floats_step_aside();
+                } else {
+                    crate::ui::compositor::floats_uncover_terminal();
+                }
+            }
             crate::ui::compositor::set_focus(Some(SHELL_WINDOW_ID));
             // The tabs show who has the keyboard: without waiting for the
             // next sample.
@@ -272,10 +342,20 @@ pub fn carry_out(
     let changed = match loaded {
         // Also when only the terminals stand differently in it.
         Some(saved) => shell::load_shell_config(saved, source, now_ms) && next != before,
-        None => next != before && shell::apply_shell_config(next, source, now_ms),
+        None => {
+            let changed = next != before && shell::apply_shell_config(next, source, now_ms);
+            if changed {
+                keep(&before, source);
+            }
+            changed
+        }
     };
-    // The settings view shows what it changed where it changed it.
-    if changed && source != ShellChangeSourceV1::Settings {
+    // The settings view and the dock show what was changed where it was.
+    let seen = matches!(
+        source,
+        ShellChangeSourceV1::Settings | ShellChangeSourceV1::Dock
+    );
+    if changed && !seen {
         announce_change();
     }
     stepped || changed
@@ -328,6 +408,16 @@ pub fn pick(id: u16) {
     apply(shell::shell_release(cfg, held, tab), cfg, ui);
 }
 
+/// What a press on `sign` of the bar does to the shell, from another place
+/// that leads there.
+pub fn press_sign(sign: shell::ShellBarSignV1) {
+    let sign = shell::ShellHitV1::Sign(sign);
+    let (cfg, ui) = (shell::shell_config(), shell::shell_ui());
+    let mut held = ui;
+    held.pressed = sign;
+    apply(shell::shell_release(cfg, held, sign), cfg, ui);
+}
+
 /// Does one of the palette's actions, from wherever it was chosen.
 pub fn act(action: shell::ShellActionV1) {
     let (cfg, ui) = (shell::shell_config(), shell::shell_ui());
@@ -347,6 +437,14 @@ fn front(window: u16) {
 /// `before`. `composed` says the composition changed, which redraws all.
 /// The terminal is held exactly while the palette is open.
 pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
+    let now_ms = crate::orchestrator::monotonic_ms();
+    if composed {
+        // The settings show what is in effect, whoever changed it.
+        ui = shell::shell_settings_opened(&shell::shell_config(), ui);
+    }
+    shell::shell_updates_chosen(&before, &mut ui, now_ms);
+    shell::shell_settings_chosen(&before, &mut ui, now_ms);
+    shell::shell_system_came(&before, &mut ui, now_ms);
     if ui.view == ShellViewV1::City
         && ui.spatial.world == shell::spatial::World::Internet
         && (before.view != ui.view || before.spatial.world != ui.spatial.world)
@@ -431,8 +529,10 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
     match (tile, ui.view) {
         // In a pane of its own the terminal stays beside the tiles.
         (_, ShellViewV1::Tile) if terminal_pane => ui.view = ShellViewV1::Terminal,
-        (true, ShellViewV1::Terminal) if !terminal_pane => ui.view = ShellViewV1::Tile,
-        (false, ShellViewV1::Tile) => ui.view = ShellViewV1::Terminal,
+        (true, ShellViewV1::Terminal | ShellViewV1::Home) if !terminal_pane => {
+            ui.view = ShellViewV1::Tile
+        }
+        (false, ShellViewV1::Tile) => ui.view = ui.stage(),
         _ => {}
     }
     let opened = before.palette.is_none() && ui.palette.is_some();
@@ -478,7 +578,9 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
         crate::orchestrator::monotonic_ms(),
         shell::shell_config().motion,
     );
-    if opened || (viewed && ui.view != ShellViewV1::Terminal) {
+    // Over the windows of a desk the sheet covers no text of the terminal's.
+    let over = crate::ui::shell_search::lies_over(&ui);
+    if (opened && !over) || (viewed && ui.view != ShellViewV1::Terminal) {
         crate::ui::terminal::surface_hold(true);
     }
     // The wash of a chosen row slides to the row the choice moved to.
@@ -499,12 +601,21 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
     );
     let changed = shell::set_shell_ui(ui);
     if opened || closed {
-        // A field of its own each time: it starts without a composition and
-        // in the direct mode, and says nothing once it is gone.
-        *COMPOSER.lock() = Composer::new();
+        // A field of its own each time: it starts without a composition, and
+        // says nothing once it is gone. On a desk Japanese goes into it when
+        // the bar said so before it opened; else it begins with letters.
+        let kana = opened && ui.desk && crate::ui::shell_feed::reads_kana();
+        let mut composer = COMPOSER.lock();
+        if closed {
+            DESK_KANA.store(composer.enabled(), Ordering::Relaxed);
+        }
+        *composer = Composer::new();
+        if kana {
+            composer.set_enabled(true);
+        }
         crate::ui::shell_feed::set_input(
             crate::ui::shell_feed::InputOwner::Palette,
-            opened.then_some(shell::ShellInputV1::EMPTY),
+            opened.then(|| crate::ui::shell_feed::composing(&composer)),
         );
     }
     if viewed && ui.view == ShellViewV1::City && before.view != ShellViewV1::City {
@@ -512,17 +623,17 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
     } else if viewed
         && !matches!(
             ui.view,
-            ShellViewV1::Terminal | ShellViewV1::Tile | ShellViewV1::City
+            ShellViewV1::Terminal | ShellViewV1::Tile | ShellViewV1::City | ShellViewV1::Home
         )
     {
         // Another view takes the work area: the tiles give way to it.
         crate::ui::compositor::tiles_step_back();
     }
-    if viewed && ui.view.fills_work_area() {
+    if viewed && ui.covers_windows() {
         // The floating windows step aside so that they do not lie over the
         // cards, the settings or whatever else the view shows.
         crate::ui::compositor::floats_step_aside();
-    } else if !ui.view.fills_work_area() {
+    } else if !ui.covers_windows() {
         // And come back where they were once the terminal or a tile is
         // shown. A window picked from the view is already in front.
         crate::ui::compositor::floats_come_back();
@@ -535,7 +646,11 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
         crate::ui::window::shell_release_terminal();
     }
     if split
-        || (viewed && matches!(ui.view, ShellViewV1::Processes | ShellViewV1::Updates))
+        || (viewed
+            && matches!(
+                ui.view,
+                ShellViewV1::System | ShellViewV1::Processes | ShellViewV1::Updates
+            ))
         || (ui.spatial.orbiting() && !recorded.spatial.orbiting())
     {
         // The tiles take their new place with the next sample, and the list
@@ -544,7 +659,7 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
     }
     let expanded = ui.view == ShellViewV1::City
         && (ui.spatial.cinema && !ui.edit) != (recorded.spatial.cinema && !recorded.edit);
-    if composed || opened || closed || viewed || split || expanded {
+    if composed || ((opened || closed) && !over) || viewed || split || expanded {
         crate::ui::compositor::refresh_shell_composition();
     } else if changed && ui.palette.is_some() {
         // Typing, choosing or pointing inside the open palette.
@@ -552,6 +667,78 @@ pub fn settle(before: ShellUiV1, mut ui: ShellUiV1, composed: bool) {
     } else if changed {
         crate::ui::compositor::refresh_shell_pointer();
     }
+}
+
+/// Brings the terminal into the work area, for a line that is carried out
+/// there.
+pub fn show_terminal() {
+    if shell::shell_ui().view != ShellViewV1::Terminal {
+        show(ShellViewV1::Terminal);
+    }
+}
+
+/// Whether the shell is a desk or the bench follows the composition and
+/// whether the desktop has a disk of its own. Called once per shell step.
+pub fn frame_tick() {
+    let kept =
+        crate::storage::persistence::disk_state() == crate::storage::persistence::Disk::Present;
+    let desk = shell::shell_config().frame.is_desk(kept);
+    let before = shell::shell_ui();
+    if before.desk == desk {
+        return;
+    }
+    let was_stage = matches!(
+        before.view,
+        ShellViewV1::Terminal | ShellViewV1::Home | ShellViewV1::Tile
+    );
+    let mut ui = before;
+    ui.desk = desk;
+    if before.view == ShellViewV1::Home || was_stage && before.view != ShellViewV1::Tile {
+        ui.view = ui.stage();
+    }
+    settle(before, ui, true);
+}
+
+/// Whether what is typed goes to a terminal: one is shown, as a page or in a
+/// window, and has the keyboard.
+fn terminal_reads(ui: &ShellUiV1) -> bool {
+    match crate::ui::compositor::focused_id() {
+        Some(id) if id != SHELL_WINDOW_ID => crate::ui::terminal::session_of_window(id).is_some(),
+        _ => matches!(ui.view, ShellViewV1::Terminal | ShellViewV1::Tile),
+    }
+}
+
+/// Whether what is typed is for the desk or a window on it, and for no
+/// terminal.
+pub fn desk_reads() -> bool {
+    let ui = shell::shell_ui();
+    ui.desk && !terminal_reads(&ui)
+}
+
+/// The bar of a desk says how the search will be read while no text has the
+/// keyboard. Called once per shell step.
+pub fn say_desk_input() {
+    let own = desk_reads();
+    crate::ui::shell_feed::set_input(
+        crate::ui::shell_feed::InputOwner::Desk,
+        own.then(|| {
+            let mut said = shell::ShellInputV1::EMPTY;
+            said.kana = DESK_KANA.load(Ordering::Relaxed);
+            said
+        }),
+    );
+}
+
+/// A key that switches between letters and Japanese while no text has the
+/// keyboard. False when it is no such key.
+pub fn switch_desk_input(key: &KeyEvent) -> bool {
+    let kana = DESK_KANA.load(Ordering::Relaxed);
+    let Some(kana) = crate::ui::text_target::switched(key, kana, false) else {
+        return false;
+    };
+    DESK_KANA.store(kana, Ordering::Relaxed);
+    say_desk_input();
+    true
 }
 
 /// The wash of a chosen row on its way: drawn again at the time of this
@@ -633,8 +820,8 @@ pub fn follow_tiles() {
         return;
     }
     match (shown, ui.view) {
-        (true, ShellViewV1::Terminal) => show(ShellViewV1::Tile),
-        (false, ShellViewV1::Tile) => show(ShellViewV1::Terminal),
+        (true, ShellViewV1::Terminal | ShellViewV1::Home) => show(ShellViewV1::Tile),
+        (false, ShellViewV1::Tile) => show(ui.stage()),
         _ => {}
     }
 }
@@ -645,7 +832,7 @@ pub fn arrange_panes(panes: Option<shell::ShellPanesV1>) {
     let before = shell::shell_ui();
     let mut ui = before;
     ui.panes = panes;
-    ui.view = ShellViewV1::Terminal;
+    ui.view = panes.map_or(ui.stage(), |_| ShellViewV1::Terminal);
     // Recorded first, so that a tile coming into view does not take the
     // terminal's part.
     let _ = shell::set_shell_ui(ui);
@@ -701,7 +888,7 @@ fn reconciled(mut ui: ShellUiV1, before: Option<shell::ShellPanesV1>) -> ShellUi
     if !crate::ui::window::shell_panes_fit(panes) {
         crate::ui::shell_feed::notify(
             shell::ShellNoticeKindV1::Attention,
-            "作業域にその場所がありません",
+            "その並べ方では、窓が小さくなりすぎます",
         );
         // What was there before stays, when it still holds.
         let still = before.filter(|was| {
@@ -754,6 +941,16 @@ pub fn show(view: ShellViewV1) {
     }
     ui.view = view;
     let ui = shell::shell_parts_opened(shell::shell_settings_opened(&shell::shell_config(), ui));
+    settle(before, ui, false);
+}
+
+/// Shows the settings at `section`.
+pub fn show_settings(section: shell::ShellSettingsSectionV1) {
+    let before = shell::shell_ui();
+    let mut ui = before;
+    ui.view = ShellViewV1::Settings;
+    let mut ui = shell::shell_settings_opened(&shell::shell_config(), ui);
+    ui.settings = ui.settings.map(|open| open.turned_to(section));
     settle(before, ui, false);
 }
 
@@ -813,7 +1010,7 @@ fn updates_key(event: &KeyEvent) -> bool {
         KeyEvent::Down => K::Down,
         KeyEvent::Left => K::Left,
         KeyEvent::Right => K::Right,
-        KeyEvent::Tab if crate::drivers::keyboard::shift_is_held() => K::Back,
+        KeyEvent::Tab if crate::ui::runtime::key_with_shift() => K::Back,
         KeyEvent::Tab => K::Next,
         KeyEvent::Enter | KeyEvent::Char(' ') => K::Enter,
         KeyEvent::Esc => K::Esc,
@@ -821,6 +1018,27 @@ fn updates_key(event: &KeyEvent) -> bool {
     };
     let cfg = shell::shell_config();
     apply(shell::shell_updates_key(&layout, cfg, ui, key), cfg, ui);
+    true
+}
+
+/// The arrows and Tab turn the pages of the system's sheet.
+fn system_key(event: &KeyEvent) -> bool {
+    let ui = shell::shell_ui();
+    if ui.palette.is_some() || event.is_desktop() {
+        return false;
+    }
+    let (dir, round) = match event {
+        KeyEvent::Left => (-1, false),
+        KeyEvent::Right => (1, false),
+        KeyEvent::Tab if crate::ui::runtime::key_with_shift() => (-1, true),
+        KeyEvent::Tab => (1, true),
+        _ => return false,
+    };
+    let cfg = shell::shell_config();
+    let Some(outcome) = shell::shell_system_key(cfg, ui, dir, round) else {
+        return false;
+    };
+    apply(outcome, cfg, ui);
     true
 }
 
@@ -833,7 +1051,7 @@ fn parts_typed(event: &KeyEvent, layout: &shell::ShellLayoutV1, ui: ShellUiV1) {
     let cfg = shell::shell_config();
     let mut outcome = ShellOutcomeV1::of(cfg, ui);
     let mut composer = PARTS_COMPOSER.lock();
-    let shift = crate::drivers::keyboard::shift_is_held();
+    let shift = crate::ui::runtime::key_with_shift();
     let typed = |outcome: &mut ShellOutcomeV1, key: K| {
         let io = outcome.io;
         *outcome = shell::shell_parts_key(layout, outcome.cfg, outcome.ui, key);
@@ -915,6 +1133,28 @@ pub fn parts_wheel(lines: i32, at: (i32, i32)) -> bool {
     true
 }
 
+/// The wheel over the settings moves the page; false when the work area does
+/// not show them under the pointer, which leaves the wheel to others.
+pub fn settings_wheel(lines: i32, at: (i32, i32)) -> bool {
+    let before = shell::shell_ui();
+    if before.view != ShellViewV1::Settings || before.palette.is_some() {
+        return false;
+    }
+    let Some(layout) = crate::ui::window::shell_shown_layout() else {
+        return false;
+    };
+    let on_page = crate::ui::window::shell_surface_point(at.0, at.1)
+        .is_some_and(|(x, y)| layout.main.contains(x, y));
+    if on_page {
+        settle(
+            before,
+            shell::shell_settings_wheel(&layout, before, lines),
+            false,
+        );
+    }
+    on_page
+}
+
 /// Every key while the settings view is shown and the palette is not: the
 /// view finds, steps, types and saves with them (`shell_settings_key`). Keys
 /// of the desktop pass. Returns false when the view is not shown.
@@ -925,9 +1165,22 @@ fn settings_key(event: &KeyEvent) -> bool {
         return false;
     }
     let cfg = shell::shell_config();
+    if let (KeyEvent::PageUp | KeyEvent::PageDown, Some(layout)) =
+        (event, crate::ui::window::shell_shown_layout())
+    {
+        /// Most of a page, in lines of the wheel.
+        const PAGE: i32 = 14;
+        let lines = if matches!(event, KeyEvent::PageUp) {
+            PAGE
+        } else {
+            -PAGE
+        };
+        settle(ui, shell::shell_settings_wheel(&layout, ui, lines), false);
+        return true;
+    }
     let mut outcome = ShellOutcomeV1::of(cfg, ui);
     let mut composer = SETTINGS_COMPOSER.lock();
-    let shift = crate::drivers::keyboard::shift_is_held();
+    let shift = crate::ui::runtime::key_with_shift();
     let taken = crate::ui::text_target::feed(&mut composer, event, shift, |text| {
         for ch in text {
             let io = outcome.io;
@@ -951,6 +1204,9 @@ fn settings_key(event: &KeyEvent) -> bool {
         KeyEvent::Tab if shift => Some(K::BackTab),
         KeyEvent::Tab => Some(K::Tab),
         KeyEvent::CtrlS => Some(K::Save),
+        KeyEvent::CtrlZ if shift => Some(K::Redo),
+        KeyEvent::CtrlZ => Some(K::Undo),
+        KeyEvent::CtrlShiftZ => Some(K::Redo),
         // Every other key is the view's too, and does nothing.
         _ => None,
     };
@@ -972,6 +1228,10 @@ fn settings_key(event: &KeyEvent) -> bool {
             .then(|| crate::ui::shell_feed::composing(&composer)),
     );
     drop(composer);
+    // The page follows the row the keyboard went to.
+    if let Some(layout) = crate::ui::window::shell_shown_layout() {
+        outcome.ui = shell::shell_settings_in_view(&layout, outcome.ui);
+    }
     apply(outcome, cfg, ui);
     true
 }
@@ -1019,7 +1279,10 @@ pub fn key_returns_to_terminal(event: &KeyEvent) {
     let tile_types = view == ShellViewV1::Tile
         && crate::ui::compositor::focused_id()
             .is_some_and(|id| crate::ui::terminal::session_of_window(id).is_some());
-    if typing && view != ShellViewV1::Terminal && !tile_types {
+    // On a desk the terminal is a place of its own: a key comes this far
+    // when it has the keyboard (`key`), or over the serial line, and then
+    // the one at the desk keeps what they are looking at.
+    if typing && view != ShellViewV1::Terminal && !tile_types && !shell::shell_ui().desk {
         // A tile gives way too: what is typed goes to the terminal.
         crate::ui::compositor::tiles_step_back();
         show(ShellViewV1::Terminal);
@@ -1063,7 +1326,7 @@ fn spatial_key(ui: ShellUiV1, event: &KeyEvent) -> bool {
         if !matches!(event, KeyEvent::F4)
             || ui.edit
             || (crate::ui::compositor::focused_id() != Some(SHELL_WINDOW_ID)
-                && !crate::ui::memo::has_keyboard())
+                && !crate::ui::input::own_window_has_keyboard())
         {
             return false;
         }
@@ -1170,7 +1433,11 @@ fn spatial_key(ui: ShellUiV1, event: &KeyEvent) -> bool {
                 A::Next(true)
             }
         }
-        KeyEvent::AltTab | KeyEvent::AltDigit(_) | KeyEvent::AltF4 | KeyEvent::CtrlF5 => {
+        KeyEvent::AltTab
+        | KeyEvent::AltShiftTab
+        | KeyEvent::AltDigit(_)
+        | KeyEvent::AltF4
+        | KeyEvent::CtrlF5 => {
             return false;
         }
         _ => return true,
@@ -1183,7 +1450,11 @@ fn spatial_key(ui: ShellUiV1, event: &KeyEvent) -> bool {
 }
 
 /// Handles the palette shortcut and every key owned by the open palette.
+/// On a desk no key goes on to a terminal that has not got the keyboard.
 pub fn key(event: &KeyEvent) -> bool {
+    if crate::ui::runtime::key_is_of_line() {
+        return false;
+    }
     let ui = shell::shell_ui();
     if crate::ui::window::shell_crossing_space() {
         if matches!(event, KeyEvent::F4)
@@ -1196,7 +1467,7 @@ pub fn key(event: &KeyEvent) -> bool {
     if shell::spatial::entry::task_owns_key(
         &ui,
         matches!(event, KeyEvent::F4),
-        crate::ui::memo::has_keyboard,
+        crate::ui::input::own_window_has_keyboard,
         || crate::ui::compositor::focused_id() == Some(SHELL_WINDOW_ID),
     ) {
         if matches!(event, KeyEvent::Esc) {
@@ -1205,7 +1476,7 @@ pub fn key(event: &KeyEvent) -> bool {
                 next.task.drawer = Default::default();
                 settle(ui, next, false);
             } else {
-                show(ShellViewV1::Terminal);
+                show(ui.stage());
                 if let Some(id) = ui.task.origin_window {
                     front(id);
                 }
@@ -1225,23 +1496,81 @@ pub fn key(event: &KeyEvent) -> bool {
         return true;
     }
     if ui.palette.is_none() {
-        // An open menu has the keys, then a window being arranged.
-        if crate::ui::shell_menu::key(event) || crate::ui::window_keys::key(event) {
+        // An open menu has the keys, then the first guide, then the sheet of
+        // what is open, then a window being arranged; a card of the bar that
+        // stays has Esc.
+        if crate::ui::shell_menu::key(event)
+            || crate::ui::shell_welcome::key(event)
+            || crate::ui::shell_overview::key(event)
+            || crate::ui::window_keys::key(event)
+            || crate::ui::shell_bar::key(event)
+        {
             return true;
         }
         if matches!(event, KeyEvent::CtrlP) {
             toggle();
             return true;
         }
-        return spatial_key(ui, event)
+        // Before the pages, of which the settings take every other key. On
+        // the bench the other pages leave them to the terminal beside them.
+        let reads = terminal_reads(&ui) || !ui.desk && ui.view != ShellViewV1::Settings;
+        match crate::shell::program_keys::over_all(event, reads) {
+            Some(OverAll::Keys) => return toggle_keys(),
+            Some(OverAll::Windows) => {
+                crate::ui::shell_overview::toggle();
+                return true;
+            }
+            None => {}
+        }
+        if spatial_key(ui, event)
             || settings_key(event)
+            || system_key(event)
             || updates_key(event)
-            || parts_key(event);
+            || parts_key(event)
+        {
+            return true;
+        }
+        // On a desk what is typed beside a window or the terminal finds
+        // things, and Esc leads home.
+        let own = ui.desk
+            && ui.view != ShellViewV1::Terminal
+            && ui.view != ShellViewV1::Tile
+            && crate::ui::compositor::focused_id().is_none_or(|id| id == SHELL_WINDOW_ID);
+        // The dock has the keys it was given, until one is not its. What
+        // switches to Japanese there or on a page is for the search.
+        if crate::ui::shell_dock::key(event) || own && switch_desk_input(event) {
+            return true;
+        }
+        match event {
+            KeyEvent::Tab | KeyEvent::Down
+                if own && ui.view == ShellViewV1::Home && crate::ui::shell_dock::take_keys() =>
+            {
+                return true;
+            }
+            KeyEvent::Char(ch) if own && !ch.is_control() && *ch != ' ' => {
+                toggle();
+                return shell::shell_ui().palette.is_some() && key(event);
+            }
+            KeyEvent::Esc if own => {
+                if ui.view != ShellViewV1::Home {
+                    show(ShellViewV1::Home);
+                } else {
+                    let _ = crate::ui::shell_toast::fold_front();
+                }
+                return true;
+            }
+            _ => return desk_reads() && crate::shell::program_keys::ends_on_desk(event),
+        }
+    }
+    if matches!(event, KeyEvent::AltTab | KeyEvent::AltShiftTab) {
+        // It goes, as when a window is picked.
+        toggle();
+        return false;
     }
     let cfg = shell::shell_config();
     let mut outcome = ShellOutcomeV1::of(cfg, ui);
     let mut composer = COMPOSER.lock();
-    let shift = crate::drivers::keyboard::shift_is_held();
+    let shift = crate::ui::runtime::key_with_shift();
     let taken = crate::ui::text_target::feed(&mut composer, event, shift, |text| {
         for ch in text {
             outcome = shell::shell_palette_key(cfg, outcome.ui, ShellPaletteKeyV1::Char(*ch));

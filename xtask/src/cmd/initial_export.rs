@@ -25,9 +25,9 @@ pub(crate) use stream::{
     capture_initial_export_hello_probe_once, capture_initial_export_keyboard_probe_once,
     capture_initial_export_mmio_probe_once, capture_initial_export_once,
     capture_initial_export_presentable_surface_probe_once,
-    capture_initial_export_storage_file_once, dawn_boot_timing_window,
-    initial_export_gpu_expected_operation, initial_export_hello_expected_operation,
-    initial_export_mmio_expected_operation,
+    capture_initial_export_storage_file_once, capture_initial_export_window_with_publication,
+    dawn_boot_timing_window, initial_export_gpu_expected_operation,
+    initial_export_hello_expected_operation, initial_export_mmio_expected_operation,
     initial_export_presentable_surface_expected_operation_for,
 };
 #[cfg(all(test, unix))]

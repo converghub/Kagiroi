@@ -197,7 +197,7 @@ def build(window):
             whole, rest = disk["room"]
             used = 1 - rest / whole
             pen.tile(0, h / 2 - 4, w, 8, 4, "#2a2c36")
-            pen.tile(0, h / 2 - 4, max(8, w * used), 8, 4, BLUE if used < 0.8 else "#f0b93a" if used < 0.95 else "#e5645f")
+            pen.tile(0, h / 2 - 4, max(8, w * used), 8, 4, "#8ee8d3" if used < 0.8 else "#f0b93a" if used < 0.95 else "#e5645f")
 
     gauge = drawing(fill, 150, 14)
     gtk_widget_set_hexpand(gauge, 0)
@@ -218,8 +218,8 @@ def build(window):
     gtk_label_set_ellipsize(words, 3)
     gtk_label_set_max_width_chars(words, 26)
     title, search = gtk_entry_new(), gtk_entry_new()
-    gtk_entry_set_placeholder_text(search, "名前か中身でさがす".encode())
-    gtk_widget_set_size_request(search, 230, -1)
+    gtk_entry_set_placeholder_text(search, "名前・中身でさがす".encode())
+    gtk_widget_set_size_request(search, 186, -1)
     now["stage"] = None
 
     def told(do):
@@ -611,15 +611,16 @@ def build(window):
 show("files", "ファイル", build, 860, 600, """
 .path button { padding: 2px 14px; font-size: 20px; }
 .where { font-size: 17px; }
-flowboxchild { border-radius: 12px; padding: 0; border: 1px solid transparent; }
-flowboxchild:hover { background: #20222c; }
-flowboxchild:selected { background: #26304a; border-color: #5b8def; }
+flowboxchild { border-radius: 12px; padding: 0; }
+flowboxchild:hover { background: alpha(white, 0.05); }
+flowboxchild:selected { background: alpha(@tone, 0.20); }
 .thing { padding: 12px 6px 8px 6px; }
-.side { background: #1a1b22; border-left: 1px solid #2a2c36; padding: 16px; }
-.stage { background: #14151a; border-radius: 12px; padding: 10px; }
-.page { background: #14151a; border: 1px solid #2a2c36; border-radius: 12px; }
+.side { background: alpha(white, 0.04); padding: 16px; }
+.stage { background: radial-gradient(farthest-side at 50% 60%, alpha(@tone, 0.24), transparent), @ground;
+         border-radius: 12px; padding: 10px; }
+.page { background: @ground; border-radius: 12px; }
 .page textview, .page textview text { background: transparent; }
 .page textview { font-size: 16px; }
 .wall { background: #0c0d10; border-radius: 12px; }
-.words { background: #14151a; border-radius: 9px; padding: 10px; }
-""")
+.words { background: @ground; border-radius: 9px; padding: 10px; }
+""", "#8ee8d3")

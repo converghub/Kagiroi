@@ -5,16 +5,14 @@
 //! The Kernel kept these per task and walked nothing: no robust list is
 //! followed when a thread ends and no sequence is restarted, so the record
 //! needs no fact only the Kernel holds. The libOS keeps the same record per
-//! thread, keyed by its thread pointer (`TPIDR_EL0`), which names one live
-//! thread of the address space. A fork child keeps its own thread's robust
+//! thread, keyed by the generation-bearing public task number. Threads
+//! need no TLS allocation. A fork child keeps its own thread's robust
 //! list and alternate stack and no rseq registration (the Kernel reset rseq
 //! at every clone and copied the rest); exec starts with none.
 //!
 //! A record never leaves while its thread lives: it leaves when the thread
-//! exits (the libOS sees its exit), and a new thread with a thread pointer
-//! of its own starts without an alternate stack (Linux starts every thread
-//! created with CLONE_VM and without CLONE_VFORK without one) whatever a
-//! thread that ended on the same block left. The table is a chain of
+//! exits. A new task identity never inherits a record from the last use
+//! of a stack, TLS block or PID slot. The table is a chain of
 //! chunks (`Chunk`): when every slot holds a live thread, the caller links
 //! another chunk of its own memory and stores again; nothing is dropped to
 //! make room.
@@ -254,17 +252,16 @@ impl<const N: usize> Chunk<N> {
         count
     }
 
-    /// In a fork child, whose only thread is `key`: its robust list and
-    /// alternate stack stay, with no rseq registration; the other threads
-    /// are not this process's (the chunks stay linked, empty).
-    pub fn after_fork(&mut self, key: u64) {
-        let kept = self.get(key).without_rseq();
+    /// Move only the caller's robust list and alternate stack to the
+    /// fork child's new identity. Rseq starts unregistered.
+    pub fn after_fork(&mut self, parent: u64, child: u64) {
+        let kept = self.get(parent).without_rseq();
         self.each(|registry| {
             registry.clear();
             false
         });
         // The first chunk has room now.
-        let _ = self.set(key, kept);
+        let _ = self.set(child, kept);
     }
 }
 
@@ -403,10 +400,28 @@ mod tests {
         assert_eq!(table.get(1).altstack, [1 << 16, 0x4000, 0]);
         // A fork child: only its own thread, with its alternate stack.
         store(&mut table, 299, rseq(0x9000, 32));
-        table.after_fork(1);
+        table.after_fork(1, 1);
         assert_eq!(table.live(), 1);
         assert_eq!(table.get(1).altstack, [1 << 16, 0x4000, 0]);
         assert_eq!(table.get(299), Record::default());
+    }
+
+    #[test]
+    fn fork_rekeys_the_calling_task_even_when_two_threads_share_tls() {
+        let mut table = Chunk::<4>::new();
+        let caller = rseq(0x6000, 32).with_altstack([0xa000, 0x4000, 0]);
+        store(&mut table, 0x1100, caller);
+        store(
+            &mut table,
+            0x1101,
+            Record::default().with_altstack([0xb000, 0x4000, 0]),
+        );
+        assert_eq!(table.get(0x2100), Record::default());
+        table.after_fork(0x1100, 0x2100);
+        assert_eq!(table.get(0x1100), Record::default());
+        assert_eq!(table.get(0x1101), Record::default());
+        assert_eq!(table.get(0x2100), caller.without_rseq());
+        assert_eq!(table.live(), 1);
     }
 
     #[test]
@@ -423,7 +438,7 @@ mod tests {
         };
         store(&mut registry, 10, mine);
         store(&mut registry, 20, rseq(0x3000, 32));
-        registry.after_fork(10);
+        registry.after_fork(10, 10);
         assert_eq!(
             registry.get(10),
             Record {
@@ -436,7 +451,7 @@ mod tests {
         assert_eq!(registry.get(20), Record::default());
         // Without a robust list nothing is left.
         store(&mut registry, 10, rseq(0x1000, 32));
-        registry.after_fork(10);
+        registry.after_fork(10, 10);
         assert_eq!(registry.live(), 0);
     }
 

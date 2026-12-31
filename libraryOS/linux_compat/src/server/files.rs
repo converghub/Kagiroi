@@ -39,6 +39,7 @@ use super::file_position::named_length;
 use super::node_secret;
 use super::persistent_home;
 use super::private_workspace::mount::WorkspaceMount;
+use super::reopen_wire;
 use super::store_mount;
 use super::vfs_mount::{BackendMount, FOLDERS};
 use super::watch::{Target, Watches};
@@ -276,6 +277,22 @@ impl Files {
         Some(Ok((mount_root_token(store_mount::MOUNT), rest)))
     }
 
+    /// `placed`, for an operation on directory entries when `entries`. A
+    /// mount's root, asked for by the name it has in the directory above it,
+    /// is no entry of the mount: the mount is asked with no name left.
+    /// `home/.` stays a name, which Linux refuses otherwise.
+    fn placed_entry<'a>(
+        &mut self,
+        entries: bool,
+        directory: u64,
+        name: &'a [u8],
+    ) -> Option<Placed<'a>> {
+        Some(self.placed(directory, name)?.map(|(directory, left)| {
+            let root = entries && left == b"." && !name.ends_with(b".");
+            (directory, if root { &b""[..] } else { left })
+        }))
+    }
+
     /// The description `token` no descriptor holds any more.
     pub(super) fn retire(&mut self, token: u64) {
         #[cfg(any(
@@ -352,6 +369,31 @@ impl Files {
         let Some((request, first, second)) = FilesNameRequestV1::parse(frame) else {
             return fail(-abi::errno::EINVAL);
         };
+        // Ordinary names are relative. Do not reinterpret empty name opens.
+        if first == reopen_wire::NAME && request.operation == Op::Open as u32 {
+            if request.directory == 0
+                || request.flags & !(abi::proc_self::O_CLOEXEC | abi::proc_self::O_LARGEFILE) != 0
+                || frame != reopen_wire::frame(request.directory, request.flags)
+            {
+                return fail(-abi::errno::EINVAL);
+            }
+            let Some(base) = self.direct.readable_token(connection, request.directory) else {
+                return fail(-abi::errno::EBADF);
+            };
+            if mount_of_token(base) != 0 {
+                return fail(-abi::errno::ENOENT);
+            }
+            return match self.mount.reopen_reader(base, request.flags) {
+                Ok((token, inode)) => self.issue(
+                    connection,
+                    token,
+                    &inode.to_le_bytes(),
+                    request.flags,
+                    issue,
+                ),
+                Err(errno) => fail(errno),
+            };
+        }
         if request.operation == Op::SyncMapped as u32 {
             let synced = self.sync_mapped(connection, request.directory, frame);
             return Answer {
@@ -443,7 +485,14 @@ impl Files {
                 ),
                 None => (header, first),
             };
-            let (value, next) = match self.beside_overlay(header, op, name, second, &mut output) {
+            let (value, next) = match self.beside_overlay(
+                header,
+                op,
+                name,
+                second,
+                &mut output,
+                request.can_resume_open(),
+            ) {
                 Some(answered) => answered,
                 None => {
                     if on.is_some() {
@@ -643,12 +692,20 @@ impl Files {
         first: &[u8],
         second: &[u8],
         output: &mut [u8],
+        progress: bool,
     ) -> Option<(Result<i64, isize>, Option<Vec<u8>>)> {
         let (mut name, mut other) = (first, second);
+        let entries = matches!(
+            op,
+            Op::Mkdir | Op::Mkfifo | Op::SymlinkAt | Op::Link | Op::Unlink | Op::Rename
+        );
         if header.handle == 0 {
-            let from = self.placed(header.directory, first);
+            let from = self.placed_entry(entries, header.directory, first);
             if matches!(op, Op::Rename | Op::Link) {
-                match (from, self.placed(header.other_directory, second)) {
+                match (
+                    from,
+                    self.placed_entry(entries, header.other_directory, second),
+                ) {
                     (None, None) => return None,
                     (Some(Err(errno)), _) | (_, Some(Err(errno))) => {
                         return Some((Err(errno), None));
@@ -702,7 +759,7 @@ impl Files {
         }
         mount.look_only = admits(true).is_err();
         mount.veiled = withheld & withheld::OWN != 0 && !way;
-        let value = mount.dispatch(request, output);
+        let value = mount.dispatch_name(request, output, progress);
         mount.look_only = false;
         mount.veiled = false;
         let left = match value {

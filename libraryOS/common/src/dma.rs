@@ -47,6 +47,7 @@ pub enum DmaCapabilityRoleV1 {
     LinuxStorageData,
     StorageBuildQueue,
     StorageBulkBuildQueue,
+    StoragePackageQueue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +55,9 @@ pub enum StorageQueueLayoutV1 {
     Standard,
     BuildVolume,
     BulkBuildVolume,
+    /// Owned RAM for a bound device serving the optional package window.
+    /// The standard boot grant retains its original size.
+    PackageStore,
 }
 
 impl StorageQueueLayoutV1 {
@@ -61,6 +65,9 @@ impl StorageQueueLayoutV1 {
         match self {
             Self::Standard => STORAGE_QUEUE_PAGES_V1,
             Self::BuildVolume => STORAGE_BUILD_QUEUE_PAGES_V1,
+            Self::PackageStore => {
+                STORAGE_QUEUE_PAGES_V1 + abi::storage::store_pages::WINDOW_PAGES / 4
+            }
             Self::BulkBuildVolume => {
                 STORAGE_QUEUE_PAGES_V1 + abi::storage::workspace_pages::WRITE_WINDOW_PAGES
             }
@@ -72,6 +79,7 @@ impl StorageQueueLayoutV1 {
             Self::Standard => DmaCapabilityRoleV1::StorageQueue,
             Self::BuildVolume => DmaCapabilityRoleV1::StorageBuildQueue,
             Self::BulkBuildVolume => DmaCapabilityRoleV1::StorageBulkBuildQueue,
+            Self::PackageStore => DmaCapabilityRoleV1::StoragePackageQueue,
         }
     }
 }
@@ -684,6 +692,12 @@ pub unsafe fn lease_boot_dma_role(
         DmaCapabilityRoleV1::StorageQueue if owned_ram => {
             return owned_ram::lease_storage_queue_ram(StorageQueueLayoutV1::Standard);
         }
+        DmaCapabilityRoleV1::StoragePackageQueue => {
+            if !owned_ram {
+                return Err(DmaArenaError::RamAllocatorUnavailable);
+            }
+            return owned_ram::lease_storage_queue_ram(StorageQueueLayoutV1::PackageStore);
+        }
         DmaCapabilityRoleV1::StorageBuildQueue | DmaCapabilityRoleV1::StorageBulkBuildQueue => {
             if !owned_ram {
                 return Err(DmaArenaError::RamAllocatorUnavailable);
@@ -721,6 +735,7 @@ pub unsafe fn lease_boot_dma_role(
 fn expected_role_owner(role: DmaCapabilityRoleV1) -> u32 {
     match role {
         DmaCapabilityRoleV1::StorageQueue
+        | DmaCapabilityRoleV1::StoragePackageQueue
         | DmaCapabilityRoleV1::StorageBuildQueue
         | DmaCapabilityRoleV1::StorageBulkBuildQueue => crate::spawn_policy::STORAGEOS_PID,
         DmaCapabilityRoleV1::NetworkVring => crate::spawn_policy::NETWORKOS_PID,

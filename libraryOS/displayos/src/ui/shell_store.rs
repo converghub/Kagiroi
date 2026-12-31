@@ -60,6 +60,9 @@ struct Store {
     coming: Option<Coming>,
     pending_save: Option<ShellConfigV1>,
     writing: Option<Writing>,
+    /// The person asked for what is being saved, and is told when the disk
+    /// has it. One change made by hand is kept without a word (`keep`).
+    told: bool,
     first_sample: bool,
     unmounted: bool,
     /// The boot's read asks for the text form saved before JSON: the disk
@@ -88,6 +91,7 @@ static STORE: crate::util::sync::Mutex<Store> = crate::util::sync::Mutex::new(St
     coming: None,
     pending_save: None,
     writing: None,
+    told: false,
     first_sample: true,
     unmounted: false,
     legacy: false,
@@ -128,8 +132,13 @@ fn config_to_save(cfg: ShellConfigV1) -> ShellConfigV1 {
     }
 }
 
-/// Queues `cfg` for the disk. Refused, it leaves the save before as it is.
+/// Queues `cfg` for the disk, and says when it is there. Refused, it leaves
+/// the save before as it is.
 pub fn save(cfg: &ShellConfigV1) -> Result<Kept, ShellSaveRefusedV1> {
+    queue(cfg, true)
+}
+
+fn queue(cfg: &ShellConfigV1, told: bool) -> Result<Kept, ShellSaveRefusedV1> {
     let cfg = config_to_save(*cfg);
     let mut store = STORE.lock();
     let plan = shell::shell_save_plan_now(&cfg, &store.on_disk)?;
@@ -144,6 +153,8 @@ pub fn save(cfg: &ShellConfigV1) -> Result<Kept, ShellSaveRefusedV1> {
         // Only a new, explicit save retries a failed or ambiguous operation.
         store.media = Media::Unknown;
     }
+    // One that was asked for is still told of when another takes its place.
+    store.told = told || (store.told && store.saving());
     // A save under way that has not reached the composition gives way.
     if store.asked != Some(Asked::Save) {
         store.writing = None;
@@ -154,10 +165,56 @@ pub fn save(cfg: &ShellConfigV1) -> Result<Kept, ShellSaveRefusedV1> {
     Ok(Kept::Queued)
 }
 
+/// The composition that is saved, or is on its way to the disk.
+fn kept() -> Result<ShellConfigV1, ShellSaveRefusedV1> {
+    if let Some(waiting) = STORE.lock().pending_save {
+        return Ok(waiting);
+    }
+    let fs = libos_common::fs::global_fs();
+    let kept = [shell::SHELL_SETTINGS_FILE, shell::SHELL_CONFIG_FILE]
+        .into_iter()
+        .find_map(|name| fs.read_all(name).ok());
+    match kept {
+        // One that can not be read is not written over.
+        Some(bytes) => core::str::from_utf8(bytes.as_slice())
+            .ok()
+            .and_then(|text| shell::parse_shell_settings(text).ok())
+            .ok_or(ShellSaveRefusedV1::NoRoom),
+        None => Ok(ShellConfigV1::DEFAULT),
+    }
+}
+
+/// Keeps one change that a person made by hand, without a word. What else
+/// is in effect and was not saved stays as it is: not saved.
+pub fn keep(before: &ShellConfigV1, after: &ShellConfigV1) -> Result<Kept, ShellSaveRefusedV1> {
+    match shell::shell_config_kept(kept()?, before, after) {
+        Some(next) => queue(&next, false),
+        // It is there already.
+        None => Ok(Kept::Queued),
+    }
+}
+
+/// Keeps what was chosen in the first guide, as `keep` does. Something is
+/// written also when all stayed as it was: a disk with settings on it does
+/// not start for the first time.
+pub fn keep_first(
+    before: &ShellConfigV1,
+    after: &ShellConfigV1,
+) -> Result<Kept, ShellSaveRefusedV1> {
+    let saved = kept()?;
+    let next = shell::shell_config_kept(saved, before, after).unwrap_or(saved);
+    queue(&next, false)
+}
+
+/// Keeps how the dock is set, as `keep` does.
+pub fn save_dock(dock: shell::ShellDockSetV1) -> Result<Kept, ShellSaveRefusedV1> {
+    queue(&kept()?.with_dock(dock), false)
+}
+
 pub fn save_report(saved: Result<Kept, ShellSaveRefusedV1>) -> &'static str {
     match saved {
-        Ok(Kept::Queued) => "構成を保存に回しました。ディスクの確認を待っています。\n",
-        Ok(Kept::SessionOnly) => "構成はこの起動の間だけ保ちます。ディスクが使えません。\n",
+        Ok(Kept::Queued) => "設定を保存に回しました。ディスクの確認を待っています。\n",
+        Ok(Kept::SessionOnly) => "設定はこの起動の間だけ保ちます。ディスクが使えません。\n",
         Err(ShellSaveRefusedV1::ProgramTooLarge) => {
             "shell: 計算プログラムが大きすぎるので保存していません（1 つ 4078 バイトまで）\n"
         }
@@ -212,7 +269,7 @@ pub(crate) fn completed(generation: u64, result: Result<Completion, Error>) {
             }
             store.give_up_save().then_some((
                 Attention,
-                "ディスクがないので、構成はこの起動の間だけ保ちます",
+                "ディスクがないので、設定はこの起動の間だけ保ちます",
             ))
         }
         (
@@ -240,7 +297,8 @@ pub(crate) fn completed(generation: u64, result: Result<Completion, Error>) {
                 store.on_disk = writing.plan.stored;
             }
             store.legacy = false;
-            Some((Success, "構成をディスクに保存しました"))
+            // Told of once, with the last of those that follow each other.
+            (store.told && !store.saving()).then_some((Success, "設定をディスクに保存しました"))
         }
         (
             Asked::Load,
@@ -252,7 +310,10 @@ pub(crate) fn completed(generation: u64, result: Result<Completion, Error>) {
         // No JSON file: the text form saved before it is asked for next.
         (Asked::Load, _) if rejection == Some(StorageFileRejectionV1::FileNotFound) => {
             store.on_disk.clear();
-            if !store.legacy {
+            if store.legacy {
+                // Nor the one before it: nothing was ever set here.
+                crate::ui::shell_welcome::first_start();
+            } else {
                 store.legacy = true;
                 store.read = false;
             }
@@ -294,9 +355,9 @@ pub(crate) fn completed(generation: u64, result: Result<Completion, Error>) {
                     Asked::SaveProgram => {
                         "計算プログラムを保存できませんでした。前の保存はそのままです"
                     }
-                    Asked::Load if saving => "ディスクの構成を読めないので、保存していません",
-                    Asked::Load => "保存した構成を読み込めませんでした",
-                    _ => "構成を保存できたか確かめられませんでした",
+                    Asked::Load if saving => "ディスクの設定を読めないので、保存していません",
+                    Asked::Load => "保存した設定を読み込めませんでした",
+                    _ => "設定を保存できたか確かめられませんでした",
                 },
             ))
         }
@@ -308,14 +369,15 @@ pub(crate) fn completed(generation: u64, result: Result<Completion, Error>) {
     crate::ui::shell_feed::request_refresh();
 }
 
-/// The boot's read of the composition arrived.
+/// The boot's read of the composition arrived. That it could be put into
+/// effect is seen, on every start: only what went wrong is said.
 fn loaded(
     store: &mut Store,
     generation: u64,
     bytes: &[u8],
     receipt: &abi::klog2::KlogStorageFileCompletedV1,
 ) -> Option<Said> {
-    use ShellNoticeKindV1::{Attention, Ok as Success};
+    use ShellNoticeKindV1::Attention;
     let saved = parse(bytes);
     if let Some(saved) = &saved {
         store.on_disk = saved.stored.clone();
@@ -330,14 +392,14 @@ fn loaded(
         return None;
     }
     let Some(saved) = saved else {
-        return Some((Attention, "保存した構成を読み取れません"));
+        return Some((Attention, "保存した設定を読み取れません"));
     };
     let copied = libos_common::fs::global_fs()
         .write_all(read_name(store), bytes)
         .is_ok();
     shell::note_saved_programs(&saved.stored);
     if !copied || !shell::set_shell_config_baseline(saved.config) {
-        return Some((Attention, "保存した構成を元に戻せませんでした"));
+        return Some((Attention, "保存した設定を元に戻せませんでした"));
     }
     // Bind the durable read receipt to the configuration actually
     // applied. A skipped, invalid or superseded load has no such event.
@@ -349,7 +411,7 @@ fn loaded(
         at: 0,
         programs: Vec::new(),
     });
-    Some((Success, "保存した構成を読み込みました"))
+    None
 }
 
 /// The programs of the composition the boot brought are here, as far as
@@ -465,8 +527,15 @@ fn ask(store: &mut Store) -> Option<Said> {
         if store.writing.is_none() {
             let cfg = store.pending_save.take()?;
             match shell::shell_save_plan_now(&cfg, &store.on_disk) {
-                Ok(plan) => store.writing = Some(Writing { plan, at: 0 }),
-                Err(_) => return Some((Attention, "構成を保存に回せませんでした")),
+                Ok(plan) => {
+                    // The session's copy says what goes to the disk: queued
+                    // before the programs of the panels were read, it had
+                    // been written without them.
+                    let _ = libos_common::fs::global_fs()
+                        .write_all(shell::SHELL_SETTINGS_FILE, plan.text.as_bytes());
+                    store.writing = Some(Writing { plan, at: 0 });
+                }
+                Err(_) => return Some((Attention, "設定を保存に回せませんでした")),
             }
         }
         let Writing { plan, at } = store.writing.as_ref()?;
@@ -498,7 +567,7 @@ fn ask(store: &mut Store) -> Option<Said> {
         Err(_) => {
             store.media = Media::Failed;
             store.give_up_save();
-            Some((Attention, "構成を保存に回せませんでした"))
+            Some((Attention, "設定を保存に回せませんでした"))
         }
     }
 }

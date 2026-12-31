@@ -125,6 +125,9 @@ static CURRENT_RENDER_REASON: Mutex<&'static str> = Mutex::new("idle");
 static RENDER_PENDING: AtomicBool = AtomicBool::new(false);
 static RENDER_PENDING_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 static LOGGED_KEY_INPUT: AtomicBool = AtomicBool::new(false);
+/// The key taken last was typed over the serial line of a desk.
+static KEY_OF_LINE: AtomicBool = AtomicBool::new(false);
+static KEY_WITH_SHIFT: AtomicBool = AtomicBool::new(false);
 static LOGGED_MOUSE_INPUT: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_INPUT_TSC: AtomicU64 = AtomicU64::new(0);
@@ -349,6 +352,9 @@ pub struct RuntimeSnapshot {
 }
 
 pub fn record_input(ev: UiInput) {
+    let line = matches!(ev, UiInput::Key(_))
+        && crate::drivers::keyboard::take_of_line()
+        && crate::ui::shell::shell_ui().desk;
     LAST_INPUT_MS.store(orchestrator::monotonic_ms(), Ordering::Relaxed);
     LAST_INPUT_TSC.store(rdtsc(), Ordering::Relaxed);
     LAST_INPUT_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -360,11 +366,18 @@ pub fn record_input(ev: UiInput) {
         crate::runtime::picture::take(window, 0);
         return;
     }
-    // The UI tasks run serially. Never hold QUEUES across input routing:
-    // taking a Memo key can request a render and lock QUEUES again.
-    let pending = matches!(ev, UiInput::Key(_)) && QUEUES.lock().input.switch_pending();
-    let Some(captured) = Captured::record(ev, pending) else {
-        return;
+    let captured = match ev {
+        UiInput::Key(key) if line => Captured::of_line(key),
+        _ => {
+            // The UI tasks run serially. Never hold QUEUES across input
+            // routing: taking a Memo key can request a render and lock
+            // QUEUES again.
+            let pending = matches!(ev, UiInput::Key(_)) && QUEUES.lock().input.switch_pending();
+            let Some(captured) = Captured::record(ev, pending) else {
+                return;
+            };
+            captured
+        }
     };
     if let UiInput::Key(key) = ev {
         if !LOGGED_KEY_INPUT.swap(true, Ordering::AcqRel) {
@@ -725,8 +738,22 @@ pub fn request_render(req: RenderRequest) {
 include!("runtime/render_queue_drain.rs");
 include!("runtime/render_admission.rs");
 
+/// Whether the key taken last was typed over the serial line of a desk: it
+/// is the terminal's, and nothing on the desk answers it.
+pub fn key_is_of_line() -> bool {
+    KEY_OF_LINE.load(Ordering::Relaxed)
+}
+
+/// Whether the key taken last was pressed with Shift. The keyboard itself
+/// says how Shift is now, and a whole batch of keys has come in since.
+pub fn key_with_shift() -> bool {
+    KEY_WITH_SHIFT.load(Ordering::Relaxed)
+}
+
 /// キーイベントのみ取り出し、他の入力はその場で捨てずに戻す。
 pub fn pop_input_key() -> Option<KeyEvent> {
+    KEY_OF_LINE.store(false, Ordering::Relaxed);
+    KEY_WITH_SHIFT.store(false, Ordering::Relaxed);
     loop {
         let captured = QUEUES.lock().input.pop()?;
         INPUT_DRAIN.fetch_add(1, Ordering::Relaxed);
@@ -734,7 +761,11 @@ pub fn pop_input_key() -> Option<KeyEvent> {
         // The previous shell key has now run. Focus and rendering must be
         // queried only after the queue lock has been released.
         match captured.deliver() {
-            Delivery::Shell(key) => return Some(key),
+            Delivery::Shell(key) => {
+                KEY_OF_LINE.store(captured.is_of_line(), Ordering::Relaxed);
+                KEY_WITH_SHIFT.store(captured.with_shift(), Ordering::Relaxed);
+                return Some(key);
+            }
             Delivery::Consumed => {}
             Delivery::Cancelled => {
                 INPUT_DROP.fetch_add(1, Ordering::Relaxed);

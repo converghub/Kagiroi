@@ -358,6 +358,7 @@ pub fn shell_parts_pointer(mut ui: ShellUiV1, at: Option<(i32, i32)>, now_ms: u6
             x,
             y,
             at_ms: now_ms,
+            sea: false,
         });
     } else if !held && !pressing {
         parts.grab = None;
@@ -685,7 +686,7 @@ pub fn shell_parts_key(
         }
         ShellPartsKeyV1::ReplayAll => parts.pending = Some(ShellPartsPendingV1::ReplayAll),
         ShellPartsKeyV1::Esc => {
-            ui.view = ShellViewV1::Terminal;
+            ui.view = ui.stage();
             ui.parts = None;
             return ShellOutcomeV1 {
                 focus: Some(ShellFocusV1::Terminal),

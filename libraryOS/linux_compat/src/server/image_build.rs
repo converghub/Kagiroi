@@ -25,7 +25,7 @@ impl CompletedImageSwap {
 }
 
 /// The oldest completed swap for LinuxCompat's lifecycle ledger.
-pub(super) fn take_swapped() -> Result<Option<CompletedImageSwap>, ()> {
+pub(crate) fn take_swapped() -> Result<Option<CompletedImageSwap>, ()> {
     let mut bytes = [0u8; image::IMAGE_SWAPPED_RECORD_BYTES_V2];
     let rc = operation(
         image::OP_TAKE_SWAPPED_V2,

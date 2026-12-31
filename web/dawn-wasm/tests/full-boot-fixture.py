@@ -141,7 +141,7 @@ def fixture(base):
     return directory, evidence, source
 
 
-if __name__ == "__main__":
+def check_verifier():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         directory, evidence, source = fixture(base)
@@ -155,6 +155,14 @@ if __name__ == "__main__":
                    "--full-boot-evidence", evidence, "--expected-source-generation", "sha256:" + "0" * 64]
         refused = subprocess.run(command, capture_output=True, text=True, timeout=10)
         assert refused.returncode != 0 and json.loads(refused.stdout)["full_boot_verified"] is False
+
+
+def check_scripts():
     subprocess.run(["node", "--test", HERE / "public-candidate-checks.test.mjs"], check=True)
     for entry in ("public-candidate.mjs", "full-boot-witness.mjs"):
         subprocess.run(["node", "--check", HERE / entry], check=True)
+
+
+if __name__ == "__main__":
+    check_verifier()
+    check_scripts()

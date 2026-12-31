@@ -1,4 +1,24 @@
+/// The key polled last came over the serial line: a program at its other end
+/// typed it, and nobody at the keyboard.
+static OF_LINE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the key polled last came over the serial line. Asked once for
+/// each key, where it is recorded.
+pub fn take_of_line() -> bool {
+    OF_LINE.swap(false, Ordering::Relaxed)
+}
+
+/// A key out of the kernel's own queue of scancodes. A PS/2 keyboard fills
+/// it on x86_64; elsewhere the keyboard is a virtio device, and only the
+/// serial line does.
+fn kernel_queue_event() -> Option<KeyEvent> {
+    let event = process_keyboard_scancode(scancode_fallback()?)?;
+    OF_LINE.store(cfg!(not(target_arch = "x86_64")), Ordering::Relaxed);
+    Some(event)
+}
+
 pub fn poll_event() -> Option<KeyEvent> {
+    OF_LINE.store(false, Ordering::Relaxed);
     // 入力飢餓防止: 未バインドなら即座に再バインドを試みる（x86_64 のみ）
     #[cfg(target_arch = "x86_64")]
     if !kbd_bound() && matches!(RING_STATE.load(), RingState::Unbound) {
@@ -23,10 +43,8 @@ pub fn poll_event() -> Option<KeyEvent> {
     #[cfg(not(target_arch = "x86_64"))]
     {
         if !kbd_bound() {
-            if let Some(sc) = scancode_fallback() {
-                if let Some(evt) = process_keyboard_scancode(sc) {
-                    return Some(evt);
-                }
+            if let Some(evt) = kernel_queue_event() {
+                return Some(evt);
             }
         }
     }
@@ -310,10 +328,8 @@ pub fn poll_event() -> Option<KeyEvent> {
             !kbd_bound()
         };
         if should_fallback {
-            if let Some(sc) = scancode_fallback() {
-                if let Some(evt) = process_keyboard_scancode(sc) {
-                    return Some(evt);
-                }
+            if let Some(evt) = kernel_queue_event() {
+                return Some(evt);
             }
         }
     }
@@ -323,6 +339,18 @@ pub fn poll_event() -> Option<KeyEvent> {
 /// Shift as it is now; a selection that grows with the arrow keys reads it.
 pub fn shift_is_held() -> bool {
     KEYBOARD.lock().shift_held()
+}
+
+/// Ctrl as it is now; a press or a drag of the pointer reads it.
+pub fn ctrl_is_held() -> bool {
+    KEYBOARD.lock().ctrl_held()
+}
+
+/// Which press of Alt it is or was last, and whether it is down now: the
+/// sheet of the windows goes with the press it came with.
+pub fn alt_press() -> (u32, bool) {
+    let keyboard = KEYBOARD.lock();
+    (keyboard.alt_presses(), keyboard.alt_held())
 }
 
 pub fn request_keytrace(label: &str, count: u32) {
@@ -369,8 +397,7 @@ fn fallback_poll_event() -> Option<KeyEvent> {
     if matches!(RING_STATE.load(), RingState::Unbound) {
         rebind_irq();
     }
-    let sc = scancode_fallback()?;
-    process_keyboard_scancode(sc)
+    kernel_queue_event()
 }
 
 fn process_keyboard_scancode(sc: u8) -> Option<KeyEvent> {

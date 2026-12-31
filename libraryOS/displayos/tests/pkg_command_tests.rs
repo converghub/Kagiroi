@@ -12,10 +12,14 @@ mod pkg;
 #[path = "../src/ui/shell/update_board.rs"]
 #[allow(dead_code)] // what the view alone uses
 mod update_board;
+#[path = "../src/ui/shell/update_picture.rs"]
+#[allow(dead_code)] // as above
+mod update_picture;
 
 mod ui {
     pub mod shell {
         pub use crate::update_board::*;
+        pub use crate::update_picture::*;
     }
 }
 
@@ -708,9 +712,9 @@ impl Image {
         )
     }
 
-    /// The same package written from `text`.
+    /// The same package written from `text`, with a picture when it names one.
     fn tool_from(&mut self, text: &str, image: &[u8]) -> (Sha256Digest, Manifest) {
-        let tree = Tree::new(vec![
+        let mut files = vec![
             TreeEntry {
                 path: "bin".into(),
                 kind: TreeEntryKind::Directory,
@@ -723,8 +727,23 @@ impl Image {
                     executable: text.contains("\"elf\""),
                 },
             },
-        ])
-        .unwrap();
+        ];
+        if text.contains("icon = \"share/icon.png\"") {
+            files.push(TreeEntry {
+                path: "share".into(),
+                kind: TreeEntryKind::Directory,
+            });
+            files.push(TreeEntry {
+                path: "share/icon.png".into(),
+                kind: TreeEntryKind::File {
+                    size: ICON.len() as u64,
+                    sha256: Sha256Digest::of(ICON),
+                    executable: false,
+                },
+            });
+            self.put(ICON);
+        }
+        let tree = Tree::new(files).unwrap();
         let (manifest, bytes, id) = manifest(text, &tree);
         self.put(image);
         self.put(&tree.encode());
@@ -2154,8 +2173,9 @@ impl Desk for FakeDesk {
         self.fed.push_str(std::str::from_utf8(bytes).unwrap());
         true
     }
-    fn programs(&mut self, programs: &[(String, String)]) {
-        self.programs = (self.programs.0 + 1, programs.to_vec());
+    fn programs(&mut self, programs: Vec<crate::ui::shell::ShellInstalledV1>) {
+        let told = programs.into_iter().map(|one| (one.title, one.line));
+        self.programs = (self.programs.0 + 1, told.collect());
     }
     fn open_again(&mut self, launch: u64) {
         self.opened.push(launch);
@@ -2243,6 +2263,204 @@ fn update(live: &mut Live, desk: &mut FakeDesk, words: &[&str]) -> (Result<(), R
     (result, out)
 }
 
+fn status_json(live: &mut Live, desk: &mut FakeDesk) -> String {
+    let (result, out) = update(live, desk, &["status", "--json"]);
+    assert_eq!(result, Ok(()), "{out}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with('{') && out.trim_end().ends_with('}'));
+    assert_eq!(field(&out, "schema"), "kagiroi.update.status.v1");
+    assert_eq!(field(&out, "role"), "diagnostic_fallback");
+    assert!(out.contains("\"acceptance_eligible\":false"));
+    assert!(out.contains("\"release_proof\":false"));
+    out
+}
+
+/// These fixtures contain flat package rows with no braces in their strings.
+fn status_row<'a>(out: &'a str, name: &str) -> &'a str {
+    let key = format!("\"name\":\"{name}\"");
+    let (_, packages) = out.split_once("\"packages\":[").expect("package inventory");
+    let mut rows = packages.split('{').filter(|row| row.contains(&key));
+    let row = rows.next().expect("installed package");
+    assert!(rows.next().is_none(), "duplicate row for {name}");
+    row
+}
+
+#[test]
+fn update_status_neither_confirms_a_proposal_nor_replaces_a_previous_confirmation() {
+    let (mut desk, mut image, system, first) = live_store();
+    let mut live = Live::new();
+    stage(&mut desk, &mut image, &first, &system, |image| {
+        vec![image.server("clock", "1.1")]
+    });
+    let original = desk.disk.bytes.clone();
+    let (result, text) = update(&mut live, &mut desk, &["status"]);
+    assert_eq!(result, Ok(()));
+    assert!(
+        text.contains("更新状況") && text.contains("clock"),
+        "{text}"
+    );
+    assert_eq!(live.offered(), None);
+    let out = status_json(&mut live, &mut desk);
+    assert!(out.contains("\"auto\":false"));
+    assert_eq!(out.matches("\"name\":").count(), 2);
+    let row = status_row(&out, "clock");
+    assert_eq!(field(row, "profile"), "user");
+    assert_eq!(field(row, "generation"), "1");
+    assert_eq!(field(row, "id"), first.packages[0].id.to_text());
+    assert_eq!(field(row, "installed"), "1.0");
+    assert_eq!(field(row, "state"), "unobserved");
+    for key in ["running", "reason", "progress_permille", "trial_until_ms"] {
+        assert!(row.contains(&format!("\"{key}\":null")), "{row}");
+    }
+    assert_eq!(live.offered(), None);
+    assert_eq!(desk.disk.bytes, original);
+    let (result, text) = update(&mut live, &mut desk, &["apply"]);
+    assert_eq!(result, Ok(()));
+    assert!(text.contains("もう一度 update apply"), "{text}");
+    let offered = live.offered().expect("first apply showed the proposal");
+    assert_eq!(status_json(&mut live, &mut desk), out);
+    assert_eq!(live.offered(), Some(offered));
+    assert_eq!(desk.disk.bytes, original);
+    assert_eq!(update(&mut live, &mut desk, &["apply"]).0, Ok(()));
+    let out = status_json(&mut live, &mut desk);
+    let row = status_row(&out, "clock");
+    assert_eq!(field(row, "generation"), "2");
+    assert_eq!(field(row, "installed"), "1.1");
+}
+
+#[test]
+fn update_status_separates_observed_versions_from_installed_versions() {
+    let (mut desk, ..) = live_store();
+    let mut live = Live::new();
+    live.step(0, &mut desk);
+    live.step(1, &mut desk);
+    let out = status_json(&mut live, &mut desk);
+    let supervisor = status_row(&out, "kagiroi-live-swap");
+    assert_eq!(field(supervisor, "profile"), "system");
+    assert_eq!(field(supervisor, "state"), "running");
+    assert!(supervisor.contains("\"running\":null"));
+    for (event, state, version) in [
+        ("started clock - 0.9 - deployed", "different", "0.9"),
+        ("started clock - 1.0 - live_swap", "trial", "1.0"),
+        ("applied clock 0.9 1.0 41 unknown", "running", "1.0"),
+        ("stopped clock 1.0 - - deadline", "stopped", "null"),
+    ] {
+        desk.events.push(event.into());
+        live.step(2, &mut desk);
+        let out = status_json(&mut live, &mut desk);
+        let row = status_row(&out, "clock");
+        assert_eq!(field(row, "installed"), "1.0");
+        assert_eq!(field(row, "state"), state, "{row}");
+        assert_eq!(field(row, "running"), version, "{row}");
+        assert!(row.contains("\"trial_until_ms\":null"), "{row}");
+        if state == "stopped" {
+            assert_eq!(field(row, "reason"), "返事が来なくなった");
+        }
+    }
+}
+
+#[test]
+fn update_status_reports_the_desktop_trial_and_refusal() {
+    let (_, bytes) = live_code(0x1000_0000, own_digest());
+    let (mut desk, .., mut live, now) = with_new_code(&bytes);
+    settle(&mut live, &mut desk, now);
+    let out = status_json(&mut live, &mut desk);
+    let trial = status_row(&out, "kagiroi-desktop");
+    assert_eq!(field(trial, "state"), "trial");
+    assert_eq!(field(trial, "running"), "2.0");
+    assert_eq!(field(trial, "trial_until_ms"), (now + TRIAL_MS).to_string());
+    live.step(now + TRIAL_MS, &mut desk);
+    let out = status_json(&mut live, &mut desk);
+    let stable = status_row(&out, "kagiroi-desktop");
+    assert_eq!(field(stable, "state"), "running");
+    assert!(stable.contains("\"trial_until_ms\":null"));
+
+    let (_, other) = live_code(0x1000_0000, [7; 32]);
+    let (mut desk, .., mut live, now) = with_new_code(&other);
+    settle(&mut live, &mut desk, now);
+    let out = status_json(&mut live, &mut desk);
+    let refused = status_row(&out, "kagiroi-desktop");
+    assert_eq!(field(refused, "state"), "refused");
+    assert_eq!(field(refused, "installed"), "2.0");
+    assert_eq!(field(refused, "running"), "起動した版");
+    assert!(field(refused, "reason").contains("いま起動している版"));
+}
+
+#[test]
+fn update_status_filters_names_and_does_not_assign_one_event_to_two_profiles() {
+    for version in ["1.0", "2.0"] {
+        let mut image = Image::new();
+        let supervisor = image.server("kagiroi-live-swap", "0.1.0");
+        let other = image.server("clock", version);
+        let clock = image.server("clock", "1.0");
+        let system = image.generation(Profile::System, 1, None, vec![supervisor, other]);
+        let user = image.generation(Profile::User, 1, None, vec![clock]);
+        let sb = image.seal(1, &system, &user);
+        image.bytes[..BLOCK].copy_from_slice(&sb.encode().unwrap());
+        let mut desk = FakeDesk::new(disk_with(&image.bytes));
+        let mut live = Live::new();
+        live.step(0, &mut desk);
+        desk.events.push("started clock - 1.0 - deployed".into());
+        live.step(1, &mut desk);
+        let (result, out) = update(
+            &mut live,
+            &mut desk,
+            &["status", "--name", "clock", "--json"],
+        );
+        result.unwrap();
+        assert_eq!(out.matches("\"state\":\"ambiguous\"").count(), 2);
+        assert_eq!(out.matches("\"running\":null").count(), 2);
+        assert!(!out.contains("kagiroi-live-swap"));
+        for args in [&["status"][..], &[]] {
+            let (result, text) = update(&mut live, &mut desk, args);
+            result.unwrap();
+            assert_eq!(text.matches("同名のため稼働版を特定できません").count(), 2);
+            assert!(text.contains("system") && text.contains("user"));
+        }
+    }
+}
+
+#[test]
+fn update_status_a_missing_name_returns_an_empty_list_and_never_selects_all() {
+    let (mut desk, ..) = live_store();
+    let mut live = Live::new();
+    let (result, out) = update(
+        &mut live,
+        &mut desk,
+        &["status", "--name", "nothing", "--json"],
+    );
+    result.unwrap();
+    assert!(out.contains("\"filter\":\"nothing\",\"packages\":[]"));
+    for args in [
+        &["status", "--name"][..],
+        &["status", "--name", "../x"],
+        &["status", "--name", "clock", "apply"],
+    ] {
+        assert_eq!(update(&mut live, &mut desk, args).0, Err(Refusal::Misused));
+    }
+}
+
+#[test]
+fn update_status_rejects_unknown_options_and_cannot_report_a_busy_disk_as_empty() {
+    let (mut desk, ..) = live_store();
+    let mut live = Live::new();
+    assert_eq!(update(&mut live, &mut desk, &["auto", "on"]).0, Ok(()));
+    assert!(status_json(&mut live, &mut desk).contains("\"auto\":true"));
+    for words in [&["status", "apply"][..], &["status", "--json", "undo"]] {
+        assert_eq!(update(&mut live, &mut desk, words).0, Err(Refusal::Misused));
+    }
+    desk.busy = true;
+    let (result, out) = update(&mut live, &mut desk, &["status", "--json"]);
+    assert!(matches!(
+        result,
+        Err(Refusal::Coded {
+            code: "PKG_GUEST_DISK_BUSY",
+            ..
+        })
+    ));
+    assert!(out.is_empty(), "{out}");
+}
+
 /// A desktop that looked at its store once, with `code` proposed for itself.
 fn with_new_code(code: &[u8]) -> (FakeDesk, Image, Generation, Generation, Live, u64) {
     with_new(&[(Part::Desktop, code)])
@@ -2318,7 +2536,7 @@ fn the_desktop_goes_on_with_new_code_and_back() {
     );
     assert_eq!(
         desk.said(),
-        "デスクトップ本体を 起動した版 から 2.0 に替えた。開いている物はそのまま"
+        "デスクトップ本体を 2.0 に替えました。開いている物はそのままです"
     );
     for segment in &code.segments {
         let block = &desk.ground.blocks[&segment.address];
@@ -2373,7 +2591,7 @@ fn new_code_that_fails_is_left_for_good() {
     live.step(now + 5, &mut desk);
     assert_eq!(
         desk.said(),
-        "デスクトップ本体 2.0 はうまく動かなかったので 起動した版 に戻した"
+        "デスクトップ本体 2.0 はうまく動かなかったので、もとの版に戻しました"
     );
     settle(&mut live, &mut desk, now + LOOK_MS);
     assert_eq!(desk.ground.runs, (0, None));
@@ -2400,7 +2618,7 @@ fn new_code_the_values_do_not_fit_goes_in_at_the_next_start() {
     settle(&mut live, &mut desk, now);
     assert_eq!(
         desk.said(),
-        "デスクトップ本体 2.0 は入れられない: 値 300 が新しい幅に入りません"
+        "デスクトップ本体 2.0 を入れられませんでした: 値 300 が新しい幅に入りません"
     );
     assert_eq!(desk.ground.runs, (0, None));
     assert!(desk.ground.blocks.is_empty());
@@ -2449,7 +2667,7 @@ fn new_code_that_never_came_back_is_not_tried_at_the_next_start() {
     assert!(desk.ground.blocks.is_empty());
     assert_eq!(
         desk.said(),
-        "デスクトップ本体 2.0 を試している間に止まったので、前の版で起動し直した"
+        "デスクトップ本体 2.0 を試している間に止まったので、前の版で起動し直しました"
     );
     let (_, out) = update(&mut live, &mut desk, &[]);
     assert!(
@@ -2534,7 +2752,7 @@ fn the_kernel_goes_on_with_new_code_after_the_desktop_and_back() {
     assert!(desk.kernel.file == file && desk.kernel.runs == 0x5f00_0000);
     assert_eq!(
         desk.said(),
-        "カーネルを 起動した版 から 2.0 に替えた。開いている物はそのまま"
+        "カーネルを 2.0 に替えました。開いている物はそのままです"
     );
     let (_, out) = update(&mut live, &mut desk, &[]);
     assert!(out.contains("kagiroi-kernel 2.0  試している\n"), "{out}");
@@ -2560,7 +2778,7 @@ fn a_kernel_that_took_the_machine_with_it_is_not_tried_again() {
     assert!(desk.kernel.file.is_empty() && desk.kernel.runs == 0);
     assert_eq!(
         desk.said(),
-        "カーネル 2.0 を試している間に止まったので、前の版で起動し直した"
+        "カーネル 2.0 を試している間に止まったので、前の版で起動し直しました"
     );
 
     // One that passed may fall at each start as well: until it has passed
@@ -2582,14 +2800,14 @@ fn a_kernel_that_took_the_machine_with_it_is_not_tried_again() {
     let (mut desk, .., mut live, now) = with_new(&[(Part::Kernel, &file)]);
     desk.kernel.refuses = Some("鍵が違う");
     settle(&mut live, &mut desk, now);
-    assert_eq!(desk.said(), "カーネル 2.0 は入れられない: 鍵が違う");
+    assert_eq!(desk.said(), "カーネル 2.0 を入れられませんでした: 鍵が違う");
     assert_eq!(desk.kernel.runs, 0);
     let (mut desk, .., mut live, now) = with_new(&[(Part::Kernel, &file)]);
     desk.kernel.stays = Some("カーネルが受け取らない（5）");
     settle(&mut live, &mut desk, now);
     assert_eq!(
         desk.said(),
-        "カーネル 2.0 は入れられない: カーネルが受け取らない（5）"
+        "カーネル 2.0 を入れられませんでした: カーネルが受け取らない（5）"
     );
     assert_eq!(desk.kernel.runs, 0);
 }
@@ -2668,7 +2886,7 @@ fn the_running_desktop_follows_updates_undo_and_a_lost_supervisor() {
     look(&mut live, &mut desk);
     assert_eq!(
         desk.said(),
-        "clock を動かしたまま 1.0 から 1.1 に入れ替えた（止まったのは 41 ミリ秒）"
+        "clock を 1.1 に更新しました（動かしたまま替えました。止まったのは 41 ミリ秒）"
     );
 
     // One step back, and the supervisor is told of that too.
@@ -2693,7 +2911,7 @@ fn the_running_desktop_follows_updates_undo_and_a_lost_supervisor() {
     look(&mut live, &mut desk);
     assert_eq!(
         desk.said(),
-        "clock 1.1 はうまく動かなかったので 1.0 に戻した（20 秒待っても、正常に動いた知らせが無い）"
+        "clock 1.1 はうまく動かなかったので、1.0 に戻しました（20 秒待っても、正常に動いた知らせが無い）"
     );
     assert!(matches!(
         update(&mut live, &mut desk, &["undo"]).0,
@@ -2764,7 +2982,10 @@ fn a_supervisor_without_limits_starts_no_service_and_its_successor_is_told_again
     }
     look(&mut live, &mut desk);
     let told = "サービスの監督が古く、触れてよいファイルを絞れないので、サービスを新しく動かさない";
-    assert_eq!(desk.said(), told);
+    assert_eq!(
+        desk.said(),
+        "サービスを新しく動かせません。サービスの監督が古く、触れてよいファイルを絞れません"
+    );
     let (_, out) = update(&mut live, &mut desk, &[]);
     assert_eq!(out.matches(told).count(), 1, "{out}");
     assert!(!out.contains("clock 1.0  動いている"), "{out}");
@@ -3189,7 +3410,7 @@ fn the_view_shows_what_waits_what_runs_and_where_it_can_go_back_to() {
     desk.said();
     live.asked(Ask::Go(Profile::User, 1));
     live.step(3 * LOOK_MS + 1, &mut desk);
-    assert_eq!(desk.said(), format!("選んだ時点に戻した: {back}"));
+    assert_eq!(desk.said(), format!("選んだ時点に戻しました: {back}"));
     live.step(3 * LOOK_MS + 2, &mut desk);
     let forth = "clock 1.0 → 1.1、tool 1.0 を入れる、typed 1.0 を入れる".to_string();
     assert_eq!(
@@ -3201,11 +3422,11 @@ fn the_view_shows_what_waits_what_runs_and_where_it_can_go_back_to() {
     );
     live.asked(Ask::Go(Profile::User, 2));
     live.step(3 * LOOK_MS + 3, &mut desk);
-    assert_eq!(desk.said(), format!("選んだ時点に進めた: {forth}"));
+    assert_eq!(desk.said(), format!("選んだ時点に進めました: {forth}"));
     live.step(3 * LOOK_MS + 4, &mut desk);
     live.asked(Ask::Undo);
     live.step(3 * LOOK_MS + 5, &mut desk);
-    assert_eq!(desk.said(), format!("一つ前に戻した: {back}"));
+    assert_eq!(desk.said(), format!("一つ前に戻しました: {back}"));
     live.step(3 * LOOK_MS + 6, &mut desk);
     let board = live.board(&mut desk);
     assert!(board.moments[0].now);
@@ -3217,13 +3438,24 @@ fn the_view_shows_what_waits_what_runs_and_where_it_can_go_back_to() {
     // With nothing before it there is nothing to go back to.
     live.asked(Ask::Undo);
     live.step(3 * LOOK_MS + 7, &mut desk);
-    assert!(desk.said().starts_with("一つ前に戻せません"));
+    // The card tells nobody to type something.
+    assert_eq!(
+        desk.said(),
+        "一つ前に戻せませんでした: 戻す前の状態がありません"
+    );
 }
 
-/// A program of Linux as the shelf holds it.
+/// The picture of a package that brings one.
+const ICON: &[u8] = include_bytes!("../../../apps/shelf/memo/share/icon.png");
+
+/// A program of Linux as the shelf holds it; Sums brings a picture.
 fn app(image: &mut Image, name: &str, version: &str, about: &str) -> GenerationPackage {
+    let icon = match name {
+        "sums" => "icon = \"share/icon.png\"\n",
+        _ => "",
+    };
     let text = format!(
-        "format = \"kagiroi-package-v1\"\nname = \"{name}\"\nversion = \"{version}\"\nkind = \"elf\"\narch = \"aarch64\"\nruntime = \"linux\"\napply = \"next-launch\"\nlayout = \"prefix\"\nabout = \"{about}\"\nnews = \"new in {version}\"\n\n[source]\ntype = \"local-dev\"\n\n[[entry]]\npath = \"bin/tool.kex\"\napp = \"{about}\"\ncommand = \"{name}\"\n\n[caps]\ndisplay = true\n"
+        "format = \"kagiroi-package-v1\"\nname = \"{name}\"\nversion = \"{version}\"\nkind = \"elf\"\narch = \"aarch64\"\nruntime = \"linux\"\napply = \"next-launch\"\nlayout = \"prefix\"\nabout = \"{about}\"\nnews = \"new in {version}\"\n\n[source]\ntype = \"local-dev\"\n\n[[entry]]\npath = \"bin/tool.kex\"\napp = \"{about}\"\ncommand = \"{name}\"\n{icon}\n[caps]\ndisplay = true\n"
     );
     let (id, manifest) = image.tool_from(&text, format!("{name} {version}").as_bytes());
     GenerationPackage {
@@ -3267,6 +3499,10 @@ fn what_is_chosen_from_the_shelf_goes_in_and_an_update_goes_on_waiting() {
     };
     let shelf = live.board(&mut desk).shelf;
     assert_eq!(shelf[0].uses, ["画面"]);
+    // One shows the picture it brings, the other the sign of its name.
+    let brought = update_picture::shell_picture(ICON).unwrap();
+    assert!(shelf[1].picture == brought);
+    assert!(shelf[0].picture == update_picture::shell_emblem("Memo"));
     assert_eq!(
         (&*shelf[1].about, shelf[1].stands.clone()),
         ("Sums", Stand::Offered)
@@ -3299,10 +3535,10 @@ fn what_is_chosen_from_the_shelf_goes_in_and_an_update_goes_on_waiting() {
     // One press each, and what is chosen is in use at once.
     live.asked(Ask::Put(shelf[1].mark));
     settle(&mut live, &mut desk);
-    assert_eq!(desk.said(), "Sums 1.0 を入れた");
+    assert_eq!(desk.said(), "Sums 1.0 を入れました");
     live.asked(Ask::Put(shelf[0].mark));
     settle(&mut live, &mut desk);
-    assert_eq!(desk.said(), "Memo を 1.0 から 1.1 にした");
+    assert_eq!(desk.said(), "Memo を 1.0 から 1.1 にしました");
     let in_use = |one: &(String, String, Stand)| matches!(one.2, Stand::InUse(_));
     assert!(stands(&mut live, &mut desk).iter().all(in_use));
     let offered =
@@ -3343,13 +3579,13 @@ fn what_is_chosen_from_the_shelf_goes_in_and_an_update_goes_on_waiting() {
     };
     live.asked(Ask::Take(mark));
     settle(&mut live, &mut desk);
-    assert_eq!(desk.said(), "Sums 1.0 を外した");
+    assert_eq!(desk.said(), "Sums 1.0 を外しました");
     assert_eq!(stands(&mut live, &mut desk)[1].2, Stand::Offered);
     live.asked(Ask::Take(mark));
     settle(&mut live, &mut desk);
     assert!(
         desk.said()
-            .starts_with("外せません: 押す間に中身が変わりました")
+            .starts_with("外せませんでした: 押す間に中身が変わりました。もう一度選んでください")
     );
     live.asked(Ask::Undo);
     settle(&mut live, &mut desk);
@@ -3528,10 +3764,14 @@ fn every_form_the_usage_names_is_taken_and_nothing_else() {
     let forms = pkg::live::FORMS.trim_matches(['[', ']']);
     for form in forms.split(" | ") {
         let (verb, options) = form.split_once(' ').unwrap_or((form, ""));
-        for option in options.trim_matches(['<', '>']).split('|') {
-            let words: Vec<&str> = [verb, option]
-                .into_iter()
-                .filter(|w| !w.is_empty())
+        let options = options
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(options);
+        for option in options.split('|') {
+            let words: Vec<&str> = core::iter::once(verb)
+                .chain(option.split_ascii_whitespace())
+                .map(|w| if w == "<名前>" { "clock" } else { w })
                 .collect();
             assert_ne!(
                 update(&mut live, &mut desk, &words).0,

@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering as AtomicOrdering};
 
-pub(super) use super::damage_set::{Damage, dmg_union, rect_area_u128};
+pub(super) use super::damage_set::{Damage, Holders, dmg_union, fold, rect_area_u128};
 use super::render::{damage_rect, draw_call_count, present_count};
 use super::scene::*;
 use super::upload_budget;

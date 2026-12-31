@@ -415,6 +415,7 @@ fn orbit_selection_matches_the_visible_table_and_rejects_a_stale_snapshot() {
         })
         .unwrap(),
         kind: ShellProcessKindV1::Service,
+        stamp: None,
         cpu_permille: (pid == 2).then_some(230),
     });
     let (l, mut snap) = viewing(layout(1280, 720), ShellViewV1::City);

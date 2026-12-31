@@ -13,14 +13,24 @@ pub struct Rect {
 pub enum Decoration {
     Server,
     Client,
+    /// DisplayOS's border, corners, shadow and edges around a window that
+    /// draws its own header: there is no title band.
+    Own,
 }
 
 impl Decoration {
+    /// The height of the title band DisplayOS draws, where one is
+    /// `title_bar_height` high.
+    pub fn title_h(self, title_bar_height: i32) -> i32 {
+        match self {
+            Self::Server => title_bar_height.max(0),
+            Self::Client | Self::Own => 0,
+        }
+    }
+
     pub fn content_rect(self, outer: Rect, title_bar_height: i32) -> Rect {
-        let (border, top) = match self {
-            Self::Server => (1, title_bar_height.max(0).saturating_add(1)),
-            Self::Client => (0, 0),
-        };
+        let border = i32::from(self.has_server_chrome());
+        let top = self.title_h(title_bar_height).saturating_add(border);
         Rect {
             x: outer.x.saturating_add(border),
             y: outer.y.saturating_add(top),
@@ -30,7 +40,7 @@ impl Decoration {
     }
 
     pub fn has_server_chrome(self) -> bool {
-        self == Self::Server
+        self != Self::Client
     }
 }
 
@@ -414,9 +424,35 @@ mod tests {
         assert!(Decoration::Server.has_server_chrome());
     }
 
+    /// Such a window has all inside its border, and no title band; its edges
+    /// are DisplayOS's.
+    #[test]
+    fn a_window_that_draws_its_own_header_has_the_frame_and_no_title_band() {
+        let rect = Rect {
+            x: 60,
+            y: 80,
+            w: 930,
+            h: 473,
+        };
+        let inside = Rect {
+            x: 61,
+            y: 81,
+            w: 928,
+            h: 471,
+        };
+        assert_eq!(Decoration::Own.content_rect(rect, 24), inside);
+        assert!(Decoration::Own.has_server_chrome());
+        assert_eq!(Decoration::Own.title_h(24), 0);
+        assert_eq!(Decoration::Client.title_h(24), 0);
+        assert_eq!(Decoration::Server.title_h(24), 24);
+        // The edge over the header is grabbed like any other.
+        let edges = grabbed_edges(Framed::Window, rect, 500, inside.y + 2, 5);
+        assert_eq!((edges.top, edges.bottom), (true, false));
+    }
+
     #[test]
     fn projected_drag_rect_uses_the_same_content_transform() {
-        for decoration in [Decoration::Client, Decoration::Server] {
+        for decoration in [Decoration::Client, Decoration::Server, Decoration::Own] {
             let rect = Rect {
                 x: 100,
                 y: 50,
@@ -437,7 +473,7 @@ mod tests {
 
     #[test]
     fn tiny_or_invalid_dimensions_never_wrap_into_a_large_surface() {
-        for decoration in [Decoration::Client, Decoration::Server] {
+        for decoration in [Decoration::Client, Decoration::Server, Decoration::Own] {
             for size in [i32::MIN, -1, 0, 1, 2] {
                 let rect = decoration.content_rect(
                     Rect {

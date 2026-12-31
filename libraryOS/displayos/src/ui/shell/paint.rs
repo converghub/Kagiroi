@@ -537,6 +537,58 @@ pub(super) fn stroke_round_rect(
     }
 }
 
+/// An outline `thick` units wide just inside `r`, as one shape: hairlines
+/// laid inside one another are thinner where they bend.
+pub(super) fn stroke_round_band(
+    surface: &mut Surface<'_>,
+    r: ShellRect,
+    radius: i32,
+    thick: i32,
+    color: Rgb,
+    alpha: u8,
+) {
+    if let Some((mut dense, map)) = surface.dense() {
+        let (r, radius, thick) = (map.draw(r), map.len(radius), map.len(thick));
+        return stroke_round_band(&mut dense, r, radius, thick, color, alpha);
+    }
+    let radius = radius.min(r.w / 2).min(r.h / 2).max(thick);
+    let (right, bottom) = (r.right() - radius, r.bottom() - radius);
+    let (across, down) = (right - r.x - radius, bottom - r.y - radius);
+    for y in [r.y, r.bottom() - thick] {
+        let side = ShellRect {
+            x: r.x + radius,
+            y,
+            w: across,
+            h: thick,
+        };
+        blend_rect(surface, side, color, alpha);
+    }
+    for x in [r.x, r.right() - thick] {
+        let side = ShellRect {
+            x,
+            y: r.y + radius,
+            w: thick,
+            h: down,
+        };
+        blend_rect(surface, side, color, alpha);
+    }
+    let middle = radius as f32 - thick as f32 / 2.0;
+    for (x, cx) in [(r.x, r.x + radius), (right, right)] {
+        for (y, cy) in [(r.y, r.y + radius), (bottom, bottom)] {
+            let corner = ShellRect {
+                x,
+                y,
+                w: radius,
+                h: radius,
+            };
+            surface.inside(corner, |surface| {
+                let at = (cx as f32, cy as f32);
+                ring(surface, at.0, at.1, middle, thick as f32, color, alpha);
+            });
+        }
+    }
+}
+
 pub(super) fn fill_circle(
     surface: &mut Surface<'_>,
     cx: f32,
@@ -906,8 +958,51 @@ pub(super) fn measure(s: &str, style: VectorTextStyle) -> i32 {
     (vtext::measure(s, scaled_style(style, map)) * 4 + quarters - 1) / quarters
 }
 
+// The texts a test's thread drew without room to their end.
+#[cfg(test)]
+std::thread_local! {
+    static SHORT: core::cell::RefCell<std::vec::Vec<std::string::String>> =
+        const { core::cell::RefCell::new(std::vec::Vec::new()) };
+}
+
+/// Which texts had no room to their end on this thread since this was asked
+/// last, in whole.
+#[cfg(test)]
+pub fn shell_short_texts_for_tests() -> std::vec::Vec<std::string::String> {
+    SHORT.with(|short| short.take())
+}
+
+/// Notes a text that is cut short.
+#[cfg(test)]
+pub(super) fn note_short(s: &str) {
+    SHORT.with(|short| short.borrow_mut().push(s.into()));
+}
+
 /// Draws `s` with its line box top at `y`, clipped to `[x, x + max_w)`.
 pub(super) fn text(
+    surface: &mut Surface<'_>,
+    x: i32,
+    y: i32,
+    style: VectorTextStyle,
+    s: &str,
+    max_w: i32,
+) -> i32 {
+    #[cfg(test)]
+    {
+        // Past the edge of a card or a sheet of its own nothing is seen.
+        let room = if surface.clip.is_none() && surface.scene.is_none() {
+            surface.w as i32 - x
+        } else {
+            max_w
+        };
+        if measure(s, style) > max_w.min(room) {
+            note_short(s);
+        }
+    }
+    text_at(surface, x, y, style, s, max_w)
+}
+
+fn text_at(
     surface: &mut Surface<'_>,
     x: i32,
     y: i32,
@@ -918,7 +1013,7 @@ pub(super) fn text(
     if let Some((mut dense, map)) = surface.dense() {
         let quarters = map.scale.quarters() as i32;
         let (x, y, max_w) = (map.x(x), map.y(y), map.scale.px(max_w.max(0)));
-        let w = text(&mut dense, x, y, scaled_style(style, map), s, max_w);
+        let w = text_at(&mut dense, x, y, scaled_style(style, map), s, max_w);
         return (w * 4 + quarters - 1) / quarters;
     }
     if let Some(scene) = surface.scene.as_mut() {
@@ -946,6 +1041,20 @@ pub(super) fn text_right(
     let w = measure(s, style).min(max_w.max(0));
     let _ = text(surface, right - w, y, style, s, w + 1);
     w
+}
+
+/// How light a color looks, 0.0 to 1.0.
+pub(super) fn luminance(c: Rgb) -> f32 {
+    (0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])) / 255.0
+}
+
+/// Letters that can be read on `ground`, whatever color it is.
+pub(super) fn ink_on(ground: Rgb) -> Rgb {
+    if luminance(ground) > 0.48 {
+        [0x12, 0x12, 0x17]
+    } else {
+        [0xF6, 0xF6, 0xFA]
+    }
 }
 
 pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -1115,8 +1224,35 @@ pub(super) const fn text_top(center_y: i32, px: u16) -> i32 {
     center_y - (px as i32 * 39 + 50) / 100 - 2
 }
 
-/// History line with a soft area fill and an end marker. `scale_max` is the
-/// value drawn at the top of `r`; `guide` draws a dashed level across it.
+/// The part of the stretch from `a` to `b` that lies between two edges.
+fn cut(a: (f32, f32), b: (f32, f32), (left, right): (f32, f32)) -> Option<Stretch> {
+    if b.0 <= left || a.0 >= right || b.0 <= a.0 {
+        return None;
+    }
+    let at = |x: f32| (x, a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0));
+    Some((
+        if a.0 < left { at(left) } else { a },
+        if b.0 > right { at(right) } else { b },
+    ))
+}
+
+type Stretch = ((f32, f32), (f32, f32));
+
+/// From where to where the stretch from `a` to `b` is not below `level`
+/// (which grows downwards).
+fn under(a: (f32, f32), b: (f32, f32), level: f32) -> Option<(f32, f32)> {
+    let cross = || a.0 + (b.0 - a.0) * (level - a.1) / (b.1 - a.1);
+    match (a.1 <= level, b.1 <= level) {
+        (true, true) => Some((a.0, b.0)),
+        (true, false) => Some((a.0, cross())),
+        (false, true) => Some((cross(), b.0)),
+        (false, false) => None,
+    }
+}
+
+/// History line with a soft area fill and an end marker, which it ends in the
+/// middle of. `scale_max` is the value drawn at the top of `r`; `guide` draws
+/// a dashed level across it.
 pub(super) fn sparkline(
     surface: &mut Surface<'_>,
     r: ShellRect,
@@ -1159,7 +1295,10 @@ pub(super) fn sparkline(
     if n < 2 {
         return;
     }
-    let step = (r.w - 1) as f32 / (n - 1) as f32;
+    // How far the marker of the newest value reaches around its middle.
+    const TIP: f32 = 2.5;
+    let (left, right) = (r.x as f32 + 0.5, r.right() as f32 - 0.5 - TIP);
+    let step = (right - left) / (n - 1) as f32;
     let bottom = r.bottom();
     // While a new sample enters, the curve sits `shift` steps to the right
     // of its place and the sample it pushed out is still its first point.
@@ -1175,38 +1314,56 @@ pub(super) fn sparkline(
         }
     };
     let lowest = if shift > 0.0 { -1 } else { 0 };
-    for x in r.x..r.right() {
-        let t = (x - r.x) as f32 / step - shift;
-        let i = (libm::floorf(t) as i32).clamp(lowest, n as i32 - 2);
-        let f = t - i as f32;
-        if f > 1.0 {
-            // To the right of the newest point while it is still entering.
-            continue;
+    let point = |i: i32| (left + (i as f32 + shift) * step, y_of(value_at(i)));
+    let pieces =
+        || (lowest..n as i32 - 1).filter_map(|i| cut(point(i), point(i + 1), (left, right)));
+    // The area under the curve, a row at a time: where the curve is above it,
+    // the stronger the nearer to the curve's highest point.
+    let peak = pieces().fold(bottom as f32, |peak, (a, b)| peak.min(a.1).min(b.1));
+    for row in libm::floorf(peak) as i32..bottom {
+        let middle = row as f32 + 0.5;
+        let near = (bottom as f32 - middle) / (bottom as f32 - peak).max(1.0);
+        let mut fill = |(from, to): (f32, f32)| {
+            let (from, to) = (libm::roundf(from) as i32, libm::roundf(to) as i32);
+            blend_rect(
+                surface,
+                ShellRect {
+                    x: from,
+                    y: row,
+                    w: to - from,
+                    h: 1,
+                },
+                color,
+                (4.0 + 40.0 * near) as u8,
+            );
+        };
+        let mut run: Option<(f32, f32)> = None;
+        for span in pieces().filter_map(|(a, b)| under(a, b, middle)) {
+            run = match run {
+                Some((from, to)) if span.0 - to < 0.01 => Some((from, span.1)),
+                Some(done) => {
+                    fill(done);
+                    Some(span)
+                }
+                None => Some(span),
+            };
         }
-        let (ya, yb) = (y_of(value_at(i)), y_of(value_at(i + 1)));
-        let y = ya * (1.0 - f) + yb * f;
-        // Area under the curve fades toward the baseline.
-        let top = libm::floorf(y) as i32;
-        for py in top..bottom {
-            let depth = (py - top) as u32 * 255 / (bottom - top).max(1) as u32;
-            blend_px(surface, x, py, color, (40u32 * (255 - depth)) / 255);
-        }
-        // 1.6 px anti-aliased stroke.
-        let slope = libm::fabsf(yb - ya) / step;
-        let half = 0.8 * libm::sqrtf(1.0 + slope * slope);
-        let y0 = (libm::floorf(y - half - 1.0) as i32).max(r.y);
-        let y1 = (libm::ceilf(y + half + 1.0) as i32).min(bottom);
-        for py in y0..y1 {
-            let d = libm::fabsf(py as f32 + 0.5 - y);
-            let cov = (half - d + 0.5).clamp(0.0, 1.0);
-            if cov > 0.0 {
-                blend_px(surface, x, py, color, (cov * 255.0) as u32);
-            }
+        if let Some(last) = run {
+            fill(last);
         }
     }
-    let lx = (r.right() - 3) as f32;
+    for (a, b) in pieces() {
+        line(surface, a, b, 1.6, color, 255);
+    }
     let newest = y_of(values[n - 1] as u32);
     let before = y_of(values[n - 2] as u32);
     let ly = (before * shift + newest * (1.0 - shift)).clamp(r.y as f32 + 3.0, bottom as f32 - 3.0);
-    fill_circle(surface, lx, ly, 2.5, [0xF2, 0xF5, 0xFF], 255);
+    // Nearly white on a dark ground, and the curve's own color, darker, on a
+    // light one.
+    let tip = if surface.th.dark() {
+        [0xF2, 0xF5, 0xFF]
+    } else {
+        mix(color, surface.th.ink, 0.45)
+    };
+    fill_circle(surface, right, ly, TIP, tip, 255);
 }

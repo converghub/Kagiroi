@@ -78,15 +78,13 @@ fn open_events<S: Subjects>(pid: u32, flags: u64) -> Result<isize, isize> {
     };
     open(|bell| {
         S::with_fds(pid, |fds| {
-            fds.alloc(FdEntry {
-                kind: FdKind::Bell {
+            fds.alloc(FdEntry::fresh(
+                FdKind::Bell {
                     bell,
                     end: GROUP_END,
                 },
-                flags: cloexec,
-                offset: 0,
-                resource_id: 0,
-            })
+                cloexec,
+            ))
         })
     })
 }

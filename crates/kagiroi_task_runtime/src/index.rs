@@ -74,6 +74,13 @@ pub struct IndexedTask {
     pub integrity: RecordIntegrity,
 }
 
+impl IndexedTask {
+    /// When the record last changed, by its log file; 0 when that is unknown.
+    pub fn changed_at_unix_ms(&self) -> u64 {
+        self.stamp.map_or(0, |stamp| stamp.log_changed_at_unix_ms())
+    }
+}
+
 pub struct TaskIndex {
     store: FileTaskStore,
     entries: Arc<BTreeMap<String, IndexedTask>>,
@@ -457,6 +464,10 @@ pub fn task_summary(task: &TaskSnapshotV1, integrity: &RecordIntegrity) -> Value
     // connection IDs or presence records. Other Tasks' summaries are as before.
     if let Some(external) = &task.external {
         summary["external"] = crate::resident::projection(external);
+        // The one input a list shows: what residents proposed as the next
+        // work, for the owner to read beside the Tasks it could become.
+        summary["proposals"] = json!(crate::resident::proposals(task));
+        summary["from_proposal"] = json!(crate::resident::proposal_of(&request.request_id));
     }
     summary
 }

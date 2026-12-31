@@ -113,7 +113,13 @@ fn queue_seat_modifiers(client: &mut WaylandClient, depressed: u32, locked: u32,
 }
 
 fn queue_keyboard_repeat(client: &mut WaylandClient, keyboard: u32) {
-    if client.resource_versions.get(&keyboard).copied().unwrap_or(1) >= 4 {
+    if client
+        .resource_versions
+        .get(&keyboard)
+        .copied()
+        .unwrap_or(1)
+        >= 4
+    {
         let mut event = Vec::new();
         push_i32(&mut event, KEY_REPEAT_RATE);
         push_i32(&mut event, KEY_REPEAT_DELAY_MS);
@@ -443,6 +449,9 @@ impl WaylandRuntime {
                     self.seat.keys.keep(code);
                     return;
                 }
+                if down && let Some(key) = typed {
+                    self.switch_desk(&key);
+                }
                 let focus = self.seat.keyboard;
                 let group = self.seat.keyboard_group;
                 let change = self.seat.keys.change(code, down, focus.is_some());
@@ -465,6 +474,12 @@ impl WaylandRuntime {
                 }
                 if change.modifiers {
                     queue_seat_modifiers(client, mods.0, mods.1, group);
+                }
+            }
+            Input::Switch(key) => {
+                self.follow_keyboard(crate::ui::compositor::keyboard_client());
+                if !self.compose(&key, false, true) {
+                    self.switch_desk(&key);
                 }
             }
         }

@@ -10,8 +10,9 @@
 //! version; what a running program already opened, or its working directory,
 //! stays the version it opened, whole (the image keeps old content). A file's content is never
 //! handed out before the whole file was held to its tree digest: the first
-//! open or read of a file streams it once (`pkg_store::check_content`), and
-//! the exec resolver shares what was checked. Every change is refused
+//! open or read of a file streams it once. A caller that can retry an open
+//! may split this work across requests. The exec resolver shares only the
+//! completed checks. Every change is refused
 //! (`ReadOnly`, EROFS in LinuxCompat).
 extern crate alloc;
 
@@ -76,6 +77,18 @@ struct Package {
 
 const ROOT: NodeId = NodeId(1);
 const DIRECTORY_MODE: u16 = 0o555;
+// A retain is checked in bounded requests. Avoid batching sixteen
+// potentially slow provider round trips into a single name-ring reply.
+// Scale up only for files too big for the ordinary 1024 progress replies
+// in linux_libos::files_name::checked_open, preserving the prior ceiling.
+const WINDOWS_PER_PREPARE: usize = 16;
+
+fn windows_per_reply(size: u64) -> usize {
+    let budget = 1024 * pkg_store::CHECK_WINDOW as u64;
+    size.div_ceil(budget).clamp(1, WINDOWS_PER_PREPARE as u64) as usize
+}
+
+const MAX_PENDING_CHECKS: usize = 8;
 
 /// The mount's tree. Node 1 is `/opt/kagiroi/pkg`; every other node is a
 /// package (its root, path "") or a path in a package's tree, numbered when
@@ -91,6 +104,9 @@ pub struct PkgTree<A> {
     sequence: Option<u64>,
     nodes: Vec<(usize, String)>,
     numbers: BTreeMap<(usize, String), u64>,
+    /// Least recently advanced first. Eviction discards only work, never a handle.
+    pending: Vec<pkg_store::ContentCheck>,
+    window: pkg_store::CheckedWindow,
 }
 
 fn store_error(error: StoreError) -> Error {
@@ -142,6 +158,8 @@ impl<A: Access> PkgTree<A> {
             sequence: None,
             nodes: Vec::new(),
             numbers: BTreeMap::new(),
+            pending: Vec::new(),
+            window: pkg_store::CheckedWindow::default(),
         }
     }
 
@@ -258,8 +276,37 @@ impl<A: Access> PkgTree<A> {
         })
     }
 
+    fn take_check(&mut self, sha256: &Sha256Digest, size: u64) -> Option<pkg_store::ContentCheck> {
+        let index = self.pending.iter().position(|p| p.matches(sha256, size))?;
+        Some(self.pending.remove(index))
+    }
+
+    fn prepare(&mut self, node: NodeId, max_windows: usize) -> Result<bool> {
+        let Described::File { sha256, size, .. } = self.describe(node)? else {
+            return Ok(true);
+        };
+        // Remove before entering the reader: even a failed attach drops this prefix.
+        let check = self
+            .take_check(&sha256, size)
+            .unwrap_or_else(|| pkg_store::ContentCheck::new(sha256, size));
+        let next = self
+            .access
+            .with(|image| check.advance(image, max_windows.min(windows_per_reply(size))))
+            .map_err(store_error)?;
+        let Some(next) = next else {
+            return Ok(true);
+        };
+        if self.pending.len() == MAX_PENDING_CHECKS {
+            self.pending.remove(0);
+        }
+        self.pending.push(next);
+        Ok(false)
+    }
+
     fn check(&mut self, sha256: &Sha256Digest, size: u64) -> Result<()> {
-        if pkg_store::checked(&sha256.0).is_some() {
+        // A synchronous open or read supersedes any unfinished preparation.
+        self.pending.retain(|check| !check.matches(sha256, size));
+        if pkg_store::is_checked(&sha256.0, size) {
             return Ok(());
         }
         self.access
@@ -456,24 +503,7 @@ impl<A: Access> Backend for PkgTree<A> {
         };
         self.check(&sha256, size)?;
         self.access
-            .with(|image| {
-                let at = pkg_store::locate(image, &sha256, size)?;
-                let mut done = 0usize;
-                while done < output.len() {
-                    let n = pkg_store::read_content(
-                        image,
-                        at,
-                        size,
-                        offset + done as u64,
-                        &mut output[done..],
-                    )?;
-                    if n == 0 {
-                        break;
-                    }
-                    done += n;
-                }
-                Ok(done)
-            })
+            .with(|image| self.window.read(image, &sha256, size, offset, output))
             .map_err(store_error)
     }
 
@@ -487,6 +517,10 @@ impl<A: Access> Backend for PkgTree<A> {
 
     fn sync(&mut self) -> Result<()> {
         Ok(())
+    }
+
+    fn prepare_retain(&mut self, node: NodeId) -> Result<bool> {
+        self.prepare(node, WINDOWS_PER_PREPARE)
     }
 
     /// Opening a file holds its whole content to the tree digest first.

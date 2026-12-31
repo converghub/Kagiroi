@@ -1555,6 +1555,15 @@ pub(crate) struct TaskFileStamp {
     files: [(u64, u64, u64, i64, i64, i64, i64); 2],
 }
 
+impl TaskFileStamp {
+    /// The modification time of `events.log`: when its last event was added.
+    pub(crate) fn log_changed_at_unix_ms(&self) -> u64 {
+        let (_, _, _, seconds, nanoseconds, _, _) = self.files[0];
+        u64::try_from(seconds).unwrap_or(0).saturating_mul(1000)
+            + u64::try_from(nanoseconds).unwrap_or(0) / 1_000_000
+    }
+}
+
 fn task_file_stamp(directory: &File) -> Result<TaskFileStamp, TaskError> {
     let mut files = [(0, 0, 0, 0, 0, 0, 0); 2];
     for (slot, name) in files.iter_mut().zip(["events.log", "head.json"]) {

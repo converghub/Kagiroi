@@ -575,6 +575,8 @@ pub(in super::super) fn fit(text: &str, style: VectorTextStyle, max_w: i32) -> M
     if whole.as_str().len() == text.len() && paint::measure(text, style) <= max_w {
         return whole;
     }
+    #[cfg(test)]
+    paint::note_short(text);
     let mut cut = MacText::EMPTY;
     for (at, ch) in text.char_indices() {
         let next = MacText::of(format_args!("{}…", &text[..at + ch.len_utf8()]));
@@ -755,7 +757,9 @@ pub(in super::super) fn draw_sheet(
     let mac = &snap.mac;
     let first = first.min(sheet_last_first(layout, mac));
     let sheet = sheet_rect(layout, Some((mac, first)));
-    widgets::sheet(surface, sheet);
+    if !super::super::palette::floats(layout) {
+        widgets::sheet(surface, sheet);
+    }
     let old = matches!(mac.lane, ShellMacLaneV1::Late | ShellMacLaneV1::Lost);
     let inks = if old {
         Inks {
@@ -1044,7 +1048,8 @@ fn draw_open_seats(
             w,
             h: r.h - 52,
         };
-        paint::stroke_round_rect(surface, card, th.radius().max(6), th.line, 30);
+        paint::fill_round_rect(surface, card, th.radius().max(6), th.line, 7);
+        widgets::outline(surface, card, th.radius().max(6));
         let x = card.x + 14;
         draw_person_mark(
             surface,
@@ -1189,7 +1194,7 @@ fn draw_permit(
 ) {
     let th = surface.th;
     paint::fill_round_rect(surface, r, th.radius().max(6), th.line, 7);
-    paint::stroke_round_rect(surface, r, th.radius().max(6), th.line, 26);
+    widgets::outline(surface, r, th.radius().max(6));
     let x = r.x + 14;
     let right = r.right() - 14;
     let contact = mac.contact_ms[at];

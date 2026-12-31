@@ -477,7 +477,7 @@ impl Editor {
         if matches!(self.ask, Some(Ask::RunCpp { .. })) {
             self.ask = None;
             self.say(
-                "メモを切り替えたため C++ の実行を取り消しました".into(),
+                "ノートを切り替えたため C++ の実行を取り消しました".into(),
                 now,
             );
         }
@@ -644,10 +644,10 @@ impl Editor {
                     .iter()
                     .any(|doc| doc.title == title || doc.pending_title.as_deref() == Some(title))
         };
-        let mut title = String::from("Memo");
+        let mut title = String::from("無題");
         let mut n = 2;
         while taken(&title) {
-            title = format!("Memo {n}");
+            title = format!("無題 {n}");
             n += 1;
         }
         self.docs.push(Doc::new(title, &mut self.next_buffer));
@@ -2319,7 +2319,7 @@ impl Editor {
                 input.title
             )),
             Some(Ask::RunCpp { input: None, .. }) => Some(format!(
-                "入力なし    開いている別のメモから選べます（最大 {CPP_LIMIT} B）",
+                "入力なし    開いている別のノートから選べます（最大 {CPP_LIMIT} B）",
             )),
             _ => None,
         };

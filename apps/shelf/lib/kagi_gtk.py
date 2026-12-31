@@ -7,8 +7,10 @@ own (`$HOME`).
 """
 import ctypes as C
 import json
+import math
 import os
 from pathlib import Path
+import struct
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -393,6 +395,20 @@ class Pen:
         cairo_arc(self.cr, x, y, radius, start, end)
         self.line_of(width, color, alpha)
 
+    def ring(self, x, y, radius, share, color, count=90):
+        """A round of grains, so much of it lit from the top on."""
+        for layer, (far, size) in enumerate(((1.0, 1.0), (0.915, 0.72), (0.84, 0.5))):
+            for at in range(count):
+                angle = 6.2831853 * (at + layer / 2) / count
+                behind = share - (at + layer / 2) / count  # how far the head has passed it
+                head = max(0.0, 1 - abs(behind) * 26) if 0 < share < 1 else 0.0
+                lit = behind > 0
+                size_now = radius * 0.021 * size * (1.0 + 0.55 * head if lit else 0.72)
+                there = x + radius * far * math.sin(angle), y - radius * far * math.cos(angle)
+                if lit and head > 0.3:
+                    self.dot(*there, size_now * 3.2, color, 0.16 * head)
+                self.dot(*there, size_now, color if lit else "#ffffff", (1 - 0.3 * layer) if lit else 0.13)
+
     def line(self, points, width, color):
         cairo_new_path(self.cr)
         for at, (x, y) in enumerate(points):
@@ -441,37 +457,138 @@ def keep(name, what):
 
 # -- the window --------------------------------------------------------------------
 
+# `tone` is the program's own color, the one of its picture on the shelf.
 STYLE = """
+@define-color ground #0f1014;
+@define-color face #17181e;
+@define-color ink #ececf1;
 * { font-family: "Noto Sans JP", sans-serif; font-size: 15px; }
-window { background: #14151a; color: #ececf1; }
-headerbar { background: #1a1b22; color: #ececf1; min-height: 40px; box-shadow: none;
-            border-bottom: 1px solid #2a2c36; }
-.pad { padding: 16px; }
+window { background-color: @ground; color: @ink;
+         background-image: radial-gradient(circle at 50% 50%, alpha(white, 0.055) 0.7px, transparent 1.2px),
+                           radial-gradient(farthest-side at 50% 0%, alpha(@tone, 0.20), alpha(@tone, 0.05) 55%,
+                                           transparent);
+         background-size: 9px 9px, 100% 100%; }
+/* No line parts anything: a part is a little brighter than what it lies on.
+   All four corners are round, as the desktop's own cards are; a window that
+   fills its place is cut round by the desktop. Over another window the one in
+   use stands out by its deep shadow, the light on its upper edge and its
+   brighter ground; the others lie lower and darker. */
+window.csd { border-radius: 12px; background-color: mix(@face, @tone, 0.07);
+             box-shadow: 0 22px 44px 2px alpha(black, 0.62), 0 3px 12px alpha(black, 0.55),
+                         inset 0 1px 0 alpha(white, 0.13); }
+window.csd:backdrop { background-color: mix(mix(@face, @tone, 0.05), @ground, 0.30);
+             box-shadow: 0 22px 44px 2px transparent, 0 3px 12px alpha(black, 0.50),
+                         inset 0 1px 0 alpha(white, 0.05); }
+window.csd.maximized, window.csd.fullscreen, window.csd.tiled { border-radius: 0; box-shadow: none; }
+headerbar { background: transparent; color: @ink; min-height: 40px; padding: 0 8px; box-shadow: none; border: none; }
+.pad { padding: 6px 16px 16px; }
 .soft { color: #9a9cab; }
 .small { font-size: 13px; }
-.big { font-size: 34px; }
-button { background: #23252f; color: #ececf1; border: 1px solid #343745; border-radius: 9px;
-         padding: 6px 14px; box-shadow: none; text-shadow: none; }
-button:hover { background: #2d303d; border-color: #5b8def; }
-button:active { background: #3a3e50; }
-button.main { background: #5b8def; border-color: #5b8def; color: #0d1018; }
-button.main:hover { background: #7aa3f5; }
-button.live { border-color: #5b8def; color: #a9c4ff; }
-button.flat { background: transparent; border-color: transparent; }
-entry { background: #1d1f28; color: #ececf1; border: 1px solid #343745; border-radius: 9px;
-        padding: 8px 12px; }
-selection { background: #35549a; color: #ffffff; }
-textview, textview text { background: #14151a; color: #ececf1; caret-color: #5b8def; }
+.big { font-size: 40px; font-weight: 300; }
+button { background: alpha(white, 0.07); color: @ink; border: none; border-radius: 10px;
+         padding: 7px 15px; box-shadow: none; text-shadow: none; transition: 140ms ease-out; }
+button:hover { background: alpha(@tone, 0.26); }
+button:active { background: alpha(@tone, 0.34); }
+button:focus-visible { outline: 2px solid alpha(@tone, 0.8); outline-offset: 2px; }
+button.main { background: mix(white, @tone, 0.14); color: #0f1014; font-weight: 600;
+              box-shadow: 0 5px 20px alpha(@tone, 0.42); }
+button.main:hover { background: white; box-shadow: 0 6px 26px alpha(@tone, 0.62); }
+button.main:active { background: mix(white, @tone, 0.34); box-shadow: 0 2px 10px alpha(@tone, 0.42); }
+button.live { background: alpha(@tone, 0.30); color: mix(white, @tone, 0.35); }
+headerbar button { padding: 3px 11px; }
+windowcontrols button { min-width: 26px; min-height: 26px; padding: 2px; background: transparent; }
+button.flat { background: transparent; }
+button.flat:hover { background: alpha(@tone, 0.16); }
+entry { background: alpha(white, 0.06); color: @ink; border: none; border-radius: 10px; padding: 9px 13px;
+        box-shadow: none; caret-color: @tone; }
+entry:focus-within { outline: none; background: alpha(@tone, 0.13); box-shadow: inset 0 0 0 1.5px alpha(@tone, 0.75); }
+selection { background: alpha(@tone, 0.42); color: white; }
+textview, textview text { background: transparent; color: @ink; caret-color: @tone; }
+scrollbar, scrollbar trough { background: transparent; border: none; }
+scrollbar slider { background: alpha(white, 0.18); border-radius: 6px; min-width: 5px; }
+scrollbar slider:hover { background: alpha(@tone, 0.7); }
+/* The marks of the window's buttons are drawn as the desktop draws its own,
+   eight across. GTK's own picture is there still, in no color. */
+windowcontrols button image { color: transparent; -gtk-icon-size: 8px; min-width: 8px; min-height: 8px; margin: 9px;
+        background-repeat: no-repeat; background-position: center; opacity: 0.62; transition: opacity 140ms; }
+windowcontrols button:hover image { opacity: 1; }
+windowcontrols button:hover { background: alpha(white, 0.10); }
+windowcontrols button.minimize image { background-image: linear-gradient(@ink, @ink); background-size: 8px 1.3px; }
+windowcontrols button.maximize image { border-radius: 2.5px; box-shadow: inset 0 0 0 1.3px @ink; }
+windowcontrols button.close image { background-size: 8px 8px, 8px 8px; background-image:
+        linear-gradient(45deg, transparent 43.5%, @ink 44.5%, @ink 55.5%, transparent 56.5%),
+        linear-gradient(135deg, transparent 43.5%, @ink 44.5%, @ink 55.5%, transparent 56.5%); }
+windowcontrols button.close:hover { background: #d8443c; }
+/* What opens over the window: the sheet of the desktop's own menus. */
+popover > contents { background: #17171a; color: @ink; border: none; border-radius: 14px; padding: 6px;
+        box-shadow: 0 10px 22px alpha(black, 0.55), 0 0 0 1px alpha(white, 0.09); }
+popover > arrow { background: #17171a; border: none; }
+popover modelbutton { min-height: 23px; padding: 4px 14px; border-radius: 8px; font-size: 14px; }
+popover modelbutton:hover, popover modelbutton:selected { background: alpha(white, 0.12); }
+popover modelbutton:disabled { color: alpha(@ink, 0.36); }
+popover modelbutton accelerator { color: alpha(@ink, 0.46); font-size: 12px; margin-left: 28px; }
+popover separator { background: alpha(white, 0.10); min-height: 1px; margin: 5px 10px; }
+popover.emoji-picker > contents { padding: 0; }
+popover.emoji-picker .emoji-searchbar { background: transparent; border: none; padding: 10px 10px 4px; }
+popover.emoji-picker .emoji-toolbar { background: transparent; border: none; padding: 4px 8px 8px; }
+popover.emoji-picker .emoji-toolbar button { min-width: 26px; min-height: 26px; padding: 3px; background: transparent;
+        color: @ink; opacity: 0.55; }
+popover.emoji-picker .emoji-toolbar button:checked { background: alpha(@tone, 0.30); opacity: 1; }
+popover.emoji-picker emoji { border-radius: 8px; padding: 5px; }
+popover.emoji-picker emoji :hover, popover.emoji-picker emoji:hover { background: alpha(white, 0.14); }
 """
+TONE = "#8fa8ff"
+
+# What GTK says by itself, in the words of the desktop's own menus.
+WORDS = {
+    "Cu_t": "切り取る", "_Copy": "写す", "_Paste": "貼り付ける", "_Delete": "消す", "_Undo": "元に戻す",
+    "_Redo": "やり直す", "Select _All": "すべて選ぶ", "Insert _Emoji": "絵文字を入れる", "Recent": "最近使った物",
+    "Smileys & People": "顔と人", "Body & Clothing": "体と服", "Animals & Nature": "動物と自然",
+    "Food & Drink": "食べ物と飲み物", "Travel & Places": "乗り物と場所", "Activities": "遊びと行事",
+    "Objects": "物", "Symbols": "記号", "Flags": "旗", "No Results Found": "見つかりません",
+    "Try a different search": "ほかの言葉で探してください",
+}
 
 
-def show(ident, title, build, w, h, style=""):
+def _words():
+    """The words as the file GTK reads them from (gettext's `.mo`)."""
+    head = {"": "Content-Type: text/plain; charset=UTF-8\n"}
+    rows = sorted((here.encode(), said.encode()) for here, said in {**head, **WORDS}.items())
+    count, places, held = len(rows), [], b""
+    for side in (0, 1):
+        for row in rows:
+            places += len(row[side]), 28 + 16 * count + len(held)
+            held += row[side] + b"\0"
+    return struct.pack(f"<{7 + len(places)}I", 0x950412DE, 0, count, 28, 28 + 8 * count, 0, 0, *places) + held
+
+
+def _speak():
+    """Has GTK say its own words in Japanese. Without a place for them it goes
+    on in English."""
+    top = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "kagi-words"
+    file, words = top / "ja/LC_MESSAGES/gtk40.mo", _words()
+    try:
+        if not file.is_file() or file.read_bytes() != words:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            new = file.with_suffix(f".{os.getpid()}")
+            new.write_bytes(words)
+            os.replace(new, file)
+    except OSError:
+        return
+    bind = C.CDLL(None).bindtextdomain
+    bind.restype, bind.argtypes = C.c_char_p, [C.c_char_p, C.c_char_p]
+    bind(b"gtk40", os.fsencode(top))
+
+
+def show(ident, title, build, w, h, style="", tone=TONE):
     """Opens a window with what `build(window)` gives: a part, or a part and
     the parts of the title row's right. Comes back when it is closed."""
     g_set_prgname(ident.encode())
+    os.environ["LANGUAGE"] = "ja"
     gtk_init()
+    _speak()
     provider = gtk_css_provider_new()
-    gtk_css_provider_load_from_data(provider, (STYLE + style).encode(), -1)
+    gtk_css_provider_load_from_data(provider, (f"@define-color tone {tone};" + STYLE + style).encode(), -1)
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), provider, 800)
     window = gtk_window_new()
     gtk_window_set_title(window, title.encode())

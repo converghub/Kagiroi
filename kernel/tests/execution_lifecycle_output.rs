@@ -126,6 +126,38 @@ fn image_replacement_endpoint_copies_wait_for_a_writer_instead_of_efault() {
     );
 }
 
+#[test]
+fn a_completed_child_swap_precedes_the_first_possible_parent_swap() {
+    in_order(
+        "proc/own_image_custody.rs",
+        "fn swap(caller: u32,",
+        &[
+            "payload.commit_after_selector(apply_attachments)",
+            "retired.finish()",
+            "OWN_SWAPPED.lock().fill(|sequence|",
+            "release_image_parent_exact(parent, caller)",
+            "release_vfork_parent_for_child_v1(caller)",
+            "parked.enter(values.new_root)",
+        ],
+    );
+}
+
+/// A vfork child asks for names as its waiting parent. It can do so from its
+/// first instruction, which the commit allows.
+#[test]
+fn a_vfork_child_is_announced_before_it_can_run() {
+    in_order(
+        "proc/clone_child.rs",
+        "pub(crate) fn acknowledge_thread_clone_decision_v1(",
+        &[
+            "if vfork_parent {",
+            "origin::announce_vfork_child_v1(parent_pid, child_pid)",
+            "lifecycle::commit_thread_clone_permit_v1(",
+            "origin::admit_clone_capture_v1(",
+        ],
+    );
+}
+
 /// A plain copy checks the current pid's address space; the exit of another
 /// process copies with the forms that name it.
 #[test]

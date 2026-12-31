@@ -14,6 +14,7 @@ use core::fmt;
 
 use super::format::{self, ShellText};
 use super::snapshot::ShellWindowV1;
+use super::theme::{ShellRgbV1, ShellThemeV1};
 
 /// Notices kept.
 pub const SHELL_MAX_NOTICES: usize = 4;
@@ -45,6 +46,15 @@ impl ShellNoticeKindV1 {
         [Self::Info, Self::Ok, Self::Attention]
             .into_iter()
             .find(|kind| kind.name() == name)
+    }
+
+    /// The color it is told in; `live` is that of what is live.
+    pub(super) fn color(self, th: &ShellThemeV1, live: ShellRgbV1) -> ShellRgbV1 {
+        match self {
+            Self::Info => live,
+            Self::Ok => th.ok,
+            Self::Attention => th.attention,
+        }
     }
 }
 
@@ -212,6 +222,51 @@ impl ShellNoticesV1 {
     }
 }
 
+/// What a notice tells first, and what it adds to it: a second sentence,
+/// what follows a colon, or what stands in brackets at its end. The first
+/// is a title, and goes without a full stop.
+pub(super) fn told(text: &str) -> (&str, Option<&str>) {
+    let text = text.trim();
+    let plain = |words: &'_ str| words.trim().trim_end_matches('。').len();
+    let mut depth = 0u32;
+    // Where the last bracket opened that belongs to nothing around it.
+    let mut opened = None;
+    for (at, ch) in text.char_indices() {
+        let after = at + ch.len_utf8();
+        match ch {
+            '（' | '「' | '(' => {
+                if depth == 0 {
+                    opened = (ch == '（').then_some(at);
+                }
+                depth += 1;
+            }
+            '）' | '」' | ')' => depth = depth.saturating_sub(1),
+            '。' if depth == 0 => {
+                let rest = text[after..].trim();
+                if !rest.is_empty() {
+                    return (&text[..at], Some(rest));
+                }
+            }
+            ':' | '：' if depth == 0 => {
+                // A colon inside a time or a path is not one.
+                let rest = &text[after..];
+                let ends = ch == '：' || rest.starts_with(' ');
+                if ends && !rest.trim().is_empty() {
+                    return (text[..at].trim(), Some(rest.trim()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(at) = opened.filter(|at| *at > 0)
+        && let Some(inside) = text[at + '（'.len_utf8()..].strip_suffix('）')
+        && inside.chars().count() > 3
+    {
+        return (text[..at].trim(), Some(inside));
+    }
+    (&text[..plain(text)], None)
+}
+
 /// How long ago, in the shortest unit that says it: "4 秒前", "12 分前".
 pub(super) fn age(ms: u64) -> ShellText {
     let s = ms / 1000;
@@ -252,4 +307,43 @@ pub fn shell_window_notices(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::told;
+
+    #[test]
+    fn a_notice_is_a_title_and_what_it_adds() {
+        for (text, first, more) in [
+            ("保存しました", "保存しました", None),
+            ("保存しました。", "保存しました", None),
+            (
+                "メモ 2.0 が止まりました（使えないメモリに触れた）",
+                "メモ 2.0 が止まりました",
+                Some("使えないメモリに触れた"),
+            ),
+            (
+                "メモが止まりました（終了 139（使えないメモリ。または番号））",
+                "メモが止まりました",
+                Some("終了 139（使えないメモリ。または番号）"),
+            ),
+            (
+                "ドックを隠しました。ホームの何もない所を右クリックすると戻せます",
+                "ドックを隠しました",
+                Some("ホームの何もない所を右クリックすると戻せます"),
+            ),
+            (
+                "画面を「画面の写し」に残しました: 20261230-2041.png",
+                "画面を「画面の写し」に残しました",
+                Some("20261230-2041.png"),
+            ),
+            ("20:41 に始めます", "20:41 に始めます", None),
+            ("パネルを置きました（2）", "パネルを置きました（2）", None),
+            ("（下書き）を消しました", "（下書き）を消しました", None),
+            ("「A。B」を開きました", "「A。B」を開きました", None),
+        ] {
+            assert_eq!(told(text), (first, more), "{text}");
+        }
+    }
 }

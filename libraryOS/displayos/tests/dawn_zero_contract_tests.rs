@@ -55,6 +55,7 @@ pub mod zero_waste;
 pub mod ui {
     pub use crate::autogenesis_feed;
     pub use crate::command_palette;
+    pub use crate::shell_workbench_tests::shell;
     pub use crate::visual_design;
     pub mod compositor {
         pub fn direct_scanout_receipt_snapshot() -> crate::direct_scanout::DirectScanoutReceiptV1 {

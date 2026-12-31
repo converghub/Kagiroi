@@ -13,7 +13,7 @@ use super::{
 };
 
 /// What the view shows is one list for the whole process.
-static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const MARK: u64 = 0x1234_5678_9abc_def0;
 
@@ -62,11 +62,17 @@ fn moment(own: bool, number: u64, now: bool, brought: &str, turns: &[&str]) -> S
         failed: false,
         brought: brought.into(),
         turns: turns.iter().map(|turn| turn.to_string()).collect(),
+        // Of the first, nothing; of the others, what most of them hold.
+        holds: if number > 1 {
+            vec!["メモ".into()]
+        } else {
+            Vec::new()
+        },
     }
 }
 
 /// A desktop that has been used for a while; nothing waits.
-fn calm() -> ShellUpdatesV1 {
+pub(super) fn calm() -> ShellUpdatesV1 {
     ShellUpdatesV1 {
         store: true,
         undo: true,
@@ -121,8 +127,33 @@ fn calm() -> ShellUpdatesV1 {
 /// One of the shelf; `mark` names the version there, `mark + 100` the one in
 /// use.
 fn offer(mark: u64, name: &str, about: &str, stands: Stand) -> ShellShelfItemV1 {
+    let brought: Option<&[u8]> = match name {
+        "メモ" => Some(include_bytes!("../../../../apps/shelf/memo/share/icon.png")),
+        "電卓" => Some(include_bytes!("../../../../apps/shelf/sums/share/icon.png")),
+        "タイマー" => Some(include_bytes!(
+            "../../../../apps/shelf/timer/share/icon.png"
+        )),
+        "おえかき" => Some(include_bytes!(
+            "../../../../apps/shelf/paint/share/icon.png"
+        )),
+        "2048" => Some(include_bytes!(
+            "../../../../apps/shelf/tiles/share/icon.png"
+        )),
+        "カレンダー" => Some(include_bytes!(
+            "../../../../apps/shelf/calendar/share/icon.png"
+        )),
+        "ファイル" => Some(include_bytes!(
+            "../../../../apps/shelf/files/share/icon.png"
+        )),
+        "Assemblium" => Some(include_bytes!(
+            "../../../../apps/shelf/assemblium/share/icon.png"
+        )),
+        _ => None,
+    };
+    let picture = brought.map(|png| shell::shell_picture(png).expect("a picture"));
     ShellShelfItemV1 {
         name: name.into(),
+        picture: picture.unwrap_or_else(|| shell::shell_emblem(name)),
         about: about.into(),
         news: None,
         version: "1.1".into(),
@@ -143,7 +174,7 @@ fn other(version: &str, mark: u64, newer: bool) -> Stand {
 }
 
 /// [`calm`], with a shelf.
-fn with_shelf(more: usize) -> ShellUpdatesV1 {
+pub(super) fn with_shelf(more: usize) -> ShellUpdatesV1 {
     let mut shelf = vec![
         offer(
             1,
@@ -196,7 +227,7 @@ fn waiting(changes: Vec<ShellUpdateChangeV1>) -> ShellUpdatesV1 {
     }
 }
 
-fn desktop_waits() -> ShellUpdatesV1 {
+pub(super) fn desktop_waits() -> ShellUpdatesV1 {
     waiting(vec![change(
         Storey::Desktop,
         "デスクトップ本体",
@@ -206,9 +237,9 @@ fn desktop_waits() -> ShellUpdatesV1 {
     )])
 }
 
-fn publish(snap: &mut ShellSnapshotV1, board: ShellUpdatesV1) {
+pub(super) fn publish(snap: &mut ShellSnapshotV1, board: ShellUpdatesV1) {
     snap.update_waits = board.waiting.as_ref().is_some_and(|w| w.mark.is_some());
-    if let Some(number) = shell::set_shell_updates(board) {
+    if let Some(number) = shell::set_shell_updates(board, 0) {
         snap.updates = number;
     }
 }
@@ -237,7 +268,7 @@ fn presses(l: &ShellLayoutV1, snap: &ShellSnapshotV1) -> Vec<Press> {
     found
 }
 
-fn press(snap: &ShellSnapshotV1, press: Press) -> shell::ShellOutcomeV1 {
+pub(super) fn press(snap: &ShellSnapshotV1, press: Press) -> shell::ShellOutcomeV1 {
     let hit = ShellHitV1::Updates(press);
     let mut ui = snap.ui;
     ui.pressed = hit;
@@ -362,8 +393,14 @@ fn the_shelf_offers_what_can_be_done_with_each_and_every_leaf_is_reached() {
         for leaf in 1.. {
             let here = presses(&l, &snap);
             // Nothing of the other page acts here.
-            let own = |p: &Press| !matches!(p, Press::Auto(_) | Press::Moment(..) | Press::Undo);
+            let own = |p: &Press| !matches!(p, Press::Auto(_) | Press::Undo | Press::Apply(_));
             assert!(here.iter().all(own), "{w}x{h} {here:?}");
+            // Each stands on the stage in its turn, with what it can do.
+            for pick in here.iter().filter(|p| matches!(p, Press::Pick(_))) {
+                let mut chosen = snap;
+                chosen.ui = press(&snap, *pick).ui;
+                found.extend(presses(&l, &chosen));
+            }
             found.extend(here.iter().copied());
             if !here.contains(&Press::Leaf(leaf)) {
                 break;
@@ -411,22 +448,150 @@ fn the_shelf_offers_what_can_be_done_with_each_and_every_leaf_is_reached() {
     for at in [1, 99] {
         assert_eq!(press(&snap, Press::Start(at)).run, None);
     }
-    // Every press of the page is reached with the keyboard too.
+    // Every one is reached with the arrows too, and Enter does what stands
+    // foremost on its stage; the rest is a Tab away.
     let mut ui = snap.ui;
     let mut asked = Vec::new();
-    for _ in 0..presses(&l, &snap).len() {
-        ui = shell::shell_updates_key(&l, cfg, ui, Key::Next).ui;
+    let mut stood = Vec::new();
+    for key in [Key::Enter, Key::Left, Key::Left]
+        .into_iter()
+        .chain([Key::Right; 4])
+    {
+        ui = shell::shell_updates_key(&l, cfg, ui, key).ui;
+        stood.push(ui.updates);
         let out = shell::shell_updates_key(&l, cfg, ui, Key::Enter);
         asked.extend(out.io);
+        let mut beside = ui;
+        for _ in 0..4 {
+            beside = shell::shell_updates_key(&l, cfg, beside, Key::Next).ui;
+            asked.extend(shell::shell_updates_key(&l, cfg, beside, Key::Enter).io);
+        }
     }
-    assert!(
-        asked.contains(&ShellIoV1::Update(Press::Put(2))),
-        "{asked:?}"
-    );
-    assert!(asked.contains(&ShellIoV1::Update(Press::Take(101))));
+    for wanted in [
+        Press::Put(2),
+        Press::Put(4),
+        Press::Take(101),
+        Press::Take(105),
+    ] {
+        assert!(asked.contains(&ShellIoV1::Update(wanted)), "{asked:?}");
+    }
+    // There and back again it is the same card.
+    assert!(stood[1] == stood[3] && stood[1] != stood[4]);
     // Enter without a choice puts nothing in.
     let out = shell::shell_updates_key(&l, cfg, snap.ui, Key::Enter);
     assert_eq!((out.io, out.run), (None, None));
+}
+
+/// A chosen program goes over onto the stage and then nothing moves; what
+/// went in lights up, and a save point shows what was in use in it.
+#[test]
+fn what_is_chosen_comes_onto_the_stage_and_then_the_page_is_still() {
+    let _alone = PUBLISHING.lock().unwrap();
+    let (l, mut snap) = shown(1280, 720, with_shelf(0));
+    snap.ui = press(&snap, Press::Page(true)).ui;
+    snap.anim_ms = 10_000;
+    let moves = |snap: &ShellSnapshotV1| {
+        let mut later = *snap;
+        later.anim_ms += 40;
+        shell::shell_region_changes(&l, snap, &later)[REGION_VIEW]
+    };
+    assert!(!moves(&snap));
+    let before = snap;
+    let mut ui = press(&snap, Press::Pick(0)).ui;
+    shell::shell_updates_chosen(&before.ui, &mut ui, 10_000);
+    snap.ui = ui;
+    assert!(shell::shell_region_changes(&l, &before, &snap)[REGION_VIEW]);
+    let at = |ms: u64| {
+        let mut then = snap;
+        then.anim_ms = ms;
+        then
+    };
+    assert!(moves(&at(10_100)) && shell::shell_updates_moving(&at(10_100)));
+    assert!(render(&l, &at(10_100)) != render(&l, &at(10_300)));
+    // Its last frame is the one without motion.
+    assert!(!moves(&at(11_000)) && !shell::shell_updates_moving(&at(11_000)));
+    let page = |snap: &ShellSnapshotV1| -> Vec<u32> {
+        let frame = render(&l, snap);
+        let rows = l.main.y as usize..l.main.bottom() as usize;
+        rows.flat_map(|y| {
+            let row = y * l.w as usize;
+            frame[row + l.main.x as usize..row + l.main.right() as usize].to_vec()
+        })
+        .collect()
+    };
+    assert!(page(&at(11_000)) == page(&at(0)));
+    // Pressed again it stays, and nothing starts over.
+    let mut again = press(&snap, Press::Pick(0)).ui;
+    shell::shell_updates_chosen(&snap.ui, &mut again, 20_000);
+    assert_eq!(again, snap.ui);
+    // The other page and back, and the same stands on the stage.
+    let mut away = snap;
+    away.ui = press(&snap, Press::Page(false)).ui;
+    assert_eq!(press(&away, Press::Page(true)).ui, snap.ui);
+
+    // The first save point had nothing in use: the stage is dark there, and
+    // offers nothing but the way back.
+    let mut there = snap;
+    there.ui = press(&snap, Press::Moment(true, 1)).ui;
+    let found = presses(&l, &there);
+    assert!(found.contains(&Press::Go(true, 1)), "{found:?}");
+    let acts = |p: &Press| matches!(p, Press::Put(_) | Press::Take(_) | Press::Start(_));
+    assert!(!found.iter().any(acts), "{found:?}");
+    assert!(render(&l, &there) != render(&l, &snap));
+
+    // What goes in is seen to go in, once.
+    snap.anim_ms = 30_000;
+    let mut board = with_shelf(0);
+    board.shelf[1].stands = Stand::InUse(102);
+    snap.updates = shell::set_shell_updates(board, 30_000).unwrap();
+    let mut later = snap;
+    later.anim_ms = 32_000;
+    assert!(moves(&snap) && !moves(&later));
+}
+
+/// The largest frame the GPU takes has room for the page with every grain
+/// of it on its way.
+#[test]
+fn the_grains_of_the_shelf_fit_in_one_frame() {
+    let _alone = PUBLISHING.lock().unwrap();
+    let mut board = with_shelf(0);
+    for (at, name) in (6..).zip(["カレンダー", "ファイル", "Assemblium"]) {
+        board
+            .shelf
+            .push(offer(at, name, "", Stand::InUse(100 + at)));
+    }
+    for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let (l, mut snap) = shown(w, h, board.clone());
+        snap.ui = press(&snap, Press::Page(true)).ui;
+        snap.ui = press(&snap, Press::Pick(1)).ui;
+        let mut ui = press(&snap, Press::Pick(5)).ui;
+        shell::shell_updates_chosen(&snap.ui, &mut ui, 10_000);
+        snap.ui = ui;
+        snap.anim_ms = 10_260;
+        let list = shell::shell_draw_list(&l, &snap, None);
+        let count = list.expect("the frame is recorded").brushes.len();
+        assert!(count < 40_000, "{w}x{h}: {count}");
+        println!("{w}x{h}: {count} brushes");
+    }
+}
+
+#[test]
+fn a_picture_is_read_from_its_file_and_made_from_the_name_without_one() {
+    let png: &[u8] = include_bytes!("../../../../apps/shelf/paint/share/icon.png");
+    let picture = shell::shell_picture(png).unwrap();
+    assert!(shell::shell_picture(png) == Some(picture.clone()));
+    // Cut short anywhere, or of a kind it does not know, it is none.
+    for cut in [0, 7, 20, 40, png.len() / 2, png.len() - 12] {
+        assert!(shell::shell_picture(&png[..cut]).is_none(), "{cut}");
+    }
+    let mut other = png.to_vec();
+    other[24] = 16; // sixteen bits a channel
+    assert!(shell::shell_picture(&other).is_none());
+    let mut wide = png.to_vec();
+    wide[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(shell::shell_picture(&wide).is_none());
+    let sign = shell::shell_emblem("kazoe");
+    assert!(sign == shell::shell_emblem("kazoe") && sign != shell::shell_emblem("memo"));
 }
 
 #[test]
@@ -742,6 +907,7 @@ fn updates_preview_dump() {
             failed: false,
             brought: format!("デスクトップ本体 20261223.{number}"),
             turns: Vec::new(),
+            holds: Vec::new(),
         });
     }
     saved.past = vec![
@@ -838,6 +1004,21 @@ fn updates_preview_dump() {
             snap.ui = press(&snap, Press::Page(true)).ui;
             write(&format!("{name}_{w}"), &l, &snap);
         }
+    }
+    // On a desk, where the sign that closes the page stands beside the head.
+    for (name, shelf, board) in [
+        ("desk_shelf", true, with_shelf(0)),
+        ("desk_now", false, desktop_waits()),
+    ] {
+        use super::shell_home_tests::{desk, on_desk};
+        let mut snap = on_desk(ShellViewV1::Updates);
+        snap.anim_ms = uptime;
+        publish(&mut snap, board);
+        let cfg = ShellConfigV1::DEFAULT;
+        let l = desk(1920, 1080, &cfg, ShellViewV1::Updates, snap.wall_clock_s);
+        snap.ui = press(&snap, Press::Page(shelf)).ui;
+        snap.ui.desk = true;
+        write(name, &l, &snap);
     }
     // With the column of panels beside it the work area is narrower.
     let (l, mut snap) = viewing(layout(1024, 768), ShellViewV1::Updates);

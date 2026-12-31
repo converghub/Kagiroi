@@ -2437,16 +2437,20 @@ const LINUX_COMPAT_VFORK_COMPOSITE_CUSTODY_CAPACITY_V1: usize = 16;
 
 const ADMITTED_RECEIPT_BYTES_V1: usize = EXECUTION_LIFECYCLE_ADMITTED_RECEIPT_SIZE_V1 as usize;
 
-/// Endpoint custody of admitted vfork composite fences (section 7.2, decision
-/// 4). Each fence keeps the exact parent and child TGID operation guards while
-/// the pair shares one root. An image-replacement exec keeps the original
-/// child, blocked, on that root until it exits, so the endpoint releases a
-/// fence when the Kernel reports that child exactly exited, and retires the
-/// child's records. A full table refuses the next vfork before any registry
+enum VforkBlocker {
+    Child(LinuxProcessLiveIdentityV1),
+    Full(LinuxProcessLiveIdentityV1, LinuxExecutionDomainIdentityV1),
+}
+
+/// Endpoint custody of admitted vfork composite fences. Each fence keeps
+/// the parent and child TGID operation guards while sharing one root.
+/// A completed image swap detaches the exact child into its new domain.
+/// On exit without a swap, retire the child after observing its exit. A full table refuses the next vfork before any registry
 /// step, and Drop quarantines every retained pair.
 struct LinuxCompatVforkCompositeCustodyV1<'a> {
+    shared_mode: LinuxForkChildAddressSpaceV1,
     waiting: alloc::vec::Vec<(
-        LinuxProcessLiveIdentityV1,
+        VforkBlocker,
         LinuxCompatProcessLifecycleOfferDeliveryClaimV1,
     )>,
     fences:
@@ -2456,27 +2460,63 @@ struct LinuxCompatVforkCompositeCustodyV1<'a> {
 impl<'a> LinuxCompatVforkCompositeCustodyV1<'a> {
     const fn new() -> Self {
         Self {
+            shared_mode: LinuxForkChildAddressSpaceV1::SharedRootVfork,
             waiting: alloc::vec::Vec::new(),
             fences: [const { None }; LINUX_COMPAT_VFORK_COMPOSITE_CUSTODY_CAPACITY_V1],
         }
+    }
+
+    /// The resident opts into bounded V2 only after binding its endpoint.
+    const fn with_siblings() -> Self {
+        let mut custody = Self::new();
+        custody.shared_mode = LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2;
+        custody
     }
 
     fn sibling_blocker(
         &self,
         parent: LinuxThreadLiveIdentityV1,
         domain: LinuxExecutionDomainIdentityV1,
-    ) -> Option<LinuxProcessLiveIdentityV1> {
-        self.fences
-            .iter()
-            .flatten()
-            .find(|fence| {
-                fence.calling_tid != parent.pid
-                    && fence.parent().tgid == parent.tgid
-                    && fence.parent().authority_generation == parent.group_authority_generation
-                    && fence.parent().fence_epoch == parent.fence_epoch
-                    && fence.execution_domain == domain
-            })
-            .map(|fence| fence.child())
+    ) -> Option<VforkBlocker> {
+        let owner = LinuxProcessLiveIdentityV1 {
+            tgid: parent.tgid,
+            authority_generation: parent.group_authority_generation,
+            fence_epoch: parent.fence_epoch,
+        };
+        let mut sharing = 0;
+        for fence in self.fences.iter().flatten() {
+            if fence.parent() != owner || fence.execution_domain != domain {
+                continue;
+            }
+            match fence.sibling_issuer {
+                // The original pair contract parks an overlapping sibling.
+                None if fence.calling_tid != parent.pid => {
+                    return Some(VforkBlocker::Child(fence.child()));
+                }
+                // The caller can resume before the service receives its
+                // child's swap. Wait only for that exact old child.
+                Some(issuer) if issuer == parent => {
+                    return Some(VforkBlocker::Child(fence.child()));
+                }
+                Some(_) => sharing += 1,
+                None => {}
+            }
+        }
+        (sharing == super::vfork_siblings::MAX_SIBLINGS)
+            .then_some(VforkBlocker::Full(owner, domain))
+    }
+
+    fn unblock(&self, blocker: &VforkBlocker) -> bool {
+        let mut active = self.fences.iter().flatten();
+        match *blocker {
+            VforkBlocker::Child(child) => !active.any(|f| f.child() == child),
+            VforkBlocker::Full(owner, domain) => {
+                active
+                    .filter(|f| f.parent() == owner && f.execution_domain == domain)
+                    .count()
+                    < super::vfork_siblings::MAX_SIBLINGS
+            }
+        }
     }
 
     // The kernel keeps the delivered slot and its closed child. The endpoint
@@ -2485,7 +2525,7 @@ impl<'a> LinuxCompatVforkCompositeCustodyV1<'a> {
     fn park_sibling(
         &mut self,
         port: &mut impl LinuxCompatProcessLifecycleEndpointPortV1,
-        blocker: LinuxProcessLiveIdentityV1,
+        blocker: VforkBlocker,
         claim: LinuxCompatProcessLifecycleOfferDeliveryClaimV1,
     ) -> Result<(), LinuxCompatProcessLifecycleOfferErrorV1> {
         let id = claim.delivery_identity;
@@ -2509,7 +2549,7 @@ impl<'a> LinuxCompatVforkCompositeCustodyV1<'a> {
         let Some(i) = self
             .waiting
             .iter()
-            .position(|(blocker, _)| !self.fences.iter().flatten().any(|f| f.child() == *blocker))
+            .position(|(blocker, _)| self.unblock(blocker))
         else {
             return Ok(None);
         };
@@ -2587,20 +2627,43 @@ impl<'a> LinuxCompatVforkCompositeCustodyV1<'a> {
     /// quarantined by the fence's Drop.
     fn release_exited_children_with(
         &mut self,
-        mut observe: impl FnMut(u32) -> crate::Result<Option<i32>>,
+        observe: impl FnMut(u32) -> crate::Result<Option<i32>>,
     ) {
+        let _ = self.release_exited_matching(|_| true, observe);
+    }
+
+    fn release_exited_matching(
+        &mut self,
+        applies: impl Fn(&LinuxVforkCompositeFenceV1<'a>) -> bool,
+        mut observe: impl FnMut(u32) -> crate::Result<Option<i32>>,
+    ) -> Result<(), LinuxProcessLifecycleErrorV1> {
+        let mut result = Ok(());
         for slot in self.fences.iter_mut() {
-            let Some(child_pid) = slot.as_ref().map(|fence| fence.child_leader().pid()) else {
+            let Some(fence) = slot.as_ref().filter(|f| applies(f)) else {
                 continue;
             };
-            match observe(child_pid) {
+            match observe(fence.child_leader().pid()) {
                 Ok(Some(_)) | Err(crate::Error::NotFound) => {}
                 _ => continue,
             }
             if let Some(fence) = slot.take() {
-                let _ = fence.release_and_retire_exited_child();
+                result = result.and(fence.release_and_retire_exited_child());
             }
         }
+        result
+    }
+
+    #[cfg(feature = "linux-compat-server")]
+    fn consume_swap(
+        &mut self,
+        swap: crate::server::image_build::CompletedImageSwap,
+    ) -> LinuxCompatResult<()> {
+        let swap = swap.consume();
+        let old = LinuxExecutionDomainIdentityV1::new(swap.old_root, swap.old_incarnation)
+            .ok_or(Error::InvalidArgument)?;
+        let new = LinuxExecutionDomainIdentityV1::new(swap.new_root, swap.new_incarnation)
+            .ok_or(Error::InvalidArgument)?;
+        self.swapped(swap.pid, old, new, crate::syscall::observe_exit_status)
     }
 
     /// One completed swap of `pid`. A short program may have run and ended,
@@ -2615,9 +2678,19 @@ impl<'a> LinuxCompatVforkCompositeCustodyV1<'a> {
         new: LinuxExecutionDomainIdentityV1,
         mut observe: impl FnMut(u32) -> crate::Result<Option<i32>>,
     ) -> crate::Result<()> {
-        if old == new {
+        if old == new || !old.is_valid() || !new.is_valid() {
             return Err(crate::Error::InvalidArgument);
         }
+        // A leader may exec immediately after wait, without another
+        // clone offer. Its last shared child can have exited without
+        // replacing its image. Only the full parent identity and exact
+        // outgoing domain authorize this observation. A live or unknown
+        // child still prevents the leader from moving.
+        self.release_exited_matching(
+            |f| f.parent().tgid() == pid && f.execution_domain == old,
+            &mut observe,
+        )
+        .map_err(|_| crate::Error::InvalidArgument)?;
         let moved = self.rebind_after_image_swap(
             super::linux_process_lifecycle_registry_v1(),
             pid,
@@ -2678,7 +2751,7 @@ const LINUX_COMPAT_THREAD_CLONE_PLAN_REFUSAL_V1: LinuxCompatThreadCloneRefusalV1
 #[must_use = "a ThreadClone preparation failure must reject or close the delivery"]
 enum LinuxCompatThreadClonePrepareFailureV1 {
     /// Linux policy or registry refusal; no registry custody is retained.
-    WaitForSibling(LinuxProcessLiveIdentityV1),
+    WaitForSibling(VforkBlocker),
     Refused(LinuxCompatThreadCloneRefusalV1),
     /// The Kernel-filled payload is not mechanically valid: never a Linux
     /// verdict, so the delivery closes without a decision.
@@ -2888,14 +2961,13 @@ fn prepare_thread_clone_registration_v1<'a>(
         }
     };
     let mode = policy.address_space_mode();
-    // A shared-root child binds the registry's parent execution identity, so
-    // it must be the exact root the Kernel captured from the trapped parent.
+    // Even a private fork out of a just-replaced vfork image needs
+    // the correct current parent. Its own root still arrives on admission.
     let captured = parsed.policy_payload();
-    if mode != ExecutionCloneAddressSpaceModeV1::CopyOnWriteNewGroup
-        && LinuxExecutionDomainIdentityV1::new(
-            captured.parent_root,
-            captured.parent_address_space_incarnation,
-        ) != Some(parent_domain)
+    if LinuxExecutionDomainIdentityV1::new(
+        captured.parent_root,
+        captured.parent_address_space_incarnation,
+    ) != Some(parent_domain)
     {
         return Err(LinuxCompatThreadClonePrepareFailureV1::Refused(
             registry_refusal,
@@ -2928,7 +3000,7 @@ fn prepare_thread_clone_registration_v1<'a>(
                 child_pid: parsed.child_pid(),
                 clear_child_tid: policy.clear_child_tid_addr(),
                 address_space: if mode == ExecutionCloneAddressSpaceModeV1::ShareRootNewGroup {
-                    LinuxForkChildAddressSpaceV1::SharedRootVfork
+                    vfork_custody.shared_mode
                 } else {
                     LinuxForkChildAddressSpaceV1::CopyOnWrite
                 },
@@ -3038,6 +3110,36 @@ fn serve_one_thread_clone_offer_v1<'a>(
     {
         port.invalidate_thread_clone_offer(identity);
         return Err(LinuxCompatProcessLifecycleOfferErrorV1::InvalidMechanismReceipt);
+    }
+    // A new image can run and issue this clone between the normal poll
+    // of completed swaps and the dequeue above. The kernel publishes
+    // the old/new record before entering that image. Only those records
+    // may rebind the registry. The captured root is a comparison, never
+    // authority. Stop on equality, an empty inbox or one full FIFO.
+    let captured = parsed.policy_payload();
+    let expected = LinuxExecutionDomainIdentityV1::new(
+        captured.parent_root,
+        captured.parent_address_space_incarnation,
+    );
+    if vfork_custody.shared_mode == LinuxForkChildAddressSpaceV1::SharedRootSiblingsV2
+        && let Some(expected) = expected
+    {
+        for _ in 0..abi::image_replacement::SWAPPED_CAPACITY_V2 {
+            let Ok((_, _, domain)) = registry.clone_parent_facts(parsed.parent_pid()) else {
+                break;
+            };
+            if domain == expected {
+                break;
+            }
+            match port.consume_preceding_swap(vfork_custody) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    port.invalidate_thread_clone_offer(identity);
+                    return Err(error);
+                }
+            }
+        }
     }
     let (prepared, decision, plan_ack) =
         match prepare_thread_clone_registration_v1(registry, vfork_custody, &parsed) {
@@ -3253,7 +3355,7 @@ impl LinuxCompatExecutionLifecycleProductionV1 {
             descriptor_completion: None,
             transport,
             endpoint_port,
-            vfork_custody: LinuxCompatVforkCompositeCustodyV1::new(),
+            vfork_custody: LinuxCompatVforkCompositeCustodyV1::with_siblings(),
         })
     }
 
@@ -3272,14 +3374,7 @@ impl LinuxCompatExecutionLifecycleProductionV1 {
         if !self.descriptor_handoff_complete() {
             return Err(Error::InvalidArgument);
         }
-        let swap = swap.consume();
-        let pid = swap.pid;
-        let old = LinuxExecutionDomainIdentityV1::new(swap.old_root, swap.old_incarnation)
-            .ok_or(Error::InvalidArgument)?;
-        let new = LinuxExecutionDomainIdentityV1::new(swap.new_root, swap.new_incarnation)
-            .ok_or(Error::InvalidArgument)?;
-        self.vfork_custody
-            .swapped(pid, old, new, crate::syscall::observe_exit_status)
+        self.vfork_custody.consume_swap(swap)
     }
 
     pub(crate) fn descriptor_handoff_complete(&self) -> bool {
@@ -3583,6 +3678,32 @@ impl lifecycle_endpoint_port_sealed_v1::Sealed
 impl LinuxCompatProcessLifecycleEndpointPortV1
     for LinuxCompatKernelExecutionLifecycleEndpointPortV1
 {
+    fn consume_preceding_swap(
+        &mut self,
+        custody: &mut LinuxCompatVforkCompositeCustodyV1<'_>,
+    ) -> Result<bool, LinuxCompatProcessLifecycleOfferErrorV1> {
+        #[cfg(feature = "linux-compat-server")]
+        {
+            if self.terminal_failure || self.outstanding_identity.is_none() {
+                return Err(LinuxCompatProcessLifecycleOfferErrorV1::PortFailure);
+            }
+            let swap = crate::server::image_build::take_swapped()
+                .map_err(|_| LinuxCompatProcessLifecycleOfferErrorV1::PortFailure)?;
+            let Some(swap) = swap else {
+                return Ok(false);
+            };
+            custody
+                .consume_swap(swap)
+                .map_err(|_| LinuxCompatProcessLifecycleOfferErrorV1::InvalidMechanismReceipt)?;
+            Ok(true)
+        }
+        #[cfg(not(feature = "linux-compat-server"))]
+        {
+            let _ = custody;
+            Ok(false)
+        }
+    }
+
     fn active_offer_slot(
         &mut self,
     ) -> &mut Option<LinuxCompatProcessLifecycleOfferDeliveryIdentityV1> {
@@ -3935,6 +4056,12 @@ mod lifecycle_endpoint_port_sealed_v1 {
 }
 
 trait LinuxCompatProcessLifecycleEndpointPortV1: lifecycle_endpoint_port_sealed_v1::Sealed {
+    /// After taking a clone offer, apply one already committed image record.
+    /// Only the resident owns a live swap inbox.
+    fn consume_preceding_swap(
+        &mut self,
+        custody: &mut LinuxCompatVforkCompositeCustodyV1<'_>,
+    ) -> Result<bool, LinuxCompatProcessLifecycleOfferErrorV1>;
     fn active_offer_slot(
         &mut self,
     ) -> &mut Option<LinuxCompatProcessLifecycleOfferDeliveryIdentityV1>;
@@ -4466,6 +4593,11 @@ mod tests {
     }
 
     struct ExactLifecycleEndpointPortV1 {
+        swaps: std::collections::VecDeque<(
+            u32,
+            LinuxExecutionDomainIdentityV1,
+            LinuxExecutionDomainIdentityV1,
+        )>,
         event: Option<ExecutionLifecycleEndpointEventV1>,
         outstanding_identity: Option<LinuxCompatProcessLifecycleOfferDeliveryIdentityV1>,
         last_submitted_identity: Option<LinuxCompatProcessLifecycleOfferDeliveryIdentityV1>,
@@ -4544,6 +4676,20 @@ mod tests {
     impl lifecycle_endpoint_port_sealed_v1::Sealed for ExactLifecycleEndpointPortV1 {}
 
     impl LinuxCompatProcessLifecycleEndpointPortV1 for ExactLifecycleEndpointPortV1 {
+        fn consume_preceding_swap(
+            &mut self,
+            custody: &mut LinuxCompatVforkCompositeCustodyV1<'_>,
+        ) -> Result<bool, LinuxCompatProcessLifecycleOfferErrorV1> {
+            assert!(self.outstanding_identity.is_some());
+            let Some((pid, old, new)) = self.swaps.pop_front() else {
+                return Ok(false);
+            };
+            custody
+                .swapped(pid, old, new, |_| Ok(None))
+                .map_err(|_| LinuxCompatProcessLifecycleOfferErrorV1::InvalidMechanismReceipt)?;
+            Ok(true)
+        }
+
         fn active_offer_slot(
             &mut self,
         ) -> &mut Option<LinuxCompatProcessLifecycleOfferDeliveryIdentityV1> {
@@ -4850,6 +4996,7 @@ mod tests {
         event: ExecutionLifecycleEndpointEventV1,
     ) -> ExactLifecycleEndpointPortV1 {
         ExactLifecycleEndpointPortV1 {
+            swaps: Default::default(),
             event: Some(event),
             outstanding_identity: None,
             last_submitted_identity: None,
@@ -5985,6 +6132,276 @@ mod tests {
     }
 
     #[test]
+    fn shared_v2_offers_release_only_the_matching_child_and_domain() {
+        let _lock = lifecycle_test_guard();
+        let registry = super::super::linux_process_lifecycle_registry_v1();
+        let parent = live_clone_parent(970);
+        let sibling = CloneTestParentV1 {
+            pid: full_pid(971),
+            ..parent
+        };
+        let mut custody = LinuxCompatVforkCompositeCustodyV1::with_siblings();
+        let mut admit = |event| {
+            let mut port = exact_lifecycle_port(event);
+            port.clone_permit_behavior = ExactThreadClonePermitBehaviorV1::Admit {
+                root: parent.root,
+                incarnation: parent.incarnation,
+            };
+            assert_eq!(drain_once(&mut port, &mut custody), Ok(1));
+            assert_eq!(port.clone_decisions.len(), 1);
+            permit_plan(&port.clone_decisions[0]).child_pid
+        };
+        assert_eq!(
+            admit(thread_clone_offer(
+                parent,
+                971,
+                CLONE_THREAD_FLAGS,
+                CLONE_STACK,
+                CLONE_TID_SLOT,
+                CLONE_TLS,
+                CLONE_TID_SLOT
+            )),
+            full_pid(971)
+        );
+        let flags = CLONE_VM | CLONE_VFORK | CLONE_SIGCHLD;
+        let first = admit(thread_clone_offer(parent, 972, flags, CLONE_STACK, 0, 0, 0));
+        let second = admit(thread_clone_offer(
+            sibling,
+            973,
+            flags,
+            CLONE_STACK,
+            0,
+            0,
+            0,
+        ));
+        assert_eq!([first, second], [full_pid(972), full_pid(973)]);
+        assert!(custody.waiting.is_empty());
+        assert_eq!(custody.retained(), 2);
+        let old = parent.domain();
+        let new =
+            LinuxExecutionDomainIdentityV1::new(parent.root + 0x900000, parent.incarnation + 5001)
+                .unwrap();
+        let stale =
+            LinuxExecutionDomainIdentityV1::new(parent.root, parent.incarnation + 1).unwrap();
+        assert!(
+            custody
+                .rebind_after_image_swap(registry, second, stale, new)
+                .is_err()
+        );
+        assert_eq!(custody.retained(), 2);
+        custody
+            .rebind_after_image_swap(registry, second, old, new)
+            .unwrap();
+        assert_eq!(custody.retained(), 1);
+        assert!(
+            custody
+                .rebind_after_image_swap(registry, second, old, new)
+                .is_err()
+        );
+        assert_eq!(custody.retained(), 1);
+        custody.release_exited_children_with(|pid| {
+            assert_eq!(pid, first);
+            Ok(Some(0))
+        });
+        assert_eq!(custody.retained(), 0);
+        let records = registry_slots(&[first, second, parent.pid]);
+        assert_eq!(records[0].0.state, LinuxProcessLifecycleStateV1::Vacant);
+        assert_eq!(records[1].0.execution_domain, new);
+        assert_eq!(records[2].0.execution_domain, old);
+        assert!(records[1].0.sibling_issuer.is_none());
+    }
+
+    #[test]
+    fn a_parent_can_replace_itself_after_reaping_a_shared_child_without_an_intervening_offer() {
+        let _lock = lifecycle_test_guard();
+        for (slot, answer) in [(1000, Ok(Some(36))), (1002, Err(crate::Error::NotFound))] {
+            let parent = live_clone_parent(slot);
+            let child = full_pid(slot + 1);
+            let mut custody = LinuxCompatVforkCompositeCustodyV1::with_siblings();
+            let mut offer = exact_lifecycle_port(thread_clone_offer(
+                parent,
+                slot + 1,
+                CLONE_VM | CLONE_VFORK | CLONE_SIGCHLD,
+                CLONE_STACK,
+                0,
+                0,
+                0,
+            ));
+            offer.clone_permit_behavior = ExactThreadClonePermitBehaviorV1::Admit {
+                root: parent.root,
+                incarnation: parent.incarnation,
+            };
+            assert_eq!(drain_once(&mut offer, &mut custody), Ok(1));
+            assert_eq!(custody.retained(), 1);
+            let old = parent.domain();
+            let new = LinuxExecutionDomainIdentityV1::new(
+                parent.root + 0x1800000,
+                parent.incarnation + 8100,
+            )
+            .unwrap();
+            let before = registry_slots(&[parent.pid, child]);
+            // A foreign domain cannot trigger the child observation. Nor
+            // can a missing observation prove the end of a shared child.
+            for result in [Ok(None), Err(crate::Error::PermissionDenied)] {
+                assert!(
+                    custody
+                        .swapped(parent.pid, old, new, |p| {
+                            assert_eq!(p, child);
+                            result
+                        })
+                        .is_err()
+                );
+                assert_eq!(registry_slots(&[parent.pid, child]), before);
+                assert_eq!(custody.retained(), 1);
+            }
+            let stale =
+                LinuxExecutionDomainIdentityV1::new(parent.root, parent.incarnation + 1).unwrap();
+            assert!(
+                custody
+                    .swapped(parent.pid, stale, new, |_| panic!("wrong parent image"))
+                    .is_err()
+            );
+            assert_eq!(custody.retained(), 1);
+            assert_eq!(
+                custody.swapped(parent.pid, old, new, |p| {
+                    assert_eq!(p, child);
+                    answer
+                }),
+                Ok(())
+            );
+            assert_eq!(custody.retained(), 0);
+            let slots = registry_slots(&[parent.pid, child]);
+            assert_eq!(slots[0].0.execution_domain, new);
+            assert_eq!(slots[0].1.execution_domain, new);
+            assert_eq!(slots[1].0.state, LinuxProcessLifecycleStateV1::Vacant);
+            assert_eq!(slots[1].1.state, LinuxProcessLifecycleStateV1::Vacant);
+        }
+    }
+
+    #[test]
+    fn a_clone_immediately_after_exec_consumes_preceding_swaps_before_planning() {
+        let _lock = lifecycle_test_guard();
+        let registry = super::super::linux_process_lifecycle_registry_v1();
+        for (base, flags) in [
+            (980, CLONE_SIGCHLD),
+            (984, CLONE_THREAD_FLAGS),
+            (988, CLONE_VM | CLONE_VFORK | CLONE_SIGCHLD),
+        ] {
+            let original = live_clone_parent(base);
+            let mut custody = LinuxCompatVforkCompositeCustodyV1::with_siblings();
+            let mut child = exact_lifecycle_port(thread_clone_offer(
+                original,
+                base + 1,
+                CLONE_VM | CLONE_VFORK | CLONE_SIGCHLD,
+                CLONE_STACK,
+                0,
+                0,
+                0,
+            ));
+            child.clone_permit_behavior = ExactThreadClonePermitBehaviorV1::Admit {
+                root: original.root,
+                incarnation: original.incarnation,
+            };
+            assert_eq!(drain_once(&mut child, &mut custody), Ok(1));
+            assert_eq!(custody.retained(), 1);
+            let caller = CloneTestParentV1 {
+                pid: full_pid(base + 1),
+                root: original.root + 0x900000,
+                incarnation: original.incarnation + 555,
+            };
+            let middle = LinuxExecutionDomainIdentityV1::new(
+                original.root + 0x600000,
+                original.incarnation + 500,
+            )
+            .unwrap();
+            let thread = flags == CLONE_THREAD_FLAGS;
+            let tid = if thread { CLONE_TID_SLOT } else { 0 };
+            let tls = if thread { CLONE_TLS } else { 0 };
+            let stack = if flags == CLONE_SIGCHLD {
+                0
+            } else {
+                CLONE_STACK
+            };
+            let mut port = exact_lifecycle_port(thread_clone_offer(
+                caller,
+                base + 2,
+                flags,
+                stack,
+                tid,
+                tls,
+                tid,
+            ));
+            port.swaps.extend([
+                (caller.pid, original.domain(), middle),
+                (caller.pid, middle, caller.domain()),
+                // Later unrelated work stays for the resident poll.
+                (original.pid, original.domain(), middle),
+            ]);
+            let private = flags == CLONE_SIGCHLD;
+            port.clone_permit_behavior = ExactThreadClonePermitBehaviorV1::Admit {
+                root: if private {
+                    caller.root + 0x300000
+                } else {
+                    caller.root
+                },
+                incarnation: if private {
+                    caller.incarnation + 777
+                } else {
+                    caller.incarnation
+                },
+            };
+            assert_eq!(drain_once(&mut port, &mut custody), Ok(1));
+            assert_eq!(port.swaps.len(), 1);
+            assert_eq!(port.clone_decisions.len(), 1);
+            assert_eq!(
+                permit_plan(&port.clone_decisions[0]).child_pid,
+                full_pid(base + 2)
+            );
+            assert_eq!(
+                registry.clone_parent_facts(original.pid).unwrap().2,
+                original.domain()
+            );
+            assert_eq!(
+                registry.clone_parent_facts(caller.pid).unwrap().2,
+                caller.domain()
+            );
+            assert_eq!(custody.retained(), usize::from(!private && !thread));
+            custody.release_exited_children_with(|_| Ok(Some(0)));
+        }
+    }
+
+    #[test]
+    fn a_captured_root_cannot_replace_a_missing_or_wrong_swap_receipt() {
+        let _lock = lifecycle_test_guard();
+        let parent = live_clone_parent(996);
+        let mut custody = LinuxCompatVforkCompositeCustodyV1::with_siblings();
+        let stale = CloneTestParentV1 {
+            incarnation: parent.incarnation + 1,
+            ..parent
+        };
+        let event = thread_clone_offer(stale, 997, CLONE_SIGCHLD, 0, 0, 0, 0);
+        let before = registry_slots(&[parent.pid, full_pid(997)]);
+        let mut port = exact_lifecycle_port(event);
+        assert_eq!(drain_once(&mut port, &mut custody), Ok(1));
+        assert_reject(
+            &port.clone_decisions[0],
+            ExecutionLifecycleReasonV1::RegistryConflict,
+            abi::errno::EAGAIN,
+        );
+        assert_eq!(registry_slots(&[parent.pid, full_pid(997)]), before);
+        assert!(custody.waiting.is_empty());
+        let mut port = exact_lifecycle_port(event);
+        port.swaps
+            .push_back((parent.pid, stale.domain(), parent.domain()));
+        assert_eq!(
+            drain_once(&mut port, &mut custody),
+            Err(LinuxCompatProcessLifecycleOfferErrorV1::InvalidMechanismReceipt)
+        );
+        assert!(port.clone_decisions.is_empty());
+        assert_eq!(registry_slots(&[parent.pid, full_pid(997)]), before);
+    }
+
+    #[test]
     fn overlapping_sibling_spawn_waits_for_exact_vfork_and_reuses_its_original_delivery() {
         let _lock = lifecycle_test_guard();
         let parent = live_clone_parent(910);
@@ -7029,6 +7446,7 @@ mod tests {
         let registry = super::super::linux_process_lifecycle_registry_v1();
         let owner = binding_owner();
         let mut port = ExactLifecycleEndpointPortV1 {
+            swaps: Default::default(),
             event: None,
             outstanding_identity: None,
             last_submitted_identity: None,

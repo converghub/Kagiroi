@@ -1,4 +1,4 @@
-//! Shared-file sync in the libOS. The original descriptor number can be
+//! File mapping and sync in the libOS. The original descriptor number can be
 //! closed and reused. Keep the mount's reference on that exact connection,
 //! never a file name, spare descriptor or raw workspace token.
 use crate::vma::{self, PAGE};
@@ -30,7 +30,50 @@ pub fn request(start: u64, len: u64, flags: u64) -> Result<(u64, bool), i64> {
 pub const fn copy_serves(prot: u64, status: i64) -> bool {
     const PROT_WRITE: u64 = 2;
     const O_ACCMODE: i64 = 3;
-    prot & PROT_WRITE == 0 && status >= 0 && status & O_ACCMODE == 0
+    prot & PROT_WRITE == 0
+        && status >= 0
+        && status & (O_ACCMODE | abi::boot_view::O_PATH as i64) == 0
+}
+
+/// Finish a newly mapped anonymous copy. Only EOF leaves a zero-filled
+/// tail. On failure undo the entire mapping through the placement tracker,
+/// keeping the original error even when cleanup itself fails.
+pub fn finish_copy(
+    start: u64,
+    len: u64,
+    offset: u64,
+    mut pread: impl FnMut(u64, u64, u64) -> Option<i64>,
+    protect: impl FnOnce(u64, u64) -> i64,
+    unmap: impl FnOnce(u64, u64) -> i64,
+) -> i64 {
+    let io = -(abi::errno::EIO as i64);
+    let mut done = 0;
+    let error = loop {
+        if done < len {
+            let Some(from) = offset.checked_add(done) else {
+                break -(EINVAL as i64);
+            };
+            let left = len - done;
+            let read = pread(start + done, left, from).unwrap_or(io);
+            if read < 0 {
+                break read;
+            }
+            if read as u64 > left {
+                break io;
+            }
+            if read != 0 {
+                done += read as u64;
+                continue;
+            }
+        }
+        match protect(start, len) {
+            0 => return start as i64,
+            rc if rc < 0 => break rc,
+            _ => break io,
+        }
+    };
+    unmap(start, len);
+    error
 }
 
 /// Stay within the primary address window, on one side of the as yet
@@ -221,9 +264,123 @@ mod tests {
             // An mprotect may follow.
             assert!(!copy_serves(prot, rdwr | append));
             assert!(!copy_serves(prot, wronly));
+            assert!(!copy_serves(prot, abi::boot_view::O_PATH as i64));
             assert!(!copy_serves(prot, -9));
         }
         assert!(!copy_serves(write, rdonly));
+    }
+
+    #[test]
+    fn a_private_copy_keeps_the_zero_tail_only_at_eof() {
+        let start = 2 * PAGE;
+        for count in [0, 37, PAGE] {
+            let mut reads = Vec::new();
+            let mut protected = None;
+            let result = finish_copy(
+                start,
+                PAGE,
+                PAGE,
+                |at, len, from| {
+                    reads.push((at, len, from));
+                    Some(if at == start { count as i64 } else { 0 })
+                },
+                |at, len| {
+                    protected = Some((at, len));
+                    0
+                },
+                |_, _| panic!(),
+            );
+            assert_eq!(result, start as i64);
+            assert_eq!(protected, Some((start, PAGE)));
+            let mut expected = vec![(start, PAGE, PAGE)];
+            if count > 0 && count < PAGE {
+                expected.push((start + count, PAGE - count, PAGE + count));
+            }
+            assert_eq!(reads, expected);
+        }
+    }
+
+    #[test]
+    fn a_failed_read_releases_the_full_copy_before_returning_the_error() {
+        use abi::errno::{EACCES, EIO};
+        let io = -(EIO as i64);
+        let denied = -(EACCES as i64);
+        let start = vma::MMAP_BASE;
+        let len = PAGE + 7;
+        for (failure, errno) in [
+            (Some(io), io),
+            (Some(denied), denied),
+            (None, io),
+            (Some(8), io),
+        ] {
+            let mut space = vma::Space::<4>::new();
+            space.occupy(start, start + 2 * PAGE);
+            let mut reads = [Some(PAGE as i64), failure].into_iter();
+            let result = finish_copy(
+                start,
+                len,
+                0,
+                |_, _, _| reads.next().unwrap(),
+                |_, _| panic!(),
+                |at, bytes| {
+                    assert_eq!((at, bytes), (start, len));
+                    space.release(at, at + vma::align_up(bytes, PAGE).unwrap());
+                    0
+                },
+            );
+            assert_eq!(result, errno);
+            assert_eq!(reads.len(), 0);
+            assert_eq!(
+                space.first_fit(start, 2 * PAGE, start + 2 * PAGE, PAGE),
+                Some(start)
+            );
+        }
+    }
+
+    #[test]
+    fn a_copy_never_publishes_an_initial_read_error_or_a_wrapped_offset() {
+        let fault = -(abi::errno::EFAULT as i64);
+        for (first, errno) in [(fault, fault), (1, -(EINVAL as i64))] {
+            let mut calls = 0;
+            let mut unmapped = false;
+            let result = finish_copy(
+                PAGE,
+                PAGE,
+                u64::MAX,
+                |_, _, offset| {
+                    assert_eq!(offset, u64::MAX);
+                    calls += 1;
+                    Some(first)
+                },
+                |_, _| panic!(),
+                |_, _| {
+                    unmapped = true;
+                    0
+                },
+            );
+            assert_eq!((result, calls, unmapped), (errno, 1, true));
+        }
+    }
+
+    #[test]
+    fn failed_protection_undoes_even_a_complete_copy_and_keeps_its_errno() {
+        let denied = -(abi::errno::EACCES as i64);
+        for count in [0, PAGE as i64] {
+            let mut unmapped = None;
+            let result = finish_copy(
+                PAGE,
+                PAGE,
+                0,
+                |_, _, _| Some(count),
+                |_, _| denied,
+                |at, len| {
+                    unmapped = Some((at, len));
+                    -(ENOMEM as i64)
+                },
+            );
+            assert_eq!(result, denied);
+            assert_eq!(unmapped, Some((PAGE, PAGE)));
+        }
     }
 
     #[test]

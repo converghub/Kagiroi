@@ -96,7 +96,7 @@ pub(super) fn rows(
         room -= 1;
     }
     if snap.start.memo {
-        add(plain(ShellOpenV1::Memo, Icon::Note, "Memo"));
+        add(plain(ShellOpenV1::Memo, Icon::Note, "ノート"));
         room -= 1;
     }
     add(plain(ShellOpenV1::Terminal, Icon::Terminal, "新しい端末"));
@@ -121,7 +121,7 @@ pub(super) fn rows(
         .take(SHELL_START_PROGRAMS)
         .map(|(at, title)| (ShellOpenV1::Program(at as u8), title));
     for (open, title) in apps.chain(programs).take(room) {
-        add(plain(open, Icon::Launch, title.as_str()));
+        add(plain(open, Icon::App, title.as_str()));
     }
     add(StartRow {
         hint: if snap.messages == 0 {
@@ -129,7 +129,7 @@ pub(super) fn rows(
         } else {
             format::text(format_args!("{}", snap.messages))
         },
-        ..plain(ShellOpenV1::Messages, Icon::Messages, "知らせ")
+        ..plain(ShellOpenV1::Messages, Icon::Bell, "知らせ")
     });
     let sum = panels::summary(snap);
     let attention = sum.class == panels::ServiceClass::Attention;

@@ -98,7 +98,7 @@ pub(crate) fn validate_results(
     gates: &[(String, Vec<u8>)],
     generation: &str,
 ) -> Result<Option<ValidatedReuse>, TaskError> {
-    let refs = c::gate_receipts(timing)?;
+    let refs = c::gate_receipts(timing, c::Gates::Isolated)?;
     if !refs.iter().any(|r| r.kind == c::GateResultKind::Reuse) {
         return Ok(None);
     }
@@ -269,7 +269,7 @@ pub(crate) fn prepare_original(
         Ok(value) => value,
         Err(reason) => return Ok(refused_original(reason.clone())),
     };
-    let refs = c::gate_receipts(timing)?;
+    let refs = c::gate_receipts(timing, c::Gates::Isolated)?;
     if !refs
         .iter()
         .any(|r| r.gate_id == reuse::POWER_GATE_ID && r.kind == c::GateResultKind::Fresh)

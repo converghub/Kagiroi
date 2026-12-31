@@ -5,9 +5,10 @@ use super::{
     channel_io::{self, refusal},
 };
 use crate::cap::credential_custody;
+use crate::proc::descriptor_table::Transfer;
 use crate::proc::resident_descriptors::{
     Channel, FdEntry, FdKind, NAMES, SharedFdTable, Stamp, channel_end, pipe_note_fd_table_insert,
-    pipe_signal_waiters,
+    pipe_signal_waiters, release_file_locks,
 };
 use crate::proc::resident_task::{ResidentTask, TASKS, with_fds, with_state_mut};
 use crate::proc::{call_filter_active, directory_context, thread_membership};
@@ -26,6 +27,17 @@ fn stamp_of(pid: u32, effective: bool) -> Option<Stamp> {
             (ids.uid.real, ids.gid.real)
         }
     })
+}
+
+/// The domain of a maker whose user may open its pipe's other direction
+/// again (`abi::proc_self::OP_REOPEN_STREAM_V1`): an unrestricted one.
+fn maker_domain(pid: u32) -> Option<u64> {
+    if credential_custody::changed(pid) {
+        return None;
+    }
+    let states = TASKS.lock();
+    let state = states.get(&pid)?;
+    (!directory_context::confined(state)).then(|| state.pid_ns.domain_id())
 }
 
 /// A stamp as `reader` sees it: (pid, uid, gid).
@@ -158,7 +170,13 @@ impl Attachments {
 /// Read the numbers before taking any ownership lock. Preserve the first
 /// descriptor error in wire order and drop the table guard before checking
 /// the held object, since that can take a separate memory-object lock.
-fn capture(pid: u32, carrier: &Channel, at: u64, count: usize) -> Result<Vec<FdEntry>, isize> {
+fn capture(
+    pid: u32,
+    carrier: &Channel,
+    at: u64,
+    count: usize,
+    grouped: bool,
+) -> Result<Vec<FdEntry>, isize> {
     use abi::boot_view::{O_LARGEFILE, O_NOFOLLOW};
     let mut raw = [0u8; 4 * wire::MAX_OBJECTS_V1 as usize];
     let raw = &mut raw[..4 * count];
@@ -170,27 +188,49 @@ fn capture(pid: u32, carrier: &Channel, at: u64, count: usize) -> Result<Vec<FdE
         .try_reserve_exact(count)
         .map_err(|_| -abi::errno::ENOMEM)?;
     Attachments::with(pid, carrier.service, |table, subject| {
-        for chunk in raw.chunks_exact(4) {
-            let fd = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-            let mut entry = table.lock().get(fd).cloned().ok_or(-abi::errno::EBADF)?;
-            // A recipient may duplicate or close a barrier but cannot delegate it.
-            if matches!(entry.kind, FdKind::WorkspaceSync { .. }) {
-                return Err(-abi::errno::EPERM);
-            }
-            if confined {
-                if let FdKind::Workspace { file } = &entry.kind
-                    && file.regular_inode.is_none()
-                    && entry.flags & !(O_CLOEXEC | O_LARGEFILE | O_NOFOLLOW) == 0
-                {
-                    entry.kind = FdKind::WorkspaceSync { file: file.clone() };
-                    entry.resource_id = 0;
-                    entry.offset = 0;
-                }
-                if !subject.can_send(carrier, namespace, &entry) {
+        let mut input: &[u8] = raw;
+        while !input.is_empty() {
+            let (first, rest, transfer) =
+                match wire::take_object_v1(&mut input, grouped).map_err(|errno| -errno)? {
+                    wire::ObjectNumbersV1::Single(fd) => {
+                        let entry = table.lock().get(fd).cloned().ok_or(-abi::errno::EBADF)?;
+                        if entry.private_member() {
+                            return Err(-abi::errno::EBADF);
+                        }
+                        (entry, None, Transfer::Single)
+                    }
+                    wire::ObjectNumbersV1::Triple(numbers) => {
+                        let ([first, second, third], transfer) =
+                            table.lock().capture_group(numbers, FdEntry::native_group)?;
+                        if transfer == Transfer::Native && (confined || subject.jailed) {
+                            return Err(-abi::errno::EPERM);
+                        }
+                        (first, Some([second, third]), transfer)
+                    }
+                };
+            let start = objects.len();
+            for mut entry in core::iter::once(first).chain(rest.into_iter().flatten()) {
+                // A recipient may duplicate or close a barrier but cannot delegate it.
+                if matches!(entry.kind, FdKind::WorkspaceSync { .. }) {
                     return Err(-abi::errno::EPERM);
                 }
+                if confined {
+                    if let FdKind::Workspace { file } = &entry.kind
+                        && file.regular_inode.is_none()
+                        && entry.word() & !(O_CLOEXEC | O_LARGEFILE | O_NOFOLLOW) == 0
+                    {
+                        entry = FdEntry::fresh(
+                            FdKind::WorkspaceSync { file: file.clone() },
+                            entry.flags,
+                        );
+                    }
+                    if !subject.can_send(carrier, namespace, &entry) {
+                        return Err(-abi::errno::EPERM);
+                    }
+                }
+                objects.push(entry);
             }
-            objects.push(entry);
+            objects[start].transfer = transfer;
         }
         Ok(objects)
     })
@@ -239,11 +279,12 @@ fn key_of(
 pub(crate) fn end_with_flags(pid: u32, fd: u64) -> Result<(Arc<Channel>, End, u32), isize> {
     let fd = i32::try_from(fd).map_err(|_| -abi::errno::EBADF)?;
     with_fds(pid, |table| match table.get(fd) {
-        Some(FdEntry {
-            kind: FdKind::Channel { channel, end },
-            flags,
-            ..
-        }) => Ok((channel.clone(), *end, *flags)),
+        Some(
+            entry @ FdEntry {
+                kind: FdKind::Channel { channel, end },
+                ..
+            },
+        ) => Ok((channel.clone(), *end, entry.word())),
         Some(_) => Err(-abi::errno::EINVAL),
         None => Err(-abi::errno::EBADF),
     })
@@ -287,20 +328,25 @@ pub(crate) fn create(
             }
         },
         None,
+        if records == 0 {
+            maker_domain(pid)
+        } else {
+            None
+        },
     )?;
     let cloexec = if word & wire::CREATE_CLOEXEC_V1 != 0 {
         O_CLOEXEC
     } else {
         0
     };
-    let entry = |end, at| FdEntry {
-        kind: FdKind::Channel {
-            channel: channel.clone(),
-            end,
-        },
-        flags: wire::create_word_v1(words, at) | cloexec,
-        offset: 0,
-        resource_id: 0,
+    let entry = |end, at| {
+        FdEntry::fresh(
+            FdKind::Channel {
+                channel: channel.clone(),
+                end,
+            },
+            wire::create_word_v1(words, at) | cloexec,
+        )
     };
     let pair = [entry(End::First, 0), entry(End::Second, 1)];
     with_fds(pid, |table| {
@@ -335,7 +381,7 @@ pub(crate) fn send(
             let objects = if count == 0 {
                 Vec::new()
             } else {
-                capture(pid, &channel, at, count)?
+                capture(pid, &channel, at, count, x4 & wire::SEND_GROUPS_V1 != 0)?
             };
             Ok((objects, stamped.then(|| stamp_of(pid, false)).flatten()))
         },
@@ -376,9 +422,11 @@ pub(crate) fn recv(
         buffer,
         |objects| {
             if !Attachments::with(pid, None, |_, subject| {
-                objects
-                    .iter()
-                    .all(|entry| subject.receivable(&channel, namespace, entry))
+                objects.iter().all(|entry| {
+                    (entry.transfer != Transfer::Native
+                        || (!subject.jailed && !credential_custody::changed(pid)))
+                        && subject.receivable(&channel, namespace, entry)
+                })
             }) {
                 return Err(-abi::errno::EPERM);
             }
@@ -400,7 +448,12 @@ pub(crate) fn recv(
                     objects,
                     peek,
                     x4 & wire::RECV_CLOEXEC_V1 != 0,
-                    |entry| entry.resource_id = 0,
+                    x4 & wire::RECV_GROUPS_V1 != 0,
+                    !directory_context::confined(state) && !credential_custody::changed(pid),
+                    |entry| {
+                        entry.resource_id = 0;
+                        core::mem::replace(&mut entry.transfer, Transfer::Single)
+                    },
                 );
                 table.clone()
             })
@@ -469,9 +522,16 @@ fn replace_channel(entry: &FdEntry) -> bool {
 
 fn install(pid: u32, entry: FdEntry, number: u64) -> Result<isize, isize> {
     let replace = number.checked_sub(1).map(|fd| fd as i32);
-    let (published, replaced) =
-        with_fds(pid, |table| table.place(entry, replace, replace_channel))?;
-    channel_io::finish_replaced(replaced);
+    let (published, replaced) = with_state_mut(pid, |state| {
+        let placed = state.fds.lock().place(entry, replace, replace_channel)?;
+        if let Some(old) = &placed.1 {
+            release_file_locks(state.leader(pid), old.entry());
+        }
+        Ok::<_, isize>(placed)
+    })?;
+    if let Some(old) = replaced {
+        old.finish();
+    }
     Ok(published.number as isize)
 }
 
@@ -503,15 +563,13 @@ fn open(pid: u32, key: [u64; 2], flags: u64, word: u32, number: u64) -> Result<i
     } else {
         0
     };
-    let entry = FdEntry {
-        kind: FdKind::Channel {
+    let entry = FdEntry::fresh(
+        FdKind::Channel {
             channel: named.channel,
             end: named.end,
         },
-        flags: word & !wire::TABLE_CLOEXEC_V1 | cloexec,
-        offset: 0,
-        resource_id: 0,
-    };
+        word & !wire::TABLE_CLOEXEC_V1 | cloexec,
+    );
     install(pid, entry, number)
 }
 
@@ -543,29 +601,30 @@ fn offer(pid: u32, key: [u64; 2], at: u64) -> Result<isize, isize> {
         request.records as usize,
         || ([stamp_of(pid, true), publisher], None),
         service,
+        None,
     )?;
     let cloexec = if request.flags & wire::CREATE_CLOEXEC_V1 != 0 {
         O_CLOEXEC
     } else {
         0
     };
-    let entry = |end, at| FdEntry {
-        kind: FdKind::Channel {
-            channel: channel.clone(),
-            end,
-        },
-        flags: wire::create_word_v1(request.words, at),
-        offset: 0,
-        resource_id: 0,
+    let entry = |end, at| {
+        FdEntry::fresh(
+            FdKind::Channel {
+                channel: channel.clone(),
+                end,
+            },
+            wire::create_word_v1(request.words, at),
+        )
     };
     let mut ours = entry(End::First, 0);
     ours.flags |= cloexec;
     let theirs = entry(End::Second, 1);
     let replace = request.number.checked_sub(1).map(|fd| fd as i32);
-    let (table, (published, replaced)) = with_state_mut(pid, |state| {
+    let (owner, table, (published, replaced)) = with_state_mut(pid, |state| {
         let table = &state.fds;
         let placed = table.lock().place(ours, replace, replace_channel)?;
-        Ok::<_, isize>((table.clone(), placed))
+        Ok::<_, isize>((state.leader(pid), table.clone(), placed))
     })?;
     channel_io::publish_offer(
         &target,
@@ -574,6 +633,7 @@ fn offer(pid: u32, key: [u64; 2], at: u64) -> Result<isize, isize> {
         &table,
         published,
         replaced,
+        |old| release_file_locks(owner, old),
         theirs,
         |entry| pipe_note_fd_table_insert(&entry.kind),
         |entry| channel_end(entry).map(|(channel, _)| channel),

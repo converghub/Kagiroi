@@ -178,6 +178,18 @@ pub mod ui {
             OPEN.get()
         }
     }
+    pub mod shell_overview {
+        std::thread_local! { pub static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        pub fn is_open() -> bool {
+            OPEN.get()
+        }
+    }
+    pub mod shell_welcome {
+        std::thread_local! { pub static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        pub fn is_open() -> bool {
+            OPEN.get()
+        }
+    }
     pub mod window_keys {
         std::thread_local! { pub static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
         pub fn is_active() -> bool {
@@ -210,12 +222,34 @@ pub mod ui {
             TAKEN.with(|taken| taken.borrow_mut().push(key));
         }
     }
+    /// The window of the files, in the same way.
+    pub mod files {
+        use crate::drivers::keyboard::KeyEvent;
+        use std::cell::{Cell, RefCell};
+
+        std::thread_local! {
+            pub static KEYBOARD: Cell<bool> = const { Cell::new(false) };
+            pub static TAKEN: RefCell<Vec<KeyEvent>> = const { RefCell::new(Vec::new()) };
+        }
+
+        pub fn has_keyboard() -> bool {
+            KEYBOARD.get()
+        }
+
+        pub fn composes_with(key: &KeyEvent) -> bool {
+            matches!(key, KeyEvent::F2)
+        }
+
+        pub fn take_key(key: KeyEvent, _shift: bool) {
+            TAKEN.with(|taken| taken.borrow_mut().push(key));
+        }
+    }
     pub mod compositor {
         use std::cell::RefCell;
 
-        std::thread_local! { pub static FROM_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-        pub fn city_from_memo() -> bool {
-            FROM_MEMO.get()
+        std::thread_local! { pub static FROM_OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        pub fn city_from_own_window() -> bool {
+            FROM_OWN.get()
         }
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]

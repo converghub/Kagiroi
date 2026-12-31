@@ -13,7 +13,7 @@ ROWS = (("7", "8", "9", "÷"), ("4", "5", "6", "×"), ("1", "2", "3", "−"), ("
 
 def build(window):
     past = [tuple(line) for line in kept(NAME, [])][-6:]
-    lines = [label(css="soft") for _ in range(4)]
+    lines = [label(css="soft") for _ in range(2)]
     result = label("0", "big")
     entry = gtk_entry_new()
     gtk_entry_set_placeholder_text(entry, "例: (120 + 80) × 1.1".encode())
@@ -21,8 +21,8 @@ def build(window):
         gtk_widget_set_halign(part, 2)
 
     def history():
-        shown_now = [("", "")] * 4 + past
-        for part, (line, value) in zip(lines, shown_now[-4:]):
+        shown_now = [("", "")] * len(lines) + past
+        for part, (line, value) in zip(lines, shown_now[-len(lines):]):
             say(part, f"{line} = {value}" if line else "")
 
     def text():
@@ -65,4 +65,5 @@ def build(window):
     return box(box(*lines, gap=2), result, entry, pad, gap=12, css="pad", grow=True)
 
 
-show("sums", "電卓", build, 340, 560, "button { font-size: 18px; }")
+show("sums", "電卓", build, 340, 460,
+     ".pad button { font-size: 19px; border-radius: 14px; padding: 3px 14px; }", "#e8966c")

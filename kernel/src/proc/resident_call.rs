@@ -16,11 +16,12 @@ fn signal_target(
     pid: u32,
     target: abi::linux_operation::Recipient,
     sig: u32,
-) -> Result<u32, isize> {
+) -> Result<super::event_upcall::Destination, isize> {
     use super::event_upcall;
     use abi::linux_entry::SignalRecipient::{Group, Thread};
     use abi::linux_operation::Recipient::{Held, Number, Queued};
-    match target {
+    let group_offer = !matches!(target, Number(Thread(_, _)));
+    let tid = match target {
         Number(Group(group)) => {
             let mask = event_upcall::bit(sig).unwrap_or(0) & abi::signal_upcall::SIGNAL_MASK_V1;
             TASKS.receiver(group, mask).ok_or(-abi::errno::ESRCH)
@@ -40,7 +41,8 @@ fn signal_target(
             Ok(tid)
         }
         Held(pidfd) => with_fds(pid, |fds| fds.held_process(pidfd)),
-    }
+    }?;
+    Ok(event_upcall::Destination { tid, group_offer })
 }
 
 /// Return ownership of the frame only after a completed retirement or an
@@ -205,12 +207,18 @@ pub(crate) fn dispatch_trap(
         return false;
     }
     // A fixed-form exec replaces the active root, so take it before the
-    // ordinary dispatch callback can pin the root.
-    if nr as u64 == abi::image_replacement::NR_EXECVE_V1
-        && abi::image_replacement::is_swap_form_v1(&core::array::from_fn(|i| tf.x(i)))
-    {
-        super::own_image_custody::swap_own_image(call.pid(), tf);
-        return true;
+    // ordinary dispatch callback can pin the root. The other form hands the
+    // whole trapped frame to the group's leader.
+    if nr as u64 == abi::image_replacement::NR_EXECVE_V1 {
+        let args = core::array::from_fn(|i| tf.x(i));
+        if abi::image_replacement::is_swap_form_v1(&args) {
+            super::own_image_custody::swap_own_image(call.pid(), tf);
+            return true;
+        }
+        if abi::image_replacement::is_succession_form_v1(&args) {
+            super::succession::request(call.pid(), tf);
+            return true;
+        }
     }
     dispatch_scoped(tf, call)
 }

@@ -6,6 +6,8 @@ pub(crate) mod dawn_build;
 pub(crate) mod fido_probe;
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
 mod fido_probe_core;
+pub(crate) mod files;
+pub(crate) mod files_core;
 #[cfg(feature = "task-permit-runner")]
 pub(crate) mod idle_window;
 pub(crate) mod idle_window_core;

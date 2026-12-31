@@ -106,14 +106,11 @@ const VRING_AVAIL_EVENT: u64 = 2;
 const VRING_USED_HEADER: u64 = 4;
 const VRING_USED_EVENT: u64 = 2;
 const VRING_USED_ENTRY_SIZE: u64 = 8;
-const SCRATCH_ALIGN: usize = 512;
-/// One request is in flight at a time (`StorageDeviceQueueOwnerV1::in_flight`) and a request
-/// takes three descriptors, so a short ring is enough. The rest of the four
-/// standard pages is the scratch every request's data passes through: with
-/// 16 entries a read moves 29 sectors per device round trip (with 256, 9),
-/// which bounds how fast the package store window reads (an exec of a large
-/// store executable must finish inside the Kernel's image-replacement wait).
-const MAX_QUEUE_DEPTH: usize = 16;
+/// Only one request can be in flight, and each descriptor is used once per
+/// incarnation. A 32-entry ring serves ten three-descriptor transfers before
+/// reset. Its used ring ends at byte 902, leaving room for the header at 960,
+/// 29 sectors at 1024 and the status byte within the standard four pages.
+const MAX_QUEUE_DEPTH: usize = 32;
 
 const VIRTIO_STATUS_ACKNOWLEDGE: u32 = 1;
 const VIRTIO_STATUS_DRIVER: u32 = 1 << 1;

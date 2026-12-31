@@ -14,6 +14,8 @@ impl Range {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum File {
     Kernel(u64),
+    /// A single byte stream. Its endpoints share the number, not the rights.
+    Channel(u64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -103,8 +105,7 @@ impl Table {
     }
 }
 #[cfg(not(test))]
-pub(crate) static BOOT_FILE_LOCKS: crate::sync::Mutex<Table> =
-    crate::sync::Mutex::new(Table::new());
+pub(crate) static FILE_LOCKS: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table::new());
 
 #[cfg(test)]
 mod tests {
@@ -123,6 +124,22 @@ mod tests {
                 },
             },
         }
+    }
+    #[test]
+    fn equal_numbers_in_independent_object_namespaces_never_share_locks() {
+        let mut t = Table::new();
+        let stream = Lock {
+            file: File::Channel(1),
+            ..lock(1, 0, 0, true)
+        };
+        t.set(stream, false).unwrap();
+        t.set(lock(2, 0, 0, true), false).unwrap();
+        let peer = Lock { owner: 2, ..stream };
+        t.close(File::Kernel(1), 1);
+        assert_eq!(t.conflict(peer).unwrap().owner, 1);
+        t.close(stream.file, 1);
+        assert!(t.conflict(peer).is_none());
+        assert_eq!(t.conflict(lock(1, 0, 0, true)).unwrap().owner, 2);
     }
     #[test]
     fn sqlite_pending_byte_and_shared_range_have_distinct_owners() {

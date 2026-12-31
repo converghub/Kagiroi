@@ -1,7 +1,7 @@
 //! The batch of the Kernel's unpublished-image APPLY (652 op 9,
 //! `abi::image_replacement`, "KIMGBAT1") as the libOS writes it for its own
-//! new image (exec in the libOS, stage exec-L2): Map, Write and MapFd into a
-//! buffer of any length up to the Kernel's bound. The ABI's own encoder
+//! new image (exec in the libOS, stage exec-L2): Map, Write, MapFd and MapZero
+//! into a buffer of any length up to the Kernel's bound. The ABI's own encoder
 //! takes a 64 KiB buffer; the libOS's image keeps a smaller one, and this
 //! code is built with the image's optimization. Tested against the ABI's
 //! decoder on the host.
@@ -17,6 +17,7 @@ const KIND_MAP: u32 = 1;
 const KIND_WRITE: u32 = 2;
 const KIND_MAP_FD: u32 = 4;
 const MAP_FD_BYTES: usize = 24;
+const KIND_MAP_ZERO: u32 = 6;
 
 /// A batch being written into `buf`.
 pub struct Batch<'a> {
@@ -92,6 +93,18 @@ impl<'a> Batch<'a> {
         true
     }
 
+    /// A private read-write zero span. The only payload is its byte length.
+    pub fn map_zero(&mut self, address: u64, len: u64) -> bool {
+        let bytes = len.to_le_bytes();
+        if !self.fits(bytes.len()) {
+            return false;
+        }
+        let at = self.used;
+        self.buf[at..at + bytes.len()].copy_from_slice(&bytes);
+        self.descriptor(KIND_MAP_ZERO, 3, address, bytes.len());
+        true
+    }
+
     /// `bytes` (1 to `MAX_WRITE`, within one page) at `address`; false when
     /// the batch is full.
     pub fn write(&mut self, address: u64, bytes: &[u8]) -> bool {
@@ -144,6 +157,28 @@ mod tests {
         assert_eq!(MAX_MUTATIONS, MAX_IMAGE_BATCH_MUTATIONS_V1);
         assert_eq!(MAX_BYTES, MAX_IMAGE_BATCH_BYTES_V1);
         assert_eq!(MAX_WRITE, MAX_IMAGE_BATCH_WRITE_BYTES_V1);
+        assert_eq!(
+            crate::loader::INTERP_BASE,
+            abi::image_replacement::OWN_MAP_FD_LAZY_START_V1
+        );
+        assert_eq!(crate::loader::LOAD_LIMIT, abi::linux_memory::BREAK_BASE_V1);
+    }
+
+    #[test]
+    fn a_private_zero_span_has_one_length_and_belongs_only_to_the_own_form() {
+        let mut buf = [0xff; PREFIX + 8];
+        let mut batch = Batch::new(&mut buf).unwrap();
+        let len = 0x2812_3000;
+        let address = crate::loader::LOAD_LIMIT - len;
+        assert!(batch.map_zero(address, len));
+        assert!(!batch.map_zero(crate::loader::INTERP_BASE, 4096));
+        let view = ImageBatchViewV1::decode(batch.bytes()).unwrap();
+        assert_eq!(view.len(), 1);
+        let span = view.mutations().next().unwrap();
+        assert_eq!(span, ImageMutationV1::MapZero { address, len });
+        assert!(span.in_own_form_v1());
+        assert!(!span.in_server_form_v1());
+        assert_eq!(span.range(), (address, len as usize));
     }
 
     #[test]

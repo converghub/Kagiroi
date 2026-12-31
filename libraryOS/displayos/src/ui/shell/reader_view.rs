@@ -155,8 +155,7 @@ fn controls(s: &mut Surface<'_>, r: ShellRect, snap: &ShellSnapshotV1) {
         if primary {
             paint::fill_round_rect(s, b, 9, highlight, alpha);
         } else {
-            paint::fill_round_rect(s, b, 9, th.line, if hot { 27 } else { 9 });
-            paint::stroke_round_rect(s, b, 9, th.line, if hot { 79 } else { 43 });
+            paint::fill_round_rect(s, b, 9, th.line, if hot { 36 } else { 20 });
         }
         let text = action_name(press.action, data.phase);
         let style = th

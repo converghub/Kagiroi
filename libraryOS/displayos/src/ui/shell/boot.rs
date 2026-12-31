@@ -554,11 +554,14 @@ pub fn render_shell_boot_assembly_timed(
     }
     // A light runs round each frame as it is built.
     surface.th = layout.theme;
-    outline(
-        &mut surface,
-        layout.main,
-        dots::out_expo(dots::seg(t, 0.20, 1.10)),
-    );
+    // The home has no frame.
+    if layout.desk.is_none() {
+        outline(
+            &mut surface,
+            layout.main,
+            dots::out_expo(dots::seg(t, 0.20, 1.10)),
+        );
+    }
     for (at, placement) in layout.panels.iter().flatten().enumerate() {
         outline(
             &mut surface,

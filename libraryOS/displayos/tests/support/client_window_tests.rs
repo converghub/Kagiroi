@@ -3,6 +3,7 @@
 
 use crate::client_frame::{
     ClientFrame, LegacyOutputView, accepted_size, anchored_origin, float_origin, opening_origin,
+    opening_place,
 };
 use crate::configure::{ConfigureSize, ConfigureStates};
 use crate::geometry::Rect;
@@ -26,7 +27,7 @@ fn a_legacy_output_keeps_the_panel_and_status_bar_outside_its_pixels_and_pointer
             Some(source)
         );
         assert_eq!(source, rect(0, 0, work.w, work.h));
-        assert_eq!(opening_origin(work, monitor, 0), (work.x, work.y));
+        assert_eq!(opening_origin(work, monitor), (work.x, work.y));
         let frame = ClientFrame::of(source.w, source.h, None, None);
         assert_eq!(frame.buffer_rect(work), work);
         assert!(frame.takes_pointer(work, work.x + work.w - 1, work.y + work.h - 1));
@@ -42,7 +43,7 @@ fn a_legacy_output_keeps_the_panel_and_status_bar_outside_its_pixels_and_pointer
     let mut viewport = LegacyOutputView::default();
     let view = viewport.crop(1, logical, logical, || work).unwrap();
     assert_eq!(view, rect(0, 0, 1355, 864));
-    assert_eq!(opening_origin(work, logical, 0), (70, 115));
+    assert_eq!(opening_origin(work, logical), (70, 115));
     let frame = ClientFrame::of(view.w, view.h, None, None);
     let placed = rect(70, 115, view.w, view.h);
     assert!(frame.takes_pointer(placed, 1424, 978));
@@ -134,12 +135,49 @@ fn a_geometry_that_misses_the_buffer_is_the_whole_buffer() {
 #[test]
 fn a_new_window_opens_in_the_middle_and_the_next_one_beside_it() {
     let area = rect(56, 40, 1000, 640);
-    assert_eq!(opening_origin(area, (800, 600), 0), (156, 60));
-    assert_eq!(opening_origin(area, (400, 300), 1), (384, 238));
-    // The last step stays inside, and a window larger than the area begins
-    // at its top left.
-    assert_eq!(opening_origin(area, (990, 630), 5), (66, 50));
-    assert_eq!(opening_origin(area, (1400, 900), 3), (56, 40));
+    assert_eq!(opening_origin(area, (800, 600)), (156, 60));
+    // A window larger than the area begins at its top left.
+    assert_eq!(opening_origin(area, (1400, 900)), (56, 40));
+    let gap = 12;
+    let inside = |(x, y): (i32, i32), (w, h): (i32, i32)| {
+        x >= area.x && y >= area.y && x + w <= area.x + area.w && y + h <= area.y + area.h
+    };
+    let apart = |a: &Rect, b: &Rect| {
+        a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+    };
+    // Programs of different sizes, opened one after the other.
+    let mut open: Vec<Rect> = Vec::new();
+    for size in [(400, 300), (300, 420), (260, 300)] {
+        let at = opening_place(area, size, &open, gap);
+        assert!(inside(at, size), "{size:?} at {at:?}");
+        let new = rect(at.0, at.1, size.0, size.1);
+        assert!(
+            open.iter().all(|other| apart(other, &new)),
+            "{new:?} over {open:?}"
+        );
+        if open.is_empty() {
+            assert_eq!(at, opening_origin(area, size));
+        }
+        open.insert(0, new);
+    }
+    // Where there is no room beside them it opens over them, and the title of
+    // each stays in reach: none begins where another does.
+    let size = (900, 560);
+    let mut open: Vec<Rect> = Vec::new();
+    for _ in 0..4 {
+        let at = opening_place(area, size, &open, gap);
+        assert!(inside(at, size), "{at:?}");
+        assert!(
+            open.iter()
+                .all(|other| (other.x - at.0).abs() >= gap || (other.y - at.1).abs() >= gap),
+            "{at:?} on {open:?}"
+        );
+        open.insert(0, rect(at.0, at.1, size.0, size.1));
+    }
+    // One that fills the area, or is larger, begins at its top left.
+    let full = rect(56, 40, 1000, 640);
+    assert_eq!(opening_place(area, (1000, 640), &[full], gap), (56, 40));
+    assert_eq!(opening_place(area, (1400, 900), &[full], gap), (56, 40));
 }
 
 #[test]

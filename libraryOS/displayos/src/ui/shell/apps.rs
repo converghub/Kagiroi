@@ -69,6 +69,15 @@ impl ShellCommandV1 {
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    /// Whether this one line asks for a program with a window of its own, by
+    /// the way it is written: what the Start panel and the shelf open. A
+    /// line that joins commands or writes to a file is the terminal's.
+    pub fn opens_window(&self) -> bool {
+        let line = self.as_str();
+        (line.starts_with("open ") || line.starts_with("pkg run "))
+            && !line.contains([';', '|', '&', '<', '>', '$', '`', '"', '\'', '\\'])
+    }
 }
 
 impl fmt::Debug for ShellCommandV1 {
@@ -119,14 +128,14 @@ pub fn parse_shell_app(id: &str, definition: &str) -> Result<ShellAppV1, &'stati
     let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     let id = ShellNameV1::new(id, ID_MAX)
         .filter(|_| id_ok)
-        .ok_or("an id is 1 to 12 letters, digits or underscores")?;
+        .ok_or("id は 1〜12 文字の英数字か _ です")?;
     let (title, command) = definition
         .split_once('|')
-        .ok_or("expected `<title> | <command>`")?;
+        .ok_or("題名とコマンドを | で区切ってください（例: Notes | note list）")?;
     let title = ShellNameV1::new(title.trim(), TITLE_MAX)
-        .ok_or("a title is 1 to 24 characters without `|`, `:` or `#`")?;
-    let command = ShellCommandV1::new(command)
-        .ok_or("a command is 1 to 160 printable characters without `#`")?;
+        .ok_or("題名は 1〜24 バイト（日本語なら 8 文字まで）で、| : # は使えません")?;
+    let command =
+        ShellCommandV1::new(command).ok_or("コマンドは 1〜160 バイトで、# は使えません")?;
     Ok(ShellAppV1 { id, title, command })
 }
 

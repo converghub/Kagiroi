@@ -697,7 +697,16 @@ fn readable_artifact(
     subject_id: &str,
     name: &str,
 ) -> Option<ArtifactRefV1> {
-    artifact_of(task, state, subject_id, name, true)
+    // The owner-run verification is not a resident operation. Share only
+    // its selected report through read, never for a write's content.
+    artifact_of(task, state, subject_id, name, true).or_else(|| {
+        state
+            .fixed
+            .iter()
+            .filter_map(|f| f.failure_report.as_ref())
+            .find(|item| item.name == name)
+            .cloned()
+    })
 }
 
 /// An artifact `subject_id`'s own finished operations produced, or with

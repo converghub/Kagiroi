@@ -42,11 +42,20 @@ fn collected(
     reused: bool,
     tampered: bool,
 ) -> (tempfile::TempDir, Value, Result<Collected, TaskError>) {
+    collected_from(c::Gates::Isolated, reused, tampered)
+}
+
+fn collected_from(
+    ran: c::Gates,
+    reused: bool,
+    tampered: bool,
+) -> (tempfile::TempDir, Value, Result<Collected, TaskError>) {
+    let host = ran == c::Gates::Host;
     let temp = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(temp.path()).unwrap();
     let lane = root.join("lane");
     let task = root.join("task");
-    fs::create_dir_all(lane.join(c::CYCLE_DIR).join("gate-plan/gate-executions")).unwrap();
+    fs::create_dir_all(lane.join(ran.cycle_dir()).join("gate-plan/gate-executions")).unwrap();
     fs::create_dir_all(&task).unwrap();
     let store = crate::FileTaskStore::open(root.join("store")).unwrap();
     let generation = format!("sha256:{}", "a".repeat(64));
@@ -57,12 +66,16 @@ fn collected(
     let bytes=serde_json::to_vec(&if reused {
         json!({"schema":OBSERVATION_SCHEMA,"execution_kind":"reused_result","acceptance_eligible":false})
     } else {
-        json!({"gate_id":POWER_GATE_ID,"candidate_execution":"seatbelt_rust_cargo","acceptance_eligible":true})
+        let mut verdict = json!({"gate_id":POWER_GATE_ID,"acceptance_eligible":true});
+        if !host {
+            verdict["candidate_execution"] = json!("seatbelt_rust_cargo");
+        }
+        verdict
     }).unwrap();
     let suffix = if reused { "reuse.json" } else { "json" };
     let relative = format!(
         "{}/gate-plan/gate-executions/{POWER_GATE_ID}.{suffix}",
-        c::CYCLE_DIR
+        ran.cycle_dir()
     );
     let digest = format!(
         "sha256:{}",
@@ -78,20 +91,31 @@ fn collected(
         json!({"gate_id":POWER_GATE_ID,"execution_receipt":reference})
     };
     write_new(
-        &lane.join(c::CYCLE_FILE),
+        &lane.join(ran.cycle_dir()).join(c::CYCLE_RECORD),
         &serde_json::to_vec(&cycle).unwrap(),
     )
     .unwrap();
     write_new(
-        &lane.join(c::TIMING_FILE),
+        &lane.join(ran.cycle_dir()).join(c::CYCLE_TIMING),
         &serde_json::to_vec(&json!({"measurements":[measurement]})).unwrap(),
     )
     .unwrap();
     write_new(&lane.join(relative), &bytes).unwrap();
     let cycled = exited();
     let subject = subject(&root);
-    let (receipt, result) =
-        collect_and_check(&task, &lane, &subject, &generation, &cycled, &store, None);
+    let (receipt, result) = collect_and_check(
+        &task,
+        &lane,
+        &subject,
+        &generation,
+        &cycled,
+        &store,
+        None,
+        ran,
+    );
+    if host && reused {
+        return (temp, receipt, result);
+    }
     let name = format!(
         "gate-{POWER_GATE_ID}.{}.json",
         if reused { "reuse" } else { "verdict" }
@@ -114,6 +138,20 @@ fn fresh_collection_keeps_the_existing_no_reuse_success() {
     assert_eq!(receipt["outcome"], "passed");
     assert!(collected.pending_original.is_none());
     assert_eq!(collected.reuse_summary["original"]["requested"], false);
+}
+
+#[test]
+fn the_owners_run_is_collected_from_its_own_place_and_never_reuses_a_result() {
+    let (_temp, receipt, result) = collected_from(c::Gates::Host, false, false);
+    let collected = result.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(receipt["outcome"], "passed");
+    assert_eq!(collected.cycle.gates.len(), 1);
+    assert_eq!(collected.cycle.gates[0].candidate_execution, "host");
+    let (_temp, receipt, result) = collected_from(c::Gates::Host, true, false);
+    assert_eq!(receipt["outcome"], "blocked");
+    assert!(
+        matches!(result,Err(TaskError::Rejected(reason)) if reason=="development_cycle_result_kind_invalid")
+    );
 }
 
 #[test]
@@ -191,6 +229,7 @@ fn missing_cycle_record_stops_collection_before_publishing_artifacts() {
         &run,
         &store,
         None,
+        c::Gates::Isolated,
     );
     assert!(
         matches!(result, Err(TaskError::Rejected(reason)) if reason == "development_cycle_record_missing:unknown")

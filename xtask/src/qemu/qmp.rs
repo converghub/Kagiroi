@@ -707,6 +707,47 @@ mod tests {
         ))
     }
     #[test]
+    fn failed_target_cpu_snapshot_binds_replies_and_does_not_retry_a_stop() -> Result<()> {
+        let (mut conn, mut peer) = observation_pair()?;
+        writeln!(peer, "{}", json!({"event":"STOP"}))?;
+        for (command, reply) in [
+            ("stop", json!({})),
+            ("query-status", json!({"running":false,"status":"paused"})),
+            (
+                "query-cpus-fast",
+                json!((0..4).map(|i| json!({"cpu-index":i})).collect::<Vec<_>>()),
+            ),
+            ("human-monitor-command", json!("CPU#0 PC=40080000")),
+        ] {
+            writeln!(
+                peer,
+                "{}",
+                json!({"return":reply,"id":format!("target-failure-{command}")})
+            )?;
+        }
+        let snapshot = conn.capture_target_failure_cpus()?;
+        assert_eq!(snapshot["registers_text"], "CPU#0 PC=40080000");
+        assert_eq!(conn.pending_events.len(), 1);
+
+        let (mut conn, mut peer) = observation_pair()?;
+        writeln!(peer, "{}", json!({"return":{},"id":"another-operation"}))?;
+        assert!(conn.capture_target_failure_cpus().is_err());
+        peer.set_nonblocking(true)?;
+        let mut reader = BufReader::new(peer);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&line)?,
+            json!({"execute":"stop","id":"target-failure-stop"})
+        );
+        assert_eq!(
+            reader.read(&mut [0; 1]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        Ok(())
+    }
+
+    #[test]
     fn dawn_scanout_sends_one_fixed_request_and_requires_its_reply() -> Result<()> {
         let filename = Path::new("/fixture/dawn-scanout.ppm");
         for (reply, expected) in [
@@ -2475,6 +2516,34 @@ impl QmpConnection {
             serde_json::from_str(raw).context("DAWN_SCANOUT_QMP_REPLY_INVALID")?;
         ensure!(reply.id == id, "DAWN_SCANOUT_QMP_REPLY_ID_MISMATCH");
         Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn capture_target_failure_cpus(&mut self) -> Result<Value> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Reply {
+            id: String,
+            #[serde(rename = "return")]
+            result: Value,
+        }
+
+        // Terminal observation only. Never reconnect, resume, or retry an
+        // unknown stop. All four requests share one read AND write deadline.
+        ensure!(self.pending_replies.is_empty(), "TARGET_QMP_REPLY_PENDING");
+        let budget = Duration::from_secs(2);
+        let deadline = Instant::now() + budget;
+        super::run::gpu_failure_snapshot::observe_with(|command, args| {
+            let id = format!("target-failure-{command}");
+            let mut request = self.prepare_execute_payload(command, args);
+            request["id"] = json!(id);
+            self.write_json_until(&request, deadline)?;
+            let raw = self.read_fixed_graphics_reply(&id, deadline, budget, 128 * 1024)?;
+            let reply: Reply = serde_json::from_str(&raw)?;
+            ensure!(reply.id == id, "TARGET_QMP_REPLY_ID_MISMATCH");
+            ensure!(Instant::now() < deadline, "TARGET_QMP_SNAPSHOT_DEADLINE");
+            Ok(reply.result)
+        })
     }
 
     #[cfg(unix)]

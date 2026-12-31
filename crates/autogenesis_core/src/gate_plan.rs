@@ -786,6 +786,28 @@ pub fn next_gate_after_failure(command: &str, budget: RunBudget, deadline_ms: u6
     NextGate::Run
 }
 
+/// The reason of an isolated run in which every gate the isolated lane can
+/// run passed, and at least one it cannot run was left: not a pass.
+pub const GATES_LEFT_OUTSIDE_ISOLATION_REASON: &str = "GATES_LEFT_OUTSIDE_ISOLATION";
+
+/// Whether the gate was left because the isolated lane cannot run it: nothing
+/// of it was started, on the host or in the lane.
+pub fn left_outside_isolation(measurement: &Value) -> bool {
+    measurement["blocking_reason"] == CANDIDATE_EXECUTION_NOT_ISOLATABLE_REASON
+        && measurement["process_executed"] == false
+        && measurement["acceptance_eligible"] == false
+}
+
+/// Whether the gates of a run that are not `satisfied` were all left outside
+/// the isolation, beside at least one that is.
+pub fn only_gates_left_outside_isolation(
+    measurements: &[Value],
+    satisfied: impl Fn(&Value) -> bool,
+) -> bool {
+    let (met, unmet): (Vec<_>, Vec<_>) = measurements.iter().partition(|m| satisfied(m));
+    !met.is_empty() && !unmet.is_empty() && unmet.into_iter().all(left_outside_isolation)
+}
+
 /// The verdict of a collected run that has a failure, a stop or a gate not
 /// run. A required/result mismatch keeps its own reason; a recorded stop
 /// that, with the gates not run, accounts for every requirement is
@@ -828,7 +850,94 @@ pub fn invalidated_gate_specs_for_execution(
     impact: &Value,
     isolated: bool,
 ) -> Vec<GateSpec> {
-    let modified = crate::impact_manifest::observed_modified_regular(impact).unwrap_or_default();
+    gate_specs_for_paths(
+        args,
+        impact,
+        isolated,
+        &crate::impact_manifest::observed_modified_regular(impact).unwrap_or_default(),
+        &crate::impact_manifest::observed_added_regular(impact).unwrap_or_default(),
+        crate::impact_manifest::observed_document_paths(impact).as_ref(),
+    )
+}
+
+/// A planning hint only. No command or executable gate specification is exposed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForecastGate {
+    pub id: String,
+    pub isolated: bool,
+    pub package: Option<String>,
+}
+
+fn forecast_package(command: &str) -> Option<String> {
+    let mut words = command.split(' ');
+    if !matches!(
+        (words.next(), words.next(), words.next()),
+        (Some("cargo"), Some("test" | "check"), Some("--package"))
+    ) {
+        return None;
+    }
+    let name = words.next()?;
+    ((1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+    .then(|| name.to_owned())
+}
+
+/// Estimate one regular file modified in place. Real runs still need
+/// generation-stable Git observations above.
+pub fn forecast_tracked_edit(row: &Value) -> Option<Vec<ForecastGate>> {
+    forecast_tracked_edits(std::slice::from_ref(row))
+}
+
+/// Re-plan simultaneous modifications. A mixed change can require additional
+/// host checks even if every document can be checked on its own.
+pub fn forecast_tracked_edits(rows: &[Value]) -> Option<Vec<ForecastGate>> {
+    if rows.is_empty() || rows.len() > 32 {
+        return None;
+    }
+    let edited = rows
+        .iter()
+        .map(|row| row["path"].as_str())
+        .collect::<Option<BTreeSet<_>>>()?;
+    if edited.len() != rows.len() || edited.contains("") {
+        return None;
+    }
+    let documents = edited
+        .iter()
+        .all(|p| crate::impact_manifest::document_path(p));
+    let args = GatePlanInput {
+        artifact_dir: "out/review/forecast".into(),
+        full: false,
+    };
+    let gates = gate_specs_for_paths(
+        &args,
+        &json!({"classifications": rows, "changed_paths": edited}),
+        true,
+        &edited,
+        &BTreeSet::new(),
+        documents.then_some(&edited),
+    );
+    (!gates.is_empty()).then(|| {
+        gates
+            .into_iter()
+            .map(|gate| ForecastGate {
+                id: gate.gate_id,
+                isolated: crate::gate_executor::seatbelt_cargo_args(&gate.command).is_some(),
+                package: forecast_package(&gate.command),
+            })
+            .collect()
+    })
+}
+
+fn gate_specs_for_paths(
+    args: &GatePlanInput,
+    impact: &Value,
+    isolated: bool,
+    modified: &BTreeSet<&str>,
+    added: &BTreeSet<&str>,
+    documents: Option<&BTreeSet<&str>>,
+) -> Vec<GateSpec> {
     let mut gates = BTreeMap::<String, GateSpec>::new();
 
     let rows = impact["classifications"]
@@ -842,7 +951,6 @@ pub fn invalidated_gate_specs_for_execution(
         && observation["manifest_digest"].is_string()
         && impact["manifest"]["acceptance_eligible"] == true
         && observation["manifest_digest"] == impact["manifest"]["manifest_digest"];
-    let added = crate::impact_manifest::observed_added_regular(impact).unwrap_or_default();
     let focus = !args.full
         && crate::orchestration_suites::can_focus(
             rows,
@@ -861,7 +969,7 @@ pub fn invalidated_gate_specs_for_execution(
                     .filter_map(Value::as_str)
                     .collect::<BTreeSet<_>>()
                     == paths
-                && crate::impact_manifest::observed_document_paths(impact).as_ref() == Some(&paths)
+                && documents == Some(&paths)
         })
     };
     for classification in rows {
@@ -992,12 +1100,76 @@ pub fn invalidated_gate_specs_for_execution(
             insert_or_merge_gate(&mut gates, audit);
         }
     }
-    coalesce_xtask_test_subsumption(&mut gates);
-    coalesce_xtask_test_filter_subsumption(&mut gates);
+    // Only the native lane can run the full xtask suite. Folding a requested
+    // filter into it here would also defer the tests the isolated lane can run.
+    if !isolated {
+        coalesce_xtask_test_subsumption(&mut gates);
+    }
+    coalesce_xtask_test_filter_subsumption(&mut gates, isolated);
+    if isolated {
+        gates = split_for_isolation(gates, args);
+    }
 
     let mut gates = gates.into_values().collect::<Vec<_>>();
     gates.sort_by_key(gate_execution_order);
     gates
+}
+
+/// The gates whose package keeps tests in a module
+/// [`crate::gate_executor::OUTSIDE_ISOLATION`]. A gate of another target that
+/// comes to hold such tests is not split: they fail in the lane, which shows.
+const TESTS_OUTSIDE_ISOLATION: &[&str] = &[
+    "cargo test --package xtask browser_full_boot",
+    "cargo test --package displayos --tests",
+    "cargo test --package displayos --test dawn_zero_contract_tests",
+    "cargo test --package displayos --test shell_input_batch_contract_tests",
+    "cargo test --package displayos --test terminal_damage_regression_tests",
+];
+
+/// For an isolated run, a gate with tests the lane cannot run becomes two:
+/// the tests it can run, and the others, which it leaves and says so. A run
+/// on the host keeps the one gate with all of them.
+fn split_for_isolation(
+    gates: BTreeMap<String, GateSpec>,
+    args: &GatePlanInput,
+) -> BTreeMap<String, GateSpec> {
+    let module = crate::gate_executor::OUTSIDE_ISOLATION;
+    let mut result = BTreeMap::new();
+    for gate in gates.into_values() {
+        // FileTaskStore walks the ancestors of its root with openat. The
+        // isolated lane permits metadata only on those ancestors. Keep the
+        // affected unit tests and both loopback targets as obligations.
+        let mut parts = Vec::new();
+        let unit = match gate.command.as_str() {
+            "cargo test --package codex_app_server --features host-runtime --lib --test host_api --test resident_http" =>
+            {
+                parts.push(("http", crate::gate_executor::SERVER_HTTP_TESTS.to_owned()));
+                "cargo test --package codex_app_server --features host-runtime --lib"
+            }
+            other if TESTS_OUTSIDE_ISOLATION.contains(&other) => other,
+            _ => {
+                insert_or_merge_gate(&mut result, gate);
+                continue;
+            }
+        };
+        parts.push(("others", format!("{unit} -- --skip {module}")));
+        parts.push((module, format!("{unit} -- {module}")));
+        for (tests, command) in parts {
+            let mut part = gate_spec_for_command(&command, "split-for-isolation", "", "", args);
+            part.changed_paths.clone_from(&gate.changed_paths);
+            part.invalidation_reasons
+                .clone_from(&gate.invalidation_reasons);
+            part.invalidation_reasons.push(format!(
+                "coverage=split_for_isolation_v1;original_command_digest=sha256:{};tests={tests}",
+                sha256_text(&gate.command)
+            ));
+            part.invalidated = gate.invalidated;
+            part.release_required = gate.release_required;
+            part.acceptance_eligible = gate.acceptance_eligible;
+            insert_or_merge_gate(&mut result, part);
+        }
+    }
+    result
 }
 
 /// Only a trusted planner with a closed default-target inventory may call
@@ -1082,7 +1254,7 @@ pub fn coalesce_xtask_test_subsumption(gates: &mut BTreeMap<String, GateSpec>) {
     full_gate.invalidation_reasons.dedup();
 }
 
-/// Issue #239: without the full xtask test, filtered xtask tests whose sets
+/// Issue #239: without a runnable full xtask test, filtered xtask tests whose sets
 /// nest run once. libtest (no `--exact`) runs, in every test binary of the
 /// package, each test whose name contains the filter, so of two simple
 /// default-target filters where one is a substring of the other, the longer
@@ -1090,10 +1262,14 @@ pub fn coalesce_xtask_test_subsumption(gates: &mut BTreeMap<String, GateSpec>) {
 /// such gate is merged into the gate of the shortest filter its own contains
 /// (then the smaller gate id); a gate no other selected filter covers (a
 /// narrow change's only filter, or filters that merely overlap) is kept.
-fn coalesce_xtask_test_filter_subsumption(gates: &mut BTreeMap<String, GateSpec>) {
+fn coalesce_xtask_test_filter_subsumption(gates: &mut BTreeMap<String, GateSpec>, isolated: bool) {
     let filters = gates
         .iter()
         .filter_map(|(gate_id, gate)| {
+            // A host-only filter cannot cover a runnable subset in this lane.
+            if isolated && crate::gate_executor::seatbelt_cargo_args(&gate.command).is_none() {
+                return None;
+            }
             simple_default_xtask_test_filter(&gate.command)
                 .map(|filter| (gate_id.clone(), filter.to_string()))
         })

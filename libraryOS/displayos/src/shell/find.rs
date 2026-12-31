@@ -110,7 +110,7 @@ impl FindState {
                 self.desktop_key = Some(ev);
                 break;
             }
-            let shift = keyboard::shift_is_held();
+            let shift = crate::ui::runtime::key_with_shift();
             let before = self.query.len();
             let query = &mut self.query;
             let taken = crate::ui::text_target::feed(&mut self.composer, &ev, shift, |text| {

@@ -462,6 +462,14 @@ impl InputTestRunner {
         Self::matches(args, autogenesis_core::gate_plan::ISOLATED_DOC_GOVERNANCE)
     }
 
+    fn browser_python_gate(args: &[&str]) -> bool {
+        Self::matches(args, "cargo test --package xtask browser_proc_ipc")
+            || Self::matches(
+                args,
+                "cargo test --package xtask browser_full_boot -- --skip outside_isolation",
+            )
+    }
+
     fn matches(args: &[&str], command: &str) -> bool {
         autogenesis_core::gate_executor::cargo_gate_args(command).is_some_and(|canonical| {
             canonical
@@ -769,13 +777,15 @@ pub(crate) fn cargo_command_with_nonce(
     }
     let apple = apple_toolchain(deadline)?;
     sandbox.validate(&apple, &[profile_path, receipt_path])?;
+    let developer_tools = InputTestRunner::document_gate(cargo_args)
+        || InputTestRunner::browser_python_gate(cargo_args);
     write_new(
         profile_path,
         {
             let mut profile = seatbelt_profile(sandbox, &apple, runner)?;
-            if InputTestRunner::document_gate(cargo_args) {
-                // The document generator creates exclusive, randomly named
-                // staging directories. Its only extra input is random bytes.
+            if developer_tools {
+                // The document generator creates random staging directories.
+                // The selected Python needs entropy to initialise its hash seed.
                 profile.push_str("(allow file-read* (literal \"/dev/urandom\"))\n");
             }
             profile
@@ -819,15 +829,17 @@ pub(crate) fn cargo_command_with_nonce(
     ];
     // The child gets exactly these entries (the supervisor starts it with this env only),
     // so the policy reaches cargo here or not at all.
-    if InputTestRunner::document_gate(cargo_args) {
-        // Select the real Git in the already trusted developer directory. The
-        // /usr/bin/git shim otherwise needs host discovery outside the lane.
+    if developer_tools {
+        // Select Git or Python directly from the pinned developer directory.
+        // The system shims require host discovery outside the lane.
         let path = env.iter_mut().find(|(key, _)| key == "PATH").unwrap();
         path.1 = format!(
             "{}:{}:/usr/bin:/bin",
             text(&bin)?,
             text(&apple.developer_dir.join("usr/bin"))?
         );
+    }
+    if InputTestRunner::document_gate(cargo_args) {
         // Only the disposable index, with no alternates, is visible to lint.
         env.push((
             "GIT_DIR".into(),
@@ -899,7 +911,7 @@ pub(crate) fn cargo_command_with_nonce(
             memory_stop_bytes: resources.memory_stop_bytes,
             ..cargo_tree_limits(sandbox)
         },
-        admission_nonce,
+        TreeBinding::Normal(admission_nonce),
     )
 }
 
@@ -984,7 +996,49 @@ pub(crate) fn tree_supervised_command(
     deadline: Instant,
     limits: TreeLimits,
 ) -> Result<Command, TaskError> {
-    tree_supervised_command_bound(argv, cwd, env, receipt_path, deadline, limits, None)
+    tree_supervised_command_bound(
+        argv,
+        cwd,
+        env,
+        receipt_path,
+        deadline,
+        limits,
+        TreeBinding::Normal(None),
+    )
+}
+
+enum TreeBinding<'a> {
+    Normal(Option<&'a str>),
+    OwnerBoot,
+}
+
+/// Only the already-authorized owner cycle may run a Mac virtual CPU. This
+/// is not an option in a candidate's environment or an execution profile.
+pub(crate) fn owner_boot_command(
+    command: crate::canonical::LaneCommand,
+    receipt_path: &Path,
+    deadline: Instant,
+) -> Result<Command, TaskError> {
+    let base = command
+        .argv
+        .get(6)
+        .ok_or_else(|| rejected("owner_boot_command_invalid"))?;
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        || base.len() != 40
+        || !base.bytes().all(|b| b.is_ascii_hexdigit())
+        || crate::canonical::own_cycle(&command.cwd, base)?.argv != command.argv
+    {
+        return Err(rejected("owner_boot_command_invalid"));
+    }
+    tree_supervised_command_bound(
+        command.argv,
+        &command.cwd,
+        command.env,
+        receipt_path,
+        deadline,
+        crate::canonical::lane_limits(&[]),
+        TreeBinding::OwnerBoot,
+    )
 }
 
 fn tree_supervised_command_bound(
@@ -994,7 +1048,7 @@ fn tree_supervised_command_bound(
     receipt_path: &Path,
     deadline: Instant,
     limits: TreeLimits,
-    admission_nonce: Option<&str>,
+    binding: TreeBinding<'_>,
 ) -> Result<Command, TaskError> {
     if !argv.first().is_some_and(|p| Path::new(p).is_absolute())
         || argv.iter().any(|a| a.contains('\0'))
@@ -1058,7 +1112,10 @@ fn tree_supervised_command_bound(
         }
         spec["wait_for_spawn_record"] = json!(true);
     }
-    if let Some(nonce) = admission_nonce {
+    if matches!(binding, TreeBinding::OwnerBoot) {
+        spec["owner_boot_cpu_watch"] = json!(true);
+    }
+    if let TreeBinding::Normal(Some(nonce)) = binding {
         if nonce.len() != 64
             || !nonce
                 .bytes()

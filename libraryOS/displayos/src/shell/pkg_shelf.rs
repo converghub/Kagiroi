@@ -13,13 +13,17 @@ use super::{
     DiskView, Line, Refusal, SUPERVISOR_JOB, View as _, as_of, board, coded, js, js_list,
     read_refusal, rollback, staged, token, verify_signature, write_slot,
 };
-use crate::ui::shell::{ShellShelfItemV1, ShellShelfStandV1};
+use crate::ui::shell::{
+    ShellPictureV1, ShellShelfItemV1, ShellShelfStandV1, shell_emblem, shell_picture,
+};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use kagiroi_pkg_format::compose::{self, ImageChange, Waiting};
 use kagiroi_pkg_format::policy::{self, Autonomy, Change, Decision};
-use kagiroi_pkg_format::{GenerationPackage, Layout, Manifest, Profile, Sha256Digest};
+use kagiroi_pkg_format::{
+    GenerationPackage, Layout, Manifest, Profile, Sha256Digest, TreeEntryKind,
+};
 
 /// What lies on the shelf.
 pub(super) fn shelved(view: &mut DiskView<'_>) -> Result<Vec<GenerationPackage>, Refusal> {
@@ -63,7 +67,7 @@ pub(super) fn marked(
         coded(
             "PKG_GUEST_CHANGED_MEANWHILE",
             "押す間に中身が変わりました",
-            "もう一度選ぶ",
+            "もう一度選んでください",
         )
     })
 }
@@ -76,6 +80,72 @@ fn mark(id: &Sha256Digest) -> u64 {
 fn token_of(id: &Sha256Digest) -> String {
     id.to_hex()[..16].to_string()
 }
+
+/// The pictures read so far, by package: a version's never changes.
+static PICTURES: spin::Mutex<Vec<(Sha256Digest, ShellPictureV1)>> = spin::Mutex::new(Vec::new());
+/// More than a shelf shows; what is no longer on it makes room.
+const PICTURES_MAX: usize = 64;
+
+/// The picture the package `id` brings, or the sign its name makes when it
+/// brings none that can be read.
+pub(super) fn picture(
+    view: &mut DiskView<'_>,
+    id: &Sha256Digest,
+    manifest: &Manifest,
+    name: &str,
+) -> ShellPictureV1 {
+    let mut kept = PICTURES.lock();
+    if let Some((_, picture)) = kept.iter().find(|(known, _)| known == id) {
+        return picture.clone();
+    }
+    let icon = manifest
+        .entries
+        .iter()
+        .find_map(|entry| entry.icon.as_ref());
+    let brought = icon.and_then(|icon| {
+        let tree = view.tree(&manifest.tree?).ok()?;
+        let TreeEntryKind::File { size, sha256, .. } = &tree.resolve_file(icon).ok()?.kind else {
+            return None;
+        };
+        if *size > PICTURE_FILE_MAX {
+            return None;
+        }
+        // The store checks what it reads against the digest.
+        shell_picture(&view.reader.object(sha256, "アイコン").ok()?)
+    });
+    let picture = brought.unwrap_or_else(|| shell_emblem(name));
+    if kept.len() >= PICTURES_MAX {
+        kept.remove(0);
+    }
+    kept.push((*id, picture.clone()));
+    picture
+}
+
+/// The largest picture file that is read.
+const PICTURE_FILE_MAX: u64 = 1 << 20;
+
+/// The sign the package brings: the text file beside its picture, with the
+/// same name and the ending `.sign`. What it says is read where it is drawn
+/// (`ui/shell/sign.rs`).
+pub(super) fn sign(view: &mut DiskView<'_>, manifest: &Manifest) -> Option<String> {
+    let icon = manifest
+        .entries
+        .iter()
+        .find_map(|entry| entry.icon.as_ref())?;
+    let path = format!("{}.sign", icon.strip_suffix(".png")?);
+    let tree = view.tree(&manifest.tree?).ok()?;
+    let TreeEntryKind::File { size, sha256, .. } = &tree.resolve_file(&path).ok()?.kind else {
+        return None;
+    };
+    if *size > SIGN_FILE_MAX {
+        return None;
+    }
+    let text = view.reader.object(sha256, "アイコン").ok()?;
+    String::from_utf8(text.to_vec()).ok()
+}
+
+/// The largest sign file that is read: `ui/shell/sign.rs` takes no more.
+const SIGN_FILE_MAX: u64 = 8 * 1024;
 
 /// What the updates view shows of the shelf.
 pub(super) fn offers(view: &mut DiskView<'_>) -> Result<Vec<ShellShelfItemV1>, Refusal> {
@@ -93,6 +163,7 @@ pub(super) fn offers(view: &mut DiskView<'_>) -> Result<Vec<ShellShelfItemV1>, R
         };
         let seat = board::seat(&manifest);
         out.push(ShellShelfItemV1 {
+            picture: picture(view, &package.id, &manifest, &seat.name),
             name: seat.name,
             about: manifest.about.clone().unwrap_or_default(),
             news: manifest.news.clone(),

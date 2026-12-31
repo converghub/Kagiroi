@@ -49,12 +49,7 @@ impl<R, G> Task<R, G> {
         let kind = FdKind::UserMapping {
             description: Arc::new(Description { node }),
         };
-        let fd = self.fds.lock().alloc(FdEntry {
-            kind,
-            flags,
-            offset: 0,
-            resource_id: 0,
-        });
+        let fd = self.fds.lock().alloc(FdEntry::fresh(kind, flags));
         if fd < 0 {
             Err(fd as isize)
         } else {

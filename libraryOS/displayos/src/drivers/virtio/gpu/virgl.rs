@@ -8,8 +8,9 @@ pub(super) const HEIGHT: u32 = 8;
 pub(super) const PIXEL_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 pub(super) const DAWN_SIDE: usize = 128;
 pub(super) const DAWN_BYTES: usize = DAWN_SIDE * DAWN_SIDE * 4;
-// 2x2 source in BGRA8, top to bottom: charcoal, indigo, charcoal, amber.
-const PALETTE: [u32; 4] = [0xff09090b, 0xff20243f, 0xff100f16, 0xff63402c];
+// 2x2 source in BGRA8, top to bottom: charcoal, indigo, charcoal, ember: the
+// colors the shell gives the same corners when it draws its light itself.
+const PALETTE: [u32; 4] = [0xff09090b, 0xff151430, 0xff0c0b10, 0xff38211f];
 
 const HEADER_BYTES: usize = 24;
 const VIRGL_FEATURE: u64 = 1;

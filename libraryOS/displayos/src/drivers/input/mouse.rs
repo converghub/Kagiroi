@@ -354,9 +354,14 @@ pub fn flush_coalesced() -> bool {
     if wheel != 0 {
         let lines = wheel.clamp(-6, 6); // まとめて来た分を安全にクランプ
         let (x, y) = crate::drivers::framebuffer::cursor_xy_px();
-        if !crate::ui::client_seat::wheel(lines, (x as i32, y as i32))
+        // The first guide has nothing to scroll, and nothing under it does.
+        if !crate::ui::shell_welcome::is_open()
+            && !crate::ui::shell_bar::wheel(lines, (x as i32, y as i32))
+            && !crate::ui::client_seat::wheel(lines, (x as i32, y as i32))
             && !crate::ui::memo::wheel(lines)
+            && !crate::ui::files::wheel(lines)
             && !crate::ui::shell_palette::parts_wheel(lines, (x as i32, y as i32))
+            && !crate::ui::shell_palette::settings_wheel(lines, (x as i32, y as i32))
             && !crate::ui::terminal::surface_scroll_history(lines * 3, true)
         {
             crate::drivers::framebuffer::scrollback_wheel(lines);

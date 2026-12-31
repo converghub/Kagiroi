@@ -44,6 +44,7 @@ use super::arrangement::{
 use super::custom::{
     SHELL_CUSTOM_PANELS, ShellCustomPanelV1, parse_shell_custom_panel, write_shell_custom_panel,
 };
+use super::dock_set::ShellDockSetV1;
 use super::dots::ShellMarkV1;
 use super::format::ShellText;
 use super::pointer::ShellToolV1;
@@ -94,6 +95,53 @@ impl ShellSideV1 {
     }
 }
 
+/// Which of its two frames the shell stands in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellFrameV1 {
+    /// The desk where the desktop keeps what a person does (it has a disk of
+    /// its own), the bench elsewhere.
+    Auto,
+    /// A home and a dock.
+    Desk,
+    /// The terminal among its panels.
+    Bench,
+}
+
+impl ShellFrameV1 {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Desk, Self::Bench];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Desk => "desk",
+            Self::Bench => "bench",
+        }
+    }
+
+    /// What a person is told it is.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Auto => "おまかせ",
+            Self::Desk => "ホームとドック",
+            Self::Bench => "端末とパネル",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|frame| frame.name() == name)
+    }
+
+    /// Whether the shell is a desk, `kept` saying whether the desktop has a
+    /// disk of its own.
+    pub const fn is_desk(self, kept: bool) -> bool {
+        match self {
+            Self::Auto => kept,
+            Self::Desk => true,
+            Self::Bench => false,
+        }
+    }
+}
+
 /// The light behind the side column and the accent that goes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellLightV1 {
@@ -117,6 +165,17 @@ impl ShellLightV1 {
             Self::Ember => "ember",
             Self::Off => "off",
             Self::Custom => "custom",
+        }
+    }
+
+    /// What a person is told it is.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Dawn => "夜明け",
+            Self::Aurora => "オーロラ",
+            Self::Ember => "残り火",
+            Self::Off => "なし",
+            Self::Custom => "自作の色",
         }
     }
 
@@ -296,6 +355,14 @@ impl ShellKeyboardV1 {
         }
     }
 
+    /// What a person is told it is.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Us => "US",
+            Self::Jis => "JIS（日本語）",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -311,6 +378,7 @@ pub struct ShellPanelSlotV1 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShellConfigV1 {
+    pub frame: ShellFrameV1,
     pub side: ShellSideV1,
     pub light: ShellLightV1,
     /// Changed values roll and slide into place instead of switching, dots
@@ -367,6 +435,8 @@ pub struct ShellConfigV1 {
     /// The caret blinks after a keystroke (`cursor_blink`); off, it stays
     /// shown.
     pub cursor_blink: bool,
+    /// The dock of a desk (`dock.*`).
+    pub dock: ShellDockSetV1,
 }
 
 /// How the copy of the external AIs on the Mac is shown: looks only. Who
@@ -532,6 +602,7 @@ const fn slot(kind: ShellPanelKindV1, enabled: bool) -> ShellPanelSlotV1 {
 
 impl ShellConfigV1 {
     pub const DEFAULT: Self = Self {
+        frame: ShellFrameV1::Auto,
         side: ShellSideV1::Right,
         light: ShellLightV1::Dawn,
         motion: true,
@@ -579,6 +650,7 @@ impl ShellConfigV1 {
         toasts: true,
         cursor: ShellCursorV1::Bar,
         cursor_blink: true,
+        dock: ShellDockSetV1::DEFAULT,
     };
 
     /// Changes what the prompt says; `None` for a prompt with neither a
@@ -711,7 +783,10 @@ impl ShellConfigV1 {
     /// True when every panel kind appears exactly once, no free custom slot
     /// is shown and no two custom panels share an id.
     pub fn is_valid(&self) -> bool {
-        if self.with_utc_offset(self.utc_offset_min).is_none() || !self.prompt.is_valid() {
+        if self.with_utc_offset(self.utc_offset_min).is_none()
+            || !self.prompt.is_valid()
+            || !self.dock.is_valid()
+        {
             return false;
         }
         for (at, tool) in self.tools.iter().enumerate() {
@@ -893,6 +968,11 @@ impl ShellConfigV1 {
             .unwrap_or(0)
     }
 
+    pub fn with_frame(mut self, frame: ShellFrameV1) -> Self {
+        self.frame = frame;
+        self
+    }
+
     pub fn with_side(mut self, side: ShellSideV1) -> Self {
         self.side = side;
         self
@@ -930,6 +1010,11 @@ impl ShellConfigV1 {
     }
 
     /// Shows notices on cards too, or in the bottom bar alone.
+    pub fn with_dock(mut self, dock: ShellDockSetV1) -> Self {
+        self.dock = dock;
+        self
+    }
+
     pub fn with_toasts(mut self, shown: bool) -> Self {
         self.toasts = shown;
         self
@@ -1080,6 +1165,9 @@ pub fn parse_shell_config(text: &str) -> Result<ShellConfigV1, ShellConfigErrorV
                 }
                 cfg = cfg.with_alias(alias).map_err(fail)?;
             }
+            _ if key.starts_with("dock.") => {
+                cfg.dock.take(&key["dock.".len()..], value).map_err(fail)?;
+            }
             _ if key.starts_with("theme.") => {
                 let token = ShellThemeTokenV1::from_name(&key["theme.".len()..])
                     .ok_or(fail("unknown theme token"))?;
@@ -1108,6 +1196,10 @@ pub fn parse_shell_config(text: &str) -> Result<ShellConfigV1, ShellConfigErrorV
                     count += 1;
                 }
                 cfg.tools = tools;
+            }
+            "frame" => {
+                cfg.frame =
+                    ShellFrameV1::from_name(value).ok_or(fail("frame is auto, desk or bench"))?;
             }
             "side" => {
                 cfg.side =
@@ -1275,6 +1367,11 @@ pub fn write_shell_prompt(
 /// text has what the end of the trial puts back.
 pub fn write_shell_config(cfg: &ShellConfigV1, out: &mut impl fmt::Write) -> fmt::Result {
     let cfg = &cfg.settled();
+    // Written only when it says something: a build from before the desk
+    // refuses the key.
+    if cfg.frame != ShellConfigV1::DEFAULT.frame {
+        writeln!(out, "frame = {}", cfg.frame.name())?;
+    }
     writeln!(out, "side = {}", cfg.side.name())?;
     writeln!(out, "light = {}", cfg.light.name())?;
     writeln!(out, "motion = {}", if cfg.motion { "on" } else { "off" })?;
@@ -1310,6 +1407,7 @@ pub fn write_shell_config(cfg: &ShellConfigV1, out: &mut impl fmt::Write) -> fmt
         let offset = super::format::offset(cfg.utc_offset_min);
         writeln!(out, "utc_offset = {}", offset.as_str())?;
     }
+    cfg.dock.write(out)?;
     // Like the clock: written only when it says something, for a build
     // from before the prompt could be changed refuses the keys.
     write_shell_prompt(&cfg.prompt, false, out)?;

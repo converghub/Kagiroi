@@ -475,6 +475,7 @@ host slot など broker 開始前の待ちを含まず、broker の process 終�
 開始点を動かして待ち時間を隠さない。未達の必須 SLO は typed blocked のままで、
 cycle を `done` にしない。速度だけが未達だったときは、同じ cycle をもう一度実行する。
 ソースが同じなら、合格した gate は [Same-lane gate pass reuse](#same-lane-gate-pass-reuse) で再利用される。
+短い検査を含む gate に試験をまとめるとき、まとめた gate の見積もりが30秒を超えるなら、残っている短い検査の後に置く。
 
 xtask の試験 gate の重複除去: filter なしの xtask 全件試験の gate が plan にあるときは、既定 target の filter 付き xtask 試験の gate をすべてそれに統合する。無いときは、filter 付きの xtask 試験（既定 target、`--` の後の引数なし）のうち、自分の filter が別の選ばれた filter を部分文字列として含むものを、含まれる filter のうち最短のもの（同じ長さなら gate id の小さいもの）の gate に統合する。libtest は（`--exact` なしで）名前が filter を含む試験を package の各 test binary で流すので、統合しても実行される試験の集合は変わらず、各試験が 1 回だけ流れる。統合先の gate の `invalidation_reasons` に `semantically_subsumed_gate=<id>;command_digest=…;subsuming_filter=<filter>;coverage=libtest_substring_filter_same_package_default_targets` を残す。重なるだけで包含しない filter（例: `development_cycle` と `autogenesis`）は両方残す。狭い変更でその filter だけが選ばれる場合は、その gate のまま流れる。
 

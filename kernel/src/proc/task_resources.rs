@@ -49,6 +49,9 @@ pub(crate) struct Task<R, G> {
     >,
     pub(crate) pgrp: u32,
     pub(crate) sid: u32,
+    /// Of a group's leader: orphans below it become its children
+    /// (`abi::proc_self::OP_ADOPTION_V1`). An image replacement keeps it.
+    pub(crate) adopts: bool,
 }
 
 impl<R, G> Task<R, G> {
@@ -72,6 +75,7 @@ impl<R, G> Task<R, G> {
             signals: super::task_signals::TaskSignals::new(),
             pgrp: pid,
             sid: pid,
+            adopts: false,
         }
     }
 
@@ -226,12 +230,19 @@ impl<R, G> Registry<R, G> {
 
     /// Resolve namespace and group under one guard, then require a committed
     /// generation and fresh credentials before either probing or delivery.
-    pub(crate) fn signal_recipient(&self, caller: u32, target: Recipient) -> Result<u32, isize> {
+    pub(crate) fn signal_recipient(
+        &self,
+        caller: u32,
+        target: Recipient,
+    ) -> Result<super::event_upcall::Destination, isize> {
         let tid = self
             .resolve_member(caller, target, None)
             .ok_or(-abi::errno::ESRCH)?;
         self.admit_signal(caller, tid)?;
-        Ok(tid)
+        Ok(super::event_upcall::Destination {
+            tid,
+            group_offer: matches!(target, Recipient::Group(_)),
+        })
     }
 
     fn resolve_member(&self, observer: u32, target: Recipient, parent: Option<u32>) -> Option<u32> {
@@ -272,7 +283,7 @@ impl<R, G> Registry<R, G> {
         let retired_state = RetainedFdOwnerV1::new(removed);
         let (tgid, remain) = unregister(pid);
         if remain == 0 {
-            crate::storage::byte_range_lock::BOOT_FILE_LOCKS
+            crate::storage::byte_range_lock::FILE_LOCKS
                 .lock()
                 .exit(tgid);
         }
@@ -384,16 +395,25 @@ where
             .cloned()
             .unwrap_or_else(|| Task::<R, G>::new(parent_pid));
         if child_group == child_pid {
+            child
+                .signals
+                .fork_group(super::task_signals::Counters::prepare()?);
             let inherited = *child.data_limits.lock();
             child.data_limits = Arc::new(Mutex::new(inherited));
         }
+        let capture = child.signals.captures_origins();
+        let multiple = child.signals.origin_mask();
         child.signals.after_clone();
+        if capture {
+            child.signals.capture_origins(multiple)?;
+        }
         if let Some(domains) = domains {
             child.user_ns = domains.user;
             child.pid_ns = domains.member;
             child.pid_exit = domains.peer;
         }
         child.leader_wait = None;
+        child.adopts = false;
         child.bind_child(child_pid, child_group);
         if let Some(maps) = fork_shm_maps {
             // The prepared source owner survives the late state clone.
@@ -401,6 +421,10 @@ where
         }
         // Publish the child's actual coordinates once. Even a reader that
         // sees this closed row during directory admission gets the right group.
+        // A proposed successor is specific to one execution. It never
+        // belongs to a new child, including one sharing the file table.
+        child.proc_image.outgoing = None;
+        child.proc_image.arrived = None;
         child.proc_image.tgid = child_group;
         child.proc_image.ppid = if mode.creates_group() {
             plan.linux_parent_group_id
@@ -625,6 +649,17 @@ impl<R, G> Registry<R, G> {
         exact.map(|task| task.creds)
     }
 
+    /// Read or store the mark of the caller's own group.
+    pub(crate) fn adoption(&self, pid: u32, request: Option<bool>) -> Result<bool, isize> {
+        let mut states = self.lock();
+        let leader = states.get(&pid).ok_or(-abi::errno::ESRCH)?.leader(pid);
+        let group = states.get_mut(&leader).ok_or(-abi::errno::ESRCH)?;
+        if let Some(adopts) = request {
+            group.adopts = adopts;
+        }
+        Ok(group.adopts)
+    }
+
     pub(crate) fn child_exists(&self, parent: u32, child: u32) -> bool {
         child_completion::exists_exact(parent, child, || {
             self.lock().get(&child).is_some_and(|state| {
@@ -660,14 +695,22 @@ pub(crate) fn adopt_after_exit<R, G>(
     states: &mut BTreeMap<u32, Task<R, G>>,
     pid: u32,
 ) -> Option<u32> {
-    let init = states.get(&pid)?.pid_ns.init()?;
-    if init == pid {
+    let state = states.get(&pid)?;
+    let init = state.pid_ns.init();
+    if init == Some(pid) {
         return None;
     }
+    let domain = state.pid_ns.domain_id();
+    let parent = state.proc_image.ppid;
+    let adopter = child_completion::adopter(pid, parent, init, states.len(), |at| {
+        let group = states.get(&at)?;
+        let same = group.pid_ns.domain_id() == domain;
+        Some((group.proc_image.ppid, same, group.adopts))
+    })?;
     for child in states.values_mut().filter(|s| s.proc_image.ppid == pid) {
-        child.proc_image.ppid = init;
+        child.proc_image.ppid = adopter;
     }
-    child_completion::adopt_children(pid, init).then_some(init)
+    child_completion::adopt_children(pid, adopter).then_some(adopter)
 }
 
 pub(crate) fn notify_parent(child: u32, parent: u32, mut enqueue: impl FnMut(u32)) {
@@ -701,12 +744,14 @@ pub(crate) struct ImageExchange<R: 'static, G: 'static, A> {
     root: u64,
     root_generation: u64,
     files: CloseMarked,
+    counter_slots: super::task_signals::Counters,
     next: Option<(Image, Arc<Mutex<Vec<Mapping>>>, A)>,
     materialized: bool,
     _owner_local: PhantomData<*mut ()>,
 }
 
 struct RetiredResources {
+    counter_slots: super::task_signals::Counters,
     image: Image,
     shm_maps: Arc<Mutex<Vec<Mapping>>>,
     descriptors: Vec<FdEntry>,
@@ -723,6 +768,7 @@ impl RetiredImage {
         image_replacement_finish_descriptor_closes(retired.descriptors);
         drop(retired.image);
         drop(retired.shm_maps);
+        drop(retired.counter_slots);
     }
 }
 
@@ -735,6 +781,7 @@ impl<R, G> Registry<R, G> {
         attach: impl FnOnce(&Task<R, G>) -> Result<A, isize>,
     ) -> Result<ImageExchange<R, G, A>, ImagePrepareError> {
         let maps = Arc::try_new(Mutex::new(Vec::new())).map_err(|_| -abi::errno::ENOMEM)?;
+        let counter_slots = super::task_signals::Counters::prepare()?;
         let states = image_prepare_guard(&self.rows)?;
         let thread_metadata =
             thread_membership::try_restart().ok_or(ImagePrepareError::LockContended)?;
@@ -747,6 +794,9 @@ impl<R, G> Registry<R, G> {
             tgid,
             ppid: state.proc_image.ppid,
             declaration: None,
+            outgoing: None,
+            // Keep the old image intact until the selector commits.
+            arrived: state.proc_image.outgoing.clone(),
         };
         Ok(ImageExchange {
             states,
@@ -755,6 +805,7 @@ impl<R, G> Registry<R, G> {
             root: source.old_root,
             root_generation: source.old_root_generation,
             files,
+            counter_slots,
             next: Some((image, maps, attachment)),
             materialized: false,
             _owner_local: PhantomData,
@@ -800,13 +851,13 @@ impl<R, G, A> ImageExchange<R, G, A> {
         assert!(self.materialized);
         let (next_image, maps, attachment) = self.next.take().expect("prepared image resources");
         let state = self.states.get_mut(&self.pid).expect("prepared task");
-        let descriptors = self.files.commit(&state.fds);
+        let leader = state.leader(self.pid);
+        let descriptors = self.files.commit(&state.fds, leader);
         let notification = apply(state, attachment);
         state.creds.after_exec();
         // The old address space owns the redirect and its connection windows.
         super::svc_redirect::SVC_REDIRECTS.clear(self.pid);
         super::resident_connections::note_exec(self.pid);
-        let leader = state.leader(self.pid);
         if leader != self.pid {
             super::resident_connections::note_exec(leader);
         }
@@ -814,9 +865,11 @@ impl<R, G, A> ImageExchange<R, G, A> {
         let image = state.replace_proc_image(next_image);
         let shm_maps = core::mem::replace(&mut state.shm_maps, maps);
         // Handler addresses and the retirement word belong to the old image.
+        let counter_slots = state.signals.separate_group(self.counter_slots);
         state.signals.reset_caught();
         self.thread_metadata.clear_retirement_word(self.pid);
         let retired = RetiredResources {
+            counter_slots,
             image,
             shm_maps,
             descriptors,

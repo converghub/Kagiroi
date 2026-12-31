@@ -753,13 +753,38 @@
   - apps/codex_app_server/src/resident_http.rs
   - scripts/kagiroi_workbench.py
   - tools/kagiroi_resident_client/resident_client.py
+  - tools/kagiroi_resident_client/local_ai_setup.py
+  - tools/kagiroi_resident_client/guest_team.py
+  - tools/kagiroi_resident_client/guest_learning.py
+  - tools/kagiroi_resident_client/guest_worker.py
+  - tools/kagiroi_resident_client/guest_lab.py
+  - tools/kagiroi_resident_client/lab_checks.py
+  - tools/kagiroi_resident_client/lab_codec.py
+  - tools/kagiroi_resident_client/lab_example.json
+  - tools/kagiroi_resident_client/lab_guest.py
+  - tools/kagiroi_resident_client/lab_infer.c
+  - tools/kagiroi_resident_client/lab_pack.py
+  - tools/kagiroi_resident_client/lab_runtime.py
+  - tools/kagiroi_resident_client/lab_session.py
+  - tools/kagiroi_resident_client/lab_weights.py
   related_tests:
+  - tools/kagiroi_resident_client/tests/guest_lab_test.py
+  - tools/kagiroi_resident_client/tests/lab_checks_test.py
+  - tools/kagiroi_resident_client/tests/lab_codec_test.py
+  - tools/kagiroi_resident_client/tests/lab_infer_test.py
+  - tools/kagiroi_resident_client/tests/lab_pack_test.py
+  - tools/kagiroi_resident_client/tests/lab_session_test.py
+  - tools/kagiroi_resident_client/tests/guest_team_test.py
+  - tools/kagiroi_resident_client/tests/guest_learning_test.py
   - crates/kagiroi_task_runtime/claude_sidecar/install_test.py
   - crates/kagiroi_task_runtime/claude_sidecar/sidecar_check.mjs
   - crates/kagiroi_task_runtime/src/claude_tests.rs
   - crates/kagiroi_task_runtime/tests/agent_task.rs
   - apps/codex_app_server/tests/resident_http.rs
   - tools/kagiroi_resident_client/tests/resident_client_test.py
+  - tools/kagiroi_resident_client/tests/local_ai_setup_test.py
+  - tools/kagiroi_resident_client/tests/hermes_shape_test.py
+  - apps/codex_app_server/tests/task_view_check.js
   - scripts/tests/kagiroi_development_commands_test.py
   supersedes: []
   validated_at:

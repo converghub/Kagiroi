@@ -540,6 +540,31 @@ mod tests {
         super::check_tools(&inputs).unwrap();
     }
 
+    // Exercise the actual fixture and its negative cases. The isolated lane
+    // has the Apple Python interpreter, but cannot start the host's Node.
+    fn run_fixture(entry: &str) {
+        let status = Command::new("python3")
+            .current_dir(crate::env::env_utils::workspace_root())
+            .args(["-I", "-S", "-B", "-c"])
+            .arg("import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]]()")
+            .args(["web/dawn-wasm/tests/full-boot-fixture.py", entry])
+            .status()
+            .expect("launch browser verification fixture");
+        assert!(status.success(), "{entry} failed: {status}");
+    }
+
+    #[test]
+    fn browser_full_boot_verifies_bound_observations_and_rejects_mismatches() {
+        run_fixture("check_verifier");
+    }
+
+    mod outside_isolation {
+        #[test]
+        fn browser_full_boot_checks_candidate_scripts() {
+            super::run_fixture("check_scripts");
+        }
+    }
+
     #[test]
     fn browser_preview_serves_concurrent_wasm_requests() {
         let status = Command::new("python3")

@@ -11,6 +11,12 @@ use crate::sched::arch;
 const DEFAULT_POLICY: u16 = ProcSchedPolicyV1::RoundRobin as u16;
 const DEFAULT_FLAGS: u16 = SCHED_FLAG_ENFORCE_AFFINITY;
 
+// One publication per generation: the low word is the allocation from
+// native configuration, the high word an optional self-selection inside
+// it. A native assignment replaces both. A self-selection can be changed
+// without permanently giving up any CPU in the underlying allocation.
+const _: () = assert!(arch::MAX_CORE <= u32::BITS as usize);
+static AFFINITY_WRITER: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 static PID_AFFINITY: [AtomicU64; MAX_ENVS] = [const { AtomicU64::new(0) }; MAX_ENVS];
 static PID_POLICY_FLAGS: [AtomicU32; MAX_ENVS] = [const { AtomicU32::new(0) }; MAX_ENVS];
 static PID_SLICE: [AtomicU32; MAX_ENVS] = [const { AtomicU32::new(0) }; MAX_ENVS];
@@ -1095,9 +1101,161 @@ fn load_nice_prio(idx: usize) -> (i16, i16) {
     (nice, prio)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Affinity {
+    allocated: u32,
+    selected: u32,
+}
+
+impl Affinity {
+    fn load(idx: usize) -> Self {
+        let word = PID_AFFINITY[idx].load(Ordering::Acquire);
+        let allocated = if word == 0 { default_mask() } else { word };
+        Self {
+            allocated: allocated as u32,
+            selected: (word >> 32) as u32,
+        }
+    }
+
+    fn mask(self) -> u32 {
+        if self.selected == 0 {
+            self.allocated
+        } else {
+            self.allocated & self.selected
+        }
+    }
+}
+
+/// Serialize reservation binding and core-mask updates with CPU choices.
+/// Neither the native assignment nor a local choice may become disjoint
+/// from a new reservation. Unbound slots have no current assignment.
+pub(super) fn guard_reservation(
+    read: impl FnOnce() -> (u32, u64),
+) -> Option<crate::sync::MutexGuard<'static, ()>> {
+    let writer = AFFINITY_WRITER.lock();
+    let (pid, requested) = read();
+    if let Some(operation) = begin_config_operation(pid) {
+        let current = Affinity::load(operation.index);
+        if requested & u64::from(current.mask()) & arch::online_cpu_bitmap() == 0 {
+            return None;
+        }
+    }
+    Some(writer)
+}
+
 fn load_mask(idx: usize) -> u64 {
-    let stored = PID_AFFINITY[idx].load(Ordering::Acquire);
-    if stored == 0 { default_mask() } else { stored }
+    u64::from(Affinity::load(idx).mask())
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+impl Affinity {
+    fn store(self, index: usize) {
+        let word = (u64::from(self.selected) << 32) | u64::from(self.allocated);
+        PID_AFFINITY[index].store(word, Ordering::Release);
+    }
+
+    fn bounded_by(self, reservation: u64) -> Self {
+        Self {
+            allocated: self.allocated & reservation as u32,
+            ..self
+        }
+    }
+
+    fn select(self, requested: u64, online: u64) -> Option<Self> {
+        let selected =
+            abi::proc_self::cpu_selection_v1(requested, u64::from(self.allocated), online)?;
+        Some(Self {
+            selected: selected as u32,
+            ..self
+        })
+    }
+
+    // Keep the source's exact effective mask, or decline the transfer.
+    // In particular a narrower source cannot gain CPUs by becoming a
+    // less constrained identity, even after a later self-selection.
+    fn inherited_by(self, target: Self, target_reservation: u64) -> Option<Self> {
+        let allocated = self.allocated & target.allocated;
+        let mask = self.mask();
+        let selected = if allocated != target.allocated {
+            mask
+        } else {
+            self.selected
+        };
+        // A temporary restriction at the destination can prevent a move,
+        // but must never be stored as its permanent allocation.
+        let available = allocated & target_reservation as u32;
+        (mask != 0 && mask & !available == 0).then_some(Self {
+            allocated,
+            selected,
+        })
+    }
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+pub(crate) fn select_cpus(pid: u32, requested: u64) -> Result<(), Error> {
+    let operation = begin_config_operation(pid).ok_or(Error::InvalidPid)?;
+    let _writer = AFFINITY_WRITER.lock();
+    let next = Affinity::load(operation.index)
+        .select(
+            requested,
+            arch::online_cpu_bitmap() & super::reservation::cpu_mask(pid),
+        )
+        .ok_or(Error::InvalidMask)?;
+    next.store(operation.index);
+    Ok(())
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+pub(crate) fn selection_excludes_core(pid: u32, core: usize) -> bool {
+    let Some(operation) = begin_config_operation(pid) else {
+        return false;
+    };
+    let affinity = Affinity::load(operation.index);
+    affinity.selected != 0
+        && (core >= arch::MAX_CORE
+            || u64::from(affinity.mask()) & super::reservation::cpu_mask(pid) & (1u64 << core) == 0)
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+#[must_use = "commit only after accepting the successor"]
+pub(crate) struct AffinityTransfer {
+    next: Affinity,
+    _writer: crate::sync::MutexGuard<'static, ()>,
+    _source: RuntimeGenerationOperationGuardV1,
+    target: RuntimeGenerationOperationGuardV1,
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+impl AffinityTransfer {
+    pub(crate) fn commit(self) {
+        self.next.store(self.target.index);
+    }
+}
+
+#[cfg(any(test, all(target_arch = "aarch64", kagiroi_linux_personality_active)))]
+pub(crate) fn prepare_affinity_transfer(source: u32, target: u32) -> Option<AffinityTransfer> {
+    // Protect both generations and exclude assignments until the caller
+    // accepts or drops the transfer. Dispatch readers remain lock-free.
+    let from = begin_config_operation(source)?;
+    let to = begin_config_operation(target)?;
+    let writer = AFFINITY_WRITER.lock();
+    let original = Affinity::load(from.index);
+    let next = if source == target {
+        original
+    } else {
+        original
+            .bounded_by(super::reservation::cpu_mask(source))
+            .inherited_by(
+                Affinity::load(to.index),
+                super::reservation::cpu_mask(target),
+            )?
+    };
+    Some(AffinityTransfer {
+        next,
+        _writer: writer,
+        _source: from,
+        target: to,
+    })
 }
 
 pub fn init_pid(pid: u32) {
@@ -1105,7 +1263,10 @@ pub fn init_pid(pid: u32) {
         return;
     };
     let idx = operation.index;
-    PID_AFFINITY[idx].store(default_mask(), Ordering::Release);
+    {
+        let _writer = AFFINITY_WRITER.lock();
+        PID_AFFINITY[idx].store(default_mask(), Ordering::Release);
+    }
     store_policy(idx, DEFAULT_POLICY, DEFAULT_FLAGS);
     store_slice(idx, super::DEFAULT_TIME_SLICE_TICKS);
     store_nice_prio(idx, 0, 0);
@@ -1201,7 +1362,7 @@ pub fn base_timeslice_ticks(pid: u32) -> u32 {
 
 pub fn current_affinity(pid: u32) -> Option<u64> {
     let operation = begin_config_operation(pid)?;
-    Some(load_mask(operation.index))
+    Some(load_mask(operation.index) & super::reservation::cpu_mask(pid))
 }
 
 pub fn set_affinity(pid: u32, req: &ProcSchedAffinityV1) -> Result<(), Error> {
@@ -1212,6 +1373,10 @@ pub fn set_affinity(pid: u32, req: &ProcSchedAffinityV1) -> Result<(), Error> {
         return Err(Error::InvalidPid);
     };
     let sanitized = sanitize_mask(req.mask)?;
+    let _writer = AFFINITY_WRITER.lock();
+    if sanitized & super::reservation::cpu_mask(pid) == 0 {
+        return Err(Error::InvalidMask);
+    }
     PID_AFFINITY[operation.index].store(sanitized, Ordering::Release);
     Ok(())
 }
@@ -1578,6 +1743,7 @@ pub fn clear(pid: u32) {
     let Some(operation) = begin_config_operation(pid) else {
         return;
     };
+    let _writer = AFFINITY_WRITER.lock();
     clear_fields(operation.index);
 }
 
@@ -1894,6 +2060,128 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_can_move_within_the_allocation_but_cannot_widen_it() {
+        use super::Affinity;
+        let grant = Affinity {
+            allocated: 0b0111,
+            selected: 0,
+        };
+        let first = grant.select(0b1010, 0b1111).unwrap();
+        assert_eq!(first.mask(), 0b0010);
+        assert_eq!(first.select(0b0010, 0b1101), None);
+        assert_eq!(first.select(0b1000, 0b1111), None);
+        assert_eq!(first.select(1 << 32, u64::MAX), None);
+        let second = first.select(0b0001, 0b1111).unwrap();
+        assert_eq!(second.mask(), 1);
+        assert_eq!(second.select(u64::MAX, 0b1011).unwrap().mask(), 0b0011);
+
+        let heir = first.inherited_by(second, u64::MAX).unwrap();
+        assert_eq!(heir, first);
+        let narrow = Affinity {
+            allocated: 1,
+            selected: 0,
+        };
+        assert_eq!(first.inherited_by(narrow, u64::MAX), None);
+        let moved = narrow.inherited_by(first, u64::MAX).unwrap();
+        assert_eq!(moved.mask(), narrow.mask());
+        assert_eq!(moved.select(2, u64::MAX), None);
+        let limited = grant.bounded_by(0b0011);
+        assert_eq!(limited.mask(), 3);
+        assert_eq!(second.inherited_by(grant, 1), Some(second));
+        assert_eq!(second.inherited_by(grant, 2), None);
+        let transferred = narrow.inherited_by(grant, 1).unwrap();
+        assert_eq!(transferred.allocated, 1);
+        assert_eq!(transferred.selected, 1);
+        assert_eq!(grant.inherited_by(grant, 1), None);
+        assert_eq!(first.inherited_by(grant, 1), None);
+        assert_eq!(
+            limited
+                .inherited_by(grant, u64::MAX)
+                .unwrap()
+                .select(4, u64::MAX),
+            None
+        );
+        let same_cpu = second.inherited_by(narrow, u64::MAX).unwrap();
+        assert_eq!(same_cpu.select(2, u64::MAX), None);
+    }
+
+    #[test]
+    fn cpu_choices_and_failed_transfers_follow_exact_generations() {
+        use super::*;
+        let _serial = COHORT_CONFIG_TEST_LOCK.lock();
+        let leader = (0x03f0 << abi::proc::PID_INDEX_BITS_V1) | 0x0fd0;
+        let heir = leader + 1;
+        for pid in [leader, heir] {
+            assert!(claim_generation(pid) && publish_generation(pid));
+            init_pid(pid);
+        }
+        assert_eq!(arch::online_cpu_bitmap(), 1);
+        assert_eq!(select_cpus(heir, 2), Err(Error::InvalidMask));
+        let topology = arch::two_online_cores();
+        assert_eq!(arch::online_cpu_bitmap(), 3);
+        let both = ProcSchedAffinityV1 {
+            version: AFFINITY_VERSION_V1,
+            reserved: 0,
+            mask: 3,
+        };
+        set_affinity(leader, &both).unwrap();
+        set_affinity(heir, &both).unwrap();
+        assert!(pid_allowed_on_core(leader, 1));
+        select_cpus(heir, 1).unwrap();
+        assert!(pid_allowed_on_core(heir, 0));
+        assert!(!pid_allowed_on_core(heir, 1));
+        assert!(!selection_excludes_core(heir, 0));
+        assert!(selection_excludes_core(heir, 1));
+        assert!(guard_reservation(|| (heir, 2)).is_none());
+        assert!(guard_reservation(|| (heir, 3)).is_some());
+        assert!(guard_reservation(|| (0, 2)).is_some());
+        let before = raw_configuration_fields(heir);
+        assert_eq!(select_cpus(heir, 0), Err(Error::InvalidMask));
+        assert_eq!(select_cpus(heir, 4), Err(Error::InvalidMask));
+        assert_eq!(raw_configuration_fields(heir), before);
+        let abandoned = prepare_affinity_transfer(heir, leader).unwrap();
+        for pid in [leader, heir] {
+            assert!(matches!(
+                release_generation(pid),
+                GenerationReleaseOutcomeV1::Pending { .. }
+            ));
+        }
+        drop(abandoned);
+        assert_eq!(current_affinity(leader), Some(3));
+        prepare_affinity_transfer(heir, leader).unwrap().commit();
+        assert_eq!(current_affinity(leader), Some(1));
+        assert!(!pid_allowed_on_core(leader, 1));
+        let mut observed = both;
+        get_affinity(leader, &mut observed).unwrap();
+        assert_eq!(observed.mask, 1);
+        set_affinity(leader, &both).unwrap();
+        assert_eq!(current_affinity(leader), Some(3));
+        assert!(!selection_excludes_core(leader, 1));
+        assert_eq!(current_affinity(heir), Some(1));
+        select_cpus(heir, 2).unwrap();
+        assert_eq!(current_affinity(heir), Some(2));
+        assert!(!pid_allowed_on_core(heir, 0));
+        assert!(pid_allowed_on_core(heir, 1));
+        drop(topology);
+        assert_eq!(arch::online_cpu_bitmap(), 1);
+        for pid in [leader, heir] {
+            assert_eq!(
+                release_generation(pid),
+                GenerationReleaseOutcomeV1::Released
+            );
+        }
+        let reused = heir + (1 << abi::proc::PID_INDEX_BITS_V1);
+        assert!(claim_generation(reused) && publish_generation(reused));
+        assert_eq!(select_cpus(heir, 1), Err(Error::InvalidPid));
+        assert!(prepare_affinity_transfer(heir, reused).is_none());
+        assert_eq!(raw_configuration_fields(reused)[0], 0);
+        assert_eq!(
+            release_generation(reused),
+            GenerationReleaseOutcomeV1::Released
+        );
+    }
+
+    #[test]
     fn initial_run_freeze_blocks_every_config_writer_without_granting_teardown() {
         let _serial = COHORT_CONFIG_TEST_LOCK.lock();
         let pid = (0x03e1 << abi::proc::PID_INDEX_BITS_V1) | 0x0fc1;
@@ -1926,6 +2214,8 @@ mod tests {
         let frozen = super::freeze_initial_run_configuration_exact(pid).unwrap();
         assert!(frozen.retained_exact(pid));
         assert!(!super::runtime_generation_terminal_is_drained(pid));
+        assert_eq!(super::select_cpus(pid, 1), Err(super::Error::InvalidPid));
+        assert!(super::prepare_affinity_transfer(pid, pid).is_none());
         assert_eq!(
             super::set_affinity(pid, &affinity),
             Err(super::Error::InvalidPid)

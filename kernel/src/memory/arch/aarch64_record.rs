@@ -1544,6 +1544,31 @@ impl ProcMemRecord {
     }
 
     #[cfg(any(test, kagiroi_linux_personality_active))]
+    /// Reserve only metadata in an unpublished record. Initial writes and
+    /// reads use the regular private anonymous fault path after publication.
+    fn install_zero_image_range(&mut self, start: u64, bytes: u64) -> Result<(), Errno> {
+        if !abi::image_replacement::own_zero_range_v1(start, bytes) {
+            return Err(abi::errno::EINVAL);
+        }
+        let len = usize::try_from(bytes).map_err(|_| abi::errno::EINVAL)?;
+        let end = start + bytes;
+        if !self.range_is_vacant(start, len)
+            || !self.overlapping_file_maps(start, end).is_empty()
+            || self.page_backings.has_va_in(start, end)
+        {
+            return Err(EBUSY);
+        }
+        self.commit_range_metadata(
+            start,
+            len,
+            false,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS | abi::linux_memory::MAP_FIXED,
+            true,
+        )
+    }
+
+    #[cfg(any(test, kagiroi_linux_personality_active))]
     fn install_immutable_image_range(
         &mut self,
         req: &abi::rootfs::InitialImageFileRangeV1,
@@ -2768,7 +2793,6 @@ struct PreparedForkPageBuffersV1<'a, B, A, M, D> {
 
 #[cfg(any(test, kagiroi_linux_personality_active))]
 impl<'a, B: ForkBackingStorage, A, M, D> PreparedForkPageBuffersV1<'a, B, A, M, D> {
-
     fn reuse_or_prepare(
         record: &'a mut B,
         allocations: &'a mut PageMetadataRows<A>,
@@ -6994,6 +7018,95 @@ mod page_metadata_tests {
             file_off: 0,
             valid_len: PAGE_SIZE as usize,
         }
+    }
+
+    #[test]
+    fn sparse_image_range_counts_in_full_and_inherits_only_metadata_for_holes() {
+        let end = abi::linux_memory::BREAK_BASE_V1;
+        let len = 640 * 1024 * 1024;
+        let start = end - len;
+        let mut parent = record(0);
+        let cursor = parent.mmap_cursor;
+        parent.install_zero_image_range(start, len).unwrap();
+        assert_eq!(parent.mmap_cursor, cursor);
+        assert!(parent.find_vma(end).is_none());
+        assert!(parent.find_vma(start - 1).is_none());
+        assert_eq!(parent.areas.len(), 1);
+        assert_eq!(
+            parent.install_zero_image_range(start, len + PAGE_SIZE),
+            Err(abi::errno::EINVAL)
+        );
+        assert_eq!(parent.install_zero_image_range(start, len), Err(EBUSY));
+        let mut child = parent
+            .try_snapshot_for_fork()
+            .unwrap()
+            .try_child_record()
+            .unwrap();
+        for state in [&parent, &child] {
+            assert_eq!(state.private_writable_bytes(), len);
+            assert_eq!(state.check_private_growth(len, PAGE_SIZE, 0), Err(ENOMEM));
+            assert_eq!(state.page_backings.len(), 0);
+            assert!(state.file_maps.is_empty());
+            assert!(state.validate_private_discard(start, end).is_ok());
+            assert!(state.private_zero_fill_area(start, end).is_ok());
+            assert!(
+                state
+                    .private_zero_fill_area(start, end + PAGE_SIZE)
+                    .is_err()
+            );
+            let area = state.fault_area(start).unwrap();
+            assert!(state.fault_area(end - 1) == Some(area));
+            assert_eq!(area.prot, PROT_READ | PROT_WRITE);
+            assert_eq!(
+                area.flags,
+                MAP_PRIVATE | MAP_ANONYMOUS | abi::linux_memory::MAP_FIXED
+            );
+            assert!(area.zero_fill_on_discard && !area.initial_exec_stack);
+            assert!(parent.can_inherit_fork_holes(start, end, Some(area), &state.file_maps));
+        }
+        let middle = start + len / 2;
+        child.remove_overlaps(middle, PAGE_SIZE as usize).unwrap();
+        assert!(child.fault_area(middle).is_none());
+        assert_eq!(child.private_writable_bytes(), len - PAGE_SIZE);
+        assert!(parent.fault_area(middle).is_some());
+        assert_eq!(parent.private_writable_bytes(), len);
+    }
+
+    #[test]
+    fn image_zero_reservation_never_replaces_a_stack_page_file_or_backing() {
+        static FILE: [u8; 4096] = [0x7e; 4096];
+        let start = abi::image_replacement::OWN_MAP_FD_LAZY_START_V1;
+        let middle = start + PAGE_SIZE;
+        let len = 3 * PAGE_SIZE;
+        let file = abi::rootfs::InitialImageFileRangeV1 {
+            file_len: FILE.len() as u64,
+            digest: [0; 32],
+            file_offset: 0,
+            target: middle,
+            len: PAGE_SIZE,
+            permissions: PROT_READ as u64,
+        };
+        let mut files = record(0);
+        files.install_immutable_image_range(&file, &FILE).unwrap();
+        assert_eq!(files.install_zero_image_range(start, len), Err(EBUSY));
+        assert_eq!(files.file_maps.len(), 1);
+        assert_eq!(files.find_vma(middle).unwrap().prot, PROT_READ);
+        let mut stack = record(0);
+        stack.areas.push(Vma {
+            initial_exec_stack: true,
+            ..area(middle, PAGE_SIZE as usize, PROT_READ | PROT_WRITE)
+        });
+        assert_eq!(stack.install_zero_image_range(start, len), Err(EBUSY));
+        assert!(stack.find_vma(middle).unwrap().initial_exec_stack);
+        let mut backed = record(0);
+        backed.page_backings.push(receipt(middle, 0x40000000));
+        assert_eq!(backed.install_zero_image_range(start, len), Err(EBUSY));
+        assert!(backed.areas.is_empty());
+        let mut zero = record(0);
+        zero.install_zero_image_range(start, len).unwrap();
+        assert_eq!(zero.install_immutable_image_range(&file, &FILE), Err(EBUSY));
+        assert!(zero.file_maps.is_empty());
+        assert_eq!(zero.private_writable_bytes(), len);
     }
 
     #[test]

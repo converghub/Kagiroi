@@ -112,7 +112,7 @@ fn an_accepted_launch_is_said_where_it_was_asked_and_so_is_its_end() {
         .expect("started");
     assert_eq!(said.origin, HERE);
     assert_eq!(said.text, "git を始めました（pid 4103）");
-    assert!(!said.notice);
+    assert_eq!(said.card, None);
     // A second answer to the same request changes nothing.
     assert_eq!(
         launches.note(answer(5, SPAWN_RESP_STATUS_DENIED, 4, 0), 110),
@@ -152,7 +152,9 @@ fn every_refusal_has_words_and_a_notice() {
                 "{}",
                 said.text
             );
-            assert!(said.notice);
+            // The card says it to whoever only pressed a sign.
+            let card = said.card.expect("a card");
+            assert!(card.starts_with("perl を開けませんでした（"), "{card}");
             assert_eq!(launches.phase(1), Some(Phase::Refused { status, reason }));
         }
     }
@@ -235,10 +237,15 @@ fn exit_statuses_say_what_they_can_and_no_more() {
         "{}",
         said[0].text
     );
-    assert!(!said[0].notice);
+    assert_eq!(said[0].card, None);
     launches.register(2, HERE, "calc", Voice::Lines);
     launches.note(answer(2, 0, 0, 4401), 0);
-    assert!(launches.poll(1_000, |_| Observed::Ended(139))[0].notice);
+    assert_eq!(
+        launches.poll(1_000, |_| Observed::Ended(139))[0]
+            .card
+            .as_deref(),
+        Some("calc が止まりました（使えないメモリに触れた）")
+    );
 }
 
 #[test]
@@ -409,7 +416,10 @@ fn a_helper_that_cannot_start_or_never_ends_is_not_a_stop() {
     let StopStep::Over(text, false) = stop.step(1, RUNNING, |_| refused) else {
         panic!("over");
     };
-    assert!(text.contains("起動の決まりで許されていません"), "{text}");
+    assert!(
+        text.contains("開くことが許されていないプログラムです"),
+        "{text}"
+    );
     let mut stop = Stop::new(4103, HERE, "x");
     stop.sent(1, 0);
     let slow = Some(Phase::Waiting { overdue: true });
@@ -643,235 +653,6 @@ fn a_program_gives_up_what_it_is_not_to_reach_before_it_starts() {
     }
 }
 
-/// The runner itself, started by a system that answers its limits as told:
-/// what it says on its socket. The socket has no listener when it starts,
-/// as when another program floods it.
-#[test]
-fn the_runner_starts_a_program_only_after_the_system_took_its_limits() {
-    use std::io::Read;
-    use std::os::unix::net::UnixListener;
-    let folder = std::env::temp_dir().join(format!("runner-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    let (socket, ready) = (folder.join("s"), folder.join("r"));
-    let said = |answer: &str, words: &[&str]| {
-        let runner = runner_source().replace("ctypes.CDLL(None).syscall(*give)", answer);
-        let words: Vec<String> = words.iter().copied().map(String::from).collect();
-        let path = socket.to_str().expect("a path");
-        let args = runner_args(&runner, path, &words, Some((24, 80)), Some("127")).expect("args");
-        drop(UnixListener::bind(&socket).expect("a socket nobody listens on"));
-        let mut child = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .spawn()
-            .expect("python3");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let listener = UnixListener::bind(&ready).expect("a listener");
-        std::fs::rename(&ready, &socket).expect("the socket");
-        let mut text = Vec::new();
-        listener.set_nonblocking(true).expect("a wait with an end");
-        let mut peer = (0..500)
-            .find_map(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                listener.accept().ok()
-            })
-            .expect("the runner tries again")
-            .0;
-        peer.set_nonblocking(false)
-            .expect("its words are waited for");
-        peer.read_to_end(&mut text).expect("what it says");
-        child.wait().expect("its end");
-        std::fs::remove_file(&socket).expect("the next socket");
-        String::from_utf8_lossy(&text).into_owned()
-    };
-    let started = said("127", &["/bin/echo", "a b", "#1x1"]);
-    assert!(started.starts_with('P'), "{started:?}");
-    assert!(started.contains("a b #1x1\n"), "{started:?}");
-    assert!(started.ends_with("0 0"), "{started:?}");
-    // Not taken, or not all of it.
-    for answer in ["-1", "63"] {
-        let refused = said(answer, &["/bin/echo", "a b"]);
-        assert!(refused.starts_with('E'), "{refused:?}");
-        assert!(refused.contains("did not take"), "{refused:?}");
-        assert!(!refused.contains("a b"), "{refused:?}");
-    }
-    let _ = std::fs::remove_dir(&folder);
-}
-
-/// A line of the terminal's shell runs in the folder the terminal is in, and
-/// the runner says where it left it.
-#[test]
-fn a_line_of_the_shell_moves_its_terminal() {
-    use std::io::Read;
-    use std::os::unix::net::UnixListener;
-    let place = std::env::temp_dir().join(format!("shell-line-{}", std::process::id()));
-    std::fs::create_dir_all(place.join("a b")).expect("a folder");
-    let place = place.canonicalize().expect("a folder");
-    let runner = runner_source();
-    let ran = |number: usize, folder: &str, line: &str| {
-        let socket = place.join(format!("s{number}"));
-        let listener = UnixListener::bind(&socket).expect("a socket");
-        let words = [
-            "/bin/bash",
-            "-c",
-            crate::shell_line::SCRIPT,
-            crate::shell_line::NAME,
-            line,
-        ]
-        .map(String::from);
-        let args = runner_args_in(
-            runner,
-            socket.to_str().expect("a path"),
-            &words,
-            None,
-            None,
-            Some(&format!("@{folder}")),
-        )
-        .expect("args");
-        let mut child = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .spawn()
-            .expect("python3");
-        let mut said = Vec::new();
-        let mut peer = listener.accept().expect("the runner").0;
-        peer.read_to_end(&mut said).expect("what it says");
-        child.wait().expect("its end");
-        let (mut left, mut code, mut out) = (String::new(), None, String::new());
-        let mut names = Vec::new();
-        Frames::new()
-            .feed(&said, |frame| match frame {
-                Frame::Folder(folder) => left = folder.into(),
-                Frame::Names(some) => names.extend(some.lines().map(String::from)),
-                Frame::Ended { code: with, .. } => code = Some(with),
-                Frame::Output(bytes) => out.push_str(&String::from_utf8_lossy(bytes)),
-                Frame::Failed(why) => panic!("{why}"),
-                _ => {}
-            })
-            .expect("frames");
-        (left, code, out, names)
-    };
-    let here = place.to_str().expect("a path");
-    let (left, code, _, names) = ran(0, here, "cd 'a b' && echo x > made*; false");
-    assert_eq!((left, code), (format!("{here}/a b"), Some(1)));
-    assert!(place.join("a b/made*").exists());
-    assert_eq!(names, ["made*"]);
-    let (_, _, _, names) = ran(3, here, "true");
-    assert!(names.contains(&"a b/".into()) && names.contains(&"a b/made*".into()));
-    let (left, code, out, _) = ran(1, &format!("{here}/a b"), "cat 'made*' | tr x y; exit 3");
-    assert_eq!((left, code), (format!("{here}/a b"), Some(3)));
-    assert!(out.ends_with("y\n"), "{out}");
-    let (left, code, out, _) = ran(4, here, "cd none; cd s0");
-    assert_eq!((left.as_str(), code), (here, Some(1)));
-    assert!(
-        out.contains("none: ありません") && out.contains("s0: フォルダーではありません"),
-        "{out}"
-    );
-    // A folder that is gone.
-    let (left, code, out, _) = ran(2, &format!("{here}/gone"), "true");
-    assert!(!left.contains("gone") && code == Some(0), "{left}");
-    assert!(out.contains("はもうありません"), "{out}");
-    let _ = std::fs::remove_dir_all(&place);
-}
-
-/// A request to end the runner ends its program too, one that does not listen
-/// included. Left alone, `memo` kept running with nobody to answer for it.
-#[test]
-fn a_runner_that_is_asked_to_end_takes_its_program_with_it() {
-    use std::io::Read;
-    use std::os::unix::net::UnixListener;
-    use std::os::unix::process::ExitStatusExt;
-    let folder = std::env::temp_dir().join(format!("runner-end-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    let runner = runner_source();
-    let deaf = "import signal, time; signal.signal(15, signal.SIG_IGN); \
-                print('up', flush=True); time.sleep(60)";
-    let listens = "import time; print('up', flush=True); time.sleep(60)";
-    for (name, program, code) in [("listens", listens, 143), ("deaf", deaf, 137)] {
-        let socket = folder.join(name);
-        let listener = UnixListener::bind(&socket).expect("a socket");
-        let words: Vec<String> = ["/usr/bin/env", "python3", "-c", program]
-            .map(String::from)
-            .into();
-        let path = socket.to_str().expect("a path");
-        let args = runner_args(runner, path, &words, None, None).expect("args");
-        let mut child = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .spawn()
-            .expect("python3");
-        let mut peer = listener.accept().expect("the runner").0;
-        peer.set_read_timeout(Some(std::time::Duration::from_secs(20)))
-            .expect("a wait with an end");
-        let mut text = Vec::new();
-        while !text.ends_with(b"up\n") {
-            let mut byte = [0];
-            peer.read_exact(&mut byte).expect("the program is up");
-            text.push(byte[0]);
-        }
-        let started = String::from_utf8_lossy(&text[3..]).into_owned();
-        let digits: String = started.chars().take_while(char::is_ascii_digit).collect();
-        let program: i32 = digits.parse().expect("its pid");
-        let signal = |number: &str, pid: String| {
-            std::process::Command::new("/bin/kill")
-                .args([number, &pid])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .expect("kill")
-                .success()
-        };
-        assert!(signal("-TERM", child.id().to_string()));
-        peer.read_to_end(&mut text).expect("its last words");
-        let end = child.wait().expect("its end");
-        assert_eq!((end.code(), end.signal()), (Some(code), None), "{name}");
-        assert!(!signal("-0", program.to_string()), "{name} is still there");
-    }
-    let _ = std::fs::remove_dir_all(&folder);
-}
-
-/// The runner tells the system which folder is the program's own as
-/// `abi::withheld` reads it, and on anything but the disk that there is none.
-#[test]
-fn the_runner_names_the_folder_of_its_own_as_the_system_reads_it() {
-    use abi::withheld;
-    let wrapper = include_str!("../../src/runtime/run_job_wrapper.py");
-    let (_, rest) = wrapper.split_once("    bits = int(bits)\n").expect("bits");
-    let (made, _) = rest.split_once("    give = ").expect("give");
-    let script = format!(
-        "import sys\n\
-         class os:\n    environ = {{}}\n    makedirs = lambda path, exist_ok: None\n\
-         \x20   stat = lambda path: type('S', (), dict(st_ino=ino))\n\
-         for ino in map(int, sys.argv[1:]):\n    os.environ.clear(); bits, name = 115, 'memo'\n\
-         {made}    print(bits, os.environ.get('HOME'))\n"
-    );
-    let last = 2_704_155u64;
-    let numbers = [2, 3, 4, 77, 4_096, 65_535, 1_000_003, last];
-    let on_disk = |number: u64| (1u64 << 48 | number).to_string();
-    let mut asked: Vec<String> = numbers.iter().map(|&n| on_disk(n)).collect();
-    // Past what the bits can tell; and a machine without the disk.
-    asked.extend([on_disk(last + 1), String::from("77")]);
-    let out = std::process::Command::new("python3")
-        .args(["-I", "-S", "-c", &script])
-        .args(&asked)
-        .output()
-        .expect("python3");
-    let text = String::from_utf8(out.stdout).expect("text");
-    let mut lines = text.lines();
-    for number in numbers {
-        let own = withheld::own(number).expect("a number the bits can tell");
-        assert_eq!(
-            lines.next(),
-            Some(format!("{} /home/.apps/memo", 115 | own).as_str()),
-            "{number}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    let none = format!("{} None", 115 | withheld::OWN);
-    assert_eq!(lines.collect::<Vec<_>>(), [none.as_str(), &none]);
-}
-
 #[test]
 fn a_program_is_not_opened_into_memory_that_is_spoken_for() {
     let mut opening = Opening::new();
@@ -895,143 +676,6 @@ fn a_program_is_not_opened_into_memory_that_is_spoken_for() {
         assert!(full.admit("メモ", WINDOW_PAGES, 3_698, now).is_err());
     }
     full.admit("メモ", WINDOW_PAGES, WINDOW_PAGES, 40).unwrap();
-}
-
-/// A program with a window of its own gives up as much as one in a terminal
-/// before it starts, and its end is told as it was.
-#[test]
-fn a_program_with_a_window_gives_up_the_same_before_it_starts() {
-    let runner = include_str!("../../src/runtime/run_job_wrapper.py");
-    let window = crate::run_job_core::window_wrapper(runner).expect("the part that gives up");
-    let run = |answer: &str, words: &[&str]| {
-        // The call of the system, answered here with what it was given.
-        let script = window.replace(
-            "ctypes.CDLL(None).syscall(*give)",
-            &format!("(print([n.value for n in give], flush=True), {answer})[1]"),
-        );
-        assert_ne!(script, window);
-        let args = crate::run_job_core::runner_args(
-            &script,
-            "-",
-            &words.iter().copied().map(String::from).collect::<Vec<_>>(),
-            None,
-            Some("127"),
-        )
-        .expect("arguments");
-        let out = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .args(&args)
-            .output()
-            .expect("python3");
-        (
-            out.status.code(),
-            String::from_utf8(out.stdout).expect("text"),
-        )
-    };
-    let given = "[674, 25, 127, 0, 0, 0, 0]\n";
-    let echo = ["/bin/echo", "a b", ""];
-    assert_eq!(run("127", &echo), (Some(0), format!("{given}a b \n")));
-    let ends = |how: &str| run("127", &["/bin/sh", "-c", how]).0;
-    assert_eq!((ends("exit 3"), ends("kill -9 $$")), (Some(3), Some(137)));
-    // Not taken, or not all of it: it does not start.
-    assert_eq!(run("-1", &echo), (Some(1), String::from(given)));
-    assert_eq!(run("63", &echo), (Some(1), String::from(given)));
-}
-
-/// The programs of the shelf keep the time of the desktop's clock: with the
-/// time of UTC a calendar in Japan showed the day before until nine o'clock.
-#[test]
-fn a_program_can_keep_the_time_of_the_desktop_s_clock() {
-    for (ahead, env, midnight) in [
-        (540, "TZ=<+09>-09:00", "1 09:00"),
-        (0, "TZ=<+00>-00:00", "1 00:00"),
-        (345, "TZ=<+05>-05:45", "1 05:45"),
-        (-210, "TZ=<-03>+03:30", "31 20:30"),
-        (-15, "TZ=<+00>+00:15", "31 23:45"),
-    ] {
-        assert_eq!(crate::run_job_core::zone_env(ahead), env);
-        let out = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .arg("import time; print(time.strftime('%-d %H:%M', time.localtime(0)))")
-            .env("TZ", env.strip_prefix("TZ=").unwrap())
-            .output()
-            .expect("python3");
-        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), midnight);
-    }
-}
-
-/// The desktop gets the last line a program wrote of errors, only of one that
-/// fell; the rest goes to the console as it did.
-#[test]
-fn a_program_with_a_window_that_fell_says_its_last_words() {
-    use std::io::{Read as _, Write as _};
-    let runner = include_str!("../../src/runtime/run_job_wrapper.py");
-    let window = crate::run_job_core::window_wrapper(runner).expect("the part that gives up");
-    let place = std::env::temp_dir().join(format!("kagi-fall-{}", std::process::id()));
-    let _ = std::fs::remove_file(&place);
-    let desk = std::os::unix::net::UnixListener::bind(&place).expect("a socket");
-    let socket = libos_common::app_net_grant::dawn_run::SOCKET;
-    assert_eq!(window.matches(socket).count(), 1);
-    let window = window.replace(socket, place.to_str().unwrap());
-    let (heard, hears) = std::sync::mpsc::channel();
-    let listens = std::thread::spawn(move || {
-        for peer in desk.incoming() {
-            let (mut peer, mut frame) = (peer.unwrap(), [0; 3]);
-            peer.read_exact(&mut frame).unwrap();
-            let mut line = vec![0; usize::from(u16::from_be_bytes([frame[1], frame[2]]))];
-            peer.read_exact(&mut line).unwrap();
-            let line = String::from_utf8(line).unwrap();
-            let done = line == "done";
-            heard.send((frame[0], line)).unwrap();
-            if done {
-                break;
-            }
-        }
-    });
-    let run = |words: &[&str]| {
-        let words = words.iter().copied().map(String::from).collect::<Vec<_>>();
-        let args = crate::run_job_core::runner_args(&window, "-", &words, None, None).unwrap();
-        let out = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c"])
-            .args(&args)
-            .output()
-            .expect("python3");
-        let line = hears.try_recv().ok().map(|(kind, line)| {
-            assert_eq!(kind, b'E');
-            line
-        });
-        (
-            out.status.code(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-            line,
-        )
-    };
-    let shell = |script: &str| run(&["/bin/sh", "-c", script]);
-    let said = |line: &str| Some(String::from(line));
-    let two = "Traceback\n  色がありません\n\n";
-    assert_eq!(
-        shell("printf 'Traceback\\n  色がありません\\n\\n' >&2; exit 3"),
-        (Some(3), two.into(), said("色がありません"))
-    );
-    // It ended well, or without a word: nothing is said.
-    assert_eq!(shell("echo late >&2"), (Some(0), "late\n".into(), None));
-    assert_eq!(shell("exit 3"), (Some(3), String::new(), None));
-    // A child that holds the output does not hold up the end.
-    let began = std::time::Instant::now();
-    assert_eq!(
-        shell("sleep 20 >/dev/null & echo gone >&2; exit 4").2,
-        said("gone")
-    );
-    assert!(began.elapsed().as_secs() < 15);
-    let long = shell("printf '%0300d' 7 >&2; exit 5");
-    assert_eq!((long.1.len(), long.2.unwrap().len()), (300, 120));
-    let (code, _, line) = run(&["/nowhere/at/all"]);
-    assert_eq!(code, Some(127));
-    assert!(line.unwrap().starts_with("/nowhere/at/all: "));
-    let mut last = std::os::unix::net::UnixStream::connect(&place).unwrap();
-    last.write_all(b"E\0\x04done").unwrap();
-    listens.join().unwrap();
-    let _ = std::fs::remove_file(&place);
 }
 
 #[test]
@@ -2124,7 +1768,7 @@ fn what_had_its_window_open_is_offered_again_after_a_restart() {
     assert_eq!(again.line, "pkg run files; open demo");
     assert_eq!(
         again.text,
-        "再起動の前に開いていた ファイル、Demo を、もう一度開けます"
+        "前回開いていた「ファイル」「Demo」を開き直せます"
     );
     assert_eq!(again.names, "ファイル、Demo");
     assert!(!again.whole, "one of them is not here, or not known yet");
@@ -2136,20 +1780,436 @@ fn what_had_its_window_open_is_offered_again_after_a_restart() {
     // Only what fits into one line is promised.
     let short = Reopen::new(&lines, programs.into_iter(), 20).unwrap();
     assert_eq!(short.line, "pkg run files");
-    assert!(short.text.contains("ファイル を"));
+    assert!(short.text.contains("「ファイル」を"));
     assert_eq!(Reopen::new(&lines[2..], programs.into_iter(), 160), None);
 }
 
-/// The runner's `keep` on real folders: what a person has written stays, with
-/// whichever version, and what the version before had can be had back.
 #[test]
-fn the_data_of_a_version_can_be_had_back_and_nothing_written_is_lost() {
-    let wrapper = runner_source();
-    let (_, rest) = wrapper.split_once("\ndef keep(").expect("keep");
-    let (keep, _) = rest.split_once("\ndata = \"\"\n").expect("its end");
-    let folder = std::env::temp_dir().join(format!("kept-{}", std::process::id()));
-    let script = format!(
-        r#"
+fn a_person_is_asked_only_when_there_are_other_data_to_open() {
+    let (text, offers) = data_words("=memo 1.0+2", "メモ").expect("words");
+    assert!(offers);
+    assert_eq!(
+        text,
+        "メモ 1.0+2 を開きました。前に 1.0+2 を使っていたときのデータにも戻せます"
+    );
+    for said in ["<memo 1.0", "?memo 1.0", "!memo No space left on device"] {
+        let (text, offers) = data_words(said, "メモ").expect("words");
+        assert!(!offers && text.contains("メモ"), "{text}");
+    }
+    for said in ["", "=", "=memo", "xmemo 1.0"] {
+        assert_eq!(data_words(said, "メモ"), None, "{said:?}");
+    }
+    assert_eq!(
+        old_data_line("pkg run memo a.txt").as_deref(),
+        Some("pkg run --old-data memo a.txt")
+    );
+    assert_eq!(old_data_line("run --window top"), None);
+}
+
+// ---- a program that asks for panels -----------------------------------------------
+
+#[test]
+fn a_program_that_asks_is_called_what_the_person_calls_it() {
+    let called = |line: &str| {
+        let words = split_words(line).expect("words");
+        crate::panel_ask_core::asker(&words[0], &words).to_string()
+    };
+    for (line, name) in [
+        ("/usr/local/bin/claude -p x", "claude"),
+        ("python3 /home/fixture/ask.py now", "ask.py"),
+        ("/usr/bin/python3.11 -I -B ask.py", "ask.py"),
+        // Which word is the script is not known here.
+        ("python3 -c print", "python3"),
+        ("bash", "bash"),
+        ("shfmt a.sh", "shfmt"),
+    ] {
+        assert_eq!(called(line), name, "{line}");
+    }
+}
+
+/// Tests that start programs of this Mac and talk to them. A check that runs
+/// without the rest of the machine (the isolated one of a proposed change)
+/// cannot run them, and leaves this module, by its name, for the owner's.
+mod outside_isolation {
+    use super::*;
+
+    /// The runner itself, started by a system that answers its limits as told:
+    /// what it says on its socket. The socket has no listener when it starts,
+    /// as when another program floods it.
+    #[test]
+    fn the_runner_starts_a_program_only_after_the_system_took_its_limits() {
+        use std::io::Read;
+        use std::os::unix::net::UnixListener;
+        let folder = std::env::temp_dir().join(format!("runner-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let (socket, ready) = (folder.join("s"), folder.join("r"));
+        let said = |answer: &str, words: &[&str]| {
+            let runner = runner_source().replace("ctypes.CDLL(None).syscall(*give)", answer);
+            let words: Vec<String> = words.iter().copied().map(String::from).collect();
+            let path = socket.to_str().expect("a path");
+            let args =
+                runner_args(&runner, path, &words, Some((24, 80)), Some("127")).expect("args");
+            drop(UnixListener::bind(&socket).expect("a socket nobody listens on"));
+            let mut child = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .expect("python3");
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let listener = UnixListener::bind(&ready).expect("a listener");
+            std::fs::rename(&ready, &socket).expect("the socket");
+            let mut text = Vec::new();
+            listener.set_nonblocking(true).expect("a wait with an end");
+            let mut peer = (0..500)
+                .find_map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    listener.accept().ok()
+                })
+                .expect("the runner tries again")
+                .0;
+            peer.set_nonblocking(false)
+                .expect("its words are waited for");
+            peer.read_to_end(&mut text).expect("what it says");
+            child.wait().expect("its end");
+            std::fs::remove_file(&socket).expect("the next socket");
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        let started = said("127", &["/bin/echo", "a b", "#1x1"]);
+        assert!(started.starts_with('P'), "{started:?}");
+        assert!(started.contains("a b #1x1\n"), "{started:?}");
+        assert!(started.ends_with("0 0"), "{started:?}");
+        // Not taken, or not all of it.
+        for answer in ["-1", "63"] {
+            let refused = said(answer, &["/bin/echo", "a b"]);
+            assert!(refused.starts_with('E'), "{refused:?}");
+            assert!(refused.contains("did not take"), "{refused:?}");
+            assert!(!refused.contains("a b"), "{refused:?}");
+        }
+        let _ = std::fs::remove_dir(&folder);
+    }
+
+    /// A line of the terminal's shell runs in the folder the terminal is in, and
+    /// the runner says where it left it.
+    #[test]
+    fn a_line_of_the_shell_moves_its_terminal() {
+        use std::io::Read;
+        use std::os::unix::net::UnixListener;
+        let place = std::env::temp_dir().join(format!("shell-line-{}", std::process::id()));
+        std::fs::create_dir_all(place.join("a b")).expect("a folder");
+        let place = place.canonicalize().expect("a folder");
+        let runner = runner_source();
+        let ran = |number: usize, folder: &str, line: &str| {
+            let socket = place.join(format!("s{number}"));
+            let listener = UnixListener::bind(&socket).expect("a socket");
+            let words = [
+                "/bin/bash",
+                "-c",
+                crate::shell_line::SCRIPT,
+                crate::shell_line::NAME,
+                line,
+            ]
+            .map(String::from);
+            let args = runner_args_in(
+                runner,
+                socket.to_str().expect("a path"),
+                &words,
+                None,
+                None,
+                Some(&format!("@{folder}")),
+            )
+            .expect("args");
+            let mut child = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .expect("python3");
+            let mut said = Vec::new();
+            let mut peer = listener.accept().expect("the runner").0;
+            peer.read_to_end(&mut said).expect("what it says");
+            child.wait().expect("its end");
+            let (mut left, mut code, mut out) = (String::new(), None, String::new());
+            let mut names = Vec::new();
+            Frames::new()
+                .feed(&said, |frame| match frame {
+                    Frame::Folder(folder) => left = folder.into(),
+                    Frame::Names(some) => names.extend(some.lines().map(String::from)),
+                    Frame::Ended { code: with, .. } => code = Some(with),
+                    Frame::Output(bytes) => out.push_str(&String::from_utf8_lossy(bytes)),
+                    Frame::Failed(why) => panic!("{why}"),
+                    _ => {}
+                })
+                .expect("frames");
+            (left, code, out, names)
+        };
+        let here = place.to_str().expect("a path");
+        let (left, code, _, names) = ran(0, here, "cd 'a b' && echo x > made*; false");
+        assert_eq!((left, code), (format!("{here}/a b"), Some(1)));
+        assert!(place.join("a b/made*").exists());
+        assert_eq!(names, ["made*"]);
+        let (_, _, _, names) = ran(3, here, "true");
+        assert!(names.contains(&"a b/".into()) && names.contains(&"a b/made*".into()));
+        let (left, code, out, _) = ran(1, &format!("{here}/a b"), "cat 'made*' | tr x y; exit 3");
+        assert_eq!((left, code), (format!("{here}/a b"), Some(3)));
+        assert!(out.ends_with("y\n"), "{out}");
+        let (left, code, out, _) = ran(4, here, "cd none; cd s0");
+        assert_eq!((left.as_str(), code), (here, Some(1)));
+        assert!(
+            out.contains("none: ありません") && out.contains("s0: フォルダーではありません"),
+            "{out}"
+        );
+        // A folder that is gone.
+        let (left, code, out, _) = ran(2, &format!("{here}/gone"), "true");
+        assert!(!left.contains("gone") && code == Some(0), "{left}");
+        assert!(out.contains("はもうありません"), "{out}");
+        let _ = std::fs::remove_dir_all(&place);
+    }
+
+    /// A request to end the runner ends its program too, one that does not listen
+    /// included. Left alone, `memo` kept running with nobody to answer for it.
+    #[test]
+    fn a_runner_that_is_asked_to_end_takes_its_program_with_it() {
+        use std::io::Read;
+        use std::os::unix::net::UnixListener;
+        use std::os::unix::process::ExitStatusExt;
+        let folder = std::env::temp_dir().join(format!("runner-end-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let runner = runner_source();
+        let deaf = "import signal, time; signal.signal(15, signal.SIG_IGN); \
+                print('up', flush=True); time.sleep(60)";
+        let listens = "import time; print('up', flush=True); time.sleep(60)";
+        for (name, program, code) in [("listens", listens, 143), ("deaf", deaf, 137)] {
+            let socket = folder.join(name);
+            let listener = UnixListener::bind(&socket).expect("a socket");
+            let words: Vec<String> = ["/usr/bin/env", "python3", "-c", program]
+                .map(String::from)
+                .into();
+            let path = socket.to_str().expect("a path");
+            let args = runner_args(runner, path, &words, None, None).expect("args");
+            let mut child = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .expect("python3");
+            let mut peer = listener.accept().expect("the runner").0;
+            peer.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+                .expect("a wait with an end");
+            let mut text = Vec::new();
+            while !text.ends_with(b"up\n") {
+                let mut byte = [0];
+                peer.read_exact(&mut byte).expect("the program is up");
+                text.push(byte[0]);
+            }
+            let started = String::from_utf8_lossy(&text[3..]).into_owned();
+            let digits: String = started.chars().take_while(char::is_ascii_digit).collect();
+            let program: i32 = digits.parse().expect("its pid");
+            let signal = |number: &str, pid: String| {
+                std::process::Command::new("/bin/kill")
+                    .args([number, &pid])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .expect("kill")
+                    .success()
+            };
+            assert!(signal("-TERM", child.id().to_string()));
+            peer.read_to_end(&mut text).expect("its last words");
+            let end = child.wait().expect("its end");
+            assert_eq!((end.code(), end.signal()), (Some(code), None), "{name}");
+            assert!(!signal("-0", program.to_string()), "{name} is still there");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The runner tells the system which folder is the program's own as
+    /// `abi::withheld` reads it, and on anything but the disk that there is none.
+    #[test]
+    fn the_runner_names_the_folder_of_its_own_as_the_system_reads_it() {
+        use abi::withheld;
+        let wrapper = include_str!("../../src/runtime/run_job_wrapper.py");
+        let (_, rest) = wrapper.split_once("    bits = int(bits)\n").expect("bits");
+        let (made, _) = rest.split_once("    give = ").expect("give");
+        let script = format!(
+            "import sys\n\
+         class os:\n    environ = {{}}\n    makedirs = lambda path, exist_ok: None\n\
+         \x20   stat = lambda path: type('S', (), dict(st_ino=ino))\n\
+         for ino in map(int, sys.argv[1:]):\n    os.environ.clear(); bits, name = 115, 'memo'\n\
+         {made}    print(bits, os.environ.get('HOME'))\n"
+        );
+        let last = 2_704_155u64;
+        let numbers = [2, 3, 4, 77, 4_096, 65_535, 1_000_003, last];
+        let on_disk = |number: u64| (1u64 << 48 | number).to_string();
+        let mut asked: Vec<String> = numbers.iter().map(|&n| on_disk(n)).collect();
+        // Past what the bits can tell; and a machine without the disk.
+        asked.extend([on_disk(last + 1), String::from("77")]);
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-S", "-c", &script])
+            .args(&asked)
+            .output()
+            .expect("python3");
+        let text = String::from_utf8(out.stdout).expect("text");
+        let mut lines = text.lines();
+        for number in numbers {
+            let own = withheld::own(number).expect("a number the bits can tell");
+            assert_eq!(
+                lines.next(),
+                Some(format!("{} /home/.apps/memo", 115 | own).as_str()),
+                "{number}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let none = format!("{} None", 115 | withheld::OWN);
+        assert_eq!(lines.collect::<Vec<_>>(), [none.as_str(), &none]);
+    }
+
+    /// A program with a window of its own gives up as much as one in a terminal
+    /// before it starts, and its end is told as it was.
+    #[test]
+    fn a_program_with_a_window_gives_up_the_same_before_it_starts() {
+        let runner = include_str!("../../src/runtime/run_job_wrapper.py");
+        let window = crate::run_job_core::window_wrapper(runner).expect("the part that gives up");
+        let run = |answer: &str, words: &[&str]| {
+            // The call of the system, answered here with what it was given.
+            let script = window.replace(
+                "ctypes.CDLL(None).syscall(*give)",
+                &format!("(print([n.value for n in give], flush=True), {answer})[1]"),
+            );
+            assert_ne!(script, window);
+            let args = crate::run_job_core::runner_args(
+                &script,
+                "-",
+                &words.iter().copied().map(String::from).collect::<Vec<_>>(),
+                None,
+                Some("127"),
+            )
+            .expect("arguments");
+            let out = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .args(&args)
+                .output()
+                .expect("python3");
+            (
+                out.status.code(),
+                String::from_utf8(out.stdout).expect("text"),
+            )
+        };
+        let given = "[674, 25, 127, 0, 0, 0, 0]\n";
+        let echo = ["/bin/echo", "a b", ""];
+        assert_eq!(run("127", &echo), (Some(0), format!("{given}a b \n")));
+        let ends = |how: &str| run("127", &["/bin/sh", "-c", how]).0;
+        assert_eq!((ends("exit 3"), ends("kill -9 $$")), (Some(3), Some(137)));
+        // Not taken, or not all of it: it does not start.
+        assert_eq!(run("-1", &echo), (Some(1), String::from(given)));
+        assert_eq!(run("63", &echo), (Some(1), String::from(given)));
+    }
+
+    /// The programs of the shelf keep the time of the desktop's clock: with the
+    /// time of UTC a calendar in Japan showed the day before until nine o'clock.
+    #[test]
+    fn a_program_can_keep_the_time_of_the_desktop_s_clock() {
+        for (ahead, env, midnight) in [
+            (540, "TZ=<+09>-09:00", "1 09:00"),
+            (0, "TZ=<+00>-00:00", "1 00:00"),
+            (345, "TZ=<+05>-05:45", "1 05:45"),
+            (-210, "TZ=<-03>+03:30", "31 20:30"),
+            (-15, "TZ=<+00>+00:15", "31 23:45"),
+        ] {
+            assert_eq!(crate::run_job_core::zone_env(ahead), env);
+            let out = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .arg("import time; print(time.strftime('%-d %H:%M', time.localtime(0)))")
+                .env("TZ", env.strip_prefix("TZ=").unwrap())
+                .output()
+                .expect("python3");
+            assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), midnight);
+        }
+    }
+
+    /// The desktop gets the last line a program wrote of errors, only of one that
+    /// fell; the rest goes to the console as it did.
+    #[test]
+    fn a_program_with_a_window_that_fell_says_its_last_words() {
+        use std::io::{Read as _, Write as _};
+        let runner = include_str!("../../src/runtime/run_job_wrapper.py");
+        let window = crate::run_job_core::window_wrapper(runner).expect("the part that gives up");
+        let place = std::env::temp_dir().join(format!("kagi-fall-{}", std::process::id()));
+        let _ = std::fs::remove_file(&place);
+        let desk = std::os::unix::net::UnixListener::bind(&place).expect("a socket");
+        let socket = libos_common::app_net_grant::dawn_run::SOCKET;
+        assert_eq!(window.matches(socket).count(), 1);
+        let window = window.replace(socket, place.to_str().unwrap());
+        let (heard, hears) = std::sync::mpsc::channel();
+        let listens = std::thread::spawn(move || {
+            for peer in desk.incoming() {
+                let (mut peer, mut frame) = (peer.unwrap(), [0; 3]);
+                peer.read_exact(&mut frame).unwrap();
+                let mut line = vec![0; usize::from(u16::from_be_bytes([frame[1], frame[2]]))];
+                peer.read_exact(&mut line).unwrap();
+                let line = String::from_utf8(line).unwrap();
+                let done = line == "done";
+                heard.send((frame[0], line)).unwrap();
+                if done {
+                    break;
+                }
+            }
+        });
+        let run = |words: &[&str]| {
+            let words = words.iter().copied().map(String::from).collect::<Vec<_>>();
+            let args = crate::run_job_core::runner_args(&window, "-", &words, None, None).unwrap();
+            let out = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c"])
+                .args(&args)
+                .output()
+                .expect("python3");
+            let line = hears.try_recv().ok().map(|(kind, line)| {
+                assert_eq!(kind, b'E');
+                line
+            });
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+                line,
+            )
+        };
+        let shell = |script: &str| run(&["/bin/sh", "-c", script]);
+        let said = |line: &str| Some(String::from(line));
+        let two = "Traceback\n  色がありません\n\n";
+        assert_eq!(
+            shell("printf 'Traceback\\n  色がありません\\n\\n' >&2; exit 3"),
+            (Some(3), two.into(), said("色がありません"))
+        );
+        // It ended well, or without a word: nothing is said.
+        assert_eq!(shell("echo late >&2"), (Some(0), "late\n".into(), None));
+        assert_eq!(shell("exit 3"), (Some(3), String::new(), None));
+        // A child that holds the output does not hold up the end.
+        let began = std::time::Instant::now();
+        assert_eq!(
+            shell("sleep 20 >/dev/null & echo gone >&2; exit 4").2,
+            said("gone")
+        );
+        assert!(began.elapsed().as_secs() < 15);
+        let long = shell("printf '%0300d' 7 >&2; exit 5");
+        assert_eq!((long.1.len(), long.2.unwrap().len()), (300, 120));
+        let (code, _, line) = run(&["/nowhere/at/all"]);
+        assert_eq!(code, Some(127));
+        assert!(line.unwrap().starts_with("/nowhere/at/all: "));
+        let mut last = std::os::unix::net::UnixStream::connect(&place).unwrap();
+        last.write_all(b"E\0\x04done").unwrap();
+        listens.join().unwrap();
+        let _ = std::fs::remove_file(&place);
+    }
+
+    /// The runner's `keep` on real folders: what a person has written stays, with
+    /// whichever version, and what the version before had can be had back.
+    #[test]
+    fn the_data_of_a_version_can_be_had_back_and_nothing_written_is_lost() {
+        let wrapper = runner_source();
+        let (_, rest) = wrapper.split_once("\ndef keep(").expect("keep");
+        let (keep, _) = rest.split_once("\ndata = \"\"\n").expect("its end");
+        let folder = std::env::temp_dir().join(format!("kept-{}", std::process::id()));
+        let script = format!(
+            r#"
 import os, shutil, sys
 def keep({keep}
 F = sys.argv[1] + "/"
@@ -2200,214 +2260,172 @@ def refuse(*_, **__):
 shutil.copystat = refuse
 print(keep("memo", "2", False, F))
 "#
-    );
-    std::fs::create_dir_all(&folder).expect("a folder");
-    let out = std::process::Command::new("python3")
-        .args(["-I", "-S", "-c", &script])
-        .arg(&folder)
-        .output()
-        .expect("python3");
-    let _ = std::fs::remove_dir_all(&folder);
-    let text = String::from_utf8(out.stdout).expect("text");
-    let expected = [
-        "|",
-        "|one",
-        "|one",
-        // Gone back to, with what the later one left; then with its own.
-        "=memo 1.0|new+two",
-        "<memo 1.0|one",
-        "<memo 1.0|new+two",
-        "<memo 1.0|one",
-        "=memo 1.1|one",
-        "|one",
-        "?memo 9|one",
-        "|two",
-        "one two",
-        "|two",
-        "one two",
-        "|one",
-        "two two",
-        "!memo 2 files, 34603011 bytes",
-        "['note'] ''",
-        "!memo [Errno 38] Function not implemented",
-    ];
-    assert_eq!(
-        text.lines().collect::<Vec<_>>(),
-        expected,
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-#[test]
-fn a_person_is_asked_only_when_there_are_other_data_to_open() {
-    let (text, offers) = data_words("=memo 1.0+2", "メモ").expect("words");
-    assert!(offers);
-    assert_eq!(
-        text,
-        "メモ 1.0+2 を開きました。前に 1.0+2 を使っていたときのデータにも戻せます"
-    );
-    for said in ["<memo 1.0", "?memo 1.0", "!memo No space left on device"] {
-        let (text, offers) = data_words(said, "メモ").expect("words");
-        assert!(!offers && text.contains("メモ"), "{text}");
+        );
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-S", "-c", &script])
+            .arg(&folder)
+            .output()
+            .expect("python3");
+        let _ = std::fs::remove_dir_all(&folder);
+        let text = String::from_utf8(out.stdout).expect("text");
+        let expected = [
+            "|",
+            "|one",
+            "|one",
+            // Gone back to, with what the later one left; then with its own.
+            "=memo 1.0|new+two",
+            "<memo 1.0|one",
+            "<memo 1.0|new+two",
+            "<memo 1.0|one",
+            "=memo 1.1|one",
+            "|one",
+            "?memo 9|one",
+            "|two",
+            "one two",
+            "|two",
+            "one two",
+            "|one",
+            "two two",
+            "!memo 2 files, 34603011 bytes",
+            "['note'] ''",
+            "!memo [Errno 38] Function not implemented",
+        ];
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            expected,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
-    for said in ["", "=", "=memo", "xmemo 1.0"] {
-        assert_eq!(data_words(said, "メモ"), None, "{said:?}");
-    }
-    assert_eq!(
-        old_data_line("pkg run memo a.txt").as_deref(),
-        Some("pkg run --old-data memo a.txt")
-    );
-    assert_eq!(old_data_line("run --window top"), None);
-}
 
-// ---- a program that asks for panels -----------------------------------------------
-
-/// The runner itself, on this host: it puts the tool where the program finds
-/// it, loses nothing that was typed meanwhile, and says whose a process is.
-#[test]
-fn the_runner_gives_the_tool_and_says_whose_a_process_is() {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixListener;
-    let folder = std::env::temp_dir().join(format!("asks-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    let (socket, tool) = (folder.join("s"), folder.join("tool"));
-    let listener = UnixListener::bind(&socket).expect("a socket");
-    // This host has no /proc: what the program starts is the guest's to show.
-    let runner = runner_source()
-        .replace("/usr/bin/kagiroi-panel", tool.to_str().expect("a path"))
-        .replace("*family(p.pid)", "-1");
-    assert!(runner.contains("[p.pid, -1]"));
-    let line = format!("cat '{}'; read a; echo \"got $a\"; read b", tool.display());
-    let words = ["/bin/sh", "-c", &line].map(String::from);
-    let path = socket.to_str().expect("a path");
-    let mut args = runner_args(&runner, path, &words, None, None).expect("args");
-    lets_ask(&mut args);
-    let mut child = std::process::Command::new("python3")
-        .args(["-I", "-S", "-B", "-c"])
-        .args(&args)
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        .expect("python3");
-    let mut peer = listener.accept().expect("the runner").0;
-    let mut typed = Typed::new();
-    typed.tool("TOOL\n");
-    assert!(typed.input(b"typed\n"));
-    typed.flush(|bytes| peer.write(bytes)).expect("sent");
-    let (mut all, mut seen, mut pid) = (Frames::new(), String::new(), 0);
-    let mut buf = [0u8; 512];
-    while let n @ 1.. = peer.read(&mut buf).expect("its words") {
-        let before = seen.len();
-        all.feed(&buf[..n], |frame| match frame {
-            Frame::Started(it) => pid = it,
-            Frame::Output(out) => seen += &String::from_utf8_lossy(out),
-            Frame::Whose { pid: of, own } => seen += &format!("{} {own}\n", of == pid),
-            Frame::Ended { code, .. } => seen += &format!("end {code}\n"),
-            other => panic!("{other:?}"),
-        })
-        .expect("frames");
-        if !seen[..before].contains("got") && seen.contains("got typed\n") {
-            typed.whose(pid);
-            typed.whose(1);
-            typed.end();
-            typed.flush(|bytes| peer.write(bytes)).expect("sent");
-        }
-    }
-    child.wait().expect("its end");
-    let _ = std::fs::remove_dir_all(&folder);
-    assert_eq!(seen, "TOOL\ngot typed\ntrue true\nfalse false\nend 1\n");
-}
-
-/// The tool of the guest and the desktop's side of it, over a real socket.
-#[test]
-fn the_tool_carries_a_request_and_brings_the_answer() {
-    use crate::panel_ask_core::{Heard, Talk, Went};
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixListener;
-    let folder = std::env::temp_dir().join(format!("tool-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    let (socket, file) = (folder.join("s"), folder.join("calc.wasm"));
-    std::fs::write(&file, b"\0asm\x01\0\0\0").expect("a file");
-    let listener = UnixListener::bind(&socket).expect("a socket");
-    let tool = include_str!("../../src/runtime/panel_tool.py")
-        .replace("/run/user/0/kagi-run", socket.to_str().expect("a path"));
-    let file = file.to_str().expect("a path");
-    // What the tool is told to do, whether it is let in, and how it ends.
-    let ran = |words: &[&str], stranger: bool| {
-        let child = std::process::Command::new("python3")
-            .args(["-ISB", "-c", &tool])
-            .args(words)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+    /// The runner itself, on this host: it puts the tool where the program finds
+    /// it, loses nothing that was typed meanwhile, and says whose a process is.
+    #[test]
+    fn the_runner_gives_the_tool_and_says_whose_a_process_is() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        let folder = std::env::temp_dir().join(format!("asks-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let (socket, tool) = (folder.join("s"), folder.join("tool"));
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        // This host has no /proc: what the program starts is the guest's to show.
+        let runner = runner_source()
+            .replace("/usr/bin/kagiroi-panel", tool.to_str().expect("a path"))
+            .replace("*family(p.pid)", "-1");
+        assert!(runner.contains("[p.pid, -1]"));
+        let line = format!("cat '{}'; read a; echo \"got $a\"; read b", tool.display());
+        let words = ["/bin/sh", "-c", &line].map(String::from);
+        let path = socket.to_str().expect("a path");
+        let mut args = runner_args(&runner, path, &words, None, None).expect("args");
+        lets_ask(&mut args);
+        let mut child = std::process::Command::new("python3")
+            .args(["-I", "-S", "-B", "-c"])
+            .args(&args)
+            .stdin(std::process::Stdio::null())
             .spawn()
             .expect("python3");
-        let mut peer = listener.accept().expect("the tool").0;
-        let (mut talk, mut heard) = (Talk::new((40, 8)), String::new());
-        if stranger {
-            talk.answer(Went::Stranger, "だめ");
-        } else {
-            talk.go_on();
-        }
-        while !talk.is_over() {
-            // One byte at a time, as a slow connection gives it.
-            assert!(talk.flush(|bytes| peer.write(&bytes[..1])));
-            let mut byte = [0];
-            if talk.wants() == 0 || peer.read(&mut byte).expect("a byte") == 0 {
-                continue;
+        let mut peer = listener.accept().expect("the runner").0;
+        let mut typed = Typed::new();
+        typed.tool("TOOL\n");
+        assert!(typed.input(b"typed\n"));
+        typed.flush(|bytes| peer.write(bytes)).expect("sent");
+        let (mut all, mut seen, mut pid) = (Frames::new(), String::new(), 0);
+        let mut buf = [0u8; 512];
+        while let n @ 1.. = peer.read(&mut buf).expect("its words") {
+            let before = seen.len();
+            all.feed(&buf[..n], |frame| match frame {
+                Frame::Started(it) => pid = it,
+                Frame::Output(out) => seen += &String::from_utf8_lossy(out),
+                Frame::Whose { pid: of, own } => seen += &format!("{} {own}\n", of == pid),
+                Frame::Ended { code, .. } => seen += &format!("end {code}\n"),
+                other => panic!("{other:?}"),
+            })
+            .expect("frames");
+            if !seen[..before].contains("got") && seen.contains("got typed\n") {
+                typed.whose(pid);
+                typed.whose(1);
+                typed.end();
+                typed.flush(|bytes| peer.write(bytes)).expect("sent");
             }
-            match talk.feed(&byte) {
-                Ok(None) => {}
-                Ok(Some(Heard::Asks(b't'))) => talk.go_on(),
-                Ok(Some(Heard::Asks(_))) => talk.answer(Went::Done, "一覧"),
-                Ok(Some(Heard::Whole)) => {
-                    heard = format!("{:?}", talk.panel().expect("a panel"));
-                    talk.answer(Went::Wait, "あとで");
-                }
-                Err(why) => talk.answer(Went::Refused, why),
-            }
         }
-        drop(peer);
-        let out = child.wait_with_output().expect("its end");
-        let said = [out.stdout, out.stderr].concat();
-        (
-            out.status.code(),
-            String::from_utf8_lossy(&said).into_owned(),
-            heard,
-        )
-    };
-    let nothing = String::new();
-    let end = |code, said: &str| (Some(code), format!("{said}\n"), nothing.clone());
-    assert_eq!(ran(&["sources"], false), end(0, "一覧"));
-    assert_eq!(ran(&["sources"], true), end(77, "だめ"));
-    let (code, said, heard) = ran(&["try", "a", "題 | X: fps", "--program", file], false);
-    assert_eq!((code, said.as_str()), (Some(75), "あとで\n"));
-    assert_eq!(
-        heard,
-        format!("{:?}", ("a", "題 | X: fps", b"\0asm\x01\0\0\0"))
-    );
-    // More than a request may take is refused before any of it is read.
-    assert_eq!(
-        ran(&["try", "a", &"x".repeat(40)], false),
-        end(1, "定義が長すぎます")
-    );
-    let _ = std::fs::remove_dir_all(&folder);
-}
+        child.wait().expect("its end");
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(seen, "TOOL\ngot typed\ntrue true\nfalse false\nend 1\n");
+    }
 
-#[test]
-fn a_program_that_asks_is_called_what_the_person_calls_it() {
-    let called = |line: &str| {
-        let words = split_words(line).expect("words");
-        crate::panel_ask_core::asker(&words[0], &words).to_string()
-    };
-    for (line, name) in [
-        ("/usr/local/bin/claude -p x", "claude"),
-        ("python3 /home/fixture/ask.py now", "ask.py"),
-        ("/usr/bin/python3.11 -I -B ask.py", "ask.py"),
-        // Which word is the script is not known here.
-        ("python3 -c print", "python3"),
-        ("bash", "bash"),
-        ("shfmt a.sh", "shfmt"),
-    ] {
-        assert_eq!(called(line), name, "{line}");
+    /// The tool of the guest and the desktop's side of it, over a real socket.
+    #[test]
+    fn the_tool_carries_a_request_and_brings_the_answer() {
+        use crate::panel_ask_core::{Heard, Talk, Went};
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        let folder = std::env::temp_dir().join(format!("tool-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let (socket, file) = (folder.join("s"), folder.join("calc.wasm"));
+        std::fs::write(&file, b"\0asm\x01\0\0\0").expect("a file");
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        let tool = include_str!("../../src/runtime/panel_tool.py")
+            .replace("/run/user/0/kagi-run", socket.to_str().expect("a path"));
+        let file = file.to_str().expect("a path");
+        // What the tool is told to do, whether it is let in, and how it ends.
+        let ran = |words: &[&str], stranger: bool| {
+            let child = std::process::Command::new("python3")
+                .args(["-ISB", "-c", &tool])
+                .args(words)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("python3");
+            let mut peer = listener.accept().expect("the tool").0;
+            let (mut talk, mut heard) = (Talk::new((40, 8)), String::new());
+            if stranger {
+                talk.answer(Went::Stranger, "だめ");
+            } else {
+                talk.go_on();
+            }
+            while !talk.is_over() {
+                // One byte at a time, as a slow connection gives it.
+                assert!(talk.flush(|bytes| peer.write(&bytes[..1])));
+                let mut byte = [0];
+                if talk.wants() == 0 || peer.read(&mut byte).expect("a byte") == 0 {
+                    continue;
+                }
+                match talk.feed(&byte) {
+                    Ok(None) => {}
+                    Ok(Some(Heard::Asks(b't'))) => talk.go_on(),
+                    Ok(Some(Heard::Asks(_))) => talk.answer(Went::Done, "一覧"),
+                    Ok(Some(Heard::Whole)) => {
+                        heard = format!("{:?}", talk.panel().expect("a panel"));
+                        talk.answer(Went::Wait, "あとで");
+                    }
+                    Err(why) => talk.answer(Went::Refused, why),
+                }
+            }
+            drop(peer);
+            let out = child.wait_with_output().expect("its end");
+            let said = [out.stdout, out.stderr].concat();
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&said).into_owned(),
+                heard,
+            )
+        };
+        let nothing = String::new();
+        let end = |code, said: &str| (Some(code), format!("{said}\n"), nothing.clone());
+        assert_eq!(ran(&["sources"], false), end(0, "一覧"));
+        assert_eq!(ran(&["sources"], true), end(77, "だめ"));
+        let (code, said, heard) = ran(&["try", "a", "題 | X: fps", "--program", file], false);
+        assert_eq!((code, said.as_str()), (Some(75), "あとで\n"));
+        assert_eq!(
+            heard,
+            format!("{:?}", ("a", "題 | X: fps", b"\0asm\x01\0\0\0"))
+        );
+        // More than a request may take is refused before any of it is read.
+        assert_eq!(
+            ran(&["try", "a", &"x".repeat(40)], false),
+            end(1, "定義が長すぎます")
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

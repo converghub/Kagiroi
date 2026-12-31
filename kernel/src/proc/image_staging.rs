@@ -327,6 +327,41 @@ impl<S, B: Copy + Eq> OwnImageTableV1<S, B> {
         Self::hold(entry)
     }
 
+    /// Whether `owner` holds a finished image of its own building that
+    /// `serves` the process another thread goes on as.
+    pub(crate) fn inheritable(
+        &self,
+        owner: u32,
+        serves: impl Fn(&S) -> bool,
+    ) -> Result<(), OwnImageErrorV1> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| e.owner == owner && e.finished.is_some())
+            .ok_or(OwnImageErrorV1::State)?;
+        // A server built and endorsed its image for one waiting thread.
+        if entry.builder != BuilderV1::Owner
+            || entry.operating
+            || entry.discard
+            || !entry.stage.as_ref().is_some_and(serves)
+        {
+            return Err(OwnImageErrorV1::Busy);
+        }
+        Ok(())
+    }
+
+    /// `successor` owns `owner`'s finished image from here.
+    pub(crate) fn succeed(
+        &mut self,
+        owner: u32,
+        successor: u32,
+        serves: impl Fn(&S) -> bool,
+    ) -> Result<(), OwnImageErrorV1> {
+        self.inheritable(owner, serves)?;
+        self.entry_of(owner).ok_or(OwnImageErrorV1::NoImage)?.owner = successor;
+        Ok(())
+    }
+
     /// The operation is over; `finished` is what FINISH set (None keeps).
     pub(crate) fn put_back(
         &mut self,
@@ -655,6 +690,39 @@ mod tests {
         assert_eq!(t.remove_owner(11), Ok(Some(110)));
         assert!(!t.owns(11));
         t.reserve(10, 12, BuilderV1::Owner, None).unwrap();
+    }
+
+    #[test]
+    fn a_finished_image_passes_once_to_the_thread_it_was_built_for() {
+        let mut t = table();
+        begun(&mut t, 10, 11, BuilderV1::Owner);
+        let for_ten = |stage: &u32| *stage == 110;
+        assert_eq!(t.succeed(11, 10, for_ten), Err(OwnImageErrorV1::State));
+        finish(&mut t, 11, BuilderV1::Owner, 0);
+        assert_eq!(t.succeed(11, 10, |_| false), Err(OwnImageErrorV1::Busy));
+        assert_eq!(t.succeed(12, 10, for_ten), Err(OwnImageErrorV1::State));
+        let op = t.take_swap(11).unwrap();
+        assert_eq!(t.inheritable(11, for_ten), Err(OwnImageErrorV1::Busy));
+        assert!(matches!(t.put_back(op, None), OwnReturnV1::Kept));
+        assert_eq!(t.inheritable(11, for_ten), Ok(()));
+        assert_eq!(t.succeed(11, 10, for_ten), Ok(()));
+        // The thread that built it ends without discarding it.
+        assert_eq!(t.remove_owner(11), Err(OwnImageErrorV1::NoImage));
+        assert!(t.owns(10));
+        assert_eq!(t.take_swap(10).unwrap().stage, 110);
+    }
+
+    #[test]
+    fn a_server_builds_for_one_thread_and_no_other_takes_its_image() {
+        let mut t = table();
+        let ticket = begun(&mut t, 20, 21, BuilderV1::Server);
+        t.ring_server(21, ticket, BUILD_ORIGIN, || Ok(()))
+            .unwrap()
+            .unwrap();
+        t.claim_server(21, ticket, BUILD_ORIGIN).unwrap();
+        finish(&mut t, 21, BuilderV1::Server, ticket);
+        assert_eq!(t.succeed(21, 20, |_| true), Err(OwnImageErrorV1::Busy));
+        assert!(t.owns(21));
     }
 
     #[test]

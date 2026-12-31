@@ -142,7 +142,8 @@ v4の正式割当と、既存試験2か所（`apps/codex_app_server/tests/host_a
 | `resident_operation_started` | 実行所有者が開始を確認した: operation_id, run識別, 予約 |
 | `resident_operation_finished` | 結果: operation_id, outcome（succeeded/failed/cancelled/expired/unknown）, effect（none/committed/partial/unknown）, reclaim（pending/done/failed）, 型付きの結果, 結果の成果物参照 |
 | `resident_candidate_fixed` | 検証用の候補固定: fix_id, workspace_revision, manifestとdiffのsha256, 検証プロファイル, verifier（判定する側: `kagiroi_development_cycle` は `base_xtask.<commit>`、`rust_cargo_test` は `kagiroi_task_runtime.rust_cargo_test.v1`）, verification_id |
-| `resident_verification_finished` | 固定候補の検証結果: verification_id, fix_id, passed, outcome（`completed` / `failed` / `cancelled` / `unknown` / `evaluator_changed` / `cancelled_generation_end`）, 証拠参照 |
+| `resident_verification_finished` | 固定候補の検証結果: verification_id, fix_id, passed, outcome（`completed` / `failed` / `cancelled` / `unknown` / `evaluator_changed` / `boot_check_remaining` / `boot_inconclusive` / `cancelled_generation_end`）, 証拠参照 |
+| `resident_boot_check_progressed` | 所有者が許可した、隔離の外での検査の段階: fix_id, verification_id, run（その固定候補の何回目か）, stage（granted/started/stop_requested/stopped）, 理由コード（stopped）, 所有者本人確認の記録（granted） |
 | `resident_handoff_progressed` | 引継ぎの段階: handoff_id, from/to subject, stage（closing/old_writer_stopped/candidate_fixed/activated/aborted）, 引継ぎ記録の成果物参照 |
 | `resident_review_withdrawn` | 所有者がレビュー依頼を取り下げ、Readyへ戻した |
 | `resident_task_expired` | 期限切れ。以後新しい作用を受け付けない |
@@ -177,13 +178,13 @@ v4の正式割当と、既存試験2か所（`apps/codex_app_server/tests/host_a
 
 | 操作 | input | 記録 | 制約 |
 |---|---|---|---|
-| `describe` | `{}` | しない | 公開情報（契約版・実行方式・世代）と、参加後だけの能力を分ける |
+| `describe` | `{}` | しない | 公開情報（契約版・実行方式・世代）と、参加後だけの能力を分ける。参加者には、所有者の依頼（`participant.task.intent`、作成時の `intent` のまま）も返す。依頼は権限の根拠にならず、範囲は `path_scope` と許可だけで決まる |
 | `observe` | `{"view": "task"\|"operation"\|"events", "operation_id"?, "after"?, "limit"?}` | しない | 主体の参加と出力上限を照合 |
 | `read` | `{"workspace": "base"\|"candidate"\|"artifact", "path"?, "artifact"?, "offset": 0, "max_bytes": ≤262144, "list": false}` | しない | `read_scope` 内。省略時は範囲と続きの取得方法を返す |
 | `write` | `{"workspace": "candidate", "path", "content_utf8"\|"content_artifact"\|"delete": true}` | する | `path_scope` 内の通常ファイル。本文と成果物参照は排他。現在の書き込み担当・世代・期待版を照合 |
 | `execute` | `{"profile": "rust_cargo_test", "max_wall_time_ms"}` | する | `execute_profiles` にあるときだけ。基底ツリー全体に候補を重ねた複製で動く（`base_tree_visible_to_execute`、4章）。隔離・子処理追跡・取消・予約を持つ |
 | `validate` | `{}` | する | 期待版の候補を固定し、Taskの `profile` で検証する |
-| `interact` | `{"panel": "progress", "action": "message", "text"}` | する | 定義済みの共有パネルだけ。初期は進捗メッセージ（2 KiB）だけ |
+| `interact` | `{"panel": "progress", "action": "message", "text"}` または `{"panel": "next_work", "action": "propose", "text", "path_scope"}` | する | 定義済みの共有パネルだけ。進捗メッセージと、次の仕事の提案（どちらも本文2 KiBまで）。提案は所有者に見せる文で、作成v4の `path_scope` と同じ形の場所（1〜32件）を持つ。Taskは作らず、許可も増やさず、場所の有無も答えない。作るかどうかは所有者が画面で決める |
 | `handoff` | `{"to_subject": "subj-...", "summary_utf8", "open_items": [...]}` | する | 同じTaskへの参加許可がある相手だけ。11章の手順 |
 | `cancel` | `{"operation_id": "rop-..."}` | する | 自分が取消できる操作。受付と実停止を分ける |
 | `leave` | `{}` | する | 自分の参加を終える。新規操作を失効し、残存処理を確認 |
@@ -205,7 +206,8 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 - 候補は「`source.commit` の基底ツリー」と、Taskの成果物として保存する manifest（`kagiroi.resident.candidate_manifest.v1`: task_id, base_commit, revision, parent_revision, 変更したパスごとの put（blob, sha256, bytes, mode `100644`/`100755`）または delete、パス順）の組で表す。永続の作業コピーは持たない。manifest は内容の名前 `cand-r<revision>-<sha256>.json`、本文は内容アドレスの blob `cand-blob-<sha256>` に置き、どちらも別名で書いてから置き換えなしで公開する。公開済みの名前は置き換えも削除もしない。どの記録も参照しない候補の成果物は、書込みの動かない再起動時の回復で回収する（Taskごとに合計256 MiBまで）。
 - `write` の受付記録は本文を持たず、保存した blob を `content_blob` で指す。保存の成功は、受付時の版・担当・世代を保ったまま次の版の manifest を名前で指す復元点（`resident_operation_finished` の `saved`）を記録した後にだけ返す。
 - `resident_operation_finished.result` は型付きで、`saved {revision, manifest}`（write）、`executed {workspace_revision, run_outcome, exit_code, wall_time_ms, stop, cause}`（execute。run_outcome が準備の段階（`dependencies_unavailable` など）や監督の誤りのとき、cause はその下の誤りの固定コード（`dependency_reference_index_invalid` など）で、誤りの文字列やパスは入れない）、`validated {fix_id, verification_id, workspace_revision, passed, outcome, wall_time_ms}`（validate）、`handed_off {handoff_id, to_subject, writer_epoch}`（handoff）、`message_posted`、`left`、`cancel`、`closed {reason}`（ランタイムが固定コードで閉じた）、`resolved {resolved_by, resolved_at_unix_ms}`（所有者が結果不明を解決した、7.3）のいずれか。`stop` は停止要求（`requested_by`: cancel_requested / task_cancelled / task_expired / grant_expired / resident_left / grant_revoked / writer_changed / handoff_closing / server_shutdown / deadline）と停止確認（`stopped` は5秒以内に子処理の木の終了を確認、`stop_unconfirmed` は確認できず結果は `unknown`）を分けて持つ。
-- 実行時間: execute・validate の許容時間は開始時（`resident_operation_started.reservation.wall_time_ms`）に予約し、`external.usage.reserved_ms` に積む。終了時に予約を外し、実際に使った時間を `usage.wall_time_ms` に加える。結果が不明なら許容時間の全額を使ったものとする。受付時には前払いしない。execute の許容時間は要求・残り予算・受付期限・Taskの期限・その主体の付与期限の最小で、付与期限で止まった実行は `grant_expired` で記録する。
+- 実行時間: execute・validate の許容時間は開始時（`resident_operation_started.reservation.wall_time_ms`）に予約し、`external.usage.reserved_ms` に積む。終了時に予約を外し、実際に使った時間を `usage.wall_time_ms` に加える。結果が不明なら許容時間の全額を使ったものとする。受付時には前払いしない。execute の許容時間は要求・残り予算・受付期限・Taskの期限・その主体の付与期限の最小で、付与期限で止まった実行は `grant_expired` で記録する。validate の許容時間はプロファイルの上限・残り予算・受付期限・Taskの期限の最小。
+- 受付期限（`resident_operation_accepted` の期限）: dispatcher が実行する操作（execute・validate・相談）は、受付から「待ち時間 3,600,000 ms ＋ その操作の予算（10章。validate はプロファイルの上限）」まで。それ以外の操作は、受付からその操作の予算まで。実行の時間は開始から数えるので、ほかのTaskの実行を待っても、待ち時間の内なら使える時間は減らない。期限までに始まらなかった操作は開始せず、`deadline_passed_before_start` で閉じる。記録済みの期限は、待ち時間を分ける前の記録も含めて、書かれた時刻のまま扱う。
 - 開始時の再照合: 受付後に変わっていれば開始しない（`closed` の固定コードで閉じる）条件は、Taskの状態、主体の参加と接続、**その主体自身の**許可の変更（他の住人の参加許可や変更では止まらない）、書き込み担当と writer_epoch（担当に結び付く操作）、期待版（write・validate・handoff）、結果不明の有無、各期限。
 
 ### 6.1.2 validate（候補の固定と検証）
@@ -216,6 +218,19 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 - 1回の検証のstep数は `budget.max_steps` を1回ごとに数え（Task全体で累積しない）、時間はTaskの実行予算から差し引く。検証はTaskのものとして動き続け、担当交代・退出・引継ぎでは止まらない。止めるのはTaskの終了・期限、その操作の取消、サーバーの停止だけ。
 - 判定は候補の外にある（A25）。`kagiroi_development_cycle` は基準コミットのxtaskで判定する。候補が判定側の入力（`xtask/**`, `crates/autogenesis_core/**`, `crates/kagiroi_controller_checks/**`, `crates/kagiroi_gate_plan_report/**`, `crates/kagiroi_task_runtime/**`, `crates/kagiroi_host_admission/**`, `tools/kagiroi_dev_controller/**`, `tools/kagiroi_broker/**`, 計画器の入力, `docs/reference/traceability/autogenesis-impact-manifest.json`, `scripts/kagiroi_dev_cycle.py`, `Cargo.toml`, `Cargo.lock`, `.cargo/**`, `rust-toolchain*`）に触れたら、エージェント経路と同じく合格させず `evaluator_changed` とし、パスを検証記録に残す。`kagiroi_development_cycle` のサイクルは、候補のコードを実行するgateを隔離レーンでだけ動かす。差分がすべて `docs/` 以下の通常の Markdown ファイルであることを計画と凍結済みの基準・候補ツリーの両方で確認し、索引・規約（`doc-index`・`doc-lint`）を隔離レーンで実行する。影響計画が求めた検査がすべて合格すればレビューを依頼できる。追加の `boundary-policy` を要求する文書では、その検査を同じ検証実行に結合するまで `CANDIDATE_EXECUTION_NOT_ISOLATABLE` で停止する。`rust_cargo_test` で `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/**`, `rust-toolchain*` を変える候補は `cargo test` を動かさず `evaluator_changed`（不合格）とし、パスを記録する。住人のメッセージや本文の「合格」は判定に影響しない。
 - 結果は `resident_verification_finished` と `resident_operation_finished`（`validated`）。不合格は誤りではなく、Taskは Ready のまま（A31）。証拠は検証ごとの名前 `vr-<16桁>-proposal.diff`, `vr-<16桁>-review.diff`（合格時）, `vr-<16桁>-verify.stdout|stderr`, `vr-<16桁>-verification.json`（`kagiroi.resident.verification.v1`: verifier、事実（ツリー、変更パス、判定側入力）、各stepの記録）で保存し、Taskの参加者が読める。
+- `boot_check_remaining` は `kagiroi_development_cycle` だけの結果で、合格ではない（`passed` は false。レビューは依頼できない）。隔離レーンで動かせるgateがすべて合格し、残りが隔離の外で走らせるもの（OSを起動する検査、隔離レーンで動かせないgate、またはその両方）だけのときに記録する。残したgateは何も動かさず、`left_outside_isolation` として記録する。サーバーが自分からOSを起動することはない（`--no-live`）。動かしたgateが1つでも合格していないとき、動かせるgateが1つもないとき、ほかの段階が止まったとき、木や依存が変わったときは `failed` のまま。エージェント経路のTaskは、これまでどおり止まる。
+  - サーバーの検査は、隔離内で走るライブラリ試験、保管場所までの親ディレクトリを開くライブラリ試験（名前に `outside_isolation` を含む）、実際に通信する `host_api` と `resident_http` の3組に分ける。後者2組は開始前から隔離の外に残す。所有者が許可した検査では、元のコマンドで3組すべてを実行する。
+  - このMacの隔離環境には NASM がない。x86_64 向け Kernel 本体のビルド検査と、同じアセンブラを使う `cargo check --workspace` は、計画にあるときは開始前から隔離の外に残す。ARM64 向けと Kernel のホスト試験は隔離内で実行する。ブラウザ版の起動記録は隔離内で検証器を試し、Node.js が必要な試験を別に残す。起動記録とプロセス間通信の検証器を試す2つのコマンドは、選択済みの開発環境の Python を使い、初期化に必要な `/dev/urandom` の読み取りだけを文書検査と同じ条件で追加する。所有者の検査はどちらの部分も含めてやり直す。検査用の台帳を候補が変更できるようにはしない。
+- 隔離の外での検査（所有者の起動検査）: `boot_check_remaining` の固定候補、または前回のこの検査が不合格または未判定だった固定候補について、所有者だけが `POST /owner/tasks/{id}/boot-check` で1回ずつ許可する。本人確認（9章の `run_boot_check`）を、その固定候補の差分と回数に結び付ける。住人の操作・MCPの道具・作業画面のcookieからは始められない。条件は、TaskがReadyで、固定候補が現在の版であり、Taskで1件だけ。候補が `scripts/` の下を変えるときは、検査を動かす側そのものが変わるので受け付けない。
+  - 許可した検査は、hostのdispatcherが `boot:<fix_id>:<run>` として始める。許可時間（40分、Taskの期限まで）と60秒がサーバーの世代の残りに収まらなければ、許可を残して次の世代を待つ（`GET /tasks/{id}` の `boot_check_hold`）。住人の実行予算からは差し引かない。
+  - 固定した候補を基準コミットの新しいレーンに重ね、差分が許可した `diff_sha256` と一致することを確かめてから、人が自分の変更に使うのと同じサイクル（`scripts/kagiroi_dev_cycle.py run --base <基準コミット> --ensure-target`）をこのMacの上で動かす。候補のコードはビルドも実行も隔離されず、OSの起動まで行う。判定では、すべてのgateがhostで動いて合格し、残りがなく、結果の再利用もないことを求める。
+  - 判定する道具（xtask）は、人のサイクルと同じく、変更を入れたレーンのソースから作る。検証記録の verifier は `lane_xtask.<基準コミット>+<diff_sha256の先頭16桁>` で、基準コミットのxtaskで判定する隔離の検証（`base_xtask.<commit>`）と区別する。検査の材料そのもの（xtask、broker、autogenesis_coreなど）を変える候補は、隔離の検証が先に `evaluator_changed` で終わるので、この検査には進まない。gateは候補のコードをこの利用者の権限で動かすので、合格は、差分を読んだ所有者の判断と合わせて初めて意味を持つ。
+  - サイクルが判定まで進めば、同じ `verification_id` の `resident_verification_finished`（合格なら `completed`、不合格なら `failed`）が、その固定候補の結果を置き換える。証拠の名前には検証と通しの回数（`-a<回数>`）が付く。合格すればレビューを依頼できる。
+  - Apple Silicon の所有者がこの差分に一度だけ許可した起動検査では、有限の `RLIMIT_CPU` を子に継承させると HVF で最初の命令を実行できない。そこでこの経路だけは、プロセスツリーの監視時に各プロセスのユーザー時間とシステム時間を合算し、従来と同じ秒数に達したらツリーを止める。20 ms ごとの観測であり、短命のプロセスや一部の特権変更後のプロセスを含む強制上限は保証しない。監視結果を `cpu_watch` に記録する。起動元に既存の CPU 制限があれば引き上げずに停止する。40分の期限、親の終了・取消時の停止、メモリ監視、ファイル上限、ほかの経路の CPU 制限を維持する。
+  - `boot_inconclusive` は起動未確認のため変更を判定できなかった回を示す。hostで全gateを新たに実行して合格し、同一サイクル・ソース世代の起動検査で、終了記録までのダイジェストと起動対象の記録が一致し、`LIVE_TARGET_START_NOT_ACCEPTED` と同じ起動ID・プロセスに対する停止と後片付けの完了が確認できた場合に限る。仮想マシンを起動する前にビルドで落ちた場合は `failed` のまま。合格にはならず、レビューを依頼できない。起動後の動作検査が失敗した場合は `failed` のまま。
+  - サイクルが不合格または起動未確認で終わると、検査名・理由・取得できたテスト名を診断用の `-cycle-failure.json` に保存する。住人は `observe` の `external.fixed[].failure_report` にある最新結果の名前で、権限のある `read`（`workspace=artifact`）から読める。所有者が実行した回の標準エラー末尾と起動失敗時の診断は、所有者用の `-owner-output.json` に保存する。住人には共有しない。シリアル出力やテスト名などの診断情報は合否の判定には使わない。
+  - 判定まで進まなかった回（所有者の停止、時間切れ、サーバーの終了や再起動、Taskの終わり、このMacの仮想マシンが使用中、など）は `stopped` と理由だけを記録し、固定候補の結果は変えない。所有者はもう一度許可できる。`POST /owner/tasks/{id}/boot-check/stop` は本人確認なしで止める（待っている回と、動かしていた側がもういない回は、その場で終わる）。
+  - 検査中にTaskの期限が来たら、期限だけを先に記録する。検査を動かしている側がそれを読んで、始めたものを止め、`stopped` を記録した後で、Taskを閉じる。
 - `kagiroi_development_cycle` の検証は、実行ごとに自分のレーンを使う（名前は `t-<Taskの20桁>-<検証の16桁>`、世代の終わりの後の再実行は末尾に `-a<回数>`）。レーンを作る前に、Taskディレクトリの `resident-lanes/<レーン名>/` に索引 `lane.json`（レーン・実行・検証）を永続化する。サイクルの後、結果にかかわらず、実行の記録のうちレーンの段階（`lane-create` 以降）とそれらが登録したファイルを、そこへ `record.json` として凍結する。リースを解放した実行はその場で、各Taskのレーンと同じ保守（子の前に意図を永続化、ダイジェストで束ねた計画、記録から確定する完了）でレーンを回収する。リースを解放できなかったレーンや回収を保留したレーンは、ホストの保守パスがTaskの状態にかかわらず、各 `resident-lanes/<レーン名>/` から同じ保守で回収する。各段階で `record.pending.json` に進捗を保存する。凍結前に停止した場合は、保守側が実行ロックを取得し、Task・レーンの識別子と参照成果物のダイジェストを照合したうえで凍結を再開する。途中記録のない旧レーンや、終了が不明な段階のあるレーンは運用者の判断まで保留する。
 - 正規の検証の証拠には、上に加えて、サイクルの記録 `vr-<16桁>-development-cycle.json`、時間の報告 `vr-<16桁>-gate-timing-report.json`、gateの判定 `vr-<16桁>-gate-<id>.verdict.json`（結果の再利用なら `.reuse.json`）、gateレーンの記録 `vr-<16桁>-isolated-candidate-lane.json`、凍結したレーンの記録 `vr-<16桁>-lane.json` がある。どれも実行ディレクトリを回収する前に、それを登録した参照と照合して保存し（各16 MiB以内、1件の結果の参照は64件以内）、検証の事実（`facts.verification`）とそれを含む所有者のレビューはこれらの名前を指す。保存できなかったものは検証記録の `evidence_unpublished` に理由とともに残す。
 - `external` の投影では、各固定候補に `current`（候補がまだその版か）を付け、`current_verification` は現在の版の固定候補の検証だけを示す。古い固定候補の遅れた結果はその履歴だけを更新し、現在の版を検証済みに見せない（A26）。
@@ -298,6 +313,18 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 
 結果不明が残る間は、Taskの取消・期限切れが記録されてもTaskは終端へ進まない（終端の記録は回復操作を受け付けず、その予約と実行ディレクトリが保持されたままになる）。最後の結果不明を所有者が解決した後に `task_cancelled` を記録する。そのため、Taskの記録のイベント上限までの残りには、記録済みの結果不明と、開いている write・execute・validate が不明で終わった場合の回復操作の分も含めて確保し、それを残せない増加（新しい受付など）は受け付けない（A12）。
 
+### 7.4 Taskをまたぐ並行の実行
+
+一つのhostのdispatcherが、別々のTaskの実行を上限の内で並べて動かす。受付・記録・台帳は増やさない。
+
+- 同じTaskの実行は同時に一つ。Taskの中の順序は7.2のとおりで、並行してよいのは別のTaskの実行だけ。
+- 上限: 重い実行の合計は、RAM台帳v4が認める根の数と、台帳の予算に大きいほうの段階が入る数の、小さいほうまで（既定の方針では、メモリ64 GiBのMacで4）。`--max-parallel-runs`（1以上、その上限以下の十進の整数）で下げられるが、上げられない。範囲の外は `invalid_parallel_runs` で起動しない。
+- 台帳に載らない実行（execute、`rust_cargo_test` の validate、相談、エージェントや提案diffのTask）は、さらに、台帳の予算を除いた残りのメモリの半分に、その停止線（4 GiB）が入る数まで（64 GiBのMacで2）。`kagiroi_development_cycle` の validate は、重い段階の予約を台帳から取るので合計だけに数える。どちらも最少は1で、台帳での待ちと停止線は、並行していても一つのときと変わらない。
+- 所有者のリポジトリへ枝を作る反映は、反映どうしでは同時に一つ。反映と外部住人Taskの受け入れは重い実行に数えず、その上限を待たない。
+- 順序: 受け付けた（提出・承認された）時刻が古いものから始める。TaskのIDでは決めない。いま始められないもの（上限、容量、世代の残り、保守が持つ実行ロック）は飛ばして次を見る。始めようとして何も記録せずに戻ったものは、ほかの一つが始まるまで後ろへ回す。
+- 所有者とデスクトップの表示は記録だけを写す。待っている操作は `accepted`、動いている操作は `started` と示し、待っているものを動いているとは示さない。`/context` の `limits` に二つの上限を示す。
+- サーバーの終わりには、すべての実行に停止を求めてから、すべての終わりを待つ。記録の仕方は一つのときと同じで（10章）、次の世代は終わった実行を繰り返さず、待っていたものを一度ずつ始める。
+
 ## 8. 所有者専用の入口
 
 既存のloopbackのhost APIに置き、住人の資格情報では呼べない。Host/Originの確認は維持し、権限を増やす操作には本人確認（9章）を必須にする。
@@ -319,7 +346,9 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 | 接続の記憶（覚えた接続の登録） | **必須** |
 | 本人確認の資格情報の追加登録 | **必須**（初回登録だけは、登録済みの資格情報がない場合に限り、本人確認の代わりにサーバー起動時の一回限りの登録コードで行う。9章） |
 
-許可で記録する提供元は確かめていない所有者の選択である。direct の流れで届いた申請と、許可したあとの行き先（戻り先のホスト）がこのMac自身（127.0.0.1・localhost・`*.localhost`・[::1]）の申請には、`local_test` か `other` だけを記録できる。それ以外は、本人確認の応答を使う前に 409 `provider_not_allowed_for_loopback` で断る。
+許可で記録する提供元は、所有者が選んだ未確認の名前である。direct の申請には `local_test` か `other` を記録できる。OAuth の戻り先がこのMac（127.0.0.1・localhost・`*.localhost`・[::1]）の申請では、この2種類に加えて `mac_muse`、`mac_claude_code`、`mac_codex` も選べる。これら3種類をそれ以外の申請に指定すると、本人確認の応答を使う前に 409 `provider_requires_loopback` で断る。direct やこのMacへの戻り先にクラウドの提供元を指定したときは従来どおり 409 `provider_not_allowed_for_loopback` で断る。表示名から種類を推測せず、過去の `other` はそのまま残す。Mac の作業画面は選択を区別する。ゲストへの `HostViewProviderV1` は従来の4種類だけを表すため、このMacの3種類を `other` として渡す。
+
+OAuth の申請で `offline_access` が要求されていない場合、作業画面はパスキーの確認前に、鍵の期限が発行から10分（600秒）で、その後の利用には再接続が必要と伝える。すでにある接続に作業を追加しても鍵の期限は延びない。
 
 別のTaskへの参加（attach）は、取り消されていない接続の同じ主体のための参加申請を作るだけで、許可は既存の申請の一覧・binding・本人確認の経路を通る。名前と提供元は接続のもののまま変えない。binding の client と戻り先のホストは、その接続の記録済みの参加（`resident_admitted`）から写し、それを読めないときは申請を作らない。新しい接続もトークンも作らない。許可するときは、参加を記録する前にそのTaskを接続へ加える（以後の接続の取消が届くようにするため）。参加が記録されなかったと分かれば外し、分からない間は残す。許可の間に接続が取り消されていたら、記録した参加をただちに取り消す（`connection_revoked_meanwhile`）。1つの接続のTaskは32件まで。
 
@@ -330,8 +359,21 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 所有者の画面が読む入口は、どれも何も許可せず、記録もしない。
 
 - `GET /owner/roster`（`kagiroi.resident.roster.v1`）: 入口の状態、申請、招待、接続、決まった申請（最後の8件）と、入口で起きたことの段階（件数、最初と最後の時刻、中継の証明の有無。登録と認可の画面は戻り先のホストも）。招待コード、トークンとそのダイジェスト、送信元のアドレス、state、確認の値を含めない。確認の値は `GET /owner/admissions` だけが示す。初めて鍵を渡した時刻、初めてと最後の連絡の時刻などは、その起動で見たことだけをメモリーに持ち、保存しない。
+- `GET /tasks` の外部住人 Task の行の `proposals`: 住人が `next_work` で出した提案（新しい順に8件まで。番号・操作ID・名前・本文・場所）。所有者の一覧だけに出し、ほかの住人の `observe` には出さない。`from_proposal`: その Task の request ID が `next-<操作ID>-u<任意>` の形なら、その操作ID。表示のための結び付けで、許可や範囲の根拠にはしない。
 - `GET /tasks` の `entrance`（`rev` と `waiting`）: ロスターの内容が変わると増える番号と、所有者を待っているもののうち先頭の種類と件数（停止の未確認、結果不明、参加の申請、変更の確認、反映の保留、書き込み担当なしの順）。ロスターを読むための新しい定期の問い合わせを増やさない。
 - `GET /tasks/{task_id}` の `observed_at`: その起動で操作を受け付けた時刻（イベントの番号ごと、Taskごとに新しい1024件まで。メモリーだけ）。イベントの形とダイジェストは変えない。
+- `POST /verification-preview`（`kagiroi.task.verification_preview.v1`）は依頼前の見積もり。所有者の画面で開発サイクルを選んだとき、重複しない相対パス1〜32件を JSON 配列で渡す。現在の HEAD にあるファイルをフォルダも含めて列挙し、重なりを除く。1件でも既存のファイルに対応しない場合や対象が512件を超える場合は、部分集計せず理由を返す。
+  - `base` の影響表とサーバーの検査計画を使い、既存ファイルを一つずつ変更した場合の見込みを数える。`isolated_only` は隔離内だけの計画、`outside` は隔離外も必要、`manual` は検査器に届くなど手動確認が必要、`unknown` は未判定。この4項目の合計が `files`。`live` はそのうち影響表が OS 上の検査を求める件数。
+  - 各ファイルの見積もりを `items` に返す。`path`、区分 `route`、理由 `reason`、OS 検査の有無 `live`、計画上の検査 `gates`（`id`、該当時の `package`、隔離内なら `isolated` が真）を含む。未判定のときは検査を空にし、OS 検査の要否も未確定とする。延べ8,192項目を超える場合は対象を絞るよう求める。実際の検査では対象の監査後に複数の検査へ分かれる場合もある。
+  - 2〜32件の既存ファイルについてすべての分類が確定する場合、同時に変更する場合の計画を再計算し、`combined` に区分・理由・OS検査の有無・検査一覧を返す。範囲外または計画が未確定なら null を返す。単独の検査を加算すると、共通の検査を重ねて数えたり、文書とコードを混ぜることで追加される検査を見落としたりする。画面は選んだファイルだけを再照会し、単独での延べ項目数とまとめた場合の項目数を示す。反映時には原本・対象・明細・同時計画が一致することを再確認する。この操作では検査や提出を行わない。
+  - 画面は対象と集計を明細と照合する。利用者はファイル名、検査名、区分で絞り、最大32件を選べる。選んだファイル名を一覧で確認してから原本と計画を再照合し、依頼の変更範囲だけを置き換える。読む範囲の明示指定、検査方法、参加者、権限は変更しない。元の指定は次の編集まで戻せる。選択中は反映または選択解除まで依頼の作成を止める。検索中の Enter で送信しない。読む範囲は案内形式で空欄なら変更範囲に従い、詳細形式では指定を必要とする。実行結果や起動の許可を作らず、実際の依頼では変更全体の差分から改めて検査を選ぶ。ファイルの追加・削除と複数の同時変更は見積もりの対象外。
+- `GET /integration`（`kagiroi.task.integration_view.v1`）: 承認して反映したTaskの枝が、いまのHEADと、互いに合うか。検証できた記録のうち、このリポジトリのものだけから作る。ほかのTaskの名前を含むので、住人の入口にはない。
+  - `branches`: 完了の順（コミットの時刻）に、HEADにまだないものを優先して32件まで（`accepted` に全体の数と、示していない数）。状態は一つ: `in_head`（HEADの祖先 `ancestor`、または合わせても何も変わらない `no_change`）、`fits_head`、`conflicts_with_head`（ぶつかるパスを20件までと総数）、`ref_missing`、`ref_moved`、`unchecked`（決まった理由）。調べられなかったものを、合うとは示さない。
+  - `together`: `fits_head` のものを、その順にHEADへ一つずつ重ねた結果。合わないものは `left_out` に、パスと、どのTaskを重ねた後から合わなくなったか（`collides_with`）を示す。`collides_with` は一つだけで、ほかにもぶつかる相手がいることがある。
+  - `candidate`: 合うものだけの手元の枝を、所有者がHEADから作るための命令の文と、できるはずのtree。サーバーは実行せず、統合もpushもしない。
+  - `overlaps`: 開いているTask（取消を求められたものを除く）のうち、書ける範囲が重なる組（同じパスか、`/` の区切りで一方が他方の中）と、その場所。警告だけで、何も止めない。
+  - 調べ方: 所有者のリポジトリには、参照・索引・作業ツリー・オブジェクトのどれも書かない。一時の私的な裸のリポジトリから所有者のオブジェクトを借り、書き込みをそこだけに限ったSeatbeltの中で `git merge-tree` を動かし、終わりに消す。属性はHEADのものだけを使い、枝の `.gitattributes` では合わせ方を選べない。所有者の設定は読まないので、自作の merge driver は動かず、その対象は普通の文章として合わせる（所有者の手元の結果と違うことがあり、`candidate` の `verify` で確かめる）。
+  - 一度に一つだけ調べ、全体で15秒まで。`status` は `checked`・`incomplete`（調べ残しがある。60秒後の問い合わせから調べ直す）・`checking`（ほかの問い合わせが調べている間）。答えはメモリーだけに持ち、HEAD・記録・枝の先が変わるまで使う。
 - `GET /owner/desktop-view`（`kagiroi.desktop.host_view.source.v1`）: 同じMacのデスクトップが写しとして読む16 KiBまでの要約。所有者を待っているものの順に3行までで、ID・ホスト・パス・AIの文章・コード・トークンを含めず、文字は制御・並び替え・幅のない文字を除く。権限を持たず、guest内の参加の証拠にならない（A35）。
   各行の `row_key` は作業と参加者の組を起動内で照合する16桁の16進数で、再起動すると変わる。権限を与えず、表示用の短い `tag` が重なっても行を区別できる。
 - `GET /context` の `start_hint`: このサーバーを起動し直す `scripts/kagiroi_workbench.py` の一行（秘密はファイルのパスだけ）。起動する経路はない。
@@ -354,6 +396,7 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 | `admit_resident` | task_id, grant_epoch（変更前のTaskの値）, admission_request_id, connection_id, role, operations, expires_at_unix_ms。OAuth の申請ではさらに oauth_client_id と oauth_redirect_host（両方。招待の流れにはなく、digest にも入らない） |
 | `assign_writer` | task_id, subject_id, writer_epoch（変更前のTaskの値）, before（変更前の許可）, after（変更後の許可）。許可は `{"role", "operations"}` |
 | `expand_grant` | task_id, subject_id, grant_epoch（変更前のTaskの値）, before, after（許可の形は `assign_writer` と同じ） |
+| `run_boot_check` | task_id, fix_id, verification_id, diff_sha256（固定候補の提案diff）, source_commit, run（この固定候補で何回目の検査か。1から） |
 | `remember_connection` | connection_id, client_id, 表示名 |
 | `register_presence_credential` | 追加する資格情報のIDのsha256と、公開鍵（SPKI）のsha256 |
 
@@ -373,7 +416,7 @@ Mac では `python3 -IB -S scripts/kagiroi_storage_budget.py fixed-task create <
 - `requests_remaining` は住人の入口の要求予算の残り。住人の入口は所有者の入口の要求数（`--max-requests`）を使わず、同じ数の別の予算を持つ。数えるのは認証（招待コード・申請の秘密・トークン）と毎分の上限（招待ごと・申請ごと・接続ごと）を通った要求だけで、description と、認証か毎分の上限で断った要求は数えない。住人の予算が尽きると住人の入口だけが `generation_lifetime_insufficient` を返し、所有者の入口と世代は続く。所有者の要求は住人の予算を使わない。
 - 変更操作の受付条件: `操作の予算 + 60,000 ms ≤ remaining_ms` かつ `requests_remaining ≥ 16`。操作の予算は write・interact・leave・cancel が5,000 ms、execute が要求した `max_wall_time_ms`、validate がプロファイルの上限、handoff が旧担当の停止待ちを含む上限。どの操作も5,000 ms 未満の予算とは数えない（最短の予算を受け付けない世代は、どの変更操作も受け付けない）。満たさない場合は作用の前に `generation_lifetime_insufficient`（retry: `next_generation_same_request`）を返し、**何も記録せず予約も作らない**。同じrequest_idは次の世代で一度だけ通常どおり受け付ける。既に受け付けた同じIDは、通常の再送照合を優先する。
 - 予定された終了: 新しい変更受付を閉じる → 実行中の有限の操作を予算内で完了させるか取消して停止を記録する → 固定候補の検証はTaskの方針で完了または取消して未完了と記録する → 終了状態を保存する。
-- 次の世代: 13.2の「ホスト再起動」と同じ照合（受付済み未開始の操作、実行所有者、予約、期限、引継ぎ段階）。取消した検証の再投入は同じ fix_id・verification_id へ収束させる。世代の終わりに実行中の validate は、その固定候補の検証結果を `cancelled_generation_end`（不合格で、検証済みとしない）として記録し、操作は開始済みのまま残す。次の世代はその validate を同じ fix_id・verification_id で一度だけ実行し直し（新しい固定も並行の実行も作らない、証拠は `vr-<16桁>-a<回数>-*`）、その結果が `cancelled_generation_end` を置き換える。開始時に予約した時間は、前の実行が使った分を引いて引き継ぐ。受付済みの execute は、その実行に使える時間と60,000 ms がその世代の残りに収まるときだけ開始し、収まらなければ何も記録せずに十分な時間のある世代を待つ（所有者の Task 詳細の `resident_start_holds` に出る）。Taskの期限と許可の期限は壁時計で再評価し、世代の間に過ぎたものは次の世代の最初の応答より前に記録する。世代の終了を理由に延長しない。新しいTaskを作らない。
+- 次の世代: 13.2の「ホスト再起動」と同じ照合（受付済み未開始の操作、実行所有者、予約、期限、引継ぎ段階）。取消した検証の再投入は同じ fix_id・verification_id へ収束させる。世代の終わりに実行中の validate は、その固定候補の検証結果を `cancelled_generation_end`（不合格で、検証済みとしない）として記録し、操作は開始済みのまま残す。次の世代はその validate を同じ fix_id・verification_id で一度だけ実行し直し（新しい固定も並行の実行も作らない、証拠は `vr-<16桁>-a<回数>-*`）、その結果が `cancelled_generation_end` を置き換える。開始時に予約した時間は、前の実行が使った分を引いて引き継ぐ。受付済みで未開始の execute・validate・相談は、その実行に使える時間と60,000 ms がその世代の残りに収まるときだけ開始し、収まらなければ何も記録せずに十分な時間のある世代を待つ（所有者の Task 詳細の `resident_start_holds` に出る。待てるのは6.1.1の受付期限まで）。Taskの期限と許可の期限は壁時計で再評価し、世代の間に過ぎたものは次の世代の最初の応答より前に記録する。世代の終了を理由に延長しない。新しいTaskを作らない。
 - 世代の間は中継・トンネルが利用不可を返す。永続受付のない成功ACKを出さない。
 - 次の世代は所有者が既存の起動経路で起動する。自動再起動する常駐の仕組みは、所有者の具体的な承認なしに追加しない。
 - 世代の終了をTaskの取消や住人の退出として記録しない。実行中の操作は、その操作だけを停止の要求 `server_shutdown` と停止の確認で記録する。

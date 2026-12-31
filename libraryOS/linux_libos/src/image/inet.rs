@@ -47,8 +47,9 @@
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 
 use abi::compat_connection as wire;
-use abi::net::{NetSockOpcode as Op, NetSockRpcEntry};
+use abi::net::{NetCfgV2, NetSockOpcode as Op, NetSockRpcEntry};
 use linux_libos::inet::{self as rules, Addr, GetOption, Kept, SetOption};
+use linux_libos::interfaces::{self, Network};
 
 use super::blocking::Waiter;
 use super::eventfd::{self, MAX_NUMBER};
@@ -88,14 +89,15 @@ const FD_CLOEXEC: i64 = 1;
 const O_RDWR: i64 = 2;
 const O_NONBLOCK: u64 = 0x800;
 const O_CLOEXEC: u64 = 0x8_0000;
-const FIONREAD: u64 = 0x541b;
-const FIONBIO: u64 = 0x5421;
+const FIONREAD: u32 = 0x541b;
+const FIONBIO: u32 = 0x5421;
 const EPOLL_CTL_ADD: u64 = 1;
 const EPOLL_CTL_DEL: u64 = 2;
 const EPOLL_CTL_MOD: u64 = 3;
 const POLLIN: i16 = 1;
 const POLLOUT: i16 = 4;
 const S_IFSOCK: u32 = 0o140_000;
+const EPERM: i64 = 1;
 const ENOENT: i64 = 2;
 const EIO: i64 = 5;
 const EACCES: i64 = 13;
@@ -1026,7 +1028,6 @@ pub(super) fn owns(nr: u64, a: u64, b: u64, c: u64) -> bool {
     }
     match nr {
         NR_EPOLL_CTL => Held::of(c).is_some_and(|h| h.s().sock.load(Ordering::Acquire) == 0),
-        NR_DUP3 => is_inet(a) || is_inet(b),
         NR_CLOSE | NR_DUP | NR_FCNTL => is_inet(a),
         NR_BIND | NR_LISTEN | NR_ACCEPT | NR_ACCEPT4 | NR_CONNECT | NR_GETSOCKNAME
         | NR_GETPEERNAME | NR_SENDTO | NR_RECVFROM | NR_SETSOCKOPT | NR_GETSOCKOPT
@@ -1043,15 +1044,6 @@ pub(super) fn owns(nr: u64, a: u64, b: u64, c: u64) -> bool {
 /// dispatch serves it).
 fn claim(fd: u64) -> bool {
     candidate(fd) && adopt_unknown(fd).is_some()
-}
-
-/// Calls of the rest of the dispatch that close or replace a number.
-pub(super) fn observe(nr: u64, a: u64, b: u64) {
-    match nr {
-        NR_CLOSE => unmark(a),
-        NR_DUP3 => unmark(b),
-        _ => {}
-    }
 }
 
 /// After the Kernel answered `ret` to dup, dup3 or fcntl(F_DUPFD*) of `a`
@@ -1081,7 +1073,6 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judg
             forget(a);
             return svc6(NR_CLOSE, a, 0, 0, 0, 0, 0);
         }
-        NR_DUP3 => return dup3(a, b, c, d, judged),
         NR_EPOLL_CTL => return defer_ctl(a, b, c, d),
         _ => {}
     }
@@ -1294,37 +1285,15 @@ fn dup_number(nr: u64, a: u64, b: u64, c: u64, i: usize) -> i64 {
     ret
 }
 
-fn dup3(old: u64, new: u64, flags: u64, d: u64, judged: bool) -> i64 {
-    super::direct::observe(NR_DUP3, old, new, flags);
-    let Some(i) = index(old) else {
-        // Another number replaces a socket's (or a candidate's).
-        super::pipe::forget(new);
-        let ret = super::dup3_others(old, new, flags, d, judged);
-        if !is_error(ret) {
-            let again = candidate(old);
-            forget(new);
-            if again {
-                mark(new);
-            }
-        }
-        return ret;
-    };
-    if old == new {
-        return svc6(NR_DUP3, old, new, flags, 0, 0, 0);
-    }
-    eventfd::make_room(new);
-    let ret = svc6(NR_DUP3, old, new, flags, 0, 0, 0);
-    if is_error(ret) {
-        return ret;
-    }
-    eventfd::forget_number(new);
-    super::random::forget(new);
-    super::epoll::forget_number(new);
-    super::pty::forget(new);
-    super::pipe::forget(new);
+/// Install the socket identity only after the target was replaced.
+pub(super) fn replaced(old: u64, new: u64) {
+    let source = index(old);
     forget(new);
-    add_number(new as i64, i);
-    ret
+    if let Some(index) = source {
+        add_number(new as i64, index);
+    } else {
+        duplicated(NR_DUP3, old, new, new as i64);
+    }
 }
 
 /// An epoll registration of a socket that has no bell yet: kept, and made on
@@ -1415,7 +1384,7 @@ fn fcntl(s: &Sock, fd: u64, cmd: u64, arg: u64) -> i64 {
 }
 
 fn ioctl(s: &Sock, fd: u64, cmd: u64, arg: u64) -> i64 {
-    match cmd as u32 as u64 {
+    match cmd as u32 {
         FIONBIO => {
             if arg == 0 {
                 return -rules::EFAULT;
@@ -1436,8 +1405,94 @@ fn ioctl(s: &Sock, fd: u64, cmd: u64, arg: u64) -> i64 {
             unsafe { (arg as *mut i32).write_unaligned(n) };
             0
         }
+        interfaces::LIST => interface_list(s, arg),
+        command if interfaces::asks(command, s.kind.load(Ordering::Relaxed) & V6 != 0) => {
+            let mut request = [0; interfaces::REQUEST_BYTES];
+            let copied = super::procself::copy_in(arg, &mut request);
+            if copied != 0 {
+                return copied;
+            }
+            let network = match network(s) {
+                Ok(network) => network,
+                Err(errno) => return errno,
+            };
+            match interfaces::answer(network, command, &mut request) {
+                0 => super::procself::copy_out(arg, &request),
+                errno => errno,
+            }
+        }
         _ => -rules::ENOTTY,
     }
+}
+
+/// The addresses of this process's network, as NetworkOS answers them now. A
+/// process it gives no connection has no interface; one it does not tell of
+/// the uplink (a namespace of its own) sees its loopback alone.
+fn network(s: &Sock) -> Result<Network, i64> {
+    let mut req = request(Op::NetCfgGetV2);
+    // The socket the call names, for a filtered caller's ticket.
+    req.sock_id = s.sock.load(Ordering::Acquire);
+    // A connection that has ended is opened again by the second question; one
+    // that cannot be opened is no network.
+    let answer = match rpc(&req, None, 0) {
+        Err(errno) if errno == -rules::ENOTCONN => rpc(&req, None, 0),
+        answer => answer,
+    };
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(errno) if [EACCES, EPERM, rules::ENOTCONN].contains(&-errno) => {
+            return Ok(Network::Absent);
+        }
+        Err(errno) => return Err(errno),
+    };
+    match answer.errno() {
+        0 => {}
+        errno if errno == -EPERM => return Ok(Network::Loopback),
+        errno => return Err(errno),
+    }
+    if usize::from(answer.entry.payload_len) != core::mem::size_of::<NetCfgV2>() {
+        return Err(-EIO);
+    }
+    // SAFETY: the answer holds a whole record of plain words.
+    let settings = unsafe {
+        answer
+            .entry
+            .payload
+            .as_ptr()
+            .cast::<NetCfgV2>()
+            .read_unaligned()
+    };
+    Ok(Network::new(settings.ip4, settings.mask4))
+}
+
+/// SIOCGIFCONF: `struct ifconf { int len; struct ifreq *req; }`. Without a
+/// buffer, the bytes the list takes; otherwise the records that fit whole.
+fn interface_list(s: &Sock, arg: u64) -> i64 {
+    let mut asked = [0; 16];
+    let copied = super::procself::copy_in(arg, &mut asked);
+    if copied != 0 {
+        return copied;
+    }
+    let length = i32::from_ne_bytes(core::array::from_fn(|i| asked[i]));
+    let mut at = u64::from_ne_bytes(core::array::from_fn(|i| asked[8 + i]));
+    let network = match network(s) {
+        Ok(network) => network,
+        Err(errno) => return errno,
+    };
+    let mut total = 0i32;
+    if at == 0 {
+        total = network.list_bytes();
+    } else {
+        for record in network.listed(length) {
+            let copied = super::procself::copy_out(at, &record);
+            if copied != 0 {
+                return copied;
+            }
+            at += record.len() as u64;
+            total += record.len() as i32;
+        }
+    }
+    super::procself::copy_out(arg, &total.to_ne_bytes())
 }
 
 /// FIONREAD: the bytes a stream holds, or the next datagram's length.

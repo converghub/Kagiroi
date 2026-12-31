@@ -270,6 +270,37 @@ pub(crate) fn program(len: usize) -> Vec<u8> {
 }
 
 #[test]
+fn only_the_complete_matching_content_publishes_its_window_digests() {
+    let file = program(3 * CHECK_WINDOW + 37);
+    let size = file.len() as u64;
+    let digest = Sha256Digest::of(&file);
+    let mut image = open(Mem(build(&file).bytes)).unwrap();
+    let check = ContentCheck::new(digest, size);
+    assert!(check.matches(&digest, size));
+    assert!(!check.matches(&digest, size - 1));
+    let first = check.advance(&mut image, 1).unwrap().unwrap();
+    assert_eq!(first.offset, CHECK_WINDOW as u64);
+    assert_eq!(checked(&digest.0), None);
+    let third = first.advance(&mut image, 2).unwrap().unwrap();
+    assert_eq!(third.offset, 3 * CHECK_WINDOW as u64);
+    assert_eq!(checked(&digest.0), None);
+    assert!(third.advance(&mut image, 1).unwrap().is_none());
+    let expected = file
+        .chunks(CHECK_WINDOW)
+        .map(|bytes| Sha256Digest::of(bytes).0)
+        .collect::<Vec<_>>();
+    assert_eq!(checked(&digest.0), Some(expected));
+    assert_eq!(check_content(&mut image, &digest, size), Ok(()));
+    // An empty file has no object to locate. Its digest still has to match.
+    assert!(matches!(
+        check_content(&mut image, &digest, 0),
+        Err(StoreError::Digest { .. })
+    ));
+    assert!(is_checked(&digest.0, size));
+    assert!(!is_checked(&digest.0, 0));
+}
+
+#[test]
 fn a_prefix_file_resolves_and_reads_back_in_windows() {
     let file = program(3 * image_budget::WINDOW_BYTES + 17);
     let mut store = open(Mem(build(&file).bytes)).unwrap();

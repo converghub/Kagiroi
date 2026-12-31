@@ -28,7 +28,11 @@
 //!   same bytes, restores and is stopped; a separately built hello target of the same
 //!   source runs the shared LibOS trip, restores and is reclaimed. The x86_64
 //!   compile and the Kernel host tests are bound to this cycle's receipts;
-//!   x86_64 specific sources stay typed blocked;
+//!   x86_64 specific sources stay typed blocked. A changed Linux process
+//!   library or package mount also needs the Linux ARM64 conditions measured
+//!   on a separately built desktop image of the same source (`linux_abi`);
+//! - a supported shelf recipe must install and remove its exact package on a
+//!   freshly built desktop disk and complete the persistent target lifecycle;
 //! - for other package-scoped libOS / application rules the graph and
 //!   dep-info remain a lower bound. A missing producer binding is recorded
 //!   and keeps the requirement blocked.
@@ -49,12 +53,16 @@ mod browser_proc_ipc;
 mod dawn_shared;
 #[path = "dawn_timing.rs"]
 mod dawn_timing;
+#[path = "desktop_witness.rs"]
+mod desktop_witness;
 #[path = "fixed_hello_capture.rs"]
 mod fixed_hello_capture;
 #[path = "futex_workspace.rs"]
 mod futex_workspace;
 #[path = "kernel_abi_runtime.rs"]
 mod kernel_abi_runtime;
+#[path = "linux_abi.rs"]
+mod linux_abi;
 #[path = "native_proc_ipc.rs"]
 mod native_proc_ipc;
 #[path = "orchestrator_storage.rs"]
@@ -63,6 +71,8 @@ mod orchestrator_storage;
 mod self_host_runtime;
 #[path = "service_continuity.rs"]
 mod service_continuity;
+#[path = "shelf_install.rs"]
+mod shelf_install;
 #[path = "storage_kernel_abi.rs"]
 mod storage_kernel_abi;
 #[path = "storage_root_graphics.rs"]
@@ -112,6 +122,7 @@ pub(super) enum DevLoopLivePath {
     NativeProcIpc,
     FutexWorkspace,
     ServiceContinuity,
+    ShelfInstall,
     StorageKernelAbi,
     StorageKernelAbiRootGraphics,
     KernelAbiRuntime,
@@ -139,6 +150,7 @@ impl DevLoopLivePath {
             Self::StorageReadback => "storage_save_reboot_readback",
             Self::OrchestratorStorage => "orchestrator_input_storage_restore",
             Self::ServiceContinuity => "service_checkpoint_reboot_resume",
+            Self::ShelfInstall => "shelf_install_remove_restore",
             Self::FutexWorkspace => "futex_workspace_disk_restore",
             Self::NativeProcIpc => "native_proc_ipc_overlap_restore",
             Self::StorageKernelAbi => "storage_kernel_abi_fresh_boot_readback_restore",
@@ -178,6 +190,9 @@ impl DevLoopLivePath {
             ),
             Self::ServiceContinuity => Some(
                 "the current AArch64 image creates a named tool, checkpoints on disk, resumes it on a fresh boot without input, reads the committed result on another boot and restores the target",
+            ),
+            Self::ShelfInstall => Some(
+                "the same-source desktop installs the exact signed shelf package, removes it on the same disk and the persistent target restores",
             ),
             Self::FutexWorkspace => Some(
                 "one guest requeues and wakes a blocked child and preserves its results through disk-backed truncation and overwrite; the standard target restores",
@@ -634,7 +649,9 @@ fn kernel_abi_claims(impact: &Value, items: &[LiveItem]) -> bool {
 pub(super) fn guest_preparations(impact: &Value) -> Value {
     let items = live_items(impact, SHARED_LIBOS_RUNTIME_SCENARIO);
     let mut captures = Vec::new();
-    if !service_continuity::requested(&items) {
+    if shelf_install::requested(&items) {
+        captures.push("shelf-trial");
+    } else if !service_continuity::requested(&items) {
         if futex_workspace::requested(&items) {
             captures.push("futex-workspace");
         } else if dawn_shared::requested(&items) {
@@ -644,6 +661,14 @@ pub(super) fn guest_preparations(impact: &Value) -> Value {
             && kernel_abi_runtime::supports(&items)
         {
             captures.push("archive-exec");
+        }
+        if !futex_workspace::requested(&items)
+            && !dawn_shared::requested(&items)
+            && linux_abi::requested(&items)
+            && kernel_abi_claims(impact, &items)
+            && kernel_abi_runtime::supports(&items)
+        {
+            captures.push("linux-abi");
         }
     }
     if !captures.contains(&"archive-exec")
@@ -752,6 +777,14 @@ pub(super) fn dev_loop_live_selection_value(
             blocking_detail: None,
             guest_linkage: json!({"input_kind":"installed_newc_members"}),
         }
+    } else if args.scenario == SHARED_LIBOS_RUNTIME_SCENARIO && shelf_install::requested(&items) {
+        LiveSelection {
+            path: DevLoopLivePath::ShelfInstall,
+            rules: items.iter().map(|item| item.rule.clone()).collect(),
+            blocking: None,
+            blocking_detail: None,
+            guest_linkage: json!({"base":impact["base"]}),
+        }
     } else if args.scenario == SHARED_LIBOS_RUNTIME_SCENARIO && futex_workspace::requested(&items) {
         LiveSelection {
             path: DevLoopLivePath::FutexWorkspace,
@@ -788,6 +821,9 @@ pub(super) fn dev_loop_live_selection_value(
         );
         if archive_exec::requested(&items) && selection.path == DevLoopLivePath::KernelAbiRuntime {
             selection.guest_linkage["archive_exec_base"] = impact["base"].clone();
+        }
+        if linux_abi::requested(&items) && selection.path == DevLoopLivePath::KernelAbiRuntime {
+            selection.guest_linkage["linux_abi_base"] = impact["base"].clone();
         }
         selection
     } else if args.scenario == "hotload-orchestratoros"
@@ -1909,6 +1945,12 @@ fn live_verification_value(
                 target,
                 current_generation,
                 path == DevLoopLivePath::ServiceContinuity,
+            ),
+            DevLoopLivePath::ShelfInstall => shelf_install::verify(
+                target_path,
+                target,
+                current_generation,
+                &selection["guest_linkage"]["base"],
             ),
             DevLoopLivePath::FutexWorkspace => futex_workspace::verify(
                 target_path,

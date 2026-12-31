@@ -15,13 +15,38 @@ applies_to:
   - apps/codex_app_server/src/resident_http.rs
   - scripts/kagiroi_workbench.py
   - tools/kagiroi_resident_client/resident_client.py
+  - tools/kagiroi_resident_client/local_ai_setup.py
+  - tools/kagiroi_resident_client/guest_team.py
+  - tools/kagiroi_resident_client/guest_learning.py
+  - tools/kagiroi_resident_client/guest_worker.py
+  - tools/kagiroi_resident_client/guest_lab.py
+  - tools/kagiroi_resident_client/lab_checks.py
+  - tools/kagiroi_resident_client/lab_codec.py
+  - tools/kagiroi_resident_client/lab_example.json
+  - tools/kagiroi_resident_client/lab_guest.py
+  - tools/kagiroi_resident_client/lab_infer.c
+  - tools/kagiroi_resident_client/lab_pack.py
+  - tools/kagiroi_resident_client/lab_runtime.py
+  - tools/kagiroi_resident_client/lab_session.py
+  - tools/kagiroi_resident_client/lab_weights.py
 related_tests:
+  - tools/kagiroi_resident_client/tests/guest_lab_test.py
+  - tools/kagiroi_resident_client/tests/lab_checks_test.py
+  - tools/kagiroi_resident_client/tests/lab_codec_test.py
+  - tools/kagiroi_resident_client/tests/lab_infer_test.py
+  - tools/kagiroi_resident_client/tests/lab_pack_test.py
+  - tools/kagiroi_resident_client/tests/lab_session_test.py
+  - tools/kagiroi_resident_client/tests/guest_team_test.py
+  - tools/kagiroi_resident_client/tests/guest_learning_test.py
   - crates/kagiroi_task_runtime/claude_sidecar/install_test.py
   - crates/kagiroi_task_runtime/claude_sidecar/sidecar_check.mjs
   - crates/kagiroi_task_runtime/src/claude_tests.rs
   - crates/kagiroi_task_runtime/tests/agent_task.rs
   - apps/codex_app_server/tests/resident_http.rs
   - tools/kagiroi_resident_client/tests/resident_client_test.py
+  - tools/kagiroi_resident_client/tests/local_ai_setup_test.py
+  - tools/kagiroi_resident_client/tests/hermes_shape_test.py
+  - apps/codex_app_server/tests/task_view_check.js
   - scripts/tests/kagiroi_development_commands_test.py
 supersedes: []
 validated_at:
@@ -274,7 +299,7 @@ PLACEMENT は手順3で作った directory（`$SERVER_ROOT/<commit>`）を設定
 - 作業画面は、表示された `http://localhost:<port>/#/ai` で開く。`127.0.0.1` のページではパスキーを使えない。
 - 既定は作業画面が 12081 番、入口が 12082 番、60分、STATE と LANES は手順0の場所（LANES は directory があるときだけ）。
   placement は `--placement` で指定したもの、無ければこの checkout の commit のもの、それも無ければいちばん新しいもの。
-  `--port`・`--resident-port`・`--minutes`・`--state-dir`・`--task-lanes-root` で変えられる。何も build せず、導入せず、
+  `--port`・`--resident-port`・`--minutes`・`--max-parallel-runs`・`--state-dir`・`--task-lanes-root` で変えられる。何も build せず、導入せず、
   終わった後に何も動かさない。
 - 終えるときは Ctrl+C を1回押す。server に終了を頼み、新しい受付を止め、実行中の処理の停止を待ってから終わる
   （手順6の計画した停止と同じ順序で、broker の flight は exit 0）。待ちきれないときだけもう一度押す（broker ごと止める。
@@ -452,8 +477,10 @@ ps -axo pid,command | grep '[s]idecar.mjs run'
   住人が申請すると `GET /owner/admissions` に並び、その `owner_presence_request` で challenge を求めて、パスキー付きで
   `POST /owner/admissions/{admission_id}/approve`（`display_name`・`provider`・`owner_presence`。OAuth の申請では、待ちの画面の
   6文字を `oauth_confirmation` に入れる）を送る。本人確認のない許可は 409 `presence_required`、6文字がないか違えば 409
-  `oauth_confirmation_required`・`oauth_confirmation_mismatch` で、何も許可せず、パスキーの確認も使わない。direct の申請と、
-  行き先がこのMac自身の申請は、提供元を `local_test` か `other` にしか記録できない（409 `provider_not_allowed_for_loopback`）。
+  `oauth_confirmation_required`・`oauth_confirmation_mismatch` で、何も許可せず、パスキーの確認も使わない。
+  direct の申請には `local_test` か `other` を選べる。OAuth の戻り先がこのMacなら、さらに
+  `mac_muse`、`mac_claude_code`、`mac_codex` を選べる。これらは所有者が選んだ未確認の種類である。
+  自動更新を求めていない OAuth の申請では、鍵の発行から10分後に再接続が必要になる。
   申請者の名前（`client_name_as_typed`）は確かめていない文字列として示す。
 - 招待は `POST /owner/invitations/{invitation_id}/cancel` `{}` で取り消せる（本人確認なし）。いま有効な招待・申請・接続と、
   この起動で入口に届いたことは `GET /owner/roster` で読める（コード・トークン・確認の値を含まない）。
@@ -491,6 +518,215 @@ ps -axo pid,command | grep '[s]idecar.mjs run'
 /usr/bin/python3 -I -S tools/kagiroi_resident_client/resident_client.py --dir <ディレクトリ> poll
 /usr/bin/python3 -I -S tools/kagiroi_resident_client/resident_client.py --dir <ディレクトリ> op observe --input '{"view": "task"}'
 ```
+
+### 1件の依頼をこのMacの2人に任せる
+
+このMacの作業サーバーと常駐クライアントで、Muse が書き、Qwen が同じ候補を確認する。
+推論は Mac 側で行う。クラウド接続、Hermes、API キーは使わない。
+
+1. このMacで自分が管理する `~/Models/Muse-Glimmer-1.5-30B/serve.sh` と `~/Models/Qwen4-35B-A3B/serve.sh` を用意する。
+   常駐クライアントが一度に片方だけを起動し、応答ごとに終了する。使用中のモデルを引き継いだり、止めたりしない。
+2. 外部AIの依頼で、読み取りと書き込みの範囲を同じ既存の UTF-8 ファイル1つに絞る（32 KiB まで）。
+   検査には Kagiroi の開発サイクルを選ぶ。参加前の版0で、詳細の「外部AI」から「このMacで2人に頼む」を開く。
+3. 表示された起動コマンドをターミナルで実行する。`tools/kagiroi_resident_client/team.py` に渡すのはこのMacの入口と照合用の値だけ。
+   「2人を招待する」で発行した招待をコピーして、入力待ちのクライアントにだけ貼り付ける。5分間有効で、他人に渡さない。
+4. 2人の申請と権限を照合して、それぞれパスキーで許可する。Muse だけに書き込みを任せる。
+   受付は10分まで。2人の接続と鍵は別々で、鍵はクライアントのメモリにだけ置く。モデルには渡さない。
+5. 「AIの共同作業」で経過を見る。2人に渡るのは依頼、対象の内容、修正に必要な査読コメント。
+   手直しを含めて最大3版。読み手が検査を勧めた版だけを照合して隔離検査に出す。
+   検査できる候補を2件以上にしてあれば、隔離検査で不合格のテスト名を特定できた場合に限り、
+   その版の公開用の診断記録を照合し、残りの版の範囲で1回だけ修正と再検査を行う。最初の不合格は残る。
+   結果不明、残り時間の不足、途中の権限変更では進まない。起動検査が残れば所有者が判断する。
+
+常駐クライアントの対象は1件。開始から55分を処理期限とし、途中で止めるにはターミナルで Ctrl-C を使う。
+終了時に参加した本人の権限を順番に手放す。実行中や結果不明の操作が残るとき、通信が切れたときは
+作業画面で許可と操作の状態を確認し、不要な許可を取り消す。変更の承認、統合、OS への反映は行わない。
+
+### 2つの言語モデルを Kagiroi に常駐させる
+
+オフラインの試験用デスクトップで、依頼の受付から修正、検査、保存までを動かす。
+SmolLM2 が初稿を書き、検査に失敗すると Qwen2.5-Coder が前の関数と反例を読んで直す。
+別プロセスの検査係が、今の依頼と前に通った依頼の全例を毎回調べる。
+同じ2人を起動したまま、次の依頼へ進む。作業サーバーへの接続や自動反映は行わない。
+
+#### 準備と実行
+
+Apple Silicon の独立した検査用コピーで、共有の仮想マシン枠、broker、ARM64 の起動環境、
+Python 3.11 以上、Homebrew の LLVM と lld を使う。先に開発 CLI の `doctor` を確認する。
+元のモデルは手元にある SmolLM2-135M-Instruct と Qwen2.5-Coder-0.5B-Instruct を使う。
+`lab_pack.py` の `MODELS` に版と4ファイルのハッシュがある。重みをダウンロードする処理はない。
+準備時だけ NumPy が要る。照合時も同じコンパイラとソースが必要になる。
+試験用 CLI は `tools/kagiroi_resident_client/guest_lab.py`。各操作の引数は CLI のヘルプで確認する。
+作業場所の直下で Python の隔離モードとバイトコードを書かない設定を使い、準備以外では site も読み込まない。
+
+| 操作 | 引数と入力 |
+| --- | --- |
+| `prepare` | `--smol` と `--qwen` に元データの各ディレクトリ、`--models` に新しい保存先を指定する。 |
+| `run` | `--models` に準備済みの保存先、`--plan` に同じツールの `lab_example.json` か自分の依頼、`--out` に `out/review` 配下の新しい場所を指定する。 |
+| `verify` | `--out` に同じ実行記録の場所を指定する。 |
+
+試験機のビルドと起動は既存の画面記録ツールとこの checkout の broker が行う。
+broker が未導入の場合や、共有の仮想マシン枠が使えない場合は先に環境を整える。
+
+`run` は新しい専用ディスクと、ネットワークカードを持たない試験機1台を使う。
+Mac が入力するのは起動コマンドだけ。その後は終了の記録を待ち、試験機を止めて検算する。
+`record/video.mp4` は画面、`session.json` は各版の結果と協働の内訳、
+`events.json` は推論と検査の記録、`changes.diff` は合格した分の差分。
+ソースと回答を含むため手元で保管する。ゲスト内の記録とディスクの入力が一致することを
+`verify` で再検査できる。これは実験記録で、配布、正式な live 合格、本人の承認には使えない。
+記録を取り直すときは新しいディレクトリを使う。
+
+#### 依頼と検査の範囲
+
+`lab_example.json` を参考に、`files` にファイル名とソース、`queue` に最大8件の依頼を置く。
+各依頼には固有の `id`、書き換える関数を指定した `edits`、固定した `cases` が必要。
+説明は短い英語を推奨する。各関数に1例以上を用意し、境界や複数ファイルをつなぐ例も入れる。
+同梱例の最後の依頼では、中央値と失敗数を別ファイルで直し、2つを組み合わせた出力も調べる。
+1件に最大4関数、全体で最大8ファイル、各8 KiB、合計64例。署名は1行に収める。
+入力と出力の合計が1回1,024トークンを超えると止まる。
+
+検査係は Python の構文木から純粋な計算だけを解釈する。四則演算、文字列、リスト、
+条件分岐、有界の反復、同じ依頼の別ファイルからの関数呼び出しなどが対象。
+生成物を Python のプログラムとして起動せず、外部ファイルや外部モジュールにはアクセスさせない。
+結果の上限は1例2,048バイト。初稿を含め、生成は関数ごとに最大4回。
+複数関数の依頼で全体が通らないときは、同じ依頼で得た各版の関数を組み合わせ、最大12通りを追加で調べる。
+同じ検査すべてに合格した組だけを保存する。通らなければ直前の合格分を保って停止する。
+初めから通る依頼では推論を省く。初稿で通ると修正役は呼ばれない。
+`collaboration` の `repaired` は初稿が検査に落ち、別のモデルの修正で同じ検査に通った場合だけ真になる。
+
+#### 端末で次の依頼を渡す
+
+記録用の原本は保存し、同じ試験用パッケージを載せた別のオフライン試験機の端末で
+`run python3.11 -I -S -B -u /opt/kagiroi/pkg/trial/guest.py serve` を実行する。
+`ask 質問` で両者に尋ね、`run` で同梱した依頼を実行する。
+追加したい依頼1件の JSON をゲスト内の `/home/.kagiroi/guest-lab/names.json` に置くと
+`next names` で前の合格分を引き継ぐ。`show labels.py` で現在の関数を表示できる。
+1セッション最大8回まで処理を受け付け、`quit` で3つの子プロセスを回収する。
+対話中も検査例は累積する。デスクトップ起動時の自動開始や再起動後の自動再開は行わない。
+
+### Kagiroi 内で2人が例から条件を学ぶ
+
+Mac の作業画面で「このMacで2人に頼む」を開き「Kagiroi内で学習」を選ぶ。
+このモードでは、試験用の ARM64 ゲスト1台で Nagi と Sora が別々のプロセスとして動く。
+Mac で行うのは依頼と権限の管理、ゲストの起動と記録、提案の照合、隔離検査。
+ゲストにネットワークカードを付けず、招待や鍵を渡さない。外部モデルも使わない。
+
+対象は、読み書きとも同じ Rust ファイル1件、32 KiB 以下、Kagiroi の開発サイクルで検査できるもの。
+検査できる候補数を2以上にする。依頼には関数名、入力例、期待する件数を書く。
+今扱えるのは、2つの u64 の引数を受け取り、定数配列を `into_iter().map(...)` で返す公開関数。
+ファイルの末尾には既存の `tests` モジュールが必要になる。
+
+1. 作業サーバーとは別に、同じ版の検査用コピーを用意する。共有の仮想マシン枠、broker、
+   ARM64 の起動環境と Python 3.11 以上を使う。検査用コピーで開発 CLI の `doctor` を確認する。
+2. 検査用コピーの `out/review/examples.json` に例を書く。各組は第2引数と期待する件数を表す。
+   第1引数は 0。件数は 0 か配列の全長で、2〜8例に両方を含め、切り替わる箇所は隣り合う値を入れる。
+   たとえば更新の記録先なら、次のように書く。
+
+   ```json
+   {"function":"places","argument":"part","examples":[[0,10],[1,10],[2,0],[3,0],[18446744073709551615,0]]}
+   ```
+
+3. 検査用コピーの直下で画面に示されたコマンドを実行し、起動した端末だけに招待を貼り付ける。
+   2人の参加申請と権限を確認し、Sora を書き込み担当にする。
+4. Nagi は例から決定木を学習し、境界を含むテストを作る。Sora が版1にテストだけを追加する。
+   新しいテストだけが隔離検査で落ちた場合、検査番号・版・失敗の記録を照合して同じ2人に結果を返す。
+   Sora は全例に合う比較式を探す。Nagi が決定木との一致を照合し、テストを保った版2を再検査する。
+   例にない範囲で意図した仕様を満たすか、比較に使う定数が適切かは、所有者が差分で確かめる。
+
+ゲストの常駐期間は1件の依頼が終わるまで。結果不明や別の失敗では修正を進めない。
+ゲスト終了時に専用ディスクを読み戻す。`out/review` の実行先には原本、候補、試験ディスク、
+画面録画が残るので非公開で扱う。検査の合否は作業画面の各版で確認する。
+この実行にはレビュー依頼、承認、統合、稼働中の OS への反映を含めない。
+
+### このMacで動くAIを、何人か同時に迎える
+
+Muse（Hermes で動かす）、Claude Code、Codex など、このMacで動くAIは、住人用の port だけでつながる。公開の名前、トンネル、中継は要らない。
+要るのは、相手がクラウドで動くときだけである。作業画面の「外部AI」に、相手ごとの手順が実際のURLつきで出る。
+
+- `--resident-public-url`（`scripts/kagiroi_workbench.py` では `--public-url`）を付けた起動は、公開の名前だけを名乗る。
+  このMacのAIをつなぐときは、付けずに起動する。
+- このMacのAIの提供元は、どれも `other` と記録する（SPEC-EXTERNAL-RESIDENT-V1 §8）。名前は所有者が決めたもので、Kagiroi は本物の Muse かを確かめない。
+- Kagiroi が見えて止められるのは、この入口を通る操作だけである。このMacで動くAIは、自分の道具でほかのファイルにも触れる。
+  `local_ai_setup.py` は、作った Hermes のプロファイルの端末の道具を、この入口だけに設定する（`hermes -p <プロファイル> tools list` で確かめる）。
+  Claude Code と Codex では、それぞれの許可の設定で絞る。
+
+手順は、AIの人数だけ繰り返す。
+
+1. AIごとに Task を1つ作る。1つの Task に書き込めるのは、同時に1人だけである。ほかの人の Task には、読む役で参加させられる。
+   別々の Task の実行と検証は、受け付けた順に、このMacのメモリに応じた上限まで並んで走る（64 GiB で合計4つ、うち
+   `cargo test` や execute は2つまで。SPEC-EXTERNAL-RESIDENT-V1 §7.4）。減らすときは `scripts/kagiroi_workbench.py` に `--max-parallel-runs 1` のように付ける。
+2. `path_scope`（変えてよい場所）を、Task の間で重ならないように分ける。重なっていても server は断らない。
+   作る画面が、まだ終わっていない Task と重なる場所をその場で示すので、確かめてから用意する。`read_scope` は重なってよい。
+3. 相手をつなぐ。1人に1つの接続を使い、鍵を分け合わない。同じ更新の鍵を2つのプログラムが使うと、接続全体が取り消される。
+   同じ種類のAIを2人迎えるときは、Hermes のプロファイル、Claude Code のフォルダ、Codex のサーバー名を分ける（画面は `-2` を付けた行を出す）。
+4. 招待コードを1人に1つ作る。ブラウザの許可の画面にコードを入れ、出た6文字を作業画面に打って、パスキーで許可する。
+   2人分を並べると取り違えるので、1人が終わってから次に進む。登録と申請には毎分の上限がある。
+5. 書くことも頼むなら、参加のあとに書き込み担当を任せる。
+
+Muse をつなぐ行（`--apply` を付けるまで、内容を表示するだけで何も変えない）:
+
+```text
+/usr/bin/python3 -I -S tools/kagiroi_resident_client/local_ai_setup.py hermes --url http://127.0.0.1:<RESIDENT_PORT>/mcp --profile kagiroi-muse --profile kagiroi-muse-2
+/usr/bin/python3 -I -S tools/kagiroi_resident_client/local_ai_setup.py hermes --url http://127.0.0.1:<RESIDENT_PORT>/mcp --profile kagiroi-muse --profile kagiroi-muse-2 --apply
+hermes -p kagiroi-muse mcp login kagiroi
+```
+
+この道具は、`kagiroi-` で始まる自分が作ったプロファイルだけを作り、変える。普段のプロファイルからは、モデルの名前と場所だけを読む
+（`--model` と `--model-url` で渡せば、それも読まない）。モデルもこのMacの中のものだけを受け付ける。
+プロファイルを作るとき、Hermes は自分の標準の plugin をそろえるために通信することがある。
+Hermes は、自分で入れた plugin の道具を自動で有効にする。この道具は一覧を読み、入口のほかに有効なものを無効にして、
+もう一度確かめる。残っていれば、ログインに進まずに止まる。
+
+Muse を動かすモデルの server は、次の2つを満たすように起動する。
+
+- 一度に読める長さを 64,000 トークン以上にする（llama.cpp なら `--ctx-size 65536`）。足りないと、Hermes は最初の一言から
+  「会話が長すぎる」と答えて止まる。長さを変えて起動し直したあとも、Hermes は前の長さを5分ほど覚えている。
+- 同時に迎える人数だけ枠を作る（llama.cpp なら、2人で `-np 2 --ctx-size 131072`）。枠が1つだと、交代のたびに会話を最初から読み直す。
+
+所有者がすること:
+
+| すること | パスキー |
+| --- | --- |
+| 参加を許可する（AIごとに1回） | 要る |
+| 書き込み担当を任せる、許可を増やす | 要る |
+| できた変更を承認する（Task ごと。新しいブランチができるだけで、合わせるのは所有者） | 要る |
+| 止める、取り消す、入口を閉じる | 要らない |
+
+承認した変更どうしが合うかは、作業画面の「Task」の上に出る「変更どうしは合うか」で見る。待っている変更も重なりもなければ出ない。
+手元でまとめる行も出るが、画面と server は実行しない。「ぶつからない」は文章として合わせられることだけを示すので、まとめた先で検証する。
+
+止め方は、狭いものから順に次の4つがある。止めても、相手のプログラムそのものは動き続ける。
+
+| 止める範囲 | 操作 |
+| --- | --- |
+| 1人の、1つの Task への参加 | `POST /owner/tasks/{task_id}/residents/{subject_id}/revoke` |
+| 1人の鍵と、すべての参加 | `POST /owner/connections/{connection_id}/revoke` |
+| この起動の間、全員 | `POST /owner/entrance/close` `{}` |
+| 全員の鍵、招待、申請 | `POST /owner/entrance/revoke-all` `{}` |
+
+片付けは、鍵を無効にしてから `hermes -p kagiroi-muse mcp logout kagiroi` と `hermes profile delete kagiroi-muse` で行う。
+`--hermes-home` で別の場所に作って試したときは、`hermes chat` がその場所の常駐役（`gateway run --idle-exit`）を裏で1つ起動する。
+場所を消す前に、`HERMES_HOME` がその場所のものだけを止める。残したまま消すと、常駐役が同じ場所を作り直す。
+
+Hermes と同じ形の要求で入口との食い違いを探すには、隔離した状態ディレクトリで起動した server に次を使う。招待と許可は同じ手順で行う。
+
+```text
+/usr/bin/python3 -I -S tools/kagiroi_resident_client/tests/hermes_shape_client.py --url http://127.0.0.1:<RESIDENT_PORT>/mcp
+```
+
+2026-12-28 に、隔離した状態で、このMacの Hermes で動く本物の Muse（Muse-Glimmer-1.5-30B）2人を同時に迎えて確かめた。
+2人は別々の Task で、ソースを読み、変更と試験を書き、テストと検証を同時に走らせ、どちらも検証に合格した。承認した2つの変更はぶつからず、
+合わせた後の試験も合格した。1人の鍵を無効にすると、その1人だけが断られ、もう1人は続けられた。
+
+このとき、参加した AI には所有者の依頼が見えていなかった。いまは `kagiroi_describe` の `participant.task.intent` で読める。
+依頼は、書き込みを任せたあとに画面に出る文を1回送って始める。AIは道具の答えだけを指示とは受け取らないので、所有者の一言が要る。
+2026-12-29 に、直した版で本物の Muse 1人にこの文だけを送り、依頼を自分で読んで変更と試験を書き、検証に合格するところまで確かめた。
+
+参加した AI は、次にやるとよいことを1件ずつ提案できる（`kagiroi_interact` の `next_work`）。提案は Task の「記録」に、内容と変える場所を
+そろえて出る。「下書きにする」を押すと、新しい依頼の欄に写る。写るのは依頼と場所だけで、所有者が用意するまで Task はできない。
+自分からは出さないこともあるので、ほしいときは「次にやるとよいことを1件、next_work で提案してください」と頼む。
+
+このMacの Claude Code と Codex を通した確認は、まだ行っていない（2026-12-28）。
 
 ## 6. server を止める
 

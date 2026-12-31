@@ -294,6 +294,36 @@ fn sampled(state: State) {
 }
 
 #[test]
+fn the_console_chooses_between_the_home_and_the_panels() {
+    let _alone = IN_EFFECT.lock().unwrap_or_else(|held| held.into_inner());
+    assert!(shell::set_shell_config_baseline(ShellConfigV1::DEFAULT));
+    let mut console = Console::default();
+    for (word, with_disk, without) in [
+        ("bench", false, false),
+        ("desk", true, true),
+        ("auto", true, false),
+    ] {
+        console.ok(&format!("shell frame {word}"));
+        let frame = shell::shell_config().frame;
+        assert_eq!(frame.name(), word);
+        assert_eq!(
+            (frame.is_desk(true), frame.is_desk(false)),
+            (with_disk, without)
+        );
+        // What it is set to is among what the composition says of itself.
+        let shown = console.ok("shell show");
+        assert_eq!(
+            shown.contains(&format!("frame = {word}")),
+            word != "auto",
+            "{shown}"
+        );
+    }
+    console.no("shell frame");
+    console.no("shell frame table");
+    assert!(shell::set_shell_config_baseline(ShellConfigV1::DEFAULT));
+}
+
+#[test]
 fn a_panel_is_made_tried_kept_and_saved_from_the_console() {
     let _alone = IN_EFFECT.lock().unwrap_or_else(|held| held.into_inner());
     assert!(shell::set_shell_config_baseline(ShellConfigV1::DEFAULT));
@@ -494,123 +524,6 @@ fn a_program_shows_a_panel_and_the_person_decides() {
     let tried = ask(&mut run, &cfg, FAULTS, &[], 15_000).unwrap().cfg;
     run.follow(&tried.with_trial_ended(true), 16_000);
     assert!(run.sources(&cfg, &snap).contains("\"state\": \"kept\""));
-}
-
-/// The part of an AI is taken by a program that knows what the guide says
-/// and no more. It goes through the tool, a socket and the decisions of the
-/// desktop, to the panel a person keeps.
-#[test]
-fn what_the_guide_says_is_enough_to_make_the_panel_a_person_keeps() {
-    use panel_ask_core::{Heard, Talk, Went};
-    use std::io::{ErrorKind, Read, Write};
-    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-    let folder = std::env::temp_dir().join(format!("words-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let (socket, tool) = (folder.join("s"), folder.join("kagiroi-panel"));
-    let listener = UnixListener::bind(&socket).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    // It need not wait for samples here.
-    let source = include_str!("../../src/runtime/panel_tool.py")
-        .replace("/usr/bin/python3.11 -ISB", "/usr/bin/env python3")
-        .replace("/run/user/0/kagi-run", socket.to_str().unwrap())
-        .replace("time.sleep(2)", "pass")
-        .replace("min(left, 2)", "0");
-    std::fs::write(&tool, source).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::var("PATH").unwrap();
-    let mut child = std::process::Command::new("python3")
-        .args(["-SB", "-c", include_str!("panel_words_standin.py")])
-        .env("PATH", format!("{}:{path}", folder.display()))
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    let (mut cfg, snap) = (custom_config(), sample_snapshot());
-    let mut run = ShellAsksV1::new("ai.py", 1);
-    let (mut at, mut looks) = (0, 0);
-    while child.try_wait().unwrap().is_none() {
-        let mut peer = match listener.accept() {
-            Ok((peer, _)) => peer,
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                continue;
-            }
-            Err(error) => panic!("{error}"),
-        };
-        peer.set_nonblocking(false).unwrap();
-        at += 10_000;
-        let mut talk = Talk::new((shell::SHELL_ASK_TEXT_MAX, 0));
-        talk.go_on();
-        while talk.flush(|bytes| peer.write(bytes)) && !talk.is_over() {
-            let mut bytes = vec![0; talk.wants()];
-            peer.read_exact(&mut bytes).unwrap();
-            let answer = match talk.feed(&bytes) {
-                Ok(Some(Heard::Asks(letter))) => {
-                    let asked = ShellAskedV1::of(letter).unwrap();
-                    run.admit(asked, at).unwrap();
-                    match asked {
-                        ShellAskedV1::Try => {
-                            talk.go_on();
-                            continue;
-                        }
-                        ShellAskedV1::Guide => shell::shell_panel_guide(&snap),
-                        ShellAskedV1::Sources => run.sources(&cfg, &snap),
-                        ShellAskedV1::Result => {
-                            // The person looks a while before they answer.
-                            looks += 1;
-                            match looks {
-                                3 => assert!(run.fix("1 秒あたりにして")),
-                                6 => {
-                                    cfg = cfg.with_trial_ended(true);
-                                    run.follow(&cfg, at);
-                                }
-                                _ => {}
-                            }
-                            run.result(&cfg, &snap)
-                        }
-                    }
-                }
-                Ok(Some(Heard::Whole)) => {
-                    let (id, definition, module) = talk.panel().unwrap();
-                    let what = ShellTryV1 {
-                        id,
-                        definition,
-                        module,
-                    };
-                    match run.show(&cfg, what, at, &Desk(BTreeMap::new(), true, 1)) {
-                        Ok(shown) => {
-                            cfg = shown.cfg;
-                            shown.answer
-                        }
-                        Err(why) => {
-                            talk.answer(Went::Refused, &why.why);
-                            continue;
-                        }
-                    }
-                }
-                other => panic!("{other:?}"),
-            };
-            talk.answer(Went::Done, &answer);
-        }
-    }
-    let said = child.wait_with_output().unwrap().stdout;
-    let said = String::from_utf8(said).unwrap();
-    let _ = std::fs::remove_dir_all(&folder);
-    assert!(said.starts_with("AI の代役プログラムです。"), "{said}");
-    assert!(
-        said.contains("今回の依頼「メモリの負荷を見たい」"),
-        "{said}"
-    );
-    assert!(said.contains("直す: page_fault → page_faults"), "{said}");
-    assert!(said.ends_with("残してもらえました\n"), "{said}");
-    let kept = panel("mem", "メモリの負荷 | 増え方: page_faults/s");
-    assert!(cfg.trial.is_none() && cfg.custom.contains(&kept), "{said}");
-
-    // The guide is short, and its example is one the desktop takes.
-    let guide = shell::shell_panel_guide(&snap);
-    assert!(guide.lines().count() < 80, "{guide}");
-    let example = guide.split("try mem '").nth(1).unwrap();
-    panel("mem", example.split('\'').next().unwrap());
 }
 
 #[test]
@@ -817,4 +730,128 @@ fn what_was_saved_before_reads_as_it_did() {
     let mut again = String::new();
     shell::write_shell_settings_json(&read, &mut again).unwrap();
     assert_eq!(shell::parse_shell_settings(&again).unwrap(), read);
+}
+
+/// Tests that start programs of this Mac and talk to them. A check that runs
+/// without the rest of the machine (the isolated one of a proposed change)
+/// cannot run them, and leaves this module, by its name, for the owner's.
+mod outside_isolation {
+    use super::*;
+
+    /// The part of an AI is taken by a program that knows what the guide says
+    /// and no more. It goes through the tool, a socket and the decisions of the
+    /// desktop, to the panel a person keeps.
+    #[test]
+    fn what_the_guide_says_is_enough_to_make_the_panel_a_person_keeps() {
+        use panel_ask_core::{Heard, Talk, Went};
+        use std::io::{ErrorKind, Read, Write};
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let folder = std::env::temp_dir().join(format!("words-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (socket, tool) = (folder.join("s"), folder.join("kagiroi-panel"));
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        // It need not wait for samples here.
+        let source = include_str!("../../src/runtime/panel_tool.py")
+            .replace("/usr/bin/python3.11 -ISB", "/usr/bin/env python3")
+            .replace("/run/user/0/kagi-run", socket.to_str().unwrap())
+            .replace("time.sleep(2)", "pass")
+            .replace("min(left, 2)", "0");
+        std::fs::write(&tool, source).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var("PATH").unwrap();
+        let mut child = std::process::Command::new("python3")
+            .args(["-SB", "-c", include_str!("panel_words_standin.py")])
+            .env("PATH", format!("{}:{path}", folder.display()))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let (mut cfg, snap) = (custom_config(), sample_snapshot());
+        let mut run = ShellAsksV1::new("ai.py", 1);
+        let (mut at, mut looks) = (0, 0);
+        while child.try_wait().unwrap().is_none() {
+            let mut peer = match listener.accept() {
+                Ok((peer, _)) => peer,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                Err(error) => panic!("{error}"),
+            };
+            peer.set_nonblocking(false).unwrap();
+            at += 10_000;
+            let mut talk = Talk::new((shell::SHELL_ASK_TEXT_MAX, 0));
+            talk.go_on();
+            while talk.flush(|bytes| peer.write(bytes)) && !talk.is_over() {
+                let mut bytes = vec![0; talk.wants()];
+                peer.read_exact(&mut bytes).unwrap();
+                let answer = match talk.feed(&bytes) {
+                    Ok(Some(Heard::Asks(letter))) => {
+                        let asked = ShellAskedV1::of(letter).unwrap();
+                        run.admit(asked, at).unwrap();
+                        match asked {
+                            ShellAskedV1::Try => {
+                                talk.go_on();
+                                continue;
+                            }
+                            ShellAskedV1::Guide => shell::shell_panel_guide(&snap),
+                            ShellAskedV1::Sources => run.sources(&cfg, &snap),
+                            ShellAskedV1::Result => {
+                                // The person looks a while before they answer.
+                                looks += 1;
+                                match looks {
+                                    3 => assert!(run.fix("1 秒あたりにして")),
+                                    6 => {
+                                        cfg = cfg.with_trial_ended(true);
+                                        run.follow(&cfg, at);
+                                    }
+                                    _ => {}
+                                }
+                                run.result(&cfg, &snap)
+                            }
+                        }
+                    }
+                    Ok(Some(Heard::Whole)) => {
+                        let (id, definition, module) = talk.panel().unwrap();
+                        let what = ShellTryV1 {
+                            id,
+                            definition,
+                            module,
+                        };
+                        match run.show(&cfg, what, at, &Desk(BTreeMap::new(), true, 1)) {
+                            Ok(shown) => {
+                                cfg = shown.cfg;
+                                shown.answer
+                            }
+                            Err(why) => {
+                                talk.answer(Went::Refused, &why.why);
+                                continue;
+                            }
+                        }
+                    }
+                    other => panic!("{other:?}"),
+                };
+                talk.answer(Went::Done, &answer);
+            }
+        }
+        let said = child.wait_with_output().unwrap().stdout;
+        let said = String::from_utf8(said).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(said.starts_with("AI の代役プログラムです。"), "{said}");
+        assert!(
+            said.contains("今回の依頼「メモリの負荷を見たい」"),
+            "{said}"
+        );
+        assert!(said.contains("直す: page_fault → page_faults"), "{said}");
+        assert!(said.ends_with("残してもらえました\n"), "{said}");
+        let kept = panel("mem", "メモリの負荷 | 増え方: page_faults/s");
+        assert!(cfg.trial.is_none() && cfg.custom.contains(&kept), "{said}");
+
+        // The guide is short, and its example is one the desktop takes.
+        let guide = shell::shell_panel_guide(&snap);
+        assert!(guide.lines().count() < 80, "{guide}");
+        let example = guide.split("try mem '").nth(1).unwrap();
+        panel("mem", example.split('\'').next().unwrap());
+    }
 }

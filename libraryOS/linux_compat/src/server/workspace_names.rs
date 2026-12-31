@@ -300,6 +300,7 @@ fn name(owner: &mut Owner, direct: &mut Direct, at: (u64, usize), frame: &[u8]) 
             },
             &mut [],
             direct.withheld(connection),
+            false,
         ) {
             Ok(0) => Answer::value(0),
             Ok(_) => Answer::errno(-abi::errno::EIO),
@@ -399,6 +400,7 @@ fn name(owner: &mut Owner, direct: &mut Direct, at: (u64, usize), frame: &[u8]) 
         },
         &mut output,
         withheld,
+        request.can_resume_open(),
     );
     match (op, value) {
         (_, Err(errno)) => Answer::errno(errno),
@@ -458,6 +460,11 @@ fn dispatch(
         allow(unused_variables)
     )]
     withheld: u32,
+    #[cfg_attr(
+        not(all(target_arch = "aarch64", target_os = "none")),
+        allow(unused_variables)
+    )]
+    progress: bool,
 ) -> Result<i64, isize> {
     match persistent_home::selected_mount(request.operation, &request.header)? {
         0 => {
@@ -473,7 +480,7 @@ fn dispatch(
         }
         fido_sysfs::MOUNT => fido_sysfs::dispatch_name_ring(request, output),
         #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-        store_mount::MOUNT => store_mount::dispatch(request, output),
+        store_mount::MOUNT => store_mount::dispatch(request, output, progress),
         #[cfg(all(target_arch = "aarch64", target_os = "none"))]
         super::HOME_MOUNT => {
             persistent_home::dispatch(request, output, withheld & abi::withheld::OWN != 0)

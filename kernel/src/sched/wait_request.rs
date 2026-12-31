@@ -117,6 +117,18 @@ pub(crate) fn sys_exo_poll_arm_v1(pid: Option<u32>, a: [u64; 6]) -> isize {
             }
         }
         OP_CHILD_V1 if a[3..].iter().all(|word| *word == 0) => poll_arm_children(pid, a[1], a[2]),
+        op @ (abi::poll_arm::OP_BELL_RETAIN_V1 | abi::poll_arm::OP_BELL_SOURCE_V1) => {
+            match abi::poll_arm::check_bell_v1(op, &a) {
+                Ok(()) => {
+                    held_bell(pid, op, a[1] as i32, a[2] as i32).unwrap_or_else(|errno| errno)
+                }
+                Err(errno) => -errno,
+            }
+        }
+        op @ abi::poll_arm::OP_BELL_STORAGE_V1 => match abi::poll_arm::check_bell_v1(op, &a) {
+            Ok(()) => bell_storage(pid, a[1]).map_or_else(|errno| errno, |()| 0),
+            Err(errno) => -errno,
+        },
         op @ (OP_BELL_CREATE_V1 | OP_BELL_RING_V1 | OP_BELL_ACK_V1) => {
             match abi::poll_arm::check_bell_v1(op, &a) {
                 Ok(()) => bell_op(pid, op, a[1], a[2]),
@@ -296,6 +308,89 @@ fn bell_op(pid: u32, op: u64, x1: u64, x2: u64) -> isize {
     }
 }
 
+/// Bind each operation to the two complementary ends in this caller's
+/// table. The held reader is for enrollment only. A separate query reports
+/// whether its source description still exists, without a number or count
+/// from any other process.
+fn held_bell(pid: u32, op: u64, reader: i32, peer: i32) -> Result<isize, isize> {
+    use abi::errno::{EBADF, EINVAL};
+
+    if credential_custody::changed(pid) {
+        return Err(-abi::errno::EOPNOTSUPP);
+    }
+    TASKS.with_self_effect(pid, None, |state| {
+        if crate::proc::directory_context::confined(state) {
+            return Err(-abi::errno::EOPNOTSUPP);
+        }
+        let mut table = state.fds.lock();
+        let paired = |r: &FdEntry, w: &FdEntry| {
+            matches!((&r.kind, &w.kind),
+                (FdKind::Bell { bell: a, end: bell::End::First },
+                 FdKind::Bell { bell: b, end: bell::End::Second }) if Arc::ptr_eq(a, b))
+        };
+        if op == abi::poll_arm::OP_BELL_SOURCE_V1 {
+            if !table.is_companion(reader) || !table.is_companion(peer) {
+                return Err(-EBADF);
+            }
+            let source = table.get(reader).ok_or(-EBADF)?;
+            if !paired(source, table.get(peer).ok_or(-EBADF)?) {
+                return Err(-EINVAL);
+            }
+            return source
+                .source_live()
+                .map(|live| live as isize)
+                .ok_or(-EINVAL);
+        }
+        let number = table.retain_paired(reader, peer, paired)?;
+        table
+            .get_mut(number)
+            .expect("new companion under the same lock")
+            .observe_source();
+        Ok(number as isize)
+    })
+}
+
+/// Publish a public endpoint with two bounded native companions. The
+/// storage has no data, owner-supplied name, access to a file or external
+/// producer. The caller still has to request its size and mapping.
+fn bell_storage(pid: u32, out: u64) -> Result<(), isize> {
+    if credential_custody::changed(pid) {
+        return Err(-abi::errno::EOPNOTSUPP);
+    }
+    let output = crate::arch::aarch64::usermode::copy::prepare_unlocked_user_write(out, 12)
+        .map_err(|error| {
+            error.record_external_efault_for_syscall(
+                abi::execution_rejection::Site::UnlockedSyscallCopyOut,
+                abi::syscall::SYS_EXO_POLL_ARM_V1,
+            );
+            -abi::errno::EFAULT
+        })?;
+    let bell = Arc::new(Mutex::new(bell::Bell::new()));
+    let entry = |end, access| {
+        FdEntry::fresh(
+            FdKind::Bell {
+                bell: bell.clone(),
+                end,
+            },
+            access | O_CLOEXEC,
+        )
+    };
+    let entries = [
+        entry(bell::End::First, O_RDONLY),
+        entry(bell::End::Second, O_WRONLY),
+        FdEntry::memory_file(alloc::string::String::new(), false, None, 2 | O_CLOEXEC),
+    ];
+    TASKS.with_self_effect(pid, None, |state| {
+        if crate::proc::directory_context::confined(state) {
+            return Err(-abi::errno::EOPNOTSUPP);
+        }
+        state
+            .fds
+            .lock()
+            .install_group(entries, |bytes| output.copy_exact_bounded(bytes))
+    })
+}
+
 /// A new pair in the caller's own table: its numbers are written to `out`
 /// before either is published (as pipe2's).
 fn bell_create(pid: u32, out: u64, cloexec: u32) -> Result<(), isize> {
@@ -308,14 +403,14 @@ fn bell_create(pid: u32, out: u64, cloexec: u32) -> Result<(), isize> {
             -abi::errno::EFAULT
         })?;
     let bell = Arc::new(Mutex::new(bell::Bell::new()));
-    let entry = |end, access| FdEntry {
-        kind: FdKind::Bell {
-            bell: bell.clone(),
-            end,
-        },
-        flags: access | cloexec,
-        offset: 0,
-        resource_id: 0,
+    let entry = |end, access| {
+        FdEntry::fresh(
+            FdKind::Bell {
+                bell: bell.clone(),
+                end,
+            },
+            access | cloexec,
+        )
     };
     let entries = [
         entry(bell::End::First, O_RDONLY),

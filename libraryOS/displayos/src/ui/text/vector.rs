@@ -3,10 +3,12 @@
 // Glyphs come from the embedded faces (`VectorFace`; all SIL OFL 1.1, see
 // `assets/fonts/OFL.txt`, `Inter-LICENSE.txt` and `FiraMono-LICENSE.txt`)
 // and are rasterized once per (face, char, pixel size) into a coverage
-// cache. A character none of these faces has is taken from the Japanese
-// face behind them all (Noto Sans JP Regular, `NotoSansJP-LICENSE.txt`),
-// set at the same em size, and only after that from the 16 px bitmap, so steady-state drawing is a table lookup plus an alpha blend even
-// on unoptimized builds. The terminal's cells are set in the monospace
+// cache, so steady-state drawing is a table lookup plus an alpha blend even
+// on unoptimized builds. A character a face does not have is taken from the
+// Japanese face behind them all (Noto Sans JP Regular,
+// `NotoSansJP-LICENSE.txt`), then from another of these faces, each set at
+// the same em size, and only after that from the 16 px bitmap. The
+// terminal's cells are set in the monospace
 // face too (`draw_terminal_cell`), so the console reads as part of the
 // same UI; the bitmap face remains for what that face does not have and
 // for the framebuffer's own diagnostic console.
@@ -225,12 +227,26 @@ fn japanese_bitmap(font: &FontRef<'static>, ch: char, px: u16) -> Option<GlyphBi
     Some(outline_bitmap(japanese, id, scale))
 }
 
+/// `ch` from another face of the interface, at the same em size: a few signs
+/// (a cross, a key's mark) only one of them has.
+fn other_bitmap(font: &FontRef<'static>, ch: char, px: u16) -> Option<GlyphBitmap> {
+    let em_px = px as f32 * font.units_per_em()? / font.height_unscaled();
+    [VectorFace::Inter, VectorFace::FiraMono]
+        .into_iter()
+        .filter_map(self::font)
+        .find_map(|other| {
+            let id = other.glyph_id(ch);
+            let scale = PxScale::from(em_px * other.height_unscaled() / other.units_per_em()?);
+            (id.0 != 0).then(|| outline_bitmap(other, id, scale))
+        })
+}
+
 fn rasterize(font: &FontRef<'static>, ch: char, px: u16) -> GlyphBitmap {
     let scale = PxScale::from(px as f32);
     let scaled = font.as_scaled(scale);
     let id = font.glyph_id(ch);
     if id.0 == 0
-        && let Some(bitmap) = japanese_bitmap(font, ch, px)
+        && let Some(bitmap) = japanese_bitmap(font, ch, px).or_else(|| other_bitmap(font, ch, px))
     {
         return bitmap;
     }

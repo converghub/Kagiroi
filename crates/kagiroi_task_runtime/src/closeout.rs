@@ -276,6 +276,7 @@ pub(crate) fn retirement_hold(snapshot: &TaskSnapshotV1) -> Option<String> {
                             | "timed_out"
                             | "output_budget_exceeded"
                             | "output_read_failed"
+                            | "cpu_budget_exceeded"
                             | "memory_budget_exceeded"
                             | "memory_observation_failed"
                             | "parent_disconnected"
@@ -365,6 +366,12 @@ fn no_child_step(step: &str, receipt: &Value) -> bool {
 /// the Task's areas; nothing in the event log is rewritten.
 fn supervisor_unproven(receipt: &Value) -> Option<&'static str> {
     let domain = receipt["execution_domain"].as_str().unwrap_or("");
+    if receipt["outcome"] == "cpu_budget_exceeded"
+        && (domain != crate::cargo_domain::TREE_DOMAIN
+            || receipt["supervisor"]["outcome"] != receipt["outcome"])
+    {
+        return Some("termination_unknown");
+    }
     let schema = if crate::cargo_domain::tree_supervised_domain(domain) {
         Some(crate::cargo_domain::TREE_SUPERVISOR_SCHEMA)
     } else if domain == crate::domain::SEATBELT_DOMAIN {
@@ -1123,6 +1130,25 @@ mod tests {
             fields.remove(key).unwrap();
         }
         legacy
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_confirmed_cpu_stop_can_be_retired_but_a_missing_sample_cannot() {
+        let hold = |r| {
+            let (_tmp, _store, task) = recorded(&[("cycle", r)], false);
+            retirement_hold(&task)
+        };
+        let mut r = tree_command(crate::domain::valid_tree_receipt());
+        r["execution_domain"] = json!(crate::cargo_domain::TREE_DOMAIN);
+        r["outcome"] = json!("cpu_budget_exceeded");
+        r["supervisor"]["outcome"] = r["outcome"].clone();
+        assert!(hold(r.clone()).is_some());
+        r["supervisor"]["cpu_watch"] = json!({"mode":"sampled_per_process", "hard_cpu_limit_claim":false,
+            "threshold_seconds":1,"peak_observed_ns":1_000_000_000,"unobserved_descendants":0});
+        assert_eq!(hold(r.clone()), None);
+        r["supervisor"]["unknown_after_stop_count"] = json!(1);
+        assert!(hold(r).is_some());
     }
 
     #[cfg(target_os = "macos")]

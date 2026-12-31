@@ -7,8 +7,8 @@
 use super::shell::{
     ShellActionV1, ShellChangeSourceV1 as Source, ShellChangesV1, ShellIoV1, ShellMessagesV1,
     ShellNoticeKindV1, ShellNoticeV1, ShellOpenV1, ShellPaletteKeyV1 as Key, ShellProcessKindV1,
-    ShellProcessListV1, ShellProcessSeenV1, ShellSheetV1, ShellThemePresetV1,
-    ShellUndoRefusedV1 as Refused, ShellViewV1,
+    ShellProcessListV1, ShellProcessSeenV1, ShellSheetV1, ShellSystemPageV1, ShellThemePresetV1,
+    ShellUndoRefusedV1 as Refused, ShellViewV1, ShellWorkV1,
 };
 use super::*;
 
@@ -434,10 +434,10 @@ fn undo_goes_back_step_by_step_and_a_new_change_ends_redo() {
     assert_eq!(desk.undo(true).unwrap(), "パネルの位置 右 → 左");
     assert_eq!(desk.cfg, paper);
     assert_eq!(desk.changes.redo_label(), Some("パネルの位置 右 → 左"));
-    assert_eq!(desk.undo(true).unwrap(), "テーマ Midnight → Paper");
+    assert_eq!(desk.undo(true).unwrap(), "見た目 夜 → 紙");
     assert_eq!(desk.cfg, start);
     assert_eq!(desk.undo(true), Err(Refused::Nothing));
-    assert_eq!(desk.undo(false).unwrap(), "テーマ Midnight → Paper");
+    assert_eq!(desk.undo(false).unwrap(), "見た目 夜 → 紙");
     // Something else is done: what was taken back is gone.
     let off = paper.with_motion(false);
     desk.apply(off, Source::Palette);
@@ -453,11 +453,11 @@ fn undo_goes_back_step_by_step_and_a_new_change_ends_redo() {
     assert_eq!(
         rows,
         [
-            ("コマンド", "テーマ Midnight → Paper"),
+            ("コマンド", "見た目 夜 → 紙"),
             ("ポインター", "パネルの位置 右 → 左"),
             ("取り消し", "パネルの位置 右 → 左"),
-            ("取り消し", "テーマ Midnight → Paper"),
-            ("やり直し", "テーマ Midnight → Paper"),
+            ("取り消し", "見た目 夜 → 紙"),
+            ("やり直し", "見た目 夜 → 紙"),
             ("パレット", "動きを切る"),
         ]
     );
@@ -467,7 +467,7 @@ fn undo_goes_back_step_by_step_and_a_new_change_ends_redo() {
     assert_eq!(desk.changes.rows().len(), 6);
     // Reset is a change like any other, and says what it was.
     desk.apply(ShellConfigV1::DEFAULT, Source::Palette);
-    assert_eq!(desk.undo(true).unwrap(), "構成を既定に戻す");
+    assert_eq!(desk.undo(true).unwrap(), "はじめの設定に戻す");
     assert_eq!(desk.cfg, off);
 }
 
@@ -536,9 +536,9 @@ fn the_palette_offers_undo_only_when_it_is_handed_something_to_undo() {
     let mut offered = state;
     offered.palette = state
         .palette
-        .map(|open| open.with_undo(&cfg, &state, Some("テーマ Midnight → Paper"), None));
+        .map(|open| open.with_undo(&cfg, &state, Some("見た目 夜 → 紙"), None));
     let listed = titles(&offered);
-    assert!(listed.contains(&"取り消す: テーマ Midnight → Paper".to_string()));
+    assert!(listed.contains(&"取り消す: 見た目 夜 → 紙".to_string()));
     assert!(!listed.iter().any(|t| t.starts_with("やり直す")));
     // It answers to its own name first, and to what it names last: asking
     // for a theme is not asking to take one back.
@@ -558,9 +558,9 @@ fn the_palette_offers_undo_only_when_it_is_handed_something_to_undo() {
         "und",
         "undo",
         "UNDO",
-        "undo paper",
+        "undo 紙",
         "取り消す",
-        "取り消す: テーマ",
+        "取り消す: 見た目",
     ] {
         assert_eq!(open(query), Some(ShellActionV1::Undo), "{query}");
     }
@@ -668,6 +668,7 @@ fn seen(pid: u32, group: u32, waiting: bool, kind: ShellProcessKindV1) -> ShellP
         waiting,
         kind,
         name: shell::ShellNameV1::EMPTY,
+        stamp: None,
         cpu_permille: None,
     }
 }
@@ -768,6 +769,353 @@ fn the_processes_view_shows_the_list_it_was_given() {
         ShellViewV1::from_name("processes"),
         Some(ShellViewV1::Processes)
     );
+}
+
+// ---- the sheet of the system ------------------------------------------------------
+
+/// A desk that shows `page` of the system's sheet, a while after it came.
+fn system_page(w: usize, h: usize, page: ShellSystemPageV1) -> (ShellLayoutV1, ShellSnapshotV1) {
+    let view = match page {
+        ShellSystemPageV1::Programs => ShellViewV1::Processes,
+        _ => ShellViewV1::System,
+    };
+    let mut snap = super::shell_home_tests::on_desk(view);
+    snap.ui.system.numbers = page == ShellSystemPageV1::Numbers;
+    snap.work = worked(&[80, 160, 640, 320]);
+    let l = super::shell_home_tests::desk(w, h, &ShellConfigV1::DEFAULT, view, snap.wall_clock_s);
+    (l, snap)
+}
+
+/// A machine of four processors that were this busy, in thousandths of one.
+fn worked(seconds: &[u32]) -> ShellWorkV1 {
+    let mut work = ShellWorkV1::UNKNOWN;
+    (work.cores, work.memory_mib, work.free_mib) = (4, 4096, 3072);
+    for busy in seconds {
+        work.push(*busy);
+    }
+    work
+}
+
+/// The parts of the sheet's upper `rows` that act or answer.
+fn system_hits(l: &ShellLayoutV1, snap: &ShellSnapshotV1, rows: i32) -> Vec<ShellHitV1> {
+    let mut found = Vec::new();
+    for y in (l.main.y..(l.main.y + rows).min(l.main.bottom())).step_by(4) {
+        for x in (l.main.x..l.main.right()).step_by(4) {
+            let hit = shell::shell_hit(l, snap, x, y);
+            if matches!(hit, ShellHitV1::SystemPage(_) | ShellHitV1::SystemSecond(_))
+                && !found.contains(&hit)
+            {
+                found.push(hit);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_pages_of_the_system_are_one_sheet_that_is_turned_by_press_and_key() {
+    use ShellSystemPageV1::{Numbers, Overview, Programs};
+    let cfg = ShellConfigV1::DEFAULT;
+    for (w, h) in SIZES {
+        for page in ShellSystemPageV1::ALL {
+            let (l, snap) = system_page(w, h, page);
+            assert_eq!(ShellSystemPageV1::of(&snap.ui), Some(page));
+            let hits = system_hits(&l, &snap, 70);
+            for other in ShellSystemPageV1::ALL {
+                let hit = ShellHitV1::SystemPage(other);
+                assert!(hits.contains(&hit), "{w}x{h} {page:?}: {hit:?}");
+                let held = ShellUiV1 {
+                    pressed: hit,
+                    ..snap.ui
+                };
+                let out = shell::shell_release(cfg, held, hit);
+                assert_eq!(ShellSystemPageV1::of(&out.ui), Some(other));
+                // Let go somewhere else it turns nothing.
+                let out = shell::shell_release(cfg, held, ShellHitV1::Sheet);
+                assert_eq!(ShellSystemPageV1::of(&out.ui), Some(page));
+            }
+        }
+    }
+    let ui = system_page(1280, 720, Overview).1.ui;
+    let turn = |ui, dir, round| {
+        let out = shell::shell_system_key(cfg, ui, dir, round).unwrap();
+        (ShellSystemPageV1::of(&out.ui).unwrap(), out.ui)
+    };
+    let (page, ui) = turn(ui, 1, false);
+    assert_eq!(page, Programs);
+    let (page, ui) = turn(ui, 1, false);
+    assert_eq!(page, Numbers);
+    assert_eq!(turn(ui, 1, false).0, Numbers, "an arrow stops at the end");
+    assert_eq!(turn(ui, 1, true).0, Overview, "Tab goes round");
+    let home = ShellUiV1 {
+        view: ShellViewV1::Home,
+        ..ui
+    };
+    assert_eq!(shell::shell_system_key(cfg, home, 1, true), None);
+    // Left and opened again it is at its first page.
+    let mut left = home;
+    shell::shell_system_came(&ui, &mut left, 5_000);
+    left.view = ShellViewV1::System;
+    assert_eq!(ShellSystemPageV1::of(&left), Some(Overview));
+}
+
+#[test]
+fn the_dial_has_a_tick_for_every_second_that_was_measured() {
+    let (l, mut snap) = system_page(1920, 1080, ShellSystemPageV1::Overview);
+    let seconds = |snap: &ShellSnapshotV1| {
+        system_hits(&l, snap, 340)
+            .iter()
+            .filter(|hit| matches!(hit, ShellHitV1::SystemSecond(_)))
+            .count()
+    };
+    assert_eq!(seconds(&snap), 4);
+    // More than it keeps: the oldest are gone, and there is a gap in front
+    // of the second hand.
+    snap.work = worked(&[200; 100]);
+    assert_eq!(seconds(&snap), SHELL_HISTORY_LEN);
+    snap.work = ShellWorkV1::UNKNOWN;
+    assert_eq!(seconds(&snap), 0);
+    // The share is of all processors together, and never more than all.
+    assert_eq!(worked(&[1000]).busy(), Some(250));
+    assert_eq!(worked(&[9000]).busy(), Some(1000));
+    assert_eq!(ShellWorkV1::UNKNOWN.busy(), None);
+    // The pointer on a tick is shown, and nothing else is drawn for it.
+    snap.work = worked(&[80, 160, 640, 320]);
+    let mut over = snap;
+    over.ui.hover = *system_hits(&l, &snap, 340)
+        .iter()
+        .find(|hit| matches!(hit, ShellHitV1::SystemSecond(_)))
+        .unwrap();
+    let changed = shell::shell_region_changes(&l, &snap, &over);
+    let flagged: Vec<usize> = (0..SHELL_REGION_COUNT).filter(|i| changed[*i]).collect();
+    assert_eq!(flagged, [REGION_VIEW]);
+    assert_ne!(render(&l, &snap), render(&l, &over));
+}
+
+#[test]
+fn the_time_the_machine_was_started_at_does_not_go_to_and_fro() {
+    let mut work = ShellWorkV1::UNKNOWN;
+    work.started(1_000_100, 50_900);
+    assert_eq!(work.started_s, 1_000_050);
+    // The two clocks turn their second at different moments.
+    work.started(1_000_101, 51_000);
+    assert_eq!(work.started_s, 1_000_050);
+    work.started(1_000_101, 52_000);
+    assert_eq!(work.started_s, 1_000_050);
+    // The clock was set: that is another time of day.
+    work.started(1_003_700, 53_000);
+    assert_eq!(work.started_s, 1_003_647);
+    work.started(0, 54_000);
+    assert_eq!(work.started_s, 0);
+}
+
+#[test]
+fn a_page_of_the_system_is_drawn_again_for_what_it_shows_alone() {
+    use ShellSystemPageV1::{Numbers, Overview, Programs};
+    let changed = |page, change: fn(&mut ShellSnapshotV1)| {
+        let (l, snap) = system_page(1920, 1080, page);
+        let mut after = snap;
+        change(&mut after);
+        let changed = shell::shell_region_changes(&l, &snap, &after)[REGION_VIEW];
+        // What is not drawn again looks the same.
+        if !changed {
+            let main = |snap| rect_pixels(&render(&l, snap), &l, l.main);
+            assert!(main(&snap) == main(&after), "{page:?}");
+        }
+        changed
+    };
+    let second: fn(&mut ShellSnapshotV1) = |s| s.uptime_ms += 1_000;
+    let work: fn(&mut ShellSnapshotV1) = |s| s.work.push(500);
+    let caps: fn(&mut ShellSnapshotV1) = |s| s.caps_total += 1;
+    let list: fn(&mut ShellSnapshotV1) = |s| s.process_count += 1;
+    assert_eq!(
+        [Overview, Programs, Numbers]
+            .map(|page| [second, work, caps, list].map(|change| changed(page, change))),
+        [
+            [false, true, false, false],
+            [false, false, false, true],
+            [false, false, true, true],
+        ]
+    );
+}
+
+#[test]
+fn what_opens_the_system_is_found_by_what_it_is_looked_for() {
+    let cfg = ShellConfigV1::DEFAULT;
+    for desk in [false, true] {
+        for (query, view) in [
+            ("プロセス", ShellViewV1::Processes),
+            ("動いているもの", ShellViewV1::Processes),
+            ("processes", ShellViewV1::Processes),
+            ("メモリ", ShellViewV1::System),
+            ("ようす", ShellViewV1::System),
+            ("system", ShellViewV1::System),
+        ] {
+            let ui = ShellUiV1 {
+                desk,
+                view: if desk {
+                    ShellViewV1::Home
+                } else {
+                    ShellViewV1::Terminal
+                },
+                ..ShellUiV1::REST
+            };
+            let mut state = shell::shell_palette_toggled(cfg, ui).ui;
+            for ch in query.chars() {
+                state = shell::shell_palette_key(cfg, state, Key::Char(ch)).ui;
+            }
+            let found = shell::shell_palette_entries(&cfg, &state)
+                .into_iter()
+                .any(|(action, _)| action == ShellActionV1::View(view));
+            assert!(found, "{query} on a desk: {desk}");
+        }
+    }
+}
+
+/// The sign a package brings, as a mark of one color.
+fn own_sign(package: &str) -> Option<shell::ShellStampV1> {
+    let path = format!(
+        "{}/../../apps/shelf/{package}/share/icon.sign",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    shell::ShellStampV1::of(&std::fs::read_to_string(path).unwrap())
+}
+
+/// A list as a used machine has it.
+pub(super) fn working_list() -> Vec<ShellProcessSeenV1> {
+    use ShellProcessKindV1::{Linux, Program, Service};
+    [
+        (1, "OrchestratorOS", Service, 2),
+        (2, "DisplayOS (desktop)", Service, 118),
+        (3, "StorageOS", Service, 4),
+        (4, "NetworkOS", Service, 0),
+        (5, "DiagnosticsOS", Service, 1),
+        (9, "LinuxCompat", Service, 12),
+        (31, "カレンダー", Program, 0),
+        (34, "タイマー", Program, 46),
+        (36, "", Program, 3),
+        (41, "Assemblium", Linux, 412),
+    ]
+    .into_iter()
+    .map(|(pid, title, kind, cpu)| ShellProcessSeenV1 {
+        name: shell::ShellNameV1::titled(title).unwrap_or(shell::ShellNameV1::EMPTY),
+        stamp: match title {
+            "カレンダー" => own_sign("calendar"),
+            "タイマー" => own_sign("timer"),
+            "Assemblium" => own_sign("assemblium"),
+            _ => None,
+        },
+        cpu_permille: Some(cpu),
+        ..seen(pid, pid, cpu == 0, kind)
+    })
+    .collect()
+}
+
+/// A minute of a machine that had something to do.
+pub(super) fn a_minute() -> ShellWorkV1 {
+    let busy: Vec<u32> = (0..SHELL_HISTORY_LEN as u32 + 5)
+        .map(|at| match at % 17 {
+            0..=2 => 900 + at * 11 % 700,
+            3..=6 => 260 + at * 37 % 240,
+            _ => 30 + at * 13 % 90,
+        })
+        .collect();
+    let mut work = worked(&busy);
+    work.started(1_790_415_687, 754_000);
+    work
+}
+
+#[test]
+fn a_page_of_the_system_stays_within_what_the_gpu_takes_at_once() {
+    let _alone = PUBLISHING.lock().unwrap();
+    let number = shell::set_shell_processes(ShellProcessListV1::of(&working_list(), 0));
+    let mut most = 0;
+    for (w, h) in [(1920, 1080), (2560, 1440)] {
+        for page in ShellSystemPageV1::ALL {
+            let (l, mut snap) = system_page(w, h, page);
+            snap.work = a_minute();
+            snap.process_list = number;
+            let list = shell::shell_draw_list(&l, &snap, None);
+            let list = list.expect("the frame is recorded");
+            let count = list.brushes.len();
+            let on_sheet = |[x, y, ..]: [f32; 4]| l.main.contains(x as i32, y as i32);
+            let own = list.brushes.iter().filter(|b| on_sheet(b.bounds)).count();
+            println!("{page:?} at {w}x{h}: {count}, {own} on the sheet");
+            most = most.max(count);
+        }
+    }
+    // The search, the menus and the notices come on top of it.
+    assert!(most < 30_000, "{most}");
+}
+
+/// Writes PPM previews of the system's sheet for design review:
+/// `KAGIROI_SHELL_PREVIEW_OUT=<prefix>`.
+#[test]
+fn system_preview_dump() {
+    let Ok(prefix) = std::env::var("KAGIROI_SHELL_PREVIEW_OUT") else {
+        return;
+    };
+    let _alone = PUBLISHING.lock().unwrap();
+    let write = |name: &str, l: &ShellLayoutV1, snap: &ShellSnapshotV1| {
+        let mut out = format!("P6\n{} {}\n255\n", l.w, l.h).into_bytes();
+        for px in render(l, snap) {
+            out.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, px as u8]);
+        }
+        std::fs::write(format!("{prefix}_{name}.ppm"), out).expect("write preview");
+    };
+    let number = shell::set_shell_processes(ShellProcessListV1::of(&working_list(), 0));
+    let shown = |w, h, preset: ShellThemePresetV1, page, desk: bool| {
+        let (l, mut snap) = system_page(w, h, page);
+        snap.work = a_minute();
+        snap.process_list = number;
+        snap.refresh_us = 16_667;
+        let mut cfg = ShellConfigV1::DEFAULT.with_theme_kept(preset);
+        cfg.utc_offset_min = 540;
+        let l = if desk {
+            super::shell_home_tests::desk(w, h, &cfg, l.view, snap.wall_clock_s)
+        } else {
+            snap.ui.desk = false;
+            layout_with(w, h, &cfg, true).unwrap().with_view(l.view)
+        };
+        (l, snap)
+    };
+    use ShellThemePresetV1::{Contrast, Graphite, Midnight, Paper};
+    for page in ShellSystemPageV1::ALL {
+        for (look, preset) in [
+            ("night", Midnight),
+            ("paper", Paper),
+            ("graphite", Graphite),
+            ("contrast", Contrast),
+        ] {
+            let (l, mut snap) = shown(1920, 1080, preset, page, true);
+            write(&format!("sys_{look}_{page:?}"), &l, &snap);
+            if preset == Midnight && page == ShellSystemPageV1::Overview {
+                snap.ui.hover = ShellHitV1::SystemSecond(48);
+                write("sys_look_back", &l, &snap);
+                // On its way in, and before anything was measured.
+                snap.ui.hover = ShellHitV1::None;
+                snap.anim_ms = 10_000;
+                let before = ShellUiV1 {
+                    view: ShellViewV1::Home,
+                    ..snap.ui
+                };
+                shell::shell_system_came(&before, &mut snap.ui, 9_700);
+                write("sys_coming", &l, &snap);
+                snap.anim_ms = 0;
+                snap.ui.system = Default::default();
+                snap.work = ShellWorkV1::UNKNOWN;
+                snap.net = ShellNetV1::Stopped;
+                snap.process_list = 0;
+                write("sys_unmeasured", &l, &snap);
+            }
+        }
+        for (name, w, h) in [("bench", 1280, 720), ("bench_large", 1920, 1080)] {
+            let (l, snap) = shown(w, h, Midnight, page, false);
+            write(&format!("sys_{name}_{page:?}"), &l, &snap);
+        }
+        let (l, snap) = shown(1280, 720, Midnight, page, true);
+        write(&format!("sys_small_{page:?}"), &l, &snap);
+    }
 }
 
 // ---- the Start panel ------------------------------------------------------------

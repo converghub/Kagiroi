@@ -68,6 +68,8 @@ pub(crate) mod ring_request;
 #[cfg(all(target_arch = "aarch64", kagiroi_linux_personality_active))]
 pub(crate) mod signal_target_core;
 #[cfg(target_arch = "aarch64")]
+pub(crate) mod succession;
+#[cfg(target_arch = "aarch64")]
 pub(crate) mod svc_redirect;
 #[cfg(all(target_arch = "aarch64", kagiroi_linux_personality_active))]
 pub(crate) mod task_signals;

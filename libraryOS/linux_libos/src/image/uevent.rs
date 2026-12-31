@@ -62,6 +62,7 @@ struct Monitor {
     groups: u32,
     cursor: u64,
     passcred: bool,
+    kind: i32,
     rcvbuf: i32,
     filter: Filter,
 }
@@ -73,6 +74,7 @@ impl Monitor {
         groups: 0,
         cursor: 0,
         passcred: false,
+        kind: 0,
         rcvbuf: 0,
         filter: Filter::empty(),
     };
@@ -81,7 +83,7 @@ impl Monitor {
     /// is 2 KiB of the image, for the filter's empty operations.
     fn free(&mut self) {
         (self.holders, self.port, self.groups, self.cursor) = (0, 0, 0, 0);
-        (self.passcred, self.rcvbuf) = (false, rules::MAX_BUFFER);
+        (self.passcred, self.kind, self.rcvbuf) = (false, 0, rules::MAX_BUFFER);
         self.filter.detach();
     }
 }
@@ -164,6 +166,15 @@ pub(super) fn forget_range(first: u64, last: u64) {
     }
 }
 
+/// The target was replaced. It now shares any monitor the source held.
+pub(super) fn replaced(old: u64, new: u64) {
+    let source = slot_of(old);
+    forget(new);
+    if let Some(slot) = source {
+        adopt(new as i64, slot);
+    }
+}
+
 /// Whether the call is a monitor's (or makes one).
 pub(super) fn owns(nr: u64, a: u64, b: u64, c: u64) -> bool {
     if nr == NR_SOCKET {
@@ -178,7 +189,6 @@ pub(super) fn owns(nr: u64, a: u64, b: u64, c: u64) -> bool {
         | eventfd::NR_CLOSE
         | eventfd::NR_DUP => slot_of(a).is_some(),
         eventfd::NR_FCNTL => matches!(b, F_DUPFD | F_DUPFD_CLOEXEC) && slot_of(a).is_some(),
-        eventfd::NR_DUP3 => slot_of(a).is_some() || slot_of(b).is_some(),
         // fstat as glibc issues it: the descriptor's empty name.
         NR_NEWFSTATAT | NR_STATX => slot_of(a).is_some() && empty_name(b),
         _ => false,
@@ -199,16 +209,6 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judg
                 adopt(new, slot);
             }
             return new;
-        }
-        eventfd::NR_DUP3 => {
-            let ret = svc6(nr, a, b, c, 0, 0, 0);
-            if !is_error(ret) {
-                forget(b);
-                if let Some(slot) = slot_of(a) {
-                    adopt(b as i64, slot);
-                }
-            }
-            return ret;
         }
         NR_FSTAT => {
             let ret = super::descriptor::kernel(nr, a, b, 0, 0, 0, 0, judged);
@@ -281,9 +281,10 @@ fn empty_name(at: u64) -> bool {
 }
 
 fn create(ty: u64) -> i64 {
-    if let Err(errno) = rules::socket_type(ty) {
-        return errno;
-    }
+    let kind = match rules::socket_type(ty) {
+        Ok(kind) => kind,
+        Err(errno) => return errno,
+    };
     let cloexec = if ty & rules::O_CLOEXEC != 0 {
         wire::EVENTS_CLOEXEC_V1
     } else {
@@ -296,6 +297,7 @@ fn create(ty: u64) -> i64 {
     let free = with(|m| {
         let slot = m.iter().position(|monitor| monitor.holders == 0)?;
         m[slot].free();
+        m[slot].kind = kind;
         Some(slot)
     });
     let Some(slot) = free.filter(|_| (fd as usize) < eventfd::MAX_NUMBER) else {
@@ -448,6 +450,7 @@ fn get_option(slot: usize, level: u64, opt: u64, ptr: u64, lenptr: u64) -> i64 {
         return -rules::ENOPROTOOPT;
     }
     let value = with(|m| match opt {
+        rules::SO_TYPE => Some(m[slot].kind),
         rules::SO_RCVBUF => Some(m[slot].rcvbuf),
         rules::SO_PASSCRED => Some(i32::from(m[slot].passcred)),
         _ => None,

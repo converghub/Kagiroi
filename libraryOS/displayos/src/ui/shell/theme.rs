@@ -248,7 +248,7 @@ shell_theme! {
         radius [0, 20],
         /// Space between a panel's edge and its contents.
         card_pad [8, 24],
-        /// Space around the work area and the column, and between them.
+        /// Space at the edges that have no bar, and between the cards.
         pad [2, 24],
         gap [2, 24],
         /// Width of the panel column, in percent of the surface.
@@ -293,6 +293,16 @@ impl ShellThemePresetV1 {
         }
     }
 
+    /// What a person is told it is.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Midnight => "夜",
+            Self::Graphite => "墨",
+            Self::Paper => "紙",
+            Self::Contrast => "くっきり",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|preset| preset.name() == name)
     }
@@ -313,8 +323,8 @@ impl ShellThemeV1 {
         preset: ShellThemePresetV1::Midnight,
         ground: [0x09, 0x09, 0x0B],
         bar: [0x0B, 0x0B, 0x0E],
-        tile: [0x0C, 0x0C, 0x0F],
-        card: [0x15, 0x15, 0x1A],
+        tile: [0x11, 0x11, 0x15],
+        card: [0x18, 0x18, 0x1D],
         line: [0xFF, 0xFF, 0xFF],
         ink: [0xED, 0xED, 0xEF],
         ink_soft: [0xA1, 0xA1, 0xAC],
@@ -332,10 +342,10 @@ impl ShellThemeV1 {
         status_alpha: 205,
         line_alpha: 19,
         edge_alpha: 16,
-        radius: 6,
+        radius: 12,
         card_pad: 14,
-        pad: 8,
-        gap: 8,
+        pad: 10,
+        gap: 10,
         side_percent: 27,
         font_scale: 100,
         font: ShellFontV1::Cantarell,
@@ -365,10 +375,10 @@ impl ShellThemeV1 {
         status_alpha: 220,
         line_alpha: 22,
         edge_alpha: 10,
-        radius: 5,
+        radius: 10,
         card_pad: 14,
-        pad: 8,
-        gap: 6,
+        pad: 10,
+        gap: 10,
         side_percent: 27,
         font_scale: 100,
         font: ShellFontV1::Inter,
@@ -398,10 +408,10 @@ impl ShellThemeV1 {
         status_alpha: 224,
         line_alpha: 30,
         edge_alpha: 0,
-        radius: 6,
+        radius: 12,
         card_pad: 14,
-        pad: 8,
-        gap: 8,
+        pad: 10,
+        gap: 10,
         side_percent: 27,
         font_scale: 100,
         font: ShellFontV1::Cantarell,
@@ -431,10 +441,10 @@ impl ShellThemeV1 {
         status_alpha: 255,
         line_alpha: 120,
         edge_alpha: 0,
-        radius: 4,
+        radius: 8,
         card_pad: 14,
-        pad: 8,
-        gap: 8,
+        pad: 10,
+        gap: 10,
         side_percent: 27,
         font_scale: 100,
         font: ShellFontV1::Cantarell,
@@ -457,6 +467,16 @@ impl ShellThemeV1 {
         } else {
             center_y - vtext::cap_middle(style.face, style.px)
         }
+    }
+
+    /// The look as a desk shows it: the same, its text a quarter larger. The
+    /// size of a text is the height from its highest to its lowest letters,
+    /// so that 13 is an em of 10 at the bench, where much has to fit beside
+    /// a terminal, and one of 12 on a desk: what menus and lists are read in
+    /// elsewhere.
+    pub const fn at_desk(mut self) -> Self {
+        self.font_scale = self.font_scale.saturating_add(self.font_scale / 4);
+        self
     }
 
     /// True for a look whose ground is dark: light arrives as brightness.
@@ -491,6 +511,13 @@ impl ShellThemeV1 {
         } else {
             self.ink_faint
         }
+    }
+
+    /// True for a look whose cards have the color of what they lie on: only
+    /// there does a line tell where one ends. Elsewhere its own brightness
+    /// does, and lines around everything would stand side by side.
+    pub(super) fn outlined(&self) -> bool {
+        self.card == self.ground
     }
 
     pub(super) const fn radius(&self) -> i32 {

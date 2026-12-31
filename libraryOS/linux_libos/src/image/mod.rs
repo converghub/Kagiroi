@@ -17,7 +17,7 @@
 //! Kernel's clock facts (`clock.rs`, stage M), statfs, fstatfs and FIONBIO
 //! (`fdvalues.rs`), inotify over a channel to LinuxCompat (`inotify.rs`), the
 //! reads of the caller's credentials (`ids.rs`),
-//! sched_yield, sched_setaffinity, the scheduler
+//! sched_yield, sched_setaffinity, getcpu, the scheduler
 //! attributes and getrandom (stage C1), sync, flock and the thread names of
 //! prctl (stage C2); rseq and the robust list are recorded
 //! per thread (`thread_state.rs`); the dispositions and the alternate stack
@@ -60,6 +60,7 @@ mod clone;
 mod console;
 #[cfg(recovery_diagnostic)]
 mod contract;
+mod demand;
 mod descriptor;
 mod direct;
 mod epoll;
@@ -75,12 +76,14 @@ mod inotify;
 mod jail;
 mod memory;
 mod named;
+mod numbers;
 mod own_image;
 mod patch;
 mod pipe;
 mod procself;
 mod pty;
 mod random;
+mod recipe;
 mod refusal;
 mod rights;
 mod sandbox;
@@ -90,9 +93,18 @@ mod uevent;
 mod unix;
 mod values;
 mod wait;
+mod work;
 mod xattr;
 
-global_asm!(include_str!("entry.S"), munmap = const memory::NR_MUNMAP);
+global_asm!(
+    include_str!("entry.S"),
+    munmap = const memory::NR_MUNMAP,
+    parent_save = const clone::PARENT_SAVE,
+    child_save = const clone::CHILD_SAVE,
+    work_pages = const work::BYTES / 4096,
+    work_slots = const work::SLOTS,
+    signal_reserve = const abi::signal_upcall::RESERVE_MIN_V1 / 4096,
+);
 
 const NR_EXIT_GROUP: u64 = 94;
 const NR_PREADV: u64 = 69;
@@ -106,7 +118,8 @@ use abi::linux_seccomp::{NR_PRCTL, NR_SECCOMP};
 
 /// Calls the image selects. Numbers below 256 may also be served by a
 /// rewritten call site; the others always use the redirect.
-const SELECTED: [u64; 145] = [
+const SELECTED: [u64; 152] = [
+    memory::NR_MPROTECT,
     memory::NR_BRK,
     memory::NR_MUNMAP,
     memory::NR_MREMAP,
@@ -122,6 +135,7 @@ const SELECTED: [u64; 145] = [
     fdvalues::NR_STATFS,
     fdvalues::NR_FSTATFS,
     fdvalues::NR_SYNC_FILE_RANGE,
+    fdvalues::NR_FADVISE64,
     inotify::NR_INOTIFY_INIT1,
     inotify::NR_INOTIFY_ADD_WATCH,
     inotify::NR_INOTIFY_RM_WATCH,
@@ -216,6 +230,9 @@ const SELECTED: [u64; 145] = [
     signal::NR_RT_SIGPROCMASK,
     signal::NR_RT_SIGPENDING,
     eventfd::NR_SIGNALFD4,
+    linux_libos::timer_object::NR_TIMERFD_CREATE,
+    linux_libos::timer_object::NR_TIMERFD_SETTIME,
+    linux_libos::timer_object::NR_TIMERFD_GETTIME,
     pipe::NR_PIPE2,
     signal::NR_NANOSLEEP,
     signal::NR_CLOCK_NANOSLEEP,
@@ -226,9 +243,11 @@ const SELECTED: [u64; 145] = [
     values::NR_GETRANDOM,
     values::NR_FLOCK,
     values::NR_SYNC,
+    values::NR_GETCPU,
     values::NR_SCHED_GETAFFINITY,
     values::NR_SYSINFO,
     values::NR_GETRUSAGE,
+    values::NR_TIMES,
     thread_state::NR_SET_ROBUST_LIST,
     thread_state::NR_GET_ROBUST_LIST,
     thread_state::NR_RSEQ,
@@ -263,6 +282,16 @@ const SELECTED: [u64; 145] = [
 // native build in every profile, even when no diagnostic is running.
 const _: () = {
     let mut i = 0;
+    while i < linux_libos::recipe::CALLS.len() {
+        let nr = linux_libos::recipe::CALLS[i];
+        assert!(nr < linux_libos::recovery::LIMIT as u64);
+        assert!(matches!(
+            linux_libos::recovery::effect(nr),
+            linux_libos::recovery::Effect::Refuse
+        ));
+        i += 1;
+    }
+    i = 0;
     while i < SELECTED.len() {
         let nr = SELECTED[i];
         assert!(nr < linux_libos::recovery::LIMIT as u64);
@@ -379,6 +408,17 @@ pub(crate) fn yield_hint() {
     );
 }
 
+/// Exact task number including its generation. Independent of a runtime's
+/// optional TLS and of PID-namespace presentation.
+fn task_id() -> u32 {
+    let value: u64;
+    // SAFETY: the caller's read-only public task identity, never libc TLS.
+    unsafe {
+        core::arch::asm!("mrs {}, tpidrro_el0", out(reg) value, options(nomem, nostack, preserves_flags));
+    }
+    value as u32
+}
+
 fn exit_group(code: u64) -> ! {
     loop {
         svc6(NR_EXIT_GROUP, code, 0, 0, 0, 0, 0);
@@ -479,6 +519,7 @@ extern "C" fn libos_start(sp: *mut u64) -> u64 {
     };
     #[cfg(recovery_diagnostic)]
     contract::enable(words, aux);
+    recipe::prepare(words, aux);
     if !register() {
         // The image is published with an active libOS. Exit before handing
         // control to the dynamic linker or application without its redirect.
@@ -506,6 +547,9 @@ extern "C" fn libos_start(sp: *mut u64) -> u64 {
     }
     // Standard streams connected to nothing are the console (stage STD).
     console::start(flags & LIBOS_FLAG_EXEC_V1 != 0);
+    work::bind(work::reserve());
+    recipe::start();
+    values::start_descriptors(recipe::nofile());
     #[cfg(recovery_diagnostic)]
     if contract::active() {
         // The libOS already kept the signal restorer. Leave subsequent
@@ -536,6 +580,7 @@ extern "C" fn libos_start(sp: *mut u64) -> u64 {
         // was given.
         pipe::adopt_inherited();
     }
+    demand::start();
     target
 }
 
@@ -567,6 +612,11 @@ fn register() -> bool {
     };
     for nr in SELECTED {
         select(nr);
+    }
+    if recipe::observing() {
+        for nr in linux_libos::recipe::CALLS {
+            select(nr);
+        }
     }
     #[cfg(recovery_diagnostic)]
     if contract::active() {
@@ -722,6 +772,7 @@ extern "C" fn libos_redirect(frame: *mut SvcRedirectFrameV1, nr: u64, simd: *mut
     }
     let x = frame.x;
     let ret = dispatch(nr, x[0], x[1], x[2], x[3], x[4], x[5], true);
+    demand::observe(nr, ret, x[0], x[1], x[2]);
     refusal::left(nr, ret, frame.pc);
     if ret == linux_libos::transfer::RESTART {
         // A signal ended the transfer's wait before it moved anything
@@ -755,6 +806,7 @@ extern "C" fn libos_fast(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, nr: u64
     }
     blocking::clear_raised();
     let ret = dispatch(nr, a, b, c, d, e, f, false);
+    demand::observe(nr, ret, a, b, c);
     refusal::left(nr, ret, 0);
     // A transfer a signal ended (`blocking.rs`, `RESTART`) is issued again
     // through the redirect, whose return delivers the signal and restarts
@@ -879,6 +931,44 @@ fn process_group(nr: u64, a: u64, b: u64) -> i64 {
 }
 
 fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) -> i64 {
+    // A filter judges the original registers before any table is touched.
+    // Every owner must then use the same descriptor or lookup options.
+    let (a, b, c) = match nr {
+        random::NR_OPENAT if c as u32 & abi::boot_view::O_PATH != 0 => {
+            if !judged && arm::rejudges() {
+                return patch::judged_call(nr, a, b, c, d, e, f);
+            }
+            (
+                a,
+                b,
+                u64::from(linux_libos::descriptor::path_flags(c as u32)),
+            )
+        }
+        eventfd::NR_CLOSE | eventfd::NR_CLOSE_RANGE => {
+            if !judged && arm::rejudges() {
+                return patch::judged_call(nr, a, b, c, d, e, f);
+            }
+            if nr == eventfd::NR_CLOSE {
+                (u64::from(a as u32), b, c)
+            } else {
+                (
+                    u64::from(a as u32),
+                    u64::from(b as u32),
+                    u64::from(c as u32),
+                )
+            }
+        }
+        _ => (a, b, c),
+    };
+    if linux_libos::descriptor::names_companion(nr, [a, b, c, d, e]) {
+        if !judged && arm::rejudges() {
+            return patch::judged_call(nr, a, b, c, d, e, f);
+        }
+        return -(abi::errno::EBADF as i64);
+    }
+    if linux_libos::recipe::owns(nr) {
+        return recipe::call(nr, a, b, c, d);
+    }
     // epoll_pwait2 is epoll_pwait with its timespec in milliseconds; preadv2
     // and pwritev2 (fd, iov, iovcnt, pos_l, pos_h, flags) without flags are
     // the plain vector calls (`linux_values::vector_io2`). Each goes through
@@ -910,7 +1000,9 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
     }
     // close_range's own rule (stage FD): the Kernel's form closes nothing
     // for a reversed range.
-    if nr == eventfd::NR_CLOSE_RANGE && a > b {
+    if nr == eventfd::NR_CLOSE_RANGE
+        && (a > b || abi::linux_descriptor::close_range_marks(c).is_none())
+    {
         return -(abi::errno::EINVAL as i64);
     }
     // statx is newfstatat laid out as statx (stage M): the Kernel takes no
@@ -969,10 +1061,27 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
     if ids::owns(nr) {
         return ids::call(nr, a, b, c);
     }
+    // A path handle may be duplicated and have its exec mark changed, but
+    // it is not a data description. Refuse FIONBIO before reading its int.
+    use abi::linux_descriptor::{F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_GETFL, F_SETFD};
+    if (nr == eventfd::NR_FCNTL
+        && !matches!(
+            b as u32,
+            F_DUPFD | F_GETFD | F_SETFD | F_GETFL | F_DUPFD_CLOEXEC
+        ))
+        || (nr == pty::NR_IOCTL && fdvalues::owns(nr, b))
+    {
+        if !judged && arm::rejudges() {
+            return patch::judged_call(nr, a, b, c, d, e, f);
+        }
+        if descriptor::path_only(a) {
+            return -(abi::errno::EBADF as i64);
+        }
+    }
     // statfs, fstatfs and FIONBIO (stage M): their own calls go through this
     // dispatch, so a vfork child's view is used as for those calls.
     if fdvalues::owns(nr, b) {
-        return fdvalues::call(nr, a, b, c, judged);
+        return fdvalues::call(nr, a, b, c, d, judged);
     }
     if matches!(
         nr,
@@ -1054,15 +1163,18 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
         }
         return clone::child_call(view, nr, a, b, c, d, e, f, judged);
     }
+    // A failed replacement leaves every table entry and registration intact.
+    // A vfork child has its own table and was handled above.
+    if nr == eventfd::NR_DUP3 {
+        if !judged && arm::rejudges() {
+            return patch::judged_call(nr, a, b, c, d, e, f);
+        }
+        return duplicate_onto(u64::from(a as u32), u64::from(b as u32), c);
+    }
     // A number an epoll set names leaves it when the application closes it
     // (whoever serves the close).
-    match nr {
-        eventfd::NR_CLOSE => epoll::closed(a),
-        eventfd::NR_DUP3 if a != b => epoll::closed(b),
-        eventfd::NR_CLOSE_RANGE if c & eventfd::CLOSE_RANGE_CLOEXEC == 0 => {
-            epoll::closed_range(a, b)
-        }
-        _ => {}
+    if nr == eventfd::NR_CLOSE {
+        epoll::closed(a);
     }
     // The files mount's names and descriptions (stage 5c). A vfork child
     // keeps the ordinary calls (the Kernel keeps its current directory).
@@ -1099,14 +1211,21 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
     if nr == eventfd::NR_SIGNALFD4 {
         return eventfd::signalfd(a, b, c, d);
     }
+    match nr {
+        linux_libos::timer_object::NR_TIMERFD_CREATE => return eventfd::timer(a, b),
+        linux_libos::timer_object::NR_TIMERFD_SETTIME
+        | linux_libos::timer_object::NR_TIMERFD_GETTIME => {
+            return eventfd::timer_call(nr, a, b, c, d);
+        }
+        _ => {}
+    }
     if inotify::owns(nr, a, b) {
         return inotify::call(nr, a, b, c, d, judged);
     }
     if nr == eventfd::NR_EXECVE || nr == eventfd::NR_EXECVEAT {
         return exec::exec(nr, own_image::exec_path(nr, a), b, c, d, e, None);
     }
-    // AF_INET and AF_INET6 sockets (stage B4-2d): every call on one, and
-    // dup3 over one.
+    // AF_INET and AF_INET6 socket calls (stage B4-2d).
     if inet::owns(nr, a, b, c) {
         return inet::call(nr, a, b, c, d, e, f, judged);
     }
@@ -1219,46 +1338,27 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
     // Kernel closes the number (stage 5c-4); a filtered caller rings with the
     // ticket of its judged close.
     match nr {
-        eventfd::NR_CLOSE if direct::is_bound(a) => {
-            if eventfd::filtered() && !judged {
-                return patch::judged_call(nr, a, b, c, d, e, f);
-            }
+        eventfd::NR_CLOSE if direct::maybe_bound(a) => {
             direct::closing(a);
         }
-        eventfd::NR_DUP3 if a != b && direct::is_bound(b) => direct::closing(b),
         eventfd::NR_CLOSE_RANGE if c & eventfd::CLOSE_RANGE_CLOEXEC == 0 => {
-            for fd in a..=b.min(eventfd::MAX_NUMBER as u64 - 1) {
-                if direct::is_bound(fd) {
-                    direct::closing(fd);
-                }
-            }
+            direct::closing_range(a, b);
         }
         _ => {}
     }
     if let Some(ret) = linux_libos::direct_read::range_refusal(nr, a, c, direct::reference) {
         return ret;
     }
-    if nr == eventfd::NR_CLOSE_RANGE && c & eventfd::CLOSE_RANGE_CLOEXEC == 0 {
-        random::forget_range(a, b);
-        pty::forget_range(a, b);
-        pipe::forget_range(a, b);
-        named::forget_range(a, b);
-        fifo::forget_range(a, b);
-        uevent::forget_range(a, b);
-        inet::forget_range(a, b);
+    if nr == eventfd::NR_CLOSE_RANGE && c == 0 {
+        return eventfd::call(nr, a, b, c);
     }
     direct::observe(nr, a, b, c);
-    inet::observe(nr, a, b);
     match nr {
         eventfd::NR_CLOSE => {
+            inet::forget(a);
             pipe::forget(a);
             named::forget(a);
             fifo::forget(a);
-        }
-        eventfd::NR_DUP3 => {
-            pipe::forget(b);
-            named::forget(b);
-            fifo::forget(b);
         }
         pipe::NR_PIPE2 => return pipe::create(a, b, true),
         _ => {}
@@ -1266,10 +1366,10 @@ fn serve(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, judged: bool) 
     if pty::owns(nr, a, b) {
         return pty::call(nr, a, b, c, d, judged);
     }
-    if random::owns(nr, a, b) {
+    if random::owns(nr, a) {
         return random::call(nr, a, b, c, d, judged);
     }
-    if eventfd::owns(nr, a, b, c) {
+    if eventfd::owns(nr, a, c) {
         return eventfd::call(nr, a, b, c);
     }
     if epoll::tracks(nr, a, b) {
@@ -1434,25 +1534,69 @@ fn pipe_duplicated(nr: u64, a: u64, b: u64, ret: i64) {
     }
 }
 
-/// dup3 of a number that is no INET socket onto one (`inet.rs` forgets the
-/// replaced socket afterwards): the rest of `dispatch`'s owners.
-pub(crate) fn dup3_others(a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64 {
-    let nr = eventfd::NR_DUP3;
-    if pty::owns(nr, a, b) {
-        return pty::call(nr, a, b, c, d, judged);
+/// Forget only numbers whose native range close succeeded. A mark-only
+/// request must keep every registration until the image is replaced.
+fn closed_range(first: u64, last: u64) {
+    epoll::closed_range(first, last);
+    random::forget_range(first, last);
+    pty::forget_range(first, last);
+    pipe::forget_range(first, last);
+    named::forget_range(first, last);
+    fifo::forget_range(first, last);
+    uevent::forget_range(first, last);
+    inet::forget_range(first, last);
+    direct::forget_range(first, last);
+}
+
+/// One parent-table path for every pairing of source and destination.
+/// The Kernel either rejects the replacement or returns the target number.
+/// An open source with a libOS-owned slot must fit before replacing a slot.
+fn duplicate_onto(old: u64, new: u64, flags: u64) -> i64 {
+    let valid = old != new && abi::linux_descriptor::dup3_mark(flags).is_some();
+    if valid && new as usize >= eventfd::MAX_NUMBER {
+        let counter = eventfd::owns(eventfd::NR_DUP, old, 0);
+        let device = random::device_of(old).is_some();
+        let set = epoll::tracks(eventfd::NR_DUP, old, 0);
+        let small_only = pty::end_at(old).is_some()
+            || inet::is_inet(old)
+            || uevent::owns(eventfd::NR_DUP, old, 0, 0);
+        if small_only || counter || device || set {
+            if new > i32::MAX as u64 || direct::outside_table(new) {
+                return -(abi::errno::EBADF as i64);
+            }
+            if small_only {
+                return -(abi::errno::EMFILE as i64);
+            }
+            // A successful dup3 cannot be undone on allocation failure.
+            // Allocate only extension storage, before touching the target.
+            if (counter && !eventfd::reserve(new))
+                || (device && !random::reserve(new))
+                || (set && !epoll::reserve(new))
+            {
+                return -(abi::errno::ENOMEM as i64);
+            }
+        }
     }
-    if random::owns(nr, a, b) {
-        return random::call(nr, a, b, c, d, judged);
+    if valid && direct::is_bound(new) {
+        direct::before_replacement(old, new);
     }
-    if eventfd::owns(nr, a, b, c) {
-        return eventfd::call(nr, a, b, c);
+    let ret = eventfd::replace_number(old, new, flags);
+    if ret != new as i64 {
+        return ret;
     }
-    if epoll::tracks(nr, a, b) {
-        return epoll::number_call(nr, a, b, c);
+    epoll::closed(new);
+    pipe::forget(new);
+    named::forget(new);
+    fifo::forget(new);
+    eventfd::replaced(old, new);
+    pty::replaced(old, new);
+    random::forget(new);
+    if let Some(word) = random::device_of(old) {
+        random::adopt(ret, word);
     }
-    let ret = svc6(nr, a, b, c, 0, 0, 0);
-    pipe_duplicated(nr, a, b, ret);
-    direct::duplicated(nr, a, b, ret);
-    inet::duplicated(nr, a, b, ret);
+    uevent::replaced(old, new);
+    inet::replaced(old, new);
+    pipe_duplicated(eventfd::NR_DUP3, old, new, ret);
+    direct::duplicated(eventfd::NR_DUP3, old, new, ret);
     ret
 }

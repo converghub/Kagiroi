@@ -629,6 +629,7 @@ pub fn key_bytes(event: &KeyEvent, shift: bool, modes: Modes) -> Option<Vec<u8>>
         KeyEvent::FnKey(n) => (Key::F(n), plain),
         KeyEvent::Insert => (Key::Insert, plain),
         KeyEvent::AltTab
+        | KeyEvent::AltShiftTab
         | KeyEvent::AltDigit(_)
         | KeyEvent::AltF4
         | KeyEvent::PrintScreen { .. }

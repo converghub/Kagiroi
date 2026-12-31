@@ -577,6 +577,7 @@ fn server_config(
         resident_public_url: None,
         resident_relay_secret_file: None,
         claude_api_key_file: None,
+        max_parallel_runs: None,
     }
 }
 
@@ -926,6 +927,7 @@ fn a04_a_resident_of_one_task_reaches_nothing_of_another() {
         ("GET", "/".to_string(), None),
         ("GET", "/context".into(), None),
         ("GET", "/tasks".into(), None),
+        ("GET", "/integration".into(), None),
         ("GET", format!("/tasks/{y}"), None),
         ("GET", format!("/tasks/{y}/candidate"), None),
         ("GET", "/assets/workbench.js".into(), None),
@@ -1653,6 +1655,7 @@ fn the_residents_listener_is_loopback_ipv4_on_its_own_port() {
 mod generations {
     use super::*;
     use codex_app_server::host::serve_with;
+    use kagiroi_task_runtime::host_ram::RunLimits;
     use kagiroi_task_runtime::runner::ResidentExecuteStandIn;
     use std::process::Command;
 
@@ -1679,21 +1682,36 @@ mod generations {
     impl Server {
         /// A generation of 100 owner requests, long enough to accept a
         /// validate, in which a run's storage is admitted and an execute runs
-        /// `script` for `cargo test`.
+        /// `script` for `cargo test`, one run at a time.
         fn start(root: &Path, script: &str) -> Self {
+            Self::start_with(root, script, 1)
+        }
+
+        /// The same with room for `runs` executes side by side, whatever the
+        /// memory of the Mac this test runs on.
+        fn start_with(root: &Path, script: &str, runs: usize) -> Self {
+            Self::start_for(root, script, runs, 700_000)
+        }
+
+        /// The same for a generation of `max_wall_time_ms`.
+        fn start_for(root: &Path, script: &str, runs: usize, max_wall_time_ms: u64) -> Self {
             let (owner, resident) = free_addresses();
             let config = HostServerConfig {
                 storage: StorageBudget {
                     min_free_bytes: 1 << 20,
                     slot_scratch_bytes: 1 << 20,
                 },
-                max_wall_time_ms: 700_000,
+                max_wall_time_ms,
                 ..server_config(root, "state", owner, resident, MAX_REQUESTS)
             };
             let script = script.to_string();
             let server = thread::spawn(move || {
                 serve_with(config, move |runner| {
                     runner.resident_execute_stand_in = Some(ResidentExecuteStandIn { script });
+                    runner.run_limits = RunLimits {
+                        total: runs,
+                        outside_ledger: runs,
+                    };
                 })
             });
             Self {
@@ -1828,6 +1846,57 @@ mod generations {
             external["writer_epoch"].as_u64().unwrap()
         }
 
+        /// A Ready Task on `commit` with a writer of its own, and the writer
+        /// epoch its requests carry.
+        fn worked_task(&self, commit: &str, name: &str) -> (Resident, u64) {
+            let task = self.task(commit, name, unix_ms() + DAY_MS);
+            let operations = ["observe", "execute"];
+            let mut writer = self.admit(&task, "writer", &operations);
+            let epoch = self.make_writer(&mut writer, &operations);
+            (writer, epoch)
+        }
+
+        /// An accepted execute of the stand-in by `writer`: its operation ID.
+        fn execute(&self, (writer, epoch): &(Resident, u64), request_id: &str) -> String {
+            let described = send(
+                self.resident,
+                "GET",
+                "/.well-known/kagiroi-resident",
+                None,
+                None,
+            );
+            let installation = described.body["installation_id"].as_str().unwrap();
+            let body = json!({"schema": "kagiroi.resident.operation.v1",
+                "request_id": request_id, "installation_id": installation,
+                "runtime_id": format!("mac-host:{installation}"), "task_id": writer.task_id,
+                "boot_id": null, "operation": "execute", "grant_epoch": writer.grant_epoch,
+                "writer_epoch": epoch, "input": stand_in_run()});
+            let answer = self.resident(
+                "POST",
+                "/resident/v1/operations",
+                &writer.access_token,
+                Some(&body),
+            );
+            assert_eq!(answer.status, 202, "{}", answer.body);
+            answer.body["operation_id"].as_str().unwrap().to_string()
+        }
+
+        /// The recorded state of an operation, as its resident reads it.
+        fn state(&self, resident: &Resident, operation_id: &str) -> String {
+            let answer = self.fetch(resident, operation_id);
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            let state = &answer.body["result"]["operation"]["state"];
+            state.as_str().unwrap().to_string()
+        }
+
+        fn wait_for_success(&self, resident: &Resident, operation_id: &str) {
+            let until = Instant::now() + Duration::from_secs(60);
+            while self.state(resident, operation_id) != "succeeded" {
+                assert!(Instant::now() < until, "{operation_id} never ended");
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+
         fn fetch(&self, resident: &Resident, operation_id: &str) -> Answer {
             self.resident(
                 "GET",
@@ -1953,6 +2022,115 @@ mod generations {
         (task.state, events)
     }
 
+    /// The owner's boot check over HTTP: refused where it is not due or the
+    /// passkey is missing, held in a generation too short for it, and run in
+    /// one it fits in, whose result is the fix's own.
+    #[test]
+    fn the_owner_runs_a_boot_check_with_a_passkey_in_a_generation_it_fits_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let commit = base_commit(&root);
+        register_owner(&root);
+        fs::write(root.join("verdict"), b"75").unwrap();
+        let script = format!("exit \"$(/bin/cat '{}/verdict')\"", root.display());
+
+        let first = Server::start(&root, &script);
+        let task = first.task(&commit, "boot-check", unix_ms() + DAY_MS);
+        let operations = ["observe", "write", "validate"];
+        let mut writer = first.admit(&task, "writer", &operations);
+        let epoch = first.make_writer(&mut writer, &operations);
+        let context = first.owner("GET", "/context", None).body;
+        let installation = context["resident_entrance"]["installation_id"]
+            .as_str()
+            .unwrap();
+        let accept = |operation: &str, revision: u64, input: Value| {
+            let body = json!({"schema": "kagiroi.resident.operation.v1",
+                "request_id": format!("boot-{operation}"), "installation_id": installation,
+                "runtime_id": format!("mac-host:{installation}"), "task_id": task,
+                "boot_id": null, "operation": operation, "grant_epoch": writer.grant_epoch,
+                "writer_epoch": epoch, "expected_workspace_revision": revision, "input": input});
+            let answer = first.resident(
+                "POST",
+                "/resident/v1/operations",
+                &writer.access_token,
+                Some(&body),
+            );
+            assert!(matches!(answer.status, 200 | 202), "{}", answer.body);
+            answer.body["operation_id"].as_str().unwrap().to_string()
+        };
+        let change = json!({"workspace": "candidate", "path": "src/lib.rs",
+                            "content_utf8": "pub fn answer() -> u32 {\n    43\n}\n"});
+        accept("write", 0, change);
+        let validate = accept("validate", 1, json!({}));
+        first.wait_for_success(&writer, &validate);
+
+        let shown = first.task_view(&task);
+        let fixed = shown["external"]["fixed"][0].clone();
+        assert_eq!(fixed["verification"]["outcome"], "boot_check_remaining");
+        let route = format!("/owner/tasks/{task}/boot-check");
+        let ask = |server: &Server, fix_id: &str, presence: Option<Value>| {
+            let mut body = json!({"fix_id": fix_id});
+            if let Some(presence) = presence {
+                body["owner_presence"] = presence;
+            }
+            server.owner("POST", &route, Some(&body))
+        };
+        let fix_id = fixed["fix_id"].as_str().unwrap();
+        assert_eq!(ask(&first, "fix-none", None).status, 404);
+        let bare = ask(&first, fix_id, None);
+        assert_eq!(bare.status, 409, "{}", bare.body);
+        assert_eq!(bare.body["error"], "presence_required", "{}", bare.body);
+        // A resident's own token opens nothing here.
+        let theirs = first.resident(
+            "POST",
+            &route,
+            &writer.access_token,
+            Some(&json!({"fix_id": fix_id})),
+        );
+        assert_eq!(theirs.status, 404, "{}", theirs.body);
+
+        let binding = json!({"purpose": "run_boot_check", "binding": {
+            "task_id": task, "fix_id": fix_id, "verification_id": fixed["verification_id"],
+            "diff_sha256": fixed["diff_sha256"], "source_commit": commit, "run": 1}});
+        let allowed = ask(&first, fix_id, Some(first.presence(&binding)));
+        assert_eq!(allowed.status, 202, "{}", allowed.body);
+        assert_eq!(
+            allowed.body["boot_check"],
+            json!({"run": 1, "stage": "granted"})
+        );
+        let again = ask(&first, fix_id, None);
+        assert_eq!(again.body["detail"], "boot_check_already_open");
+        // It does not fit this generation: it waits, and the page says why.
+        let held = first.owner("GET", &format!("/tasks/{task}"), None).body;
+        assert_eq!(
+            held["boot_check_hold"]["reason"], "generation_lifetime_insufficient",
+            "{held}"
+        );
+        first.end();
+
+        fs::write(root.join("verdict"), b"0").unwrap();
+        let second = Server::start_for(&root, &script, 1, 3_600_000);
+        let until = Instant::now() + Duration::from_secs(60);
+        let passed = loop {
+            let shown = second.task_view(&task)["external"]["fixed"][0].clone();
+            if shown["boot_check"]["stage"] == "finished" {
+                break shown;
+            }
+            assert!(Instant::now() < until, "{shown}");
+            thread::sleep(Duration::from_secs(1));
+        };
+        assert_eq!(passed["verification"]["passed"], true, "{passed}");
+        let not_due = ask(&second, fix_id, None);
+        assert_eq!(not_due.body["detail"], "boot_check_not_due");
+        let stop = second.owner(
+            "POST",
+            &format!("{route}/stop"),
+            Some(&json!({"fix_id": fix_id})),
+        );
+        assert_eq!(stop.body["detail"], "boot_check_not_stopped");
+        second.end();
+    }
+
     /// A37, A14, A15: a generation that ends stops only the running operation,
     /// records its stop and leaves no process behind; the Task stays Ready with
     /// its resident. A, an execute, ends there and does not run again. V, a
@@ -2063,6 +2241,131 @@ mod generations {
         let ended: Vec<Value> = of(&events, "resident_verification_finished");
         assert_eq!(ended.len(), 2, "{ended:#?}");
         assert_eq!(ended[1]["passed"], true);
+    }
+
+    /// Two Tasks, each worked by a resident of its own the owner admitted
+    /// with the passkey, run at the same time: both children are alive at
+    /// once. A second run of a Task waits for its first, a third Task for a
+    /// free place, and what the owner sees says so. The end of the server
+    /// stops both and records both; the next one repeats neither and runs
+    /// each of the two that waited once.
+    #[test]
+    fn two_tasks_run_at_once_within_the_bounds_and_a_restart_repeats_neither() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let commit = base_commit(&root);
+        register_owner(&root);
+        fs::write(root.join("hold"), b"").unwrap();
+        let script = stand_in(&root);
+        let first = Server::start_with(&root, &script, 2);
+        let work = ["side-a", "side-b", "side-c"].map(|name| first.worked_task(&commit, name));
+        let [(a, _), (b, _), (c, _)] = &work;
+        assert_ne!(a.subject_id, b.subject_id);
+        let running = [
+            first.execute(&work[0], "a-1"),
+            first.execute(&work[1], "b-1"),
+        ];
+        wait_for_starts(&root, 2);
+        let waiting = [
+            first.execute(&work[0], "a-2"),
+            first.execute(&work[2], "c-1"),
+        ];
+        // Several scans later nothing else has started and both still run.
+        thread::sleep(Duration::from_secs(1));
+        let pids = starts(&root);
+        assert_eq!(pids.len(), 2, "{pids:?}");
+        assert!(pids.iter().all(|pid| !gone(*pid)), "{pids:?}");
+        let states = [
+            first.state(a, &running[0]),
+            first.state(b, &running[1]),
+            first.state(a, &waiting[0]),
+            first.state(c, &waiting[1]),
+        ];
+        assert_eq!(states, ["started", "started", "accepted", "accepted"]);
+        let view = first.owner("GET", "/owner/desktop-view", None).body;
+        let mut shown: Vec<&str> = view["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["operation"]["state"].as_str().unwrap())
+            .collect();
+        shown.sort_unstable();
+        assert_eq!(shown, ["accepted", "started", "started"], "{view}");
+
+        first.end();
+        assert!(pids.iter().all(|pid| gone(*pid)), "a run left its process");
+        let ended = [a, b].map(|writer| record(&root, &writer.task_id, ""));
+        for ((state, events), operation_id) in ended.iter().zip(&running) {
+            assert_eq!(*state, TaskState::Ready);
+            assert_eq!(events.len(), 2, "{events:#?}");
+            assert_eq!(events[1]["operation_id"], operation_id.as_str());
+            assert_eq!(events[1]["outcome"], "cancelled");
+            let stop = &events[1]["result"]["stop"];
+            assert_eq!(stop["requested_by"], "server_shutdown", "{stop}");
+            assert_eq!(stop["confirmation"], "stopped", "{stop}");
+        }
+        assert_eq!(record(&root, &c.task_id, ""), (TaskState::Ready, vec![]));
+
+        fs::remove_file(root.join("hold")).unwrap();
+        let second = Server::start_with(&root, &script, 2);
+        second.wait_for_success(a, &waiting[0]);
+        second.wait_for_success(c, &waiting[1]);
+        second.end();
+        assert_eq!(starts(&root).len(), 4, "each operation started once");
+        let (_, events) = record(&root, &a.task_id, "");
+        assert_eq!(events[..2], ended[0].1[..]);
+        assert_eq!(events.len(), 4, "{events:#?}");
+        assert_eq!(record(&root, &b.task_id, ""), ended[1]);
+        assert_eq!(record(&root, &c.task_id, "").1.len(), 2);
+    }
+
+    /// With one place, runs start in the order they were accepted, whatever
+    /// their Tasks' IDs: the Task with the lowest ID, busy with a second run,
+    /// does not go before the others that were there first.
+    #[test]
+    fn runs_start_oldest_first_and_a_busy_task_starves_no_other() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let commit = base_commit(&root);
+        register_owner(&root);
+        fs::write(root.join("hold"), b"").unwrap();
+        // Each run notes the directory it runs in, inside its Task's.
+        let script = format!(
+            "pwd >> '{}'; {}",
+            root.join("order").display(),
+            stand_in(&root)
+        );
+        let server = Server::start_with(&root, &script, 1);
+        let mut work =
+            ["order-a", "order-b", "order-c"].map(|name| server.worked_task(&commit, name));
+        work.sort_by(|(left, _), (right, _)| left.task_id.cmp(&right.task_id));
+        let [low, middle, high] = &work;
+        let mut accepted = vec![(low, server.execute(low, "low-1"))];
+        wait_for_starts(&root, 1);
+        for (writer, request) in [(high, "high-1"), (middle, "middle-1"), (low, "low-2")] {
+            // A later acceptance, on a clock that counts milliseconds.
+            thread::sleep(Duration::from_millis(5));
+            accepted.push((writer, server.execute(writer, request)));
+        }
+        fs::remove_file(root.join("hold")).unwrap();
+        for ((writer, _), operation_id) in &accepted {
+            server.wait_for_success(writer, operation_id);
+        }
+        server.end();
+        let order = fs::read_to_string(root.join("order")).unwrap();
+        let started: Vec<&str> = order
+            .lines()
+            .map(|line| {
+                let of = |(writer, _): &&(Resident, u64)| line.contains(&writer.task_id);
+                let writer = work.iter().find(of).expect("a run in its Task's directory");
+                writer.0.task_id.as_str()
+            })
+            .collect();
+        let expected: Vec<&str> = accepted
+            .iter()
+            .map(|((writer, _), _)| writer.task_id.as_str())
+            .collect();
+        assert_eq!(started, expected);
     }
 }
 

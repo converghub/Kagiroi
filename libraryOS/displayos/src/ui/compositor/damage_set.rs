@@ -12,6 +12,12 @@ pub struct Damage<const N: usize> {
     /// drawing again only here.
     pub content: [ClipRect; N],
     pub content_n: usize,
+    // Only a move of a separately staged client can be omitted when
+    // repainting the desktop underneath. Keep cursor, overlay, and
+    // content rectangles independent of a potentially much larger move.
+    desktop: [ClipRect; N],
+    desktop_n: usize,
+    moved: bool,
 }
 
 impl<const N: usize> Damage<N> {
@@ -27,28 +33,95 @@ impl<const N: usize> Damage<N> {
             n: 0,
             content: [ZERO; N],
             content_n: 0,
+            desktop: [ZERO; N],
+            desktop_n: 0,
+            moved: false,
         }
     }
     pub fn clear(&mut self) {
         self.n = 0;
         self.content_n = 0;
+        self.desktop_n = 0;
+        self.moved = false;
     }
     /// Damage where what is shown changed.
     pub fn add(&mut self, r: ClipRect) {
-        fold(&mut self.rects, &mut self.n, r);
+        self.add_arranged(r);
         fold(&mut self.content, &mut self.content_n, r);
     }
     /// Damage where only the place of something changed: drawn and
     /// presented like any damage, but no content in it changed.
     pub fn add_arranged(&mut self, r: ClipRect) {
         fold(&mut self.rects, &mut self.n, r);
+        fold(&mut self.desktop, &mut self.desktop_n, r);
+    }
+    pub fn client_moved(&self) -> bool {
+        self.moved
+    }
+    pub fn add_client_move(&mut self, r: ClipRect) {
+        self.moved = true;
+        fold(&mut self.rects, &mut self.n, r);
+    }
+    /// No independent desktop update means the caller would interpret
+    /// an empty slice as a full redraw. Keep the ordinary damage then.
+    pub fn for_desktop(&self, retained: bool) -> &[ClipRect] {
+        if retained && self.client_moved() && self.desktop_n != 0 {
+            &self.desktop[..self.desktop_n]
+        } else {
+            &self.rects[..self.n]
+        }
     }
     pub fn is_empty(&self) -> bool {
         self.n == 0
     }
 }
 
-fn fold<const N: usize>(rects: &mut [ClipRect; N], n: &mut usize, r: ClipRect) {
+/// Who shows each piece that lies over the windows: the scene, as a quad of
+/// its own, or the framebuffer, which it is drawn into. A piece that goes
+/// from one to the other leaves something to draw again. The framebuffer
+/// shows through the scene where the terminal's text is: a piece still in it
+/// would lie there twice, with twice its shadow. And a piece the scene shows
+/// no more is nowhere until it is drawn into the framebuffer.
+pub struct Holders<const N: usize> {
+    /// Where the framebuffer holds a piece.
+    drawn: [Option<ClipRect>; N],
+    /// The pieces the scene showed in the last frame, a bit per slot.
+    staged: u16,
+}
+
+impl<const N: usize> Holders<N> {
+    pub const fn new() -> Self {
+        Self {
+            drawn: [None; N],
+            staged: 0,
+        }
+    }
+    /// This frame's scene shows the pieces of `staged`; every piece lies at
+    /// its place in `at`. Returns what this frame draws again because of
+    /// it, a place per slot.
+    pub fn hand_over(&mut self, staged: u16, at: &[Option<ClipRect>; N]) -> [Option<ClipRect>; N] {
+        let before = core::mem::replace(&mut self.staged, staged);
+        core::array::from_fn(|slot| {
+            let bit = 1u16 << slot;
+            if staged & bit != 0 {
+                self.drawn[slot].take()
+            } else if before & bit != 0 {
+                at[slot]
+            } else {
+                None
+            }
+        })
+    }
+    /// The framebuffer holds the piece of `slot` at `r` from this frame on,
+    /// or not at all.
+    pub fn drew(&mut self, slot: usize, r: Option<ClipRect>) {
+        self.drawn[slot] = r;
+    }
+}
+
+/// Adds `r` to the first `n` of `rects`: into one it overlaps or touches,
+/// or as a new one while there is room.
+pub fn fold<const N: usize>(rects: &mut [ClipRect; N], n: &mut usize, r: ClipRect) {
     if r.w <= 0 || r.h <= 0 {
         return;
     }

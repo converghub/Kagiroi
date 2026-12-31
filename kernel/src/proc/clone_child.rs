@@ -333,7 +333,7 @@ impl Drop for ClonePlanChildV1 {
     }
 }
 
-pub(crate) fn inherit_resources(pid: u32, child_pid: u32, mask: u32) {
+pub(crate) fn inherit_resources(pid: u32, child_pid: u32, mask: u32) -> Result<(), isize> {
     if mask & EXECUTION_CLONE_RESOURCE_INHERIT_NAMESPACE_V1 != 0 {
         let ns = crate::namespace::binding_or_unbound(pid);
         let ns_cfg = abi::namespace::NamespaceConfig {
@@ -352,22 +352,20 @@ pub(crate) fn inherit_resources(pid: u32, child_pid: u32, mask: u32) {
     crate::proc::native_scope::NATIVE_SCOPES.inherit(pid, child_pid);
     crate::proc::svc_redirect::inherit(pid, child_pid);
     if mask & EXECUTION_CLONE_RESOURCE_INHERIT_SCHED_CONFIG_V1 != 0 {
+        // Copy the choice as a choice: it must not become the child's
+        // permanent allocation. Never start a child with a wider default.
+        crate::sched::config::prepare_affinity_transfer(pid, child_pid)
+            .ok_or(-EBUSY)?
+            .commit();
         inherit_clone_sched(pid, child_pid);
     }
     if mask & EXECUTION_CLONE_RESOURCE_INHERIT_DELEGABLE_CAPS_V1 != 0 {
         let _ = crate::cap::table::inherit_delegable(pid, child_pid);
     }
+    Ok(())
 }
 
 fn inherit_clone_sched(parent_pid: u32, child_pid: u32) {
-    if let Some(mask) = crate::sched::config::current_affinity(parent_pid) {
-        let req = abi::sched::ProcSchedAffinityV1 {
-            version: abi::sched::AFFINITY_VERSION_V1,
-            mask,
-            reserved: 0,
-        };
-        let _ = crate::sched::config::set_affinity(child_pid, &req);
-    }
     if let Some(cfg) = crate::sched::config::current_config(parent_pid) {
         let req = abi::sched::ProcSchedConfigV1 {
             version: abi::sched::CONFIG_VERSION_V1,
@@ -487,6 +485,9 @@ pub(crate) fn acknowledge_thread_clone_decision_v1(
             };
             let child_tid = built.child_tid();
             let vfork_parent = built.is_vfork_parent();
+            if vfork_parent {
+                origin::announce_vfork_child_v1(parent_pid, child_pid);
+            }
             // The closure owns the built child: a commit refused before it
             // runs drops it, and Drop tears the closed child down.
             match lifecycle::commit_thread_clone_permit_v1(validated, address, move |admission| {
@@ -668,7 +669,7 @@ where
         source.share(pid, child, shared_gate.ok_or(-EBUSY)?, retire_projection)?
     };
     let built = ClonePlanChildV1::new(published_child, child_pid, tids.0, plan, retire_projection)?;
-    inherit_resources(pid, child_pid, plan.resource_operation_mask);
+    inherit_resources(pid, child_pid, plan.resource_operation_mask)?;
 
     let observe = |stage, detail| {
         move |&errno: &isize| {

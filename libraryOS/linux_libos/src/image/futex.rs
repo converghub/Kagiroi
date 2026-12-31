@@ -38,14 +38,47 @@ pub(super) fn call(uaddr: u64, op: u64, val: u64, timeout: u64, uaddr2: u64, val
     };
     let flag = if private { PRIVATE } else { 0 };
     match call {
-        Call::Wait { mask, deadline } => wait(uaddr, val, mask, deadline, timeout, flag),
+        Call::Wait { mask, deadline } => {
+            let events = super::recipe::interrupts_futex();
+            let result = wait(uaddr, val, mask, deadline, timeout, flag, events);
+            if events && result == -(abi::errno::EINTR as i64) && matches!(deadline, Deadline::None)
+            {
+                // An untimed wait may reissue the original call after
+                // its handler. Never reset a relative timeout on restart.
+                linux_libos::transfer::RESTART
+            } else {
+                result
+            }
+        }
         Call::Wake { mask } => wake(uaddr, val, mask, flag),
         Call::Requeue { expected } => requeue(uaddr, val, timeout, uaddr2, expected, flag),
         Call::WakeOp => wake_op(uaddr, val, timeout, uaddr2, val3 as u32, flag),
     }
 }
 
-fn wait(uaddr: u64, val: u64, mask: u32, deadline: Deadline, timeout: u64, flag: u32) -> i64 {
+/// A blocked semaphore operation is interrupted even under SA_RESTART.
+/// Use the ordinary enrollment and disarm path also on that return.
+pub(super) fn wait_interruptible(word: &AtomicU32, value: u32, slice: &[i64; 2]) -> i64 {
+    wait(
+        word.as_ptr() as u64,
+        u64::from(value),
+        MATCH_ANY,
+        Deadline::Relative,
+        core::ptr::from_ref(slice) as u64,
+        0,
+        true,
+    )
+}
+
+fn wait(
+    uaddr: u64,
+    val: u64,
+    mask: u32,
+    deadline: Deadline,
+    timeout: u64,
+    flag: u32,
+    interrupt: bool,
+) -> i64 {
     let at: [i64; 2];
     let pointer = match deadline {
         Deadline::None => 0,
@@ -86,7 +119,7 @@ fn wait(uaddr: u64, val: u64, mask: u32, deadline: Deadline, timeout: u64, flag:
         return armed;
     }
     let deadline = abi::linux_futex::decode_wait_deadline_ns(armed as u64);
-    let result = wait_armed(uaddr, val as u32, deadline);
+    let result = wait_armed(uaddr, val as u32, deadline, interrupt);
     let pending = svc6(
         SYS_EXO_POLL_ARM_V1 as u64,
         abi::poll_arm::OP_FUTEX_DISARM_V1,
@@ -96,21 +129,26 @@ fn wait(uaddr: u64, val: u64, mask: u32, deadline: Deadline, timeout: u64, flag:
         0,
         0,
     );
-    if result == -ETIMEDOUT && pending == 1 {
-        return 0;
-    }
-    result
+    rules::finish_wait(result, pending)
 }
 
-fn wait_armed(uaddr: u64, expected: u32, deadline: Option<u64>) -> i64 {
+fn wait_armed(uaddr: u64, expected: u32, deadline: Option<u64>, interrupt: bool) -> i64 {
     let left_ns = |deadline: u64| {
         deadline.saturating_sub(clock_rules::timespec_ns(super::clock::monotonic()))
     };
     loop {
+        if interrupt && let Err(rc) = super::signal::take(0, true) {
+            return rc;
+        }
         let slice = deadline.map_or(WAIT_SLICE_NS, |at| left_ns(at).min(WAIT_SLICE_NS));
         if slice == 0 {
             return -ETIMEDOUT;
         }
+        let slice = if interrupt {
+            super::recipe::wait_limit(slice, super::arm::cntvct(), super::arm::cntfrq())
+        } else {
+            slice
+        };
         let mut events = 0u64;
         let rc = svc6(
             SYS_EXO_WAITSET_WAIT as u64,

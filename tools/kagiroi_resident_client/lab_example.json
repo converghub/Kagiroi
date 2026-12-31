@@ -1,0 +1,70 @@
+{
+  "files": {
+    "pages.py": "def page_count(items, size):\n    return items // size\n",
+    "labels.py": "def display_name(name):\n    return name\n",
+    "clock.py": "def seconds_left(total, elapsed):\n    return total - elapsed\n",
+    "panel.py": "from pages import page_count\nfrom labels import display_name\nfrom clock import seconds_left\n\ndef summary(name, items, size, total, elapsed):\n    return display_name(name) + \" / \" + str(page_count(items, size)) + \" / \" + str(seconds_left(total, elapsed))\n",
+    "timings.py": "def median_duration(samples):\n    return samples[0]\n",
+    "errors.py": "def failed_count(results):\n    return len(results)\n",
+    "report.py": "from timings import median_duration\nfrom errors import failed_count\n\ndef report(samples, results):\n    return [median_duration(samples), failed_count(results)]\n"
+  },
+  "queue": [
+    {
+      "id": "pages",
+      "edits": [{"file":"pages.py","function":"page_count","request":"Return the number of pages needed for items items, with size items per page. Count an incomplete page. Both inputs are integers, size is positive."}],
+      "cases": [
+        {"file":"pages.py","function":"page_count","args":[0,5],"expected":0},
+        {"file":"pages.py","function":"page_count","args":[1,5],"expected":1},
+        {"file":"pages.py","function":"page_count","args":[5,5],"expected":1},
+        {"file":"pages.py","function":"page_count","args":[6,5],"expected":2},
+        {"file":"pages.py","function":"page_count","args":[100,3],"expected":34},
+        {"file":"pages.py","function":"page_count","args":[840,1],"expected":840},
+        {"file":"pages.py","function":"page_count","args":[999999999999999,10],"expected":100000000000000}
+      ]
+    },
+    {
+      "id": "names",
+      "edits": [{"file":"labels.py","function":"display_name","request":"Remove leading and trailing spaces and collapse consecutive whitespace to a single space."}],
+      "cases": [
+        {"file":"labels.py","function":"display_name","args":[" Alice  Smith "],"expected":"Alice Smith"},
+        {"file":"labels.py","function":"display_name","args":[""],"expected":""},
+        {"file":"labels.py","function":"display_name","args":["A\tB\nC"],"expected":"A B C"},
+        {"file":"labels.py","function":"display_name","args":["  "],"expected":""},
+        {"file":"labels.py","function":"display_name","args":["Kagiroi"],"expected":"Kagiroi"},
+        {"file":"labels.py","function":"display_name","args":["  青い　空  "],"expected":"青い 空"}
+      ]
+    },
+    {
+      "id": "countdown",
+      "edits": [{"file":"clock.py","function":"seconds_left","request":"Return how many seconds are left. Never return a negative value."}],
+      "cases": [
+        {"file":"clock.py","function":"seconds_left","args":[30,5],"expected":25},
+        {"file":"clock.py","function":"seconds_left","args":[30,30],"expected":0},
+        {"file":"clock.py","function":"seconds_left","args":[30,50],"expected":0},
+        {"file":"clock.py","function":"seconds_left","args":[1,500],"expected":0},
+        {"file":"clock.py","function":"seconds_left","args":[0,0],"expected":0},
+        {"file":"panel.py","function":"summary","args":["  Team   Dawn ",7,3,10,12],"expected":"Team Dawn / 3 / 0"},
+        {"file":"panel.py","function":"summary","args":["  日　の 出 ",11,5,60,2],"expected":"日 の 出 / 3 / 58"}
+      ]
+    },
+    {
+      "id": "suite-report",
+      "edits": [{"file":"timings.py","function":"median_duration","request":"Calculate the median of a nonempty list of unsorted numbers. For an even number of samples use the mean of the two middle values. Do not change the input list."},{"file":"errors.py","function":"failed_count","request":"Count how many strings in the list results are exactly \"FAIL\". Match case. Use only a for loop and a counter."}],
+      "cases": [
+        {"file":"timings.py","function":"median_duration","args":[[14,1,9]],"expected":9},
+        {"file":"timings.py","function":"median_duration","args":[[1,3,4,5]],"expected":3.5},
+        {"file":"timings.py","function":"median_duration","args":[[8]],"expected":8},
+        {"file":"timings.py","function":"median_duration","args":[[11,3,4,4,2]],"expected":4},
+        {"file":"timings.py","function":"median_duration","args":[[2,1]],"expected":1.5},
+        {"file":"timings.py","function":"median_duration","args":[[5,1,2,7]],"expected":3.5},
+        {"file":"errors.py","function":"failed_count","args":[["PASS","FAIL","FAIL"]],"expected":2},
+        {"file":"errors.py","function":"failed_count","args":[["FAIL"]],"expected":1},
+        {"file":"errors.py","function":"failed_count","args":[["PASS","SKIP","ERROR"]],"expected":0},
+        {"file":"errors.py","function":"failed_count","args":[[]],"expected":0},
+        {"file":"errors.py","function":"failed_count","args":[["FAIL","fail","SKIP","PASS"]],"expected":1},
+        {"file":"report.py","function":"report","args":[[1,17,3],["SKIP","FAIL","PASS"]],"expected":[3,1]},
+        {"file":"report.py","function":"report","args":[[1,7,4,3],["PASS"]],"expected":[3.5,0]}
+      ]
+    }
+  ]
+}

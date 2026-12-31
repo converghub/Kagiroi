@@ -245,6 +245,16 @@ mod gpu {
     fn emit_guest_frame_digest_event(_: u64, _: GuestFrameDigestPending) {}
 
     #[test]
+    fn large_clients_avoid_serial_loans_but_shared_verification_and_cursors_keep_them() {
+        assert!(use_shared_upload(0, 4096, 31, false));
+        assert!(!use_shared_upload(0, 4096, 32, false));
+        assert!(!use_shared_upload(5, 1720 * 4, 1200, false));
+        assert!(use_shared_upload(5, 1720 * 4, 1200, true));
+        assert!(use_shared_upload(MAX_WINDOW_QUADS, 4096, 64, false));
+        assert!(!use_shared_upload(1, u32::MAX, 2, false));
+    }
+
+    #[test]
     fn a_shared_cursor_never_lifts_fading_windows_or_terminal_cells_above_the_scene() {
         use WindowCheck::{None, Windows};
         let mut marks = WindowComparisons::default();
@@ -256,26 +266,47 @@ mod gpu {
 
     #[cfg(feature = "dawn-virgl-motion")]
     #[test]
+    fn an_earlier_comparison_does_not_consume_a_later_periodic_request() {
+        use WindowCheck::Windows;
+        let mut marks = WindowComparisons::default();
+        assert_eq!(marks.select(511, 2, 0, true, false), Windows);
+        let first = marks.due(2);
+        assert_eq!(first, None);
+        assert_eq!(marks.select(512, 1, 0, false, false), Windows);
+        marks.compared(Windows, 2, 0, first);
+        assert_eq!(marks.periodic, [1, 0]);
+        let one = marks.due(2);
+        assert_eq!(one, Some(0));
+        assert_eq!(marks.select(1024, 2, 0, false, false), Windows);
+        marks.compared(Windows, 2, 0, one);
+        assert_eq!(marks.periodic, [0, 1]);
+        assert_eq!(marks.select(1025, 2, 0, false, false), Windows);
+        marks.compared(Windows, 2, 0, marks.due(2));
+        assert_eq!(marks.periodic, [0, 0]);
+    }
+
+    #[cfg(feature = "dawn-virgl-motion")]
+    #[test]
     fn reversing_a_passage_preserves_periodic_and_first_window_comparisons() {
         use WindowCheck::{Cells, None, Windows};
         let mut marks = WindowComparisons::default();
         assert_eq!(marks.select(1, 1, 1, false, true), None);
         assert_eq!(marks.select(2, 1, 1, false, false), Windows);
-        marks.compared(Windows, 1, 1);
+        marks.compared(Windows, 1, 1, marks.due(1));
         assert_eq!(marks.select(3, 1, 1, false, false), Cells);
-        marks.compared(Cells, 1, 1);
+        marks.compared(Cells, 1, 1, marks.due(1));
         assert_eq!(marks.select(4, 2, 1, false, false), Windows);
-        marks.compared(Windows, 2, 1);
+        marks.compared(Windows, 2, 1, marks.due(2));
         assert_eq!(marks.select(512, 2, 1, false, true), None);
         assert_eq!(marks.select(1024, 1, 1, false, true), None);
         assert_eq!(marks.select(1025, 0, 0, false, false), None);
         assert_eq!(marks.select(1026, 1, 1, false, false), Windows);
-        marks.compared(Windows, 1, 1);
+        marks.compared(Windows, 1, 1, marks.due(1));
         assert_eq!(marks.select(1027, 1, 1, false, false), None);
         assert_eq!(marks.select(1028, 2, 1, false, false), Windows);
         // No comparison succeeded yet.
         assert_eq!(marks.select(1029, 2, 1, false, false), Windows);
-        marks.compared(Windows, 2, 1);
+        marks.compared(Windows, 2, 1, marks.due(2));
         assert_eq!(marks.select(1030, 2, 1, false, false), None);
         assert_eq!(
             marks
@@ -296,7 +327,7 @@ mod gpu {
                 .when_ready(false, true),
             Windows
         );
-        marks.compared(Windows, 2, 1);
+        marks.compared(Windows, 2, 1, marks.due(2));
         assert_eq!(marks.select(1539, 2, 1, false, false), None);
         assert_eq!(
             marks

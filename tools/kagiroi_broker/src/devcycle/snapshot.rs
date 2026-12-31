@@ -3,6 +3,9 @@
 use crate::bounded_payload_hash as hash;
 pub(crate) mod preparation;
 pub(crate) mod tree;
+pub use preparation::is_preparation_node_name;
+/// Bound for readers enumerating the broker's per-node preparation journal.
+pub const MAX_PREPARATION_NODES: usize = tree::MAX_NODES;
 use super::{Context, NATIVE_REASON, command_plan_only, cycle_id, data, plan};
 use crate::{evidence, fsio};
 use base64::{Engine, engine::general_purpose::STANDARD};

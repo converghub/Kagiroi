@@ -3,8 +3,8 @@
 //! space's ranges, every address, the
 //! program break, the hints and the errno are here
 //! (`linux_libos::vma`); the Kernel maps exactly the range it is given, in
-//! the fixed form of `abi::linux_memory`. mprotect is the Kernel's call,
-//! unchanged.
+//! the fixed form of `abi::linux_memory`. Protect the work areas under the
+//! same lock as placement, including against mprotect.
 //!
 //! The table starts from the Kernel's list of the address space's regions
 //! (`OP_REGIONS_V1`) when the image starts, and follows every mapping made
@@ -23,7 +23,7 @@
 //! child (which shares the address space too), and copied by fork. A fork
 //! taken while another thread held the table leaves the child's copy
 //! unlocked and read again from the Kernel's list.
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use abi::linux_memory as wire;
 use abi::proc_self as self_wire;
@@ -38,7 +38,7 @@ pub(super) const NR_MREMAP: u64 = wire::NR_MREMAP as u64;
 pub(super) const NR_MMAP: u64 = wire::NR_MMAP as u64;
 pub(super) const NR_MADVISE: u64 = wire::NR_MADVISE as u64;
 pub(super) const NR_MSYNC: u64 = file_sync::NR_MSYNC;
-const NR_MPROTECT: u64 = wire::NR_MPROTECT as u64;
+pub(super) const NR_MPROTECT: u64 = wire::NR_MPROTECT as u64;
 const NR_PREAD64: u64 = wire::NR_PREAD64 as u64;
 const NR_SELF: u64 = abi::syscall::SYS_EXO_PROC_SELF_V1 as u64;
 
@@ -125,9 +125,12 @@ fn is_error(ret: i64) -> bool {
 }
 
 pub(super) fn owns(nr: u64) -> bool {
-    use wire::MappingChangeV1::{Map, Remap, Unmap};
+    use wire::MappingChangeV1::{Map, Protect, Remap, Unmap};
     matches!(nr, NR_BRK | NR_MADVISE | NR_MSYNC)
-        || matches!(wire::mapping_change_v1(nr), Some(Map | Remap | Unmap))
+        || matches!(
+            wire::mapping_change_v1(nr),
+            Some(Map | Protect | Remap | Unmap)
+        )
 }
 
 /// The image starts: read the address space the loader built.
@@ -149,9 +152,27 @@ pub(super) fn after_fork() {
 
 /// The application's call (after any filter judged it).
 pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
+    let reservation = match super::recipe::range_guard(nr, a, b, c, d, e) {
+        Ok(guard) => guard,
+        Err(rc) => return rc,
+    };
     match nr {
         NR_MMAP => mmap(a, b, c, d, e, f, Caller::Application),
         NR_MUNMAP => munmap(a, b),
+        NR_MPROTECT => {
+            let mut held = lock();
+            if held.state().book_overlaps(a, a.saturating_add(b)) {
+                return -abi::errno::EBUSY as i64;
+            }
+            // A filtered reissue can synchronously deliver a handler.
+            // No placement lock may be held across that call. A process
+            // that can have a filter stops provisioning new work areas.
+            if super::arm::rejudges() || super::clone::child().is_some() {
+                drop(held);
+                drop(reservation);
+            }
+            svc6(nr, a, b, c, d, e, f)
+        }
         NR_MSYNC => msync(a, b, c),
         NR_BRK => brk(a),
         NR_MREMAP => mremap(a, b, c, d, e),
@@ -184,6 +205,14 @@ pub(super) fn mmap(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, caller: Calle
         Ok(args) => args,
         Err(errno) => return errno,
     };
+    // A denied MAP_FIXED must not replace an existing page with a
+    // temporary anonymous mapping for the private-copy fallback.
+    if !args.anonymous
+        && caller == Caller::Application
+        && let Some(error) = super::descriptor::mapping_refusal(e)
+    {
+        return error;
+    }
     if !args.anonymous
         && caller == Caller::Application
         && super::clone::child().is_none()
@@ -221,11 +250,41 @@ fn placed(args: vma::MapArgs, a: u64, e: u64, f: u64, caller: Caller) -> i64 {
         }
         return ret;
     }
-    let want = args.want();
+    place_any(lock().state(), args, fd, f, caller)
+}
+
+/// Publish before releasing the placement lock. No MAP_FIXED, discard,
+/// protection change, remap or unmap can take the pages in the gap.
+pub(super) fn allocate_work(base: &AtomicU64) {
+    use super::work::{BYTES, GUARD};
+    let Ok(args) = vma::map_args(0, BYTES + GUARD, 3, 0x22, 0) else {
+        return;
+    };
     let mut held = lock();
+    // A sibling may be parked for its own vfork. Only the child
+    // itself is forbidden from acquiring a fresh work area.
+    if super::arm::rejudges() || super::clone::child().is_some() {
+        return;
+    }
+    let value = place_any(held.state(), args, u64::MAX, 0, Caller::Own);
+    if value <= 0 {
+        return;
+    }
+    let start = value as u64;
+    if svc6(NR_MPROTECT, start, GUARD, 0, 0, 0, 0) != 0 {
+        if svc6(NR_MUNMAP, start, BYTES + GUARD, 0, 0, 0, 0) == 0 {
+            held.state().space.release(start, start + BYTES + GUARD);
+        }
+        return;
+    }
+    base.store(start + GUARD, Ordering::Release);
+}
+
+fn place_any(state: &mut State, args: vma::MapArgs, fd: u64, f: u64, caller: Caller) -> i64 {
+    let (prot, flags) = (u64::from(args.prot), args.flags);
+    let want = args.want();
     let mut read_again = true;
     for _ in 0..ATTEMPTS {
-        let state = held.state();
         let Some(spot) = state.space.place(want) else {
             return -ENOMEM;
         };
@@ -258,10 +317,11 @@ fn placed(args: vma::MapArgs, a: u64, e: u64, f: u64, caller: Caller) -> i64 {
 
 impl State {
     fn book_overlaps(&self, start: u64, end: u64) -> bool {
-        self.files.as_deref().is_some_and(|table| {
-            let at = core::ptr::from_ref(table) as u64;
-            start < at + BOOK_BYTES && at < end
-        })
+        super::work::overlaps(start, end)
+            || self.files.as_deref().is_some_and(|table| {
+                let at = core::ptr::from_ref(table) as u64;
+                start < at + BOOK_BYTES && at < end
+            })
     }
 
     fn room(&self, start: u64, end: u64, extra: usize) -> bool {
@@ -459,7 +519,10 @@ extern "C" fn libos_unmap_stack(frame: *mut SvcRedirectFrameV1, simd: *const u8)
         original.x[0] = (-abi::errno::EBUSY) as u64;
         return UnmapEntry { frame: 0, stack: 0 };
     }
-    if !vma::unmaps_stack(original.x[0], original.x[1], original.sp) {
+    // On a registered work area neither the saved frame nor the handler
+    // is on the application stack. Discarding it needs no shared scratch.
+    if super::work::current() != 0 || !vma::unmaps_stack(original.x[0], original.x[1], original.sp)
+    {
         return UnmapEntry {
             frame: frame as u64,
             stack: 0,
@@ -702,6 +765,18 @@ fn mremap(a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
         return remap_shared(state, r);
     }
     remap_private(state, r, region.prot)
+}
+
+/// Add a mapping of an anonymous shared object owned by this libOS.
+/// The region list may describe the underlying private *reservation*.
+/// The caller retained the type at creation; require a real shared owner
+/// (verified by the Kernel) instead of falling back to a private copy.
+pub(super) fn own_alias(base: u64, bytes: u64) -> i64 {
+    let flags = wire::MREMAP_MAYMOVE | wire::MREMAP_DONTUNMAP;
+    match vma::remap_args(base, bytes, bytes, flags, 0) {
+        Ok(r) => remap_shared(lock().state(), r),
+        Err(rc) => rc,
+    }
 }
 
 /// A shared object's range: the Kernel moves its pages (fixed form).

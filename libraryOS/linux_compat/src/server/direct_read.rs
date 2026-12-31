@@ -224,6 +224,16 @@ pub(super) fn admit(
     };
     let token = match custody.resolve(local, request.reference, need) {
         Ok(token) => token,
+        // Only a write-only file answers ENOTDIR. A path handle cannot
+        // list even when its object really is a directory.
+        Err(Refusal::Access)
+            if request.op == ring::OP_LIST_V1
+                && custody
+                    .resolve(local, request.reference, Rights::WRITE)
+                    .is_err() =>
+        {
+            return Err(-(abi::errno::EBADF as i64));
+        }
         // The description lacks the right: its own answer (stage 5b-4).
         Err(Refusal::Access) => return Err(missing_right(request.op)),
         Err(_) => return refused,
@@ -483,6 +493,12 @@ impl Direct {
         }
         let local = self.custody.connection_of(custody_peer(connection)?)?;
         self.custody.resolve(local, reference, Rights::NONE).ok()
+    }
+
+    /// An open file on this connection, with the right to read it.
+    pub(super) fn readable_token(&self, connection: u64, reference: u64) -> Option<u64> {
+        let local = self.custody.connection_of(custody_peer(connection)?)?;
+        self.custody.resolve(local, reference, Rights::READ).ok()
     }
 
     /// Register a reference for the description `token` opened with `flags`

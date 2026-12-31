@@ -1900,6 +1900,7 @@ mod controlq_fsm_tests {
                 dawn_ui_pixels: alloc::vec::Vec::new(),
                 dawn_flight: None,
                 dawn_resident_grains: None,
+                dawn_trail: alloc::vec::Vec::new(),
                 dawn_boot_resident: None,
                 dawn_pending_damage: None,
                 virgl_caps_v1: None,

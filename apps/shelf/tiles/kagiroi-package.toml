@@ -1,12 +1,13 @@
 format = "kagiroi-package-v1"
 name = "tiles"
-version = "1.0"
+version = "1.1"
 kind = "elf"
 arch = "aarch64"
 runtime = "linux"
 apply = "next-launch"
 layout = "prefix"
 about = "同じ数を合わせて 2048 を作る。矢印キーで動かします"
+news = "棚の絵と同じ、光の粒の見た目になりました"
 
 [source]
 type = "local-dev"
@@ -15,6 +16,7 @@ type = "local-dev"
 path = "bin/tiles"
 command = "tiles"
 app = "2048"
+icon = "share/icon.png"
 
 [caps]
 display = true

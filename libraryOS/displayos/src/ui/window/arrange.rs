@@ -79,6 +79,12 @@ impl Arranging {
         }
     }
 
+    /// The outline to show until confirmation. Moving it, or switching
+    /// between sizing and moving, does not ask for a new client buffer.
+    pub fn client_preview(&self) -> Option<Rect> {
+        (self.now.w != self.start.w || self.now.h != self.start.h).then_some(self.now)
+    }
+
     /// What `key` asks for. `tile` says the window is a tile of the work
     /// area now, whose place the panes decide; `bounds` is where a floating
     /// window stays.

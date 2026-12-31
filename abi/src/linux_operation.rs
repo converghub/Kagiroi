@@ -143,7 +143,7 @@ pub enum Descriptor {
     Seals(Option<u32>),
     Close,
     CloseRange(Option<(i32, i32, bool)>),
-    Resize { length: usize, clamp: bool },
+    Resize { length: usize, grow_only: bool },
     Seek { offset: u64, whence: u64 },
     Transfer(Transfer),
     CreateMemory { name: u64, flags: u32 },
@@ -228,11 +228,11 @@ impl Request {
             25 => Self::File(D::control(b as u32, c)?),
             46 => Self::File(D::Resize {
                 length: usize::try_from(b as i64).map_err(|_| -EINVAL)?,
-                clamp: true,
+                grow_only: false,
             }),
             47 => Self::File(D::Resize {
                 length: allocation_end(b as u32, c as i64, d as i64)?,
-                clamp: false,
+                grow_only: true,
             }),
             57 => Self::File(D::Close),
             62 => Self::File(D::Seek {
@@ -407,12 +407,19 @@ mod tests {
             Ok(Descriptor::CloseRange(Some((8, i32::MAX, true))))
         );
         assert_eq!(op(46, [7, u64::MAX, 0, 0]), Err(-EINVAL));
+        assert_eq!(
+            op(46, [7, 6, 0, 0]),
+            Ok(Descriptor::Resize {
+                length: 6,
+                grow_only: false
+            })
+        );
         assert_eq!(op(47, [7, 0, 1, 0]), Err(-EINVAL));
         assert_eq!(
             op(47, [7, 0, 4, 2]),
             Ok(Descriptor::Resize {
                 length: 6,
-                clamp: false
+                grow_only: true
             })
         );
         for nr in [63, 64, 67, 68] {

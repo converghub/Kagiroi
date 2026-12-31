@@ -154,6 +154,9 @@ fn map_fixed(
     }
     let fd = fd as i32;
     let entry = held(fd).ok_or_else(|| check(Site::AdapterFd, EBADF))?;
+    if entry.name_only() {
+        return Err(check(Site::AdapterFd, EBADF));
+    }
     let subject = confined_subject();
     let confined = subject.is_some();
     if let Some(subject) = subject {

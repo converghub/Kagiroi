@@ -30,7 +30,8 @@ use super::{
     switched, write_slot,
 };
 use crate::ui::shell::{
-    ShellPackageStateV1, ShellPackageV1, ShellStoreyV1, ShellUpdateMakingV1, ShellUpdatesV1,
+    ShellInstalledV1, ShellPackageStateV1, ShellPackageV1, ShellStoreyV1, ShellUpdateMakingV1,
+    ShellUpdatesV1,
 };
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -42,7 +43,8 @@ use kagiroi_pkg_format::image::Superblock;
 use kagiroi_pkg_format::image_read::{ReadAt as _, check_slot_update};
 use kagiroi_pkg_format::policy::Decision;
 use kagiroi_pkg_format::{
-    Apply, Layout, Manifest, PackageKind, Profile, Runtime, Sha256Digest, TreeEntryKind,
+    Apply, GenerationPackage, Layout, Manifest, PackageKind, Profile, Runtime, Sha256Digest,
+    TreeEntryKind,
 };
 
 /// How often the store is looked at. One look reads three blocks, or four
@@ -64,7 +66,7 @@ const PAST_MAX: usize = 8;
 /// `<event> <service> <from|-> <to|-> <stopped ms|-> <reason>`.
 pub(crate) const LIVE_EVENT: &str = "\u{1}kagiroi-live ";
 /// How the command is used.
-pub(crate) const FORMS: &str = "[apply | undo | auto <on|off>]";
+pub(crate) const FORMS: &str = "[status | status --json | status --name <名前> | status --name <名前> --json | apply | undo | auto <on|off>]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -147,7 +149,7 @@ pub(crate) trait Desk {
     /// The desktop's clock, such as `14:02`.
     fn clock(&mut self) -> String;
     /// The programs of the store that can be opened, anew.
-    fn programs(&mut self, programs: &[(String, String)]);
+    fn programs(&mut self, programs: Vec<ShellInstalledV1>);
     /// Opens the program of this launch again.
     fn open_again(&mut self, launch: u64);
 }
@@ -452,7 +454,7 @@ impl Live {
             let programs = open_disk(disk)
                 .and_then(|view| board::programs(&mut view.ok_or_else(no_disk)?))
                 .unwrap_or_default();
-            desk.programs(&programs);
+            desk.programs(programs);
         }
         if staged {
             self.consider(desk);
@@ -576,7 +578,7 @@ impl Live {
                 self.told_supervisor = true;
                 desk.notice(
                     Tone::Attention,
-                    "サービスを動かす監督（kagiroi-live-swap）が置き場にありません",
+                    "サービスを動かせません。サービスの監督（kagiroi-live-swap）がありません",
                     Leads::Nowhere,
                 );
                 return;
@@ -624,7 +626,7 @@ impl Live {
                 desk.notice(
                     Tone::Attention,
                     &format!(
-                        "届いた更新は入れません（署名か中身の照合が通らない）: {}",
+                        "届いた更新は、安全を確かめられないので入れていません: {}",
                         told(&proposal)
                     ),
                     Leads::Look,
@@ -660,7 +662,7 @@ impl Live {
                 self.shown = None;
                 desk.notice(
                     Tone::Attention,
-                    &format!("届いた更新を読めません: {}", why.message().trim_end()),
+                    &format!("届いた更新を読めませんでした: {}", why.told()),
                     Leads::Look,
                 );
                 desk.record(&record("staged", "failed", &why.message()));
@@ -712,8 +714,8 @@ impl Live {
                     Tone::Ok,
                     "changed",
                     format!(
-                        "{name}を {from} から {to} に替えた。開いている物はそのまま{}",
-                        rebuilt_said(&rebuilt)
+                        "{name}を {to} に替えました。開いている物はそのままです{}",
+                        rebuilt_told(&rebuilt)
                     ),
                     format!(
                         "{name} {from} → {to}  動かしたまま（読み込み {load_ms} ミリ秒、切り替え {ms} ミリ秒）{}",
@@ -743,10 +745,14 @@ impl Live {
                     "failed",
                     if why == core_code::FELL {
                         format!(
-                            "{name} {version} を試している間に止まったので、前の版で起動し直した"
+                            "{name} {version} を試している間に止まったので、前の版で起動し直しました"
                         )
                     } else {
-                        format!("{name} {version} はうまく動かなかったので {back_to} に戻した")
+                        let back = match &to {
+                            Some(to) => format!("{to} に"),
+                            None => String::from("もとの版に"),
+                        };
+                        format!("{name} {version} はうまく動かなかったので、{back}戻しました")
                     },
                     format!(
                         "{name} {version} → {back_to} に戻した: {why}{}",
@@ -772,7 +778,7 @@ impl Live {
             News::Refused { version, why } => (
                 Tone::Attention,
                 "refused",
-                format!("{name} {version} は入れられない: {why}"),
+                format!("{name} {version} を入れられませんでした: {why}"),
                 format!("{name} {version} を入れられなかった: {why}"),
             ),
         };
@@ -812,9 +818,13 @@ impl Live {
                     "-" => String::new(),
                     ms => format!("（止まったのは {ms} ミリ秒）"),
                 };
+                let told = match *stopped {
+                    "-" => String::from("動かしたまま替えました"),
+                    ms => format!("動かしたまま替えました。止まったのは {ms} ミリ秒"),
+                };
                 Some((
                     Tone::Ok,
-                    format!("{service} を動かしたまま {from} から {to} に入れ替えた{pause}"),
+                    format!("{service} を {to} に更新しました（{told}）"),
                     format!("{service} {from} → {to}  動かしたまま{pause}"),
                 ))
             }
@@ -825,7 +835,7 @@ impl Live {
                 self.unlimited = false;
                 Some((
                     Tone::Ok,
-                    format!("監督を {from} から {to} に入れ替えた。サービスは止めていない"),
+                    format!("サービスの監督を {to} に更新しました。サービスは動いたままです"),
                     format!("監督 {from} → {to}  サービスは止めていない"),
                 ))
             }
@@ -835,26 +845,33 @@ impl Live {
                 }
                 Some((
                     Tone::Attention,
-                    format!("{service} {from} はうまく動かなかったので {to} に戻した（{why}）"),
+                    format!(
+                        "{service} {from} はうまく動かなかったので、{to} に戻しました（{why}）"
+                    ),
                     format!("{service} {from} → {to} に戻した: {why}"),
                 ))
             }
             "stopped" | "outcome_unknown" => {
                 now_runs = Some(Runs::Stopped(why.clone()));
-                let text = format!("{service} が止まった（{why}）");
-                Some((Tone::Attention, text.clone(), text))
+                Some((
+                    Tone::Attention,
+                    format!("{service} が止まりました（{why}）"),
+                    format!("{service} が止まった（{why}）"),
+                ))
             }
             // It does not know the request: a supervisor from before limits.
             "refused" if *service == SUPERVISOR_JOB && *reason == "LIVE_SWAP_BAD_REQUEST" => {
                 let text = "サービスの監督が古く、触れてよいファイルを絞れないので、サービスを新しく動かさない";
                 let known = self.unlimited;
                 self.unlimited = true;
-                (!known).then(|| (Tone::Attention, text.to_string(), text.to_string()))
+                let told = "サービスを新しく動かせません。サービスの監督が古く、触れてよいファイルを絞れません";
+                (!known).then(|| (Tone::Attention, told.to_string(), text.to_string()))
             }
-            "refused" => {
-                let text = format!("{service} {to} に入れ替えられなかった（{why}）");
-                Some((Tone::Attention, text.clone(), text))
-            }
+            "refused" => Some((
+                Tone::Attention,
+                format!("{service} を {to} に更新できませんでした（{why}）"),
+                format!("{service} {to} に入れ替えられなかった（{why}）"),
+            )),
             "retired" => {
                 self.servers.retain(|(name, _)| name != service);
                 None
@@ -886,6 +903,14 @@ impl Live {
     ) -> Result<(), Refusal> {
         match words {
             [] => self.show(desk, write),
+            ["status"] => self.status(desk, None, false, write),
+            ["status", "--json"] => self.status(desk, None, true, write),
+            ["status", "--name", name, rest @ ..]
+                if kagiroi_pkg_format::names::package_name_ok(name)
+                    && matches!(rest, [] | ["--json"]) =>
+            {
+                self.status(desk, Some(name), !rest.is_empty(), write)
+            }
             ["apply"] => self.apply(desk, write),
             ["undo"] => self.undo(desk, write),
             ["auto"] => {
@@ -921,6 +946,137 @@ impl Live {
         });
     }
 
+    /// Do not call show(): it remembers a proposal for the next apply.
+    fn status(
+        &self,
+        desk: &mut dyn Desk,
+        filter: Option<&str>,
+        json: bool,
+        write: &mut dyn FnMut(&str),
+    ) -> Result<(), Refusal> {
+        let disk = desk.disk().ok_or_else(busy)?;
+        let mut view = open_disk(disk)?.ok_or_else(no_disk)?;
+        let mut out = if json {
+            format!(
+                concat!(
+                    "{{\"schema\":\"kagiroi.update.status.v1\",\"role\":\"diagnostic_fallback\",",
+                    "\"acceptance_eligible\":false,\"release_proof\":false,",
+                    "\"auto\":{},\"filter\":{},\"packages\":["
+                ),
+                self.auto,
+                nullable(filter),
+            )
+        } else {
+            String::from("更新状況　場所・パッケージ名・導入版・動作状況\n")
+        };
+        let mut any = false;
+        self.inventory(
+            &mut view,
+            filter,
+            &mut |profile, generation, package, state| {
+                let name = &package.name;
+                let installed = &package.version;
+                let supervisor = name == SUPERVISOR_JOB;
+                if json {
+                    let facts = observe(state.as_ref(), installed, supervisor);
+                    let number =
+                        |n: Option<u64>| n.map_or_else(|| "null".into(), |v| v.to_string());
+                    if any {
+                        out.push(',');
+                    }
+                    out.push_str(&format!(
+                        concat!(
+                            "{{\"name\":{},\"profile\":{},\"generation\":{},\"id\":{},",
+                            "\"installed\":{},\"state\":{},\"running\":{},\"reason\":{},",
+                            "\"progress_permille\":{},\"trial_until_ms\":{}}}"
+                        ),
+                        js(name),
+                        js(profile.as_str()),
+                        generation,
+                        js(&package.id.to_text()),
+                        js(installed),
+                        js(facts.state),
+                        nullable(facts.running),
+                        nullable(facts.reason),
+                        number(facts.progress_permille.map(u64::from)),
+                        number(facts.trial_until_ms),
+                    ));
+                    // Stay within the shell pipe capture bound, including the closing bytes.
+                    if out.len() + 3 > 256 * 1024 {
+                        return Err(coded(
+                            "PKG_GUEST_STATUS_TOO_LONG",
+                            "一覧が長すぎます",
+                            "update status --name <名前> --json で絞り込んでください",
+                        ));
+                    }
+                } else {
+                    let detail = match state {
+                        Some(ShellPackageStateV1::Rests) => "  稼働は未確認".into(),
+                        Some(ShellPackageStateV1::Runs) if supervisor => {
+                            "  動作中（稼働版は未確認）".into()
+                        }
+                        Some(ShellPackageStateV1::Arrives(done)) => {
+                            format!("  読み込み中 {}%", done / 10)
+                        }
+                        other => describe(other, package.kind),
+                    };
+                    out.push_str(&format!(
+                        "  {}  {name}  {installed}{detail}\n",
+                        profile.as_str()
+                    ));
+                }
+                any = true;
+                Ok(())
+            },
+        )?;
+        if json {
+            out.push_str("]}\n");
+        } else {
+            if !any {
+                out.push_str("  （該当するパッケージはありません）\n");
+            }
+            out.push_str(if self.auto {
+                "自動更新　オン\n"
+            } else {
+                "自動更新　オフ\n"
+            });
+        }
+        write(&out);
+        Ok(())
+    }
+
+    /// Runtime events identify a service by name, not by profile or package id.
+    /// Generations sort names. Check the other profile even in a filtered report.
+    fn inventory(
+        &self,
+        view: &mut dyn View,
+        filter: Option<&str>,
+        visit: &mut dyn FnMut(
+            Profile,
+            u64,
+            &GenerationPackage,
+            Option<ShellPackageStateV1>,
+        ) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let (system, _) = view.current(Profile::System)?;
+        let (user, _) = view.current(Profile::User)?;
+        for (generation, other) in [(&system, &user), (&user, &system)] {
+            for package in &generation.packages {
+                let name = package.name.as_str();
+                if filter.is_some_and(|wanted| wanted != name) {
+                    continue;
+                }
+                let unique = other
+                    .packages
+                    .binary_search_by(|p| p.name.as_str().cmp(name))
+                    .is_err();
+                let state = unique.then(|| self.state_of(name, &package.version));
+                visit(generation.profile, generation.number, package, state)?;
+            }
+        }
+        Ok(())
+    }
+
     fn show(&mut self, desk: &mut dyn Desk, write: &mut dyn FnMut(&str)) -> Result<(), Refusal> {
         let disk = desk.disk().ok_or_else(busy)?;
         let mut view = open_disk(disk)?.ok_or_else(no_disk)?;
@@ -950,28 +1106,20 @@ impl Live {
             .map(Proposal::confirm);
         write("いま使っている版\n");
         let mut none = true;
-        for profile in Profile::ALL {
-            let (generation, _) = view.current(profile)?;
-            for package in &generation.packages {
-                none = false;
-                let state = match self.state_of(&package.name, &package.version) {
-                    ShellPackageStateV1::Rests => String::new(),
-                    ShellPackageStateV1::Runs => "  動いている".into(),
-                    ShellPackageStateV1::Arrives(_) => "  読み込んでいる".into(),
-                    ShellPackageStateV1::Trial(_) if package.kind == PackageKind::Kernel => {
-                        "  試している".into()
-                    }
-                    ShellPackageStateV1::Trial(_) => "  試している（だめなら前の版に戻る）".into(),
-                    ShellPackageStateV1::Other(runs) => format!("  いま動いているのは {runs}"),
-                    ShellPackageStateV1::Refused { runs, why } => {
-                        format!("  入れられなかった（{why}）。いま動いているのは {runs}")
-                    }
-                    ShellPackageStateV1::Stopped(why) => format!("  止まっている（{why}）"),
-                    ShellPackageStateV1::Fell(why) => format!("  前回は止まった（{why}）"),
-                };
-                write(&format!("  {} {}{state}\n", package.name, package.version));
-            }
-        }
+        self.inventory(&mut view, None, &mut |profile, _, package, state| {
+            none = false;
+            let origin = if state.is_none() {
+                format!("{}  ", profile.as_str())
+            } else {
+                String::new()
+            };
+            let detail = describe(state, package.kind);
+            write(&format!(
+                "  {origin}{} {}{detail}\n",
+                package.name, package.version
+            ));
+            Ok(())
+        })?;
         if none {
             write("  （まだ何も入っていません）\n");
         }
@@ -1036,26 +1184,26 @@ impl Live {
                 desk.notice(Tone::Info, "その更新はもう待っていません", Leads::Look);
                 return;
             }
-            Ask::Apply(_) => ("更新を入れられません", self.apply(desk, nothing)),
-            Ask::Undo => ("一つ前に戻せません", self.undo(desk, nothing)),
-            Ask::Put(mark) => ("棚から入れられません", self.choose(mark, true, desk)),
-            Ask::Take(mark) => ("外せません", self.choose(mark, false, desk)),
+            Ask::Apply(_) => ("更新を入れられませんでした", self.apply(desk, nothing)),
+            Ask::Undo => ("一つ前に戻せませんでした", self.undo(desk, nothing)),
+            Ask::Put(mark) => ("棚から入れられませんでした", self.choose(mark, true, desk)),
+            Ask::Take(mark) => ("外せませんでした", self.choose(mark, false, desk)),
             Ask::Go(profile, number) => (
-                "その時点に替えられません",
+                "その時点に替えられませんでした",
                 self.go(Some((profile, number)), desk).map(|_| ()),
             ),
             Ask::Back(profile, number, launch) => (
-                "前の版に戻せません",
+                "前の版に戻せませんでした",
                 self.go(Some((profile, number)), desk)
                     .map(|_| desk.open_again(launch)),
             ),
         };
         let why = match (&result, self.past.back()) {
-            (Err(why), _) => format!("{failed}: {}", why.message().trim_end()),
+            (Err(why), _) => format!("{failed}: {}", why.told()),
             // What went in tells of itself ([`Live::applied`]).
             (Ok(()), Some(line)) if !matches!(ask, Ask::Apply(_)) => {
                 let what = line.split_once(' ').map_or(&**line, |(_, what)| what);
-                desk.notice(Tone::Ok, what, Leads::Look);
+                desk.notice(Tone::Ok, &politely(what), Leads::Look);
                 return;
             }
             (Ok(()), _) => return,
@@ -1257,6 +1405,107 @@ impl Live {
     }
 }
 
+const AMBIGUOUS: &str = "同名のため稼働版を特定できません";
+
+fn nullable(value: Option<&str>) -> String {
+    value.map(js).unwrap_or_else(|| "null".into())
+}
+
+/// A missing observation is never replaced with the installed version.
+struct Observation<'a> {
+    state: &'static str,
+    running: Option<&'a str>,
+    reason: Option<&'a str>,
+    progress_permille: Option<u16>,
+    trial_until_ms: Option<u64>,
+}
+
+fn observe<'a>(
+    state: Option<&'a ShellPackageStateV1>,
+    installed: &'a str,
+    supervisor: bool,
+) -> Observation<'a> {
+    use ShellPackageStateV1 as S;
+
+    let mut obs = Observation {
+        state: "",
+        running: None,
+        reason: None,
+        progress_permille: None,
+        trial_until_ms: None,
+    };
+
+    let Some(state) = state else {
+        obs.state = "ambiguous";
+        obs.reason = Some(AMBIGUOUS);
+        return obs;
+    };
+    match state {
+        S::Rests => obs.state = "unobserved",
+        S::Runs => {
+            obs.state = "running";
+            if !supervisor {
+                obs.running = Some(installed);
+            }
+        }
+        S::Arrives(done) => {
+            obs.state = "loading";
+            obs.progress_permille = Some(*done);
+        }
+        S::Trial(until) => {
+            obs.state = "trial";
+            if !supervisor {
+                obs.running = Some(installed);
+            }
+            if *until != 0 {
+                obs.trial_until_ms = Some(*until);
+            }
+        }
+        S::Other(runs) => {
+            obs.state = "different";
+            if !runs.is_empty() {
+                obs.running = Some(runs.as_str());
+            }
+        }
+        S::Refused { runs, why } => {
+            obs.state = "refused";
+            if !runs.is_empty() {
+                obs.running = Some(runs.as_str());
+            }
+            obs.reason = Some(why.as_str());
+        }
+        S::Stopped(why) => {
+            obs.state = "stopped";
+            obs.reason = Some(why.as_str());
+        }
+        S::Fell(why) => {
+            obs.state = "failed";
+            obs.reason = Some(why.as_str());
+        }
+    }
+
+    obs
+}
+
+fn describe(state: Option<ShellPackageStateV1>, kind: PackageKind) -> String {
+    let Some(state) = state else {
+        return format!("  {AMBIGUOUS}");
+    };
+    match state {
+        ShellPackageStateV1::Rests => String::new(),
+        ShellPackageStateV1::Runs => "  動いている".into(),
+        ShellPackageStateV1::Arrives(_) => "  読み込んでいる".into(),
+        ShellPackageStateV1::Trial(_) if kind == PackageKind::Kernel => "  試している".into(),
+        ShellPackageStateV1::Trial(_) => "  試している（だめなら前の版に戻る）".into(),
+        ShellPackageStateV1::Other(runs) => format!("  いま動いているのは {runs}"),
+        ShellPackageStateV1::Refused { runs, why } => {
+            format!("  入れられなかった（{why}）。いま動いているのは {runs}")
+        }
+        ShellPackageStateV1::Stopped(why) => format!("  止まっている（{why}）"),
+        ShellPackageStateV1::Fell(why) => format!("  前回は止まった（{why}）"),
+    }
+}
+
 /// Another request has the disk now.
 fn busy() -> Refusal {
     coded(
@@ -1375,6 +1624,31 @@ fn rebuilt_said(rebuilt: &core_code::Rebuilt) -> String {
         );
     }
     said
+}
+
+/// The same on a card: only what is not as the person left it.
+fn rebuilt_told(rebuilt: &core_code::Rebuilt) -> String {
+    match rebuilt.anew.first() {
+        Some(first) => format!(
+            "。{} か所は、はじめの値に戻りました（{first}）",
+            rebuilt.anew.len()
+        ),
+        None => String::new(),
+    }
+}
+
+/// A line of the record as a card says it: `Sums 1.0 を入れた` is `Sums 1.0
+/// を入れました`. What follows a colon stays. All of its verbs take た as
+/// they are (入れる, 外す, 戻す, 進める, にする).
+fn politely(line: &str) -> String {
+    let (did, what) = match line.split_once(": ") {
+        Some((did, what)) => (did, format!(": {what}")),
+        None => (line, String::new()),
+    };
+    match did.strip_suffix('た') {
+        Some(stem) => format!("{stem}ました{what}"),
+        None => line.to_string(),
+    }
 }
 
 /// `memo 1.0 → 1.1、clock 2.0（新しい） ほか 3 件`, for the record and for

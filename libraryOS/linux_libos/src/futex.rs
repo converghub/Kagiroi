@@ -146,9 +146,35 @@ pub const fn wake_op(old: u32, encoded: u32) -> Result<(u32, bool), i64> {
     Ok((next, holds))
 }
 
+/// The kernel withdraws the enrollment under the same lock as wake and
+/// requeue. Once a peer has consumed its wake budget on this waiter, a
+/// concurrent interrupt must not make it restart on an unchanged word.
+pub const fn finish_wait(result: i64, disarmed: i64) -> i64 {
+    if disarmed == 1
+        && (result == -(abi::errno::ETIMEDOUT as i64) || result == -(abi::errno::EINTR as i64))
+    {
+        0
+    } else {
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_already_published_wake_wins_over_interrupt_and_expiry_only() {
+        for pending in [-22, 0, 1, 2] {
+            for result in [-(abi::errno::EINTR as i64), -(abi::errno::ETIMEDOUT as i64)] {
+                let expected = if pending == 1 { 0 } else { result };
+                assert_eq!(finish_wait(result, pending), expected);
+            }
+            for result in [0, -11, -14, -22] {
+                assert_eq!(finish_wait(result, pending), result);
+            }
+        }
+    }
 
     #[test]
     fn every_operation_decodes_to_one_call_and_the_rest_are_errors() {

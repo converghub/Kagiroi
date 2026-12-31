@@ -95,12 +95,55 @@ pub const OP_CHILD_V1: u64 = 7;
 /// x1 through x5 are zero. Returns 1 if a wake was already published.
 pub const OP_FUTEX_DISARM_V1: u64 = 8;
 
+/// Atomically install a public bell and its two native companions (the
+/// peer end and an empty private memory object). x1 names three i32s.
+/// All are initially marked for closure on exec. x2..x5 must be zero.
+/// The companion namespace is bounded and disjoint from permitted
+/// application numbers. It is available only on a bounded table.
+pub const OP_BELL_STORAGE_V1: u64 = 9;
+/// Retain the public reader x1 for as long as a native registration
+/// needs the same bell. x2 must be that bell's companion writer. x3..x5
+/// must be zero. The result is a marked, independently releasable
+/// companion number. It cannot be used for public duplication.
+pub const OP_BELL_RETAIN_V1: u64 = 10;
+/// Is the original reader of a retained bell still held? x1 is a reader
+/// returned by RETAIN and x2 is its companion writer. Both must still
+/// belong to the caller. Returns 1 while the source description lives,
+/// 0 once it has gone. Retained readers cannot keep the source alive.
+pub const OP_BELL_SOURCE_V1: u64 = 11;
+
+pub const COMPANION_FIRST_V1: i32 = 1 << 28;
+pub const COMPANION_END_V1: i32 = COMPANION_FIRST_V1 + 4096;
+
+pub const fn companion_v1(number: u64) -> bool {
+    number >= COMPANION_FIRST_V1 as u64 && number < COMPANION_END_V1 as u64
+}
+
 /// The shape checks of a bell operation `op` with arguments `x` (x0..x5),
 /// before any descriptor is looked at. A descriptor that is no bell end is
 /// the adapter's EINVAL, one that is not open its EBADF.
 pub const fn check_bell_v1(op: u64, x: &[u64; 6]) -> Result<(), isize> {
     use crate::errno::{EFAULT, EINVAL};
     match op {
+        OP_BELL_SOURCE_V1 => {
+            if !companion_v1(x[1]) || !companion_v1(x[2]) || x[1] == x[2] || x[3] | x[4] | x[5] != 0
+            {
+                return Err(EINVAL);
+            }
+        }
+        OP_BELL_RETAIN_V1 => {
+            if x[1] >= COMPANION_FIRST_V1 as u64 || !companion_v1(x[2]) || x[3] | x[4] | x[5] != 0 {
+                return Err(EINVAL);
+            }
+        }
+        OP_BELL_STORAGE_V1 => {
+            if x[2] | x[3] | x[4] | x[5] != 0 {
+                return Err(EINVAL);
+            }
+            if x[1] == 0 {
+                return Err(EFAULT);
+            }
+        }
         OP_BELL_CREATE_V1 => {
             if x[2] & !BELL_CLOEXEC_V1 != 0 || x[3] | x[4] | x[5] != 0 {
                 return Err(EINVAL);
@@ -308,7 +351,60 @@ mod tests {
     }
 
     #[test]
+    fn retaining_a_bell_requires_a_public_reader_and_a_native_writer() {
+        let start = COMPANION_FIRST_V1 as u64;
+        let op = OP_BELL_RETAIN_V1;
+        for (r, w) in [(0, start), (12, COMPANION_END_V1 as u64 - 1)] {
+            let args = [op, r, w, 0, 0, 0];
+            assert_eq!(check_bell_v1(op, &args), Ok(()));
+            for i in 3..6 {
+                let mut extra = args;
+                extra[i] = 1;
+                assert_eq!(check_bell_v1(op, &extra), Err(EINVAL));
+            }
+        }
+        for (r, w) in [
+            (start, start),
+            (u64::MAX, start),
+            (0, 5),
+            (0, COMPANION_END_V1 as u64),
+        ] {
+            assert_eq!(check_bell_v1(op, &[op, r, w, 0, 0, 0]), Err(EINVAL));
+        }
+    }
+
+    #[test]
+    fn querying_a_retained_source_accepts_only_two_distinct_native_numbers() {
+        let op = OP_BELL_SOURCE_V1;
+        let (first, end) = (COMPANION_FIRST_V1 as u64, COMPANION_END_V1 as u64);
+        let good = [op, first, end - 1, 0, 0, 0];
+        assert_eq!(check_bell_v1(op, &good), Ok(()));
+        for i in 1..6 {
+            for invalid in [1, first - 1, end, u64::MAX] {
+                let mut args = good;
+                args[i] = invalid;
+                assert_eq!(check_bell_v1(op, &args), Err(EINVAL));
+            }
+        }
+        assert_eq!(check_bell_v1(op, &[op, first, first, 0, 0, 0]), Err(EINVAL));
+    }
+
+    #[test]
     fn bell_operations_are_checked_before_any_descriptor() {
+        let group = [OP_BELL_STORAGE_V1, 0x1000, 0, 0, 0, 0];
+        assert_eq!(check_bell_v1(group[0], &group), Ok(()));
+        for i in 1..6 {
+            let mut x = group;
+            x[i] = if i == 1 { 0 } else { 1 };
+            assert_eq!(
+                check_bell_v1(x[0], &x),
+                Err(if i == 1 { EFAULT } else { EINVAL })
+            );
+        }
+        assert!(!companion_v1(COMPANION_FIRST_V1 as u64 - 1));
+        assert!(companion_v1(COMPANION_FIRST_V1 as u64));
+        assert!(companion_v1(COMPANION_END_V1 as u64 - 1));
+        assert!(!companion_v1(COMPANION_END_V1 as u64));
         let create = [OP_BELL_CREATE_V1, 0x1000, 0, 0, 0, 0];
         assert_eq!(check_bell_v1(OP_BELL_CREATE_V1, &create), Ok(()));
         let mut x = create;

@@ -174,6 +174,7 @@ fn linux_cleanup_thread_exit(pid: u32, status: ExitReason) -> bool {
     if !super::pid_domain_active::drain_init(pid) {
         return false;
     }
+    super::succession::abandon(pid);
     super::own_image_custody::discard_owner(pid);
     let mut controls = Controls::begin(pid, status.native());
     if release_and_record_exit_status(pid, status, || {
@@ -255,9 +256,14 @@ pub(crate) fn before_linux_user_return(
             })
         });
     let Some((group, wait_for_peers, reason)) = intent else {
+        // A thread that goes on alone, or the leader in whose place it does.
+        if super::succession::before_return(pid, tf, withdraw) {
+            return true;
+        }
         // A signal the group handles enters the libOS (stage B2-1).
         return super::event_upcall::before_return(pid, tf, pstate);
     };
+    super::succession::abandon(pid);
     if !withdraw() {
         context::wait_for_interrupt_preserving_exception_return();
         return true;
@@ -308,12 +314,13 @@ pub(crate) fn force_exit_group_from_fault(
 pub(crate) fn linux_deliver_signal(
     tf: &mut crate::arch::aarch64::usermode::TrapFrame,
     caller_pid: u32,
-    target_tid: u32,
+    target: super::event_upcall::Destination,
     sig: u32,
 ) -> Result<bool, isize> {
-    if !super::event_upcall::needs_termination(caller_pid, target_tid, sig)? {
+    if !super::event_upcall::needs_termination(caller_pid, target, sig)? {
         return Ok(false);
     }
+    let target_tid = target.tid;
     let reason = ExitReason::Signal(sig as u8);
     let retired = TASKS.terminate_group(caller_pid, target_tid, sig as u8, |members| {
         crate::serial_println!(
@@ -343,7 +350,8 @@ pub(crate) fn linux_unregister_thread(pid: u32) -> (u32, usize) {
             || matches!(
                 linux_terminal_intent(tgid),
                 Some((RetainedExit::NamespaceLeader, _))
-            ))
+            )
+            || super::succession::outlasts(tgid))
     {
         crate::sched::waitset::signal(tgid, abi::waitset::WAITSET_EXECUTION_LIFECYCLE);
         crate::sched::wake_pid(tgid);

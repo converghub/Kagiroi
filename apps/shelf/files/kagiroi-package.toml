@@ -1,13 +1,13 @@
 format = "kagiroi-package-v1"
 name = "files"
-version = "1.4"
+version = "1.5"
 kind = "elf"
 arch = "aarch64"
 runtime = "linux"
 apply = "next-launch"
 layout = "prefix"
-news = "絵を窓いっぱいに見られます。← → で次の絵へ"
 about = "残した物を見て、片づける。捨てた物は戻せます"
+news = "棚の絵と同じ、光の粒の見た目になりました"
 
 [source]
 type = "local-dev"
@@ -16,6 +16,7 @@ type = "local-dev"
 path = "bin/files"
 command = "files"
 app = "ファイル"
+icon = "share/icon.png"
 
 [caps]
 display = true

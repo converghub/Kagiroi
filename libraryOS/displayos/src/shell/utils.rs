@@ -102,7 +102,7 @@ impl PagerState {
             let Some((query, composer)) = self.typing.as_mut() else {
                 return;
             };
-            let shift = crate::drivers::keyboard::shift_is_held();
+            let shift = crate::ui::runtime::key_with_shift();
             let taken = crate::ui::text_target::feed(composer, key, shift, |text| {
                 for ch in text {
                     let _ = query.push(*ch);

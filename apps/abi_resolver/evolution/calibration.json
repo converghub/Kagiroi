@@ -1,0 +1,21 @@
+[
+  {
+    "trial": "43958325e9e91609a7a69a252a0d51f902422274cab4b28d89cb6a96c1b66167",
+    "role": "learn",
+    "stage": "closure",
+    "different": [
+      "w3m"
+    ]
+  },
+  {
+    "trial": "14a7f5b77ce3284fb34d8a32f0fa91cbf9b4e4ed267ec19e845ddff69bfe4b93",
+    "role": "holdout",
+    "stage": "after",
+    "different": [
+      "buffer",
+      "fq",
+      "lbzip2",
+      "mbuffer"
+    ]
+  }
+]

@@ -1205,7 +1205,7 @@ pub(super) fn revalidate(
             && image["development_source_generation"] == source
             && matches!(
                 changed_package,
-                "linux_compat" | "orchestratoros" | "ioos" | "linux_libos"
+                "linux_compat" | "orchestratoros" | "ioos" | "linux_libos" | "kagiroi_vfs"
             ),
         "GUEST_IMAGE_PACKAGE_OR_SOURCE_UNSUPPORTED"
     );

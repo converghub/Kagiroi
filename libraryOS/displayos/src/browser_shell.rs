@@ -399,10 +399,14 @@ fn apply(outcome: shell::ShellOutcomeV1) {
         // The page starts its programs and opens its notes itself.
         Some(
             shell::ShellIoV1::Program(_)
+            | shell::ShellIoV1::FindFiles(_)
             | shell::ShellIoV1::Fix(_)
             | shell::ShellIoV1::Again
             | shell::ShellIoV1::Update(_)
             | shell::ShellIoV1::Picture(_)
+            | shell::ShellIoV1::Overview
+            | shell::ShellIoV1::Welcome
+            | shell::ShellIoV1::Files
             | shell::ShellIoV1::ShutDown
             | shell::ShellIoV1::Restart,
         ) => "",
@@ -481,15 +485,6 @@ pub(super) fn record_ui(mut ui: shell::ShellUiV1) -> bool {
     if ui.view == shell::ShellViewV1::City {
         CITY_REQUEST.set(true);
         ui = before;
-        // Save/discard already applied the accepted values. Never replay a
-        // resolved prompt or its obsolete "kept" values on returning.
-        if ui
-            .settings
-            .is_some_and(|s| s.leaving() == Some(shell::ShellViewV1::City))
-        {
-            ui.settings = None;
-            ui = shell::shell_settings_opened(&shell::shell_config(), ui);
-        }
         ui.palette = None;
         ui.pressed = shell::ShellHitV1::None;
         ui.hover = shell::ShellHitV1::None;

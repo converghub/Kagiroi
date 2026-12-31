@@ -159,7 +159,7 @@ fn lines_of(
 
 // ---- the sample: a memo about accept4 ------------------------------------------------------
 
-const MEMO: &str = "Memo · accept4 の調べ";
+const MEMO: &str = "ノート · accept4 の調べ";
 const PIECES: [(Piece, &str); 7] = [
     (Piece::Same, "待機中に displayos が CPU を使う。accept4 が"),
     (Piece::Out, "たくさん呼ばれてるっぽい"),
@@ -402,7 +402,7 @@ fn draw_state(surface: &mut Surface<'_>, r: ShellRect, look: &PartLook) {
                 r,
                 look,
                 Stand { put, ..all },
-                ("Memo に入れました", th.ok),
+                ("ノートに入れました", th.ok),
                 Some(("直しの案 2 か所", look.out(0, MOVE_MS))),
                 None,
                 Some((true, [0.0; 2], None)),
@@ -413,7 +413,7 @@ fn draw_state(surface: &mut Surface<'_>, r: ShellRect, look: &PartLook) {
             r,
             look,
             all,
-            ("Memo が先に変わったので入れていません", th.attention),
+            ("ノートが先に変わったので入れていません", th.attention),
             Some(("直しの案 2 か所", look.out(0, MOVE_MS))),
             None,
             Some((false, [0.0; 2], None)),
@@ -489,7 +489,7 @@ fn draw_try(surface: &mut Surface<'_>, r: ShellRect, look: &PartLook) {
     let put = toward(PUT, MOVE_MS * 2);
     let left = toward(LEFT, MOVE_MS);
     let note = |value: u16| match value {
-        PUT => "Memo に入れました",
+        PUT => "ノートに入れました",
         LEFT => "元のままにしました",
         _ => "直しの案 2 か所",
     };
@@ -579,7 +579,7 @@ pub(in super::super) const PART: PartV1 = PartV1 {
     id: "writing-assistant",
     group: ShellPartGroupV1::Chat,
     name: "書く手伝い",
-    role: "本人の Memo に、エージェントの直しの案を Memo の文の中で示す（消す所に線、足す所に下線）。入れる・元のまま・戻すを選ぶ",
+    role: "本人のノートに、エージェントの直しの案をノートの文の中で示す（消す所に線、足す所に下線）。入れる・元のまま・戻すを選ぶ",
     status: ShellPartStatusV1::Done,
     states: &[
         ShellPartStateV1::Idle,

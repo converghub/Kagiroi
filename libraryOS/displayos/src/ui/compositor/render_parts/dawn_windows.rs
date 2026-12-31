@@ -12,6 +12,10 @@ fn stage_window_scene<'a>(
     use crate::drivers::virtio_gpu::{self, MAX_WINDOW_QUADS, TextureRegion, WindowQuad};
     let clock = crate::ui::runtime::rdtsc();
     let mut items = heapless::Vec::<(&Window, ProjectedWindow), MAX_WINDOW_QUADS>::new();
+    // The windows on their way, as this frame has them. Until all of them
+    // stand, no window is held against what its client drew: that reads the
+    // screen back, and takes longer than a frame has.
+    let rises = windows_rising().then(|| RISES.lock().clone());
     let mut fits = true;
     let mut ink = None;
     let terminal = crate::ui::terminal::retained_cells()
@@ -44,6 +48,14 @@ fn stage_window_scene<'a>(
         }
         if window_is_initial_dawn_workspace(w) {
             ink = window::shell_ink_frame(w);
+            if let Some(rises) = &rises
+                && let Some(frame) = ink.as_mut()
+                && frame.passage.is_none()
+                && frame.reference.is_none()
+            {
+                let shell = w.client_rect();
+                rises.draw((shell.x, shell.y), &mut frame.trail);
+            }
             // A software crossing must composite the desktop in one layer.
             fits &= !window::shell_crossing_space() || ink.as_ref().is_some_and(|f|f.passage.is_some());
             continue;
@@ -73,11 +85,11 @@ fn stage_window_scene<'a>(
             || crate::ui::runtime::pointer_recent(crate::orchestrator::monotonic_ms(), 900)
     });
     let mut cell_view = false;
-    let mut carry_staged_in = 0u8;
+    let mut carry_staged_in = 0u16;
     let carry_staged = &mut carry_staged_in;
     let staged = virtio_gpu::stage_dawn_windows(|atlas, width, height, stride, previous, quads, published, upload| {
         let sample = cfg!(any(feature="dawn-virgl-motion",feature="dawn-virgl-shared"))
-            || items.iter().any(|(w,_)|w.wayland_commit.is_some_and(|c|
+            || rises.is_none() && items.iter().any(|(w,_)|w.wayland_commit.is_some_and(|c|
                 !published.iter().flatten().any(|p|p.same_configure(c))));
         if !fits {
             return None;
@@ -95,13 +107,20 @@ fn stage_window_scene<'a>(
                 }
             }));
         };
+        // The atlas can hold several shelves of windows. Leave the rows
+        // reserved for overlays and the client cursor until those are staged.
+        let screen_rows = framebuffer::fb_size().map_or(height, |(_, rows)| rows as usize);
+        let overlay_rows = height.saturating_sub(if height >= screen_rows + 64 { 64 } else { 0 });
         let mut shelf = AtlasShelf {
             x: 0,
             y: 0,
             row_h: 0,
             width,
-            limit: height.saturating_sub(if height >= reserved_y.max(0) as usize + 64 {64} else {0}),
+            limit: virtio_gpu::window_atlas_rows(screen_rows, height).min(overlay_rows),
         };
+        // One scratch scanline for the whole list. Screen damage can touch
+        // many overlapping clients whose actual tile pixels never changed.
+        let mut row = alloc::vec::Vec::new();
         for (index, (w, p)) in items.iter().enumerate() {
             // A client's buffer may reach past the window it draws.
             let drawn = if w.has_server_chrome() {
@@ -117,6 +136,8 @@ fn stage_window_scene<'a>(
                 return None;
             }
             let tile = shelf.place(rect.w as usize, rect.h as usize)?;
+            let own = rises.as_ref().and_then(|rises| rises.window(w.id));
+            let leaving = own.is_some_and(|own| own.of == crate::ui::shell::ShellRiseOfV1::Away);
             let screen = ClipRect {
                 x: rect.x,
                 y: rect.y,
@@ -125,6 +146,7 @@ fn stage_window_scene<'a>(
             };
             let mut quad = WindowQuad {
                 shared: None,
+                client_layer: None,
                 wayland_commit: w
                     .ext
                     .filter(|ext| {
@@ -135,37 +157,57 @@ fn stage_window_scene<'a>(
                         })
                     })
                     .and(w.wayland_commit)
-                    // A window inside a fade has not reached its fully
-                    // visible frame. Leave its witness for that frame.
-                    .filter(|_| w.visible && ink.as_ref().is_none_or(|f| f.passage.is_none()))
                     .filter(|c| {
                         w.owner
                             .is_some_and(|l| l.generation() == c.window_generation)
                     }),
+                hold_witness: false,
                 id: w.id,
                 rect: [rect.x, rect.y, rect.w, rect.h],
                 atlas: tile,
                 cell_row_origin: 0,
                 radius: window::window_corner_radius(rect).max(0) as u32,
-                focused: focused == Some(w.id),
+                // One that goes into the dock keeps the look it had.
+                focused: focused == Some(w.id) || leaving && own.is_some_and(|own| own.front),
                 server_frame: w.has_server_chrome(),
                 slice: [0; 3],
+                pose: rises
+                    .as_ref()
+                    .and_then(|rises| rises.pose(w.id, shell_rect(p.rect)))
+                    .map(|pose| quad_pose(pose, p.rect, [rect.x, rect.y, rect.w, rect.h])),
             };
+            // Preserve the commit for matching the atlas while the quad
+            // travels. A fade, a moving window, or an unpublished surface
+            // in a moving scene must wait for a stable frame for its witness.
+            quad.hold_witness = quad.wayland_commit.is_some_and(|c| {
+                !w.visible || ink.as_ref().is_some_and(|f| f.passage.is_some())
+                    || rises.is_some()
+                        && (own.is_some() || !published.iter().flatten().any(|p| p.same_configure(c)))
+            });
             // A matching commit authenticates this borrowed Wayland mapping.
             // Other layers, including decoration, keep their ordinary atlas.
             if let Some(ext)=w.ext.filter(|_| quad.wayland_commit.is_some()) {
                 if let Some(layer)=layers.iter().find(|l| l.win_id==w.id && l.ptr==ext.pixels
                     && l.stride_px==ext.stride as usize && l.opacity_u8==255
                     && l.dst_w==ext.w && l.dst_h==ext.h && l.alpha_mode<=2) {
+                    if layers.iter().filter(|l| l.win_id == w.id).count() == 1 {
+                        quad.client_layer = Some(([
+                            layer.dst_x - rect.x,
+                            layer.dst_y - rect.y,
+                            layer.dst_w,
+                            layer.dst_h,
+                        ], layer.alpha_mode, layer.stride_px));
+                    }
                     let client=ClipRect {x:layer.dst_x,y:layer.dst_y,w:layer.dst_w,h:layer.dst_h};
                     let bounds=ClipRect{x:rect.x,y:rect.y,w:rect.w,h:rect.h};
-                    if let Some(r)=intersect_clip(client,bounds) {
+                    if let Some(commit) = quad.visible_commit()
+                        && let Some(r)=intersect_clip(client,bounds) {
                         let local=[r.x-rect.x,r.y-rect.y,r.w,r.h];
                         let view=virtio_gpu::SharedView{rect:local,alpha_mode:layer.alpha_mode,slot:index};
                         let reuse=previous.iter().find(|q|q.id==w.id).is_some_and(|q| q.wayland_commit==quad.wayland_commit
                             && q.atlas==tile && q.shared==Some(view));
                         let offset=(r.y-client.y) as usize*layer.stride_px+(r.x-client.x) as usize;
-                        if upload(virtio_gpu::SharedSurfaceUpload {key:quad.wayland_commit?,
+                        if upload(virtio_gpu::SharedSurfaceUpload {key:commit,
                             source:layer.ptr.wrapping_add(offset) as usize,stride:layer.stride_px as u32*4,slot:index,
                             dst:TextureRegion{x:tile[0]+local[0] as u32,y:tile[1]+local[1] as u32,width:r.w as u32,height:r.h as u32}
                         }, reuse, sample) {quad.shared=Some(view);}
@@ -181,11 +223,21 @@ fn stage_window_scene<'a>(
             let kept = previous.iter().find(|old| {
                 WindowQuad {
                     wayland_commit: quad.wayland_commit,
+                    hold_witness: quad.hold_witness,
                     rect: [quad.rect[0], quad.rect[1], old.rect[2], old.rect[3]],
+                    pose: quad.pose,
                     ..**old
                 } == quad
             });
+            // A focus change may require repainting a tile without changing
+            // its texels. Compare those bytes too, but only in a resident,
+            // non-shared slot of exactly the same size.
+            let resident = kept.is_some() || previous.iter().any(|old|
+                old.atlas == tile && old.slice == [0; 3] && old.shared.is_none()
+                    && old.rect[2..] == quad.rect[2..]);
             let dirty = match kept {
+                // Nothing draws in a window that goes into the dock.
+                Some(_) if leaving => None,
                 _ if full => Some(screen),
                 None => Some(screen),
                 Some(old) => {
@@ -220,7 +272,18 @@ fn stage_window_scene<'a>(
                     })
                 }
             };
-            let Some(dirty) = dirty else { continue };
+            let Some(mut dirty) = dirty else { continue };
+            if kept.is_some_and(|old| quad.keeps_client(old)) {
+                // A client-side frame lives in that same buffer. The server
+                // can still change the title independently of a Wayland commit.
+                if !quad.server_frame {
+                    continue;
+                }
+                dirty.h = dirty.h.min(rect.y + w.title_h() + 1 - dirty.y);
+                if dirty.h <= 0 {
+                    continue;
+                }
+            }
             let tile_offset = |sx: i32, sy: i32| {
                 (tile[1] as usize + (sy - rect.y) as usize) * stride
                     + tile[0] as usize
@@ -233,65 +296,85 @@ fn stage_window_scene<'a>(
             } else {
                 0
             };
+            let title = if w.title_h() > 0 && dirty.y < rect.y + w.title_h() + 1 {
+                Some(window::window_title_pixels(w, rect, quad.focused)?)
+            } else {
+                None
+            };
+            let span = dirty.w as usize;
+            row.clear();
+            row.try_reserve(span).ok()?;
+            row.resize(span, ground);
             for sy in dirty.y..dirty.y + dirty.h {
-                let dst = tile_offset(dirty.x, sy);
-                atlas[dst..dst + dirty.w as usize].fill(ground);
-            }
-            for layer in layers.iter().filter(|layer| layer.win_id == w.id) {
-                if quad.shared.is_some() && w.ext.is_some_and(|e| layer.ptr==e.pixels && layer.stride_px==e.stride as usize) {
-                    continue;
-                }
-                let bounds = ClipRect {
-                    x: layer.dst_x,
-                    y: layer.dst_y,
-                    w: layer.dst_w,
-                    h: layer.dst_h,
-                };
-                let Some(r) = intersect_clip(dirty, bounds) else {
-                    continue;
-                };
-                if layer.ptr.is_null()
-                    || layer.stride_px < layer.src_w
-                    || r.x - bounds.x + r.w > layer.src_w as i32
-                    || r.y - bounds.y + r.h > layer.src_h as i32
-                {
-                    return None;
-                }
-                for sy in r.y..r.y + r.h {
-                    let src =
-                        (sy - bounds.y) as usize * layer.stride_px + (r.x - bounds.x) as usize;
-                    let dst = tile_offset(r.x, sy);
+                row.fill(ground);
+                for layer in layers.iter().filter(|layer| layer.win_id == w.id) {
+                    if quad.shared.is_some() && w.ext.is_some_and(|e| {
+                        layer.ptr == e.pixels && layer.stride_px == e.stride as usize
+                    }) {
+                        continue;
+                    }
+                    let bounds = ClipRect {
+                        x: layer.dst_x,
+                        y: layer.dst_y,
+                        w: layer.dst_w,
+                        h: layer.dst_h,
+                    };
+                    let Some(r) = intersect_clip(ClipRect { y: sy, h: 1, ..dirty }, bounds) else {
+                        continue;
+                    };
+                    if layer.ptr.is_null()
+                        || layer.stride_px < layer.src_w
+                        || r.x - bounds.x + r.w > layer.src_w as i32
+                        || r.y - bounds.y + r.h > layer.src_h as i32
+                    {
+                        return None;
+                    }
+                    let src = (sy - bounds.y) as usize * layer.stride_px + (r.x - bounds.x) as usize;
+                    let dst = (r.x - dirty.x) as usize;
                     let source =
                         unsafe { core::slice::from_raw_parts(layer.ptr.add(src), r.w as usize) };
-                    for (d, s) in atlas[dst..dst + r.w as usize].iter_mut().zip(source) {
-                        *d = window_texel_over(*s, *d, layer.alpha_mode, layer.opacity_u8);
+                    let dest = &mut row[dst..dst + r.w as usize];
+                    if quad.client_layer.is_some()
+                        && ground == 0
+                        && layer.alpha_mode == GspAlphaMode::Premult as u32
+                        && layer.opacity_u8 == 255
+                    {
+                        // A single premultiplied layer over transparent black
+                        // is already exactly the BGRA texel the shader needs.
+                        dest.copy_from_slice(source);
+                    } else if layer.alpha_mode == GspAlphaMode::None as u32 && layer.opacity_u8 == 255 {
+                        for (d, s) in dest.iter_mut().zip(source) {
+                            *d = *s | 0xff00_0000;
+                        }
+                    } else {
+                        for (d, s) in dest.iter_mut().zip(source) {
+                            *d = window_texel_over(*s, *d, layer.alpha_mode, layer.opacity_u8);
+                        }
                     }
                 }
-            }
-            if quad.server_frame && dirty.y < rect.y + TITLE_BAR_H + 1 {
-                let (bar, strip) = window::window_title_pixels(w, rect, quad.focused)?;
-                if let Some(r) = intersect_clip(
-                    dirty,
-                    ClipRect {
-                        x: bar.x,
-                        y: bar.y,
-                        w: bar.w,
-                        h: bar.h,
-                    },
-                ) {
-                    for sy in r.y..r.y + r.h {
-                        let src = ((sy - bar.y) * bar.w + r.x - bar.x) as usize;
-                        let dst = tile_offset(r.x, sy);
-                        atlas[dst..dst + r.w as usize]
-                            .copy_from_slice(&strip[src..src + r.w as usize]);
-                    }
+                if let Some((bar, strip)) = &title
+                    && let Some(r) = intersect_clip(
+                        ClipRect { y: sy, h: 1, ..dirty },
+                        ClipRect { x: bar.x, y: bar.y, w: bar.w, h: bar.h },
+                    )
+                {
+                    let src = ((sy - bar.y) * bar.w + r.x - bar.x) as usize;
+                    let dst = (r.x - dirty.x) as usize;
+                    row[dst..dst + r.w as usize].copy_from_slice(&strip[src..src + r.w as usize]);
                 }
+                let dst = tile_offset(dirty.x, sy);
+                let Some(changed) = virtio_gpu::stage_atlas_row(
+                    &mut atlas[dst..dst + span], &row, resident,
+                ) else {
+                    continue;
+                };
+                mark(ClipRect {
+                    x: tile[0] as i32 + dirty.x - rect.x + changed.start as i32,
+                    y: tile[1] as i32 + sy - rect.y,
+                    w: changed.len() as i32,
+                    h: 1,
+                });
             }
-            mark(ClipRect {
-                x: tile[0] as i32 + dirty.x - rect.x,
-                y: tile[1] as i32 + dirty.y - rect.y,
-                ..dirty
-            });
         }
         let mut n = items.len();
         if let Some((id, rect, origin)) = cells {
@@ -323,7 +406,7 @@ fn stage_window_scene<'a>(
                         let at = quads[..n].iter().position(|q| q.id == id)? + 1;
                         quads.copy_within(at..n, at + 1);
                         quads[at] = WindowQuad {
-                            wayland_commit: None, shared: None,
+                            wayland_commit: None, hold_witness: false, client_layer: None, shared: None,
                             id: virtio_gpu::TERMINAL_CELLS_ID,
                             rect,
                             atlas: tile,
@@ -332,6 +415,11 @@ fn stage_window_scene<'a>(
                             server_frame: false,
                             focused: false,
                             slice: [0; 3],
+                            // The text goes with its window.
+                            pose: items.iter().find(|(w, _)| w.id == id).and_then(|(_, p)| {
+                                let pose = rises.as_ref()?.pose(id, shell_rect(p.rect))?;
+                                Some(quad_pose(pose, p.rect, rect))
+                            }),
                         };
                         n += 1;
                         cell_view = true;
@@ -339,9 +427,15 @@ fn stage_window_scene<'a>(
                 }
             }
         }
+        if let Some(rises) = &rises {
+            let mut ids = heapless::Vec::<u16, MAX_WINDOW_QUADS>::new();
+            ids.extend(items.iter().map(|(w, _)| w.id));
+            stage_closed_windows(rises, &ids, &mut shelf, quads, &mut n, previous);
+        }
         if n > 0 || ink.is_some() || virtio_gpu::dawn_boot_active() {
             // What the pointer carries over the shell lies over the windows
             // and under the cursor, with room kept for the cursor's tile.
+            shelf.limit = overlay_rows;
             let cursor_room = match virtio_gpu::client_cursor() {
                 Some(cursor) if cursor.size[0] != 0 => 0,
                 _ => framebuffer::cursor_sprite().map_or(0, |(_, _, image)| image.w.max(image.h)),
@@ -352,10 +446,10 @@ fn stage_window_scene<'a>(
                     if n==quads.len() {return None;}
                     let (cx,cy)=framebuffer::cursor_xy_px();
                     let [w,h]=cursor.size.map(|v|v as i32);
-                    let q=WindowQuad {wayland_commit:None,id:virtio_gpu::SHARED_CURSOR_ID,
+                    let q=WindowQuad {wayland_commit:None,hold_witness:false,client_layer:None,id:virtio_gpu::SHARED_CURSOR_ID,
                         shared:Some(virtio_gpu::SharedView {rect:[0,0,w,h],alpha_mode:if cursor.opaque{0}else{1},slot:MAX_WINDOW_QUADS}),
                         rect:[(cx as i32).saturating_sub(cursor.hotspot[0]),(cy as i32).saturating_sub(cursor.hotspot[1]),w,h],
-                        atlas:cursor.tile,radius:0,cell_row_origin:0,server_frame:false,focused:false,slice:[0;3]};
+                        atlas:cursor.tile,radius:0,cell_row_origin:0,server_frame:false,focused:false,slice:[0;3],pose:None};
                     if previous.get(n).is_none_or(|p|p.id!=q.id || p.rect[2..]!=q.rect[2..] || p.atlas!=q.atlas) {
                         for y in cursor.tile[1] as usize..cursor.tile[1] as usize+h as usize {
                             atlas[y*stride..y*stride+w as usize].fill(0);
@@ -379,7 +473,7 @@ fn stage_window_scene<'a>(
                 let (w, h) = (image.w, image.h);
                 let tile = shelf.place(w, h)?;
                 let q = WindowQuad {
-                    wayland_commit: None, shared: None,
+                    wayland_commit: None, hold_witness: false, client_layer: None, shared: None,
                     id: virtio_gpu::SOFT_CURSOR_ID,
                     rect: [ox, oy, w as i32, h as i32],
                     atlas: tile,
@@ -388,6 +482,7 @@ fn stage_window_scene<'a>(
                     server_frame: false,
                     focused: false,
                     slice: [0; 3],
+                    pose: None,
                 };
                 quads[n] = q;
                 // The tile is written again for another image (a shape, a
@@ -466,9 +561,6 @@ fn restore_cpu_cells<'a>(windows: impl Iterator<Item = &'a Window>) -> bool {
 }
 
 fn window_texel_over(src: u32, dst: u32, mode: u32, opacity: u8) -> u32 {
-    if mode == GspAlphaMode::None as u32 && opacity == 255 {
-        return src | 0xff00_0000;
-    }
     let sa = if mode == GspAlphaMode::None as u32 {
         255
     } else {
@@ -528,13 +620,14 @@ static CURSOR_TILE: Mutex<
 
 /// The carry pieces the last staged scene shows as quads, a bit per slot.
 /// The frame draws the rest into the framebuffer.
-static CARRY_IN_SCENE: AtomicU8 = AtomicU8::new(0);
-/// The image generation each carry quad's tile was last written for.
-static CARRY_TILE_GENERATION: Mutex<[u32; crate::drivers::virtio_gpu::CARRY_QUAD_IDS.len()]> =
-    Mutex::new([0; crate::drivers::virtio_gpu::CARRY_QUAD_IDS.len()]);
+static CARRY_IN_SCENE: AtomicU16 = AtomicU16::new(0);
+/// The last image generation and source origin for each tile.
+static CARRY_TILE_GENERATION: Mutex<[(u32, i32, i32); crate::drivers::virtio_gpu::CARRY_QUAD_IDS.len()]> =
+    Mutex::new([(0, 0, 0); crate::drivers::virtio_gpu::CARRY_QUAD_IDS.len()]);
 
 /// Puts the carry pieces into the scene, over the windows, each as one
-/// quad. A nine-slice image (a zone's) keeps only its own small image in
+/// quad when it fits, or up to three cropped bands for a tall overlay.
+/// A nine-slice image (a zone's) keeps only its own small image in
 /// the atlas, and the shader shows it stretched (`WindowQuad::slice`), so a
 /// piece of any size fits. A piece that does not fit, in the atlas or in
 /// the quads with the cursor still to come, is left to the framebuffer for
@@ -551,11 +644,11 @@ fn stage_carry_pieces(
     previous: &[crate::drivers::virtio_gpu::WindowQuad],
     cursor_room: usize,
     mark: &mut dyn FnMut(ClipRect),
-) -> u8 {
+) -> u16 {
     use crate::drivers::virtio_gpu::{CARRY_QUAD_IDS, WindowQuad};
     let pieces = CARRY.lock();
     let mut written = CARRY_TILE_GENERATION.lock();
-    let mut staged = 0u8;
+    let mut staged = 0u16;
     let mut next_id = 0usize;
     for (slot, piece) in pieces.iter().enumerate() {
         let Some(piece) = piece else {
@@ -575,9 +668,28 @@ fn stage_carry_pieces(
             continue;
         }
         let mut trial = *shelf;
-        let Some(tile) = trial.place(tw as usize, th as usize) else {
-            continue;
-        };
+        let mut tiles = heapless::Vec::<([i32; 4], [u32; 2]), 3>::new();
+        if let Some(at) = trial.place(tw as usize, th as usize) {
+            let _ = tiles.push(([0, 0, tw, th], at));
+        } else {
+            // A full-height dock or a dragged sign may still fit beside
+            // itself. Reserve every band and the cursor before writing.
+            let rows = shelf.limit.saturating_sub(shelf.y + shelf.row_h);
+            let Some(bands) = image.bands(rows) else { continue };
+            if bands.is_empty() || *n + bands.len() + 1 > quads.len()
+                || next_id + bands.len() > CARRY_QUAD_IDS.len()
+            {
+                continue;
+            }
+            trial = *shelf;
+            for &band in &bands {
+                let Some(at) = trial.place(band[2] as usize, band[3] as usize) else { break };
+                let _ = tiles.push((band, at));
+            }
+            if tiles.len() != bands.len() {
+                continue;
+            }
+        }
         if cursor_room > 0 && {
             let mut room = trial;
             room.place(cursor_room, cursor_room).is_none()
@@ -585,52 +697,69 @@ fn stage_carry_pieces(
             continue;
         }
         *shelf = trial;
-        let id = CARRY_QUAD_IDS[next_id];
-        let rect = [piece.x, piece.y, image.w, image.h];
-        let slice = if sliced {
-            [image.border as u32, tw as u32, th as u32]
-        } else {
-            [0; 3]
-        };
-        let kept = written[next_id] == piece.generation
-            && previous.iter().any(|q| {
-                q.id == id && q.atlas == tile && q.rect[2..] == rect[2..] && q.slice == slice
-            });
-        if !kept {
-            for row in 0..th {
-                let at = (tile[1] as usize + row as usize) * stride + tile[0] as usize;
-                if let Some(line) = atlas.get_mut(at..at + tw as usize) {
-                    for (col, px) in line.iter_mut().enumerate() {
-                        *px = if sliced {
-                            image.px.get(row as usize * tw as usize + col).copied().unwrap_or(0)
-                        } else {
-                            image.pixel(col as i32, row)
-                        };
+        for ([x, y, tw, th], tile) in tiles {
+            let source = (piece.generation, x, y);
+            let id = CARRY_QUAD_IDS[next_id];
+            let rect = if sliced {
+                [piece.x, piece.y, image.w, image.h]
+            } else {
+                [piece.x + x, piece.y + y, tw, th]
+            };
+            let slice = if sliced {
+                [image.border as u32, tw as u32, th as u32]
+            } else {
+                [0; 3]
+            };
+            let kept = written[next_id] == source
+                && previous.iter().any(|q| {
+                    q.id == id && q.atlas == tile && q.rect[2..] == rect[2..] && q.slice == slice
+                });
+            if !kept {
+                for row in 0..th {
+                    let at = (tile[1] as usize + row as usize) * stride + tile[0] as usize;
+                    if let Some(line) = atlas.get_mut(at..at + tw as usize) {
+                        // An image whose pixels are the screen's goes over whole.
+                        let from = (row + y) as usize * image.pw.max(0) as usize + x as usize;
+                        if (sliced || (image.pw, image.ph) == (image.w, image.h))
+                            && let Some(own) = image.px.get(from..from + tw as usize)
+                        {
+                            line.copy_from_slice(own);
+                            continue;
+                        }
+                        for (col, px) in line.iter_mut().enumerate() {
+                            *px = if sliced {
+                                image.px.get(row as usize * tw as usize + col).copied().unwrap_or(0)
+                            } else {
+                                image.pixel(x + col as i32, y + row)
+                            };
+                        }
                     }
                 }
+                written[next_id] = source;
+                mark(ClipRect {
+                    x: tile[0] as i32,
+                    y: tile[1] as i32,
+                    w: tw,
+                    h: th,
+                });
             }
-            written[next_id] = piece.generation;
-            mark(ClipRect {
-                x: tile[0] as i32,
-                y: tile[1] as i32,
-                w: tw,
-                h: th,
-            });
+            quads[*n] = WindowQuad {
+                wayland_commit: None, hold_witness: false,
+                client_layer: None,
+                shared: None,
+                id,
+                rect,
+                atlas: tile,
+                radius: 0,
+                cell_row_origin: 0,
+                server_frame: false,
+                focused: false,
+                slice,
+                pose: None,
+            };
+            *n += 1;
+            next_id += 1;
         }
-        quads[*n] = WindowQuad {
-            wayland_commit: None,
-            shared: None,
-            id,
-            rect,
-            atlas: tile,
-            radius: 0,
-            cell_row_origin: 0,
-            server_frame: false,
-            focused: false,
-            slice,
-        };
-        *n += 1;
-        next_id += 1;
         staged |= 1 << slot;
     }
     staged

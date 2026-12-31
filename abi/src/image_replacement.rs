@@ -79,7 +79,9 @@ pub enum ImageBatchErrorV1 {
 /// A Map descriptor with this value allocates one initial stack page (RW).
 /// Only the retained image builder interprets this value; it is not an EL0 permission.
 pub const INITIAL_STACK_MAP_RW_V1: u32 = 0x100 | 3;
-pub const INITIAL_STACK_PAGES_V1: usize = 256;
+/// Leave at least 2 MiB for the program below the startup vectors, strings
+/// and alignment. The initial stack is allocated eagerly in 4 KiB pages.
+pub const INITIAL_STACK_PAGES_V1: usize = 768;
 
 /// Ordered bytes for a retained unpublished image; never image authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,30 +114,39 @@ pub enum ImageMutationV1<'a> {
         file_offset: u64,
         len: u64,
     },
+    /// The caller's own form only. Private read-write pages backed by zeros
+    /// on first touch. This is an exclusive reservation, not a write target.
+    MapZero {
+        address: u64,
+        len: u64,
+    },
 }
 
 /// Wire bytes of a MapFd payload: fd (i32), zero (u32), offset, length.
 const IMAGE_MAP_FD_BYTES_V1: usize = 24;
 const IMAGE_MAP_BOOT_BYTES_V1: usize = 16;
+const IMAGE_MAP_ZERO_BYTES_V1: usize = 8;
 
 impl ImageMutationV1<'_> {
     pub fn range(self) -> (u64, usize) {
         match self {
             Self::Map { address, .. } => (address, 4096),
             Self::Write { address, bytes } => (address, bytes.len()),
-            Self::MapBoot { address, len, .. } | Self::MapFd { address, len, .. } => {
+            Self::MapBoot { address, len, .. }
+            | Self::MapFd { address, len, .. }
+            | Self::MapZero { address, len } => {
                 (address, usize::try_from(len).unwrap_or(usize::MAX))
             }
         }
     }
-    /// The caller's own form (652 with x1 = x5 = 0) takes Map, Write and
-    /// MapFd; only the server can ask for a grant's executable.
+    /// The caller's own form (652 with x1 = x5 = 0) takes Map, Write,
+    /// MapFd and MapZero. Only the server can ask for a grant's executable.
     pub const fn in_own_form_v1(&self) -> bool {
         !matches!(self, Self::MapBoot { .. })
     }
     /// The server form (`server_target_v1`) takes Map, Write and MapBoot.
     pub const fn in_server_form_v1(&self) -> bool {
-        !matches!(self, Self::MapFd { .. })
+        !matches!(self, Self::MapFd { .. } | Self::MapZero { .. })
     }
     fn validate(self) -> Result<(), ImageBatchErrorV1> {
         let (address, len) = self.range();
@@ -150,6 +161,7 @@ impl ImageMutationV1<'_> {
                     && len <= MAX_IMAGE_BATCH_WRITE_BYTES_V1
                     && (address & 4095) as usize + len <= 4096
             }
+            Self::MapZero { address, len } => own_zero_range_v1(address, len),
             Self::MapBoot {
                 permissions,
                 file_offset,
@@ -266,6 +278,17 @@ impl<'a> ImageBatchViewV1<'a> {
                     map_boot_from_payload(address, permissions, at).validate()?;
                     payload = offset + len;
                 }
+                6 if permissions == 3 && offset == payload && len == IMAGE_MAP_ZERO_BYTES_V1 => {
+                    let at = bytes
+                        .get(offset..offset + len)
+                        .ok_or(ImageBatchErrorV1::Shape)?;
+                    ImageMutationV1::MapZero {
+                        address,
+                        len: get64(at, 0),
+                    }
+                    .validate()?;
+                    payload = offset + len;
+                }
                 _ => return Err(ImageBatchErrorV1::Shape),
             }
         }
@@ -294,6 +317,10 @@ impl<'a> ImageBatchViewV1<'a> {
                 },
                 4 => map_fd_from_payload(address, permissions, &self.bytes[offset..offset + len]),
                 5 => map_boot_from_payload(address, permissions, &self.bytes[offset..offset + len]),
+                6 => ImageMutationV1::MapZero {
+                    address,
+                    len: get64(self.bytes, offset),
+                },
                 _ => ImageMutationV1::Write {
                     address,
                     bytes: &self.bytes[offset..offset + len],
@@ -348,6 +375,7 @@ impl ImageBatchEncoderV1 {
             ImageMutationV1::MapBoot { .. } => IMAGE_MAP_BOOT_BYTES_V1,
             ImageMutationV1::Map { .. } => 0,
             ImageMutationV1::MapFd { .. } => IMAGE_MAP_FD_BYTES_V1,
+            ImageMutationV1::MapZero { .. } => IMAGE_MAP_ZERO_BYTES_V1,
         };
         if self.count == MAX_IMAGE_BATCH_MUTATIONS_V1 || self.used + payload > bytes.len() {
             return Err(ImageBatchErrorV1::Full);
@@ -395,6 +423,13 @@ impl ImageBatchEncoderV1 {
                 put32(out, 4, 0);
                 put64(out, 8, file_offset);
                 put64(out, 16, len);
+            }
+            ImageMutationV1::MapZero { len, .. } => {
+                put32(bytes, at, 6);
+                put32(bytes, at + 4, 3);
+                put32(bytes, at + 16, self.used as u32);
+                put32(bytes, at + 20, payload as u32);
+                put64(bytes, self.used, len);
             }
         }
         self.count += 1;
@@ -653,8 +688,8 @@ impl CommitReceiptV1 {
 // - APPLY_IMAGE_BATCH (9): x2 = the batch, x3 = its length. x4 and x5 are
 //   zero for an owner build. After CLAIM_SERVER_BUILD, the server sets x4
 //   to the ticket and x5 to the kernel-confirmed owner. The owner sends
-//   Map, Write and
-//   MapFd (`ImageMutationV1::in_own_form_v1`); the server Map, Write and
+//   Map, Write, MapFd and MapZero (`ImageMutationV1::in_own_form_v1`).
+//   The server sends Map, Write and
 //   MapBoot (`in_server_form_v1`). A failure leaves the image unpublished
 //   but partly changed: abort it.
 // - FINISH_IMAGE (6): x2 = the entry (in an executable page), x3 = the
@@ -748,13 +783,25 @@ pub const fn server_target_v1(args: &[u64; 6]) -> Option<(u32, u64)> {
 
 /// A MapFd span placed inside this window (High12 and High13) stays a
 /// reference to the file: no page is made until one is touched, whatever
-/// its length. An image holds at most `MAX_OWN_LAZY_SPANS_V1` of them.
+/// its length, subject to the shared span limit.
 pub const OWN_MAP_FD_LAZY_START_V1: u64 = 0x3_0000_0000;
 pub const OWN_MAP_FD_LAZY_END_V1: u64 = 0x3_8000_0000;
+/// A single budget for file references and private zero ranges. MapZero
+/// has no eager fallback in the Kernel.
 pub const MAX_OWN_LAZY_SPANS_V1: usize = 32;
 /// A MapFd span outside the window, or past those references, is copied
 /// into pages now; it is at most this long (EINVAL beyond: split it).
 pub const MAX_OWN_MAP_FD_COPY_BYTES_V1: u64 = 1 << 20;
+
+/// MapZero (tag 6, permissions 3, one little-endian u64 byte length) is
+/// confined to the image window below the break, libOS and stack.
+pub const fn own_zero_range_v1(address: u64, len: u64) -> bool {
+    address >= OWN_MAP_FD_LAZY_START_V1
+        && address < crate::linux_memory::BREAK_BASE_V1
+        && len != 0
+        && (address | len) & 4095 == 0
+        && len <= crate::linux_memory::BREAK_BASE_V1 - address
+}
 
 /// Linux execve.
 pub const NR_EXECVE_V1: u64 = 221;
@@ -777,6 +824,27 @@ pub const fn is_swap_form_v1(args: &[u64; 6]) -> bool {
     args[0] == 0
         && args[1] == 0
         && args[2] == SWAP_FORM_V1
+        && args[3] == 0
+        && args[4] == 0
+        && args[5] == 0
+}
+
+/// x2 of the succession form: "KGALONE" and version 1, little-endian.
+pub const SUCCESSION_FORM_V1: u64 = u64::from_le_bytes(*b"KGALONE\x01");
+
+/// Whether execve's registers x0..x5 are the succession form: x2 =
+/// `SUCCESSION_FORM_V1` and every other register zero. The owner of a
+/// finished image whose swap answered EBUSY asks to go on alone. Zero: no
+/// other thread of its group runs again, and the caller goes on with its own
+/// registers, stack and signal mask as the group's leader, whose image the
+/// finished one now is. EBUSY: nothing changed (the leader is gone or ending,
+/// an execution outside the group uses the address space, a call filter is
+/// installed, or the leader's authority or tables are not the caller's).
+/// EINVAL: the caller has no finished image.
+pub const fn is_succession_form_v1(args: &[u64; 6]) -> bool {
+    args[0] == 0
+        && args[1] == 0
+        && args[2] == SUCCESSION_FORM_V1
         && args[3] == 0
         && args[4] == 0
         && args[5] == 0
@@ -857,6 +925,10 @@ pub const IMAGE_ENDORSEMENT_DIGEST_BYTES_V3: usize = 32;
 /// none. A new record signals `waitset::WAITSET_EXECUTION_LIFECYCLE` to the
 /// server. A swap that would find the records full returns `SWAP_RETRY_V1`.
 pub const OP_TAKE_SWAPPED_V2: u64 = 12;
+/// Bound on the completed FIFO. A replacement publishes its record
+/// before entering the new image, so a later offer can have at most
+/// this many older records in front of it.
+pub const SWAPPED_CAPACITY_V2: usize = 64;
 /// The network-service endorsement: with it, a browser candidate (the
 /// leader's direct child, unchanged credentials, the initial user
 /// namespace, no jail, a live grant) becomes the network Delegate at the
@@ -972,6 +1044,26 @@ impl ImageSwappedRecordV2 {
 mod tests {
     use super::*;
     extern crate std;
+
+    /// Neither fixed form is the other, nor an execve of a name.
+    #[test]
+    fn the_two_fixed_forms_of_execve_are_exact_and_distinct() {
+        type Form = fn(&[u64; 6]) -> bool;
+        let forms: [(u64, Form, Form); 2] = [
+            (SWAP_FORM_V1, is_swap_form_v1, is_succession_form_v1),
+            (SUCCESSION_FORM_V1, is_succession_form_v1, is_swap_form_v1),
+        ];
+        for (word, is, other) in forms {
+            let form = [0, 0, word, 0, 0, 0];
+            assert!(is(&form) && !other(&form));
+            for register in 0..6 {
+                let mut near = form;
+                near[register] ^= 1;
+                assert!(!is(&near) && !other(&near), "x{register}");
+            }
+        }
+        assert!(!is_succession_form_v1(&[0; 6]) && !is_swap_form_v1(&[0; 6]));
+    }
 
     #[test]
     fn image_batch_strict_decode_checks_late_descriptor_reserved_and_full_wire() {
@@ -1135,13 +1227,83 @@ mod tests {
             ImageBatchViewV1::decode(&widened).unwrap_err(),
             ImageBatchErrorV1::Mutation
         );
-        // No other kind exists on the wire.
+        // The descriptor payload cannot be reinterpreted as a boot span.
         let mut unknown = wire.to_vec();
         unknown[IMAGE_BATCH_HEADER_BYTES_V1] = 5;
         assert_eq!(
             ImageBatchViewV1::decode(&unknown).unwrap_err(),
             ImageBatchErrorV1::Shape
         );
+    }
+
+    #[test]
+    fn zero_range_is_one_owner_only_fixed_read_write_reservation() {
+        let start = OWN_MAP_FD_LAZY_START_V1;
+        let end = crate::linux_memory::BREAK_BASE_V1;
+        let span = |address, len| ImageMutationV1::MapZero { address, len };
+        let whole = span(start, end - start);
+        assert!(whole.in_own_form_v1());
+        assert!(!whole.in_server_form_v1());
+        assert_eq!(whole.range(), (start, (end - start) as usize));
+
+        let mut bytes = std::vec![0xcc; MAX_IMAGE_BATCH_BYTES_V1];
+        let mut encoder = ImageBatchEncoderV1::new(&mut bytes).unwrap();
+        encoder.push(&mut bytes, whole).unwrap();
+        let wire = encoder.bytes(&bytes).unwrap().to_vec();
+        let at = IMAGE_BATCH_HEADER_BYTES_V1;
+        assert_eq!(wire.len(), IMAGE_BATCH_PREFIX_BYTES_V1 + 8);
+        assert_eq!(get32(&wire, at), 6);
+        assert_eq!(get32(&wire, at + 4), 3);
+        assert_eq!(get64(&wire, IMAGE_BATCH_PREFIX_BYTES_V1), end - start);
+        assert!(
+            ImageBatchViewV1::decode(&wire)
+                .unwrap()
+                .mutations()
+                .eq([whole])
+        );
+
+        for (field, value) in [
+            (0, 3),
+            (0, 5),
+            (0, 7),
+            (4, 0),
+            (4, 1),
+            (4, 5),
+            (4, 7),
+            (4, INITIAL_STACK_MAP_RW_V1),
+            (16, IMAGE_BATCH_PREFIX_BYTES_V1 as u32 + 1),
+            (20, 0),
+            (20, 16),
+        ] {
+            let mut bad = wire.clone();
+            put32(&mut bad, at + field, value);
+            assert!(ImageBatchViewV1::decode(&bad).is_err());
+        }
+        for (address, len) in [
+            (0, 4096),
+            (start - 4096, 4096),
+            (start + 1, 4096),
+            (start, 0),
+            (start, 4097),
+            (start, u64::MAX & !4095),
+            (end - 4096, 8192),
+            (end, 4096),
+            (u64::MAX & !4095, 4096),
+            (start | (1 << 56), 4096),
+        ] {
+            let mut bad = wire.clone();
+            put64(&mut bad, at + 8, address);
+            put64(&mut bad, IMAGE_BATCH_PREFIX_BYTES_V1, len);
+            assert_eq!(
+                ImageBatchViewV1::decode(&bad).unwrap_err(),
+                ImageBatchErrorV1::Mutation
+            );
+            assert_eq!(
+                encoder.push(&mut bytes, span(address, len)),
+                Err(ImageBatchErrorV1::Mutation)
+            );
+        }
+        assert_eq!(encoder.bytes(&bytes).unwrap(), wire.as_slice());
     }
 
     #[test]

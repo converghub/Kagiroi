@@ -1035,6 +1035,8 @@ struct GpuRuntime {
     dawn_flight: Option<DesktopFlight>,
     dawn_boot_resident: Option<alloc::sync::Arc<alloc::vec::Vec<u32>>>,
     dawn_resident_grains: Option<alloc::sync::Arc<alloc::vec::Vec<u8>>>,
+    /// The brushes that lie over everything in the frame on its way.
+    dawn_trail: alloc::vec::Vec<u8>,
     dawn_pending_damage: Option<VirtioGpuRect>,
     // Retained only after the actual capset command's bound terminal validates.
     virgl_caps_v1: Option<[u8; virgl::CAPSET_BYTES]>,

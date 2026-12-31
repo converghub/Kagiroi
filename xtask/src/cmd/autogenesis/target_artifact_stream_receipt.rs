@@ -388,6 +388,7 @@ pub(super) fn run_persistent_target_artifact_stream_window(
     kernel: &mut PersistentTargetExactKernelV1,
     take_pre_boot_baseline: &mut dyn FnMut(&mut QmpConnection) -> Value,
     input: &PersistentTargetWindowInput<'_>,
+    publication_failure: &mut Value,
 ) -> Result<(Value, Value)> {
     exact_load(
         "PERSISTENT_TARGET_PAUSED_LOAD_STATE_INVALID",
@@ -525,12 +526,13 @@ pub(super) fn run_persistent_target_artifact_stream_window(
             Ok(fs::canonicalize(window_dir)?)
         })(),
     )?;
-    let report = crate::cmd::initial_export::capture_initial_export_diagnostic_window(
+    let report = crate::cmd::initial_export::capture_initial_export_window_with_publication(
         window_dir.clone(),
         Arc::new(AtomicBool::new(false)),
         PERSISTENT_TARGET_ARTIFACT_STREAM_WINDOW,
         &runtime,
         custody,
+        publication_failure,
     )
     .map_err(|error| {
         ReceiptFailure::detail(

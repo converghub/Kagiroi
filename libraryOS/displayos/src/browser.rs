@@ -1439,6 +1439,7 @@ fn sampled(
         _ => "--",
     };
     snapshot.storage_label = if mounted { "mounted" } else { "--" };
+    snapshot.keeps = false;
     snapshot.gate_open = gate;
     snapshot.wayland_listener_ready = listener;
     snapshot.frame_us = frame_us;

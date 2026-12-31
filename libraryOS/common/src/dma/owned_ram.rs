@@ -43,6 +43,14 @@ impl OwnedRamPlanV1 {
             Self::GpuBacking(layout) => layout.total_pages(),
         }
     }
+    fn permits_capacity_fallback(self) -> bool {
+        matches!(
+            self,
+            Self::StorageQueue(
+                StorageQueueLayoutV1::BulkBuildVolume | StorageQueueLayoutV1::PackageStore
+            )
+        )
+    }
     fn valid(self) -> bool {
         match self {
             Self::StorageQueue(_) => true,
@@ -177,7 +185,7 @@ fn prepare_owned_ram_with(
     let Some(first) = first else {
         // These all-or-nothing allocation errors precede the first page cap.
         // Preserve every ambiguous result for ordinary reconciliation.
-        let reason = if plan == OwnedRamPlanV1::StorageQueue(StorageQueueLayoutV1::BulkBuildVolume)
+        let reason = if plan.permits_capacity_fallback()
             && (result == -abi::errno::EBUSY
                 || result == -abi::errno::ENOMEM
                 || result == -abi::errno::ENOSPC)
@@ -242,9 +250,7 @@ fn lease_owned_with(
         let is_new = guard.is_none();
         if is_new {
             let candidate = reserve_owned_arena(owner_pid, plan).map_err(|error| {
-                if plan == OwnedRamPlanV1::StorageQueue(StorageQueueLayoutV1::BulkBuildVolume)
-                    && error == DmaArenaError::AllocationFailed
-                {
+                if plan.permits_capacity_fallback() && error == DmaArenaError::AllocationFailed {
                     DmaArenaError::QueueCapacityUnavailable
                 } else {
                     error
@@ -411,8 +417,47 @@ mod tests {
 
     #[test]
     fn bulk_build_queue_retries_only_a_proven_refusal_before_the_first_cap() {
-        let wide = OwnedRamPlanV1::StorageQueue(StorageQueueLayoutV1::BulkBuildVolume);
-        let old = OwnedRamPlanV1::StorageQueue(StorageQueueLayoutV1::BuildVolume);
+        verify_capacity_refusal(
+            StorageQueueLayoutV1::BulkBuildVolume,
+            StorageQueueLayoutV1::BuildVolume,
+            STORAGE_BUILD_QUEUE_PAGES_V1,
+        );
+    }
+
+    #[test]
+    fn package_queue_requires_a_distinct_role_and_a_proven_capacity_refusal() {
+        let layout = StorageQueueLayoutV1::PackageStore;
+        verify_capacity_refusal(
+            layout,
+            StorageQueueLayoutV1::Standard,
+            STORAGE_QUEUE_PAGES_V1,
+        );
+        let global = spin::Mutex::new(None);
+        let wide = OwnedRamPlanV1::StorageQueue(layout);
+        let lease = lease_owned_with(&global, OWNER, wide, |_| 0x9100, exact_observation).unwrap();
+        assert_eq!(lease.role(), DmaCapabilityRoleV1::StoragePackageQueue);
+        assert_eq!(lease.page_caps().unwrap().len(), layout.pages());
+        let same_size = OwnedRamPlanV1::StorageQueue(StorageQueueLayoutV1::BulkBuildVolume);
+        assert_eq!(wide.pages(), same_size.pages());
+        assert!(matches!(
+            lease_owned_with(
+                &global,
+                OWNER,
+                same_size,
+                |_| unreachable!(),
+                exact_observation
+            ),
+            Err(DmaArenaError::StaleProvenance)
+        ));
+    }
+
+    fn verify_capacity_refusal(
+        preferred: StorageQueueLayoutV1,
+        fallback: StorageQueueLayoutV1,
+        fallback_pages: usize,
+    ) {
+        let wide = OwnedRamPlanV1::StorageQueue(preferred);
+        let old = OwnedRamPlanV1::StorageQueue(fallback);
         for errno in [abi::errno::EBUSY, abi::errno::ENOMEM, abi::errno::ENOSPC] {
             let global = spin::Mutex::new(None);
             let result = lease_owned_with(
@@ -420,7 +465,7 @@ mod tests {
                 OWNER,
                 wide,
                 |n| {
-                    assert_eq!(n, StorageQueueLayoutV1::BulkBuildVolume.pages());
+                    assert_eq!(n, preferred.pages());
                     -errno
                 },
                 |_, _, _| unreachable!(),
@@ -432,10 +477,8 @@ mod tests {
             assert!(global.lock().is_none());
             let lease =
                 lease_owned_with(&global, OWNER, old, |_| 0x9100, exact_observation).unwrap();
-            assert_eq!(
-                lease.page_caps().unwrap().len(),
-                STORAGE_BUILD_QUEUE_PAGES_V1
-            );
+            assert_eq!(lease.role(), fallback.role());
+            assert_eq!(lease.page_caps().unwrap().len(), fallback_pages);
         }
         for raw in [0, 0x1000_0001, -abi::errno::EIO] {
             let global = spin::Mutex::new(None);

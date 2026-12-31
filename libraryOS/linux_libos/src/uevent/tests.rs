@@ -11,8 +11,8 @@ fn ins(code: u16, yes: u8, no: u8, arg: u32) -> [u8; 8] {
 
 #[test]
 fn a_monitor_is_a_nonblocking_raw_or_datagram_socket_of_the_udev_group_only() {
-    assert_eq!(socket_type(3 | O_NONBLOCK | O_CLOEXEC), Ok(()));
-    assert_eq!(socket_type(2 | O_NONBLOCK), Ok(()));
+    assert_eq!(socket_type(3 | O_NONBLOCK | O_CLOEXEC), Ok(3));
+    assert_eq!(socket_type(2 | O_NONBLOCK), Ok(2));
     assert_eq!(socket_type(3), Err(-EOPNOTSUPP));
     assert_eq!(socket_type(1 | O_NONBLOCK), Err(-EPROTONOSUPPORT));
     assert_eq!(socket_type(3 | O_NONBLOCK | 0o100), Err(-EPROTONOSUPPORT));

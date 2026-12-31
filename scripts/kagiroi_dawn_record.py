@@ -15,6 +15,7 @@ live or release evidence.
 import argparse
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -87,6 +88,20 @@ def text_events(text):
     return batches
 
 
+def type_line(qmp, line, gap=0.04, sleep=time.sleep):
+    """Run a line of the terminal from wherever the desktop is.
+
+    With a disk it starts at its home, a fresh one with a guide in front, and
+    no letter typed there is for the terminal. The search takes a line behind
+    ">" and brings up the terminal that runs it."""
+    opens = [[key("ctrl", True), key("p", True), key("p", False), key("ctrl", False)]]
+    for batches in (opens, text_events(">" + line), text_events("\n")):
+        for batch in batches:
+            qmp.send(batch)
+            sleep(gap)
+        sleep(0.6)
+
+
 def compile_script(raw):
     """Turn a Dawn script (`{"version":1,"steps":[...]}`) into actions:
     A wait records continuously. A frame waits first and captures once."""
@@ -117,13 +132,20 @@ def compile_script(raw):
                     "script_chord")
             actions.append(("input", [key(c, True) for c in chord]
                             + [key(c, False) for c in reversed(chord)]))
+        elif op == "hold":
+            # A key that stays down over other steps, until it is let go.
+            name, down = step.get("key"), step.get("down")
+            require(isinstance(name, str) and name.replace("_", "").isalnum()
+                    and type(down) is bool and (("key", name) in held) != down, "script_hold")
+            (held.add if down else held.discard)(("key", name))
+            actions.append(("input", [key(name, down)]))
         elif op == "move":
             x, y = step.get("x"), step.get("y")
             require(type(x) is int and type(y) is int and 0 <= x < WIDTH and 0 <= y < HEIGHT,
                     "script_position")
             if position is None:
                 # The pointer is relative: park it in the corner once, then count from there.
-                require(not held, "script_position_before_drag")
+                require(not any(isinstance(one, str) for one in held), "script_position_before_drag")
                 actions.append(("input", rel(-16000, -16000)))
                 position = (0, 0)
             actions.append(("input", rel(x - position[0], y - position[1])))
@@ -459,7 +481,26 @@ def _remember_dump(captured, path):
             captured.append(None)
 
 
-def record(qmp, actions, out, fps=30, clock=time.monotonic, sleep=time.sleep, *, captured=None):
+def _feedback(messages):
+    """Only bounded status records, never commands or a QMP handle."""
+    replies = 0
+    for step, text in enumerate(messages):
+        require(step < 1800, "offline_feedback_timeout")
+        if text is None:
+            yield "wait", 1000
+            continue
+        replies += 1
+        require(replies <= 2 and type(text) is str
+                and re.fullmatch(r"(?:[pn][0-9a-f]{64}|f[0-9a-f]{64}[a-z][a-z_0-9]{0,63})", text),
+                "invalid_offline_feedback")
+        for batch in text_events(text):
+            yield "input", batch
+        yield "wait", 250
+        yield "input", [key("ret", True), key("ret", False)]
+
+
+def record(qmp, actions, out, fps=30, clock=time.monotonic, sleep=time.sleep, *, captured=None,
+           offline_feedback=None):
     """Play the actions and dump the screen while they wait. Returns the frame rows."""
     require(not any(k=="sync" for k,_ in actions),"sync_requires_input_only")
     frames = out / "frames"
@@ -468,7 +509,8 @@ def record(qmp, actions, out, fps=30, clock=time.monotonic, sleep=time.sleep, *,
     rows, start, slot = [], clock(), 1 / fps
     frame_number = 0
     windows=WindowsRunEvents(ROOT/"serial.log") if any(k=="windows-wait" for k,_ in actions) else None
-    for kind, value in actions:
+    stream = actions if offline_feedback is None else itertools.chain(actions, _feedback(offline_feedback))
+    for kind, value in stream:
         if kind == "input":
             qmp.send(value)
             continue
@@ -640,7 +682,7 @@ def fresh_out(raw):
     return out
 
 
-def _guest_serial(out, *, started_us=None):
+def _guest_serial(out, *, started_us=None, logs=None):
     """Locate the one reader and its PID/time-bound FIFO dump, never serial.log."""
     text = (out / "run.log").read_text(errors="replace")
     launches = re.findall(r"serial-fifo: reader start \(([^\r\n]*?/serial-run-(\d+)-(\d+)\.out)\)", text)
@@ -654,7 +696,7 @@ def _guest_serial(out, *, started_us=None):
                 and Path(pipe).parent == ROOT / "out/run"
                 and int(pid) > 0 and stamp >= started_us, "unknown serial reader")
     candidates = []
-    for path in (ROOT / "out/logs").glob("serial.fifo-" + pid + "-*.log"):
+    for path in (logs or ROOT / "out/logs").glob("serial.fifo-" + pid + "-*.log"):
         match = re.fullmatch(r"serial\.fifo-" + pid + r"-([0-9]+)\.log", path.name)
         if match and abs(int(match[1]) - stamp) < 10_000_000:
             candidates.append((path, int(match[1])))
@@ -670,21 +712,22 @@ class BootstrapStop:
     STOP = (b"[ORCH][BOOT] native bootstrap stopped reason=StorageEndpointUnavailable "
             b"role=diagnostic_fallback acceptance_eligible=0 release_proof=0")
 
-    def __init__(self, out):
+    def __init__(self, out, logs=None):
         self.out = out
+        self.logs = logs or ROOT / "out/logs"
         self.bound = None
         self.offset = 0
         self.pending = b""
         # xtask opens its dump in append mode. Never consume a previous
         # recording, even if a clock adjustment and PID reuse collide.
         try:
-            self.previous = {p.name for p in (ROOT / "out/logs").glob("serial.fifo-*.log")}
+            self.previous = {p.name for p in self.logs.glob("serial.fifo-*.log")}
         except OSError:
             self.previous = None
         self.started_us = time.time_ns() // 1000
 
     def _stopped(self):
-        path = _guest_serial(self.out, started_us=self.started_us)
+        path = _guest_serial(self.out, started_us=self.started_us, logs=self.logs)
         if self.previous is None or path.name in self.previous:
             return False
         if path.resolve() != path or not stat.S_ISREG(path.lstat().st_mode):
@@ -721,8 +764,8 @@ class BootstrapStop:
 
 class GuestSync:
     """Diagnostic flow control; final verdicts come from signed bytes and StorageOS."""
-    def __init__(self, out):
-        self.path = _guest_serial(out)
+    def __init__(self, out, logs=None):
+        self.path = _guest_serial(out, logs=logs)
         self.offset=0
         self.buffer=b""
         self.finished=None
@@ -777,7 +820,74 @@ def reject_renderer_failures(log):
             raise RecordError(f"dawn_renderer_rejected: see run.log:{number}")
 
 
-def run_record(arguments):
+def measurement_pixels(qmp, out):
+    """One frame of this disposable guest. Only RGB bytes leave the recorder."""
+    name = out / "observation.ppm"
+    require(not name.exists() and not name.is_symlink(), "observation_frame_exists")
+    try:
+        qmp.command("screendump", filename=str(name), device="video0", head=0)
+        require(not name.is_symlink() and name.is_file()
+                and name.stat().st_size <= WIDTH * HEIGHT * 3 + 64, "invalid_observation_frame")
+        data = ppm_pixels(name.read_bytes())
+        require(data is not None, "invalid_observation_frame")
+        return data
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def wait_for_measurement(flight, ready, deadline, *, sample=None):
+    """Wait for a read-only diagnostic observer after the last input.
+
+    The caller gets no QMP handle or channel for additional input. The
+    original broker deadline still bounds all work including shutdown.
+    """
+    last = None
+    while True:
+        require(flight.poll() is None, "guest_ended_during_measurement")
+        require(time.monotonic() < deadline, "guest_measurement_timed_out")
+        done = ready()
+        if sample is not None and (done or last is None or time.monotonic() - last >= 1):
+            require(time.monotonic() < deadline, "guest_measurement_timed_out")
+            sample(done)
+            last = time.monotonic()
+        if done:
+            require(time.monotonic() < deadline, "guest_measurement_timed_out")
+            return
+        time.sleep(0.5)
+
+
+def trial_build_environment(env, out, scratch):
+    """Keep a candidate's firmware separate, using this checkout's broker and Cargo target."""
+    work = out.parent
+    root = work.parent if work.name == "baseline" else work.parent.parent
+    allowed = (work.name == "baseline" or
+               (work.parent.name in ("step-0", "step-1", "step-2") and
+                work.name in ("measure", "propose", "certify", "rebuild")))
+    require(allowed and out.name == "boot" and ROOT / "out/review" in root.parents
+            and out.resolve() == out and scratch == root / "scratch"
+            and scratch.resolve() == scratch and scratch.is_dir()
+            and (scratch / "images").resolve() == scratch / "images",
+            "invalid_private_build_path")
+    for item in (root, scratch):
+        info = item.stat()
+        require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
+                "private_build_must_be_owner_only")
+    require(not {"KAGIROI_OUT_DIR", "CARGO_TARGET_DIR"}.intersection(env)
+            and (ROOT / "out/cargo").resolve() == ROOT / "out/cargo",
+            "unexpected_build_environment")
+    env["KAGIROI_OUT_DIR"] = str(scratch)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "out/cargo")
+
+
+def run_record(arguments, *, measurement_ready=None, measurement_frame=None, rebuild_logs=False,
+               build_scratch=None, offline_feedback=None):
+    if offline_feedback is not None:
+        require(arguments.headless and arguments.renderer == "cpu" and arguments.desktop_disk
+                and not (arguments.with_net or arguments.workbench or arguments.input_only
+                         or arguments.windows_guest or arguments.codex_workspace_package
+                         or arguments.no_build or arguments.release or arguments.release_display_carrier
+                         or arguments.x64_guest or arguments.cpp_guest or arguments.qualified_cpu_provider),
+                "feedback_requires_offline_desktop")
     # Input-only trials reuse prebuilt benchmark images at the fixed profile
     # size. Screen recordings use the interactive desktop's UHD default.
     default = PROFILE_DISPLAY if arguments.input_only else RECORD_DISPLAY
@@ -795,6 +905,22 @@ def run_record(arguments):
     x64 = getattr(arguments, "x64_guest", None)
     if x64 is not None:
         require(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", x64), "invalid_x64_guest_label")
+    if rebuild_logs:
+        require(rebuild_logs is True and arguments.input_only and arguments.headless
+                and arguments.renderer == "cpu" and arguments.desktop_disk and not arguments.no_build
+                and measurement_ready is None and measurement_frame is None
+                and not (package or arguments.windows_guest or arguments.with_net or arguments.workbench
+                         or arguments.release or arguments.release_display_carrier or cpp or x64),
+                "rebuild_logs_require_offline_build")
+    if measurement_frame is not None:
+        require(callable(measurement_frame) and measurement_ready is not None,
+                "frame_requires_offline_measurement")
+    if measurement_ready is not None:
+        require(callable(measurement_ready) and arguments.input_only and arguments.headless
+                and arguments.renderer == "cpu" and arguments.desktop_disk and arguments.no_build
+                and not (package or arguments.windows_guest or arguments.with_net or arguments.workbench
+                         or arguments.release or arguments.release_display_carrier or cpp or x64),
+                "measurement_requires_prebuilt_offline_guest_disk")
     if cpp or x64 is not None:
         require(not (package or arguments.windows_guest or arguments.with_net or arguments.no_build
                      or arguments.release or arguments.release_display_carrier or arguments.workbench),
@@ -805,12 +931,23 @@ def run_record(arguments):
                 and not arguments.release and not arguments.release_display_carrier,
                 "codex_workspace_requires_offline_dev_measurement")
         require(package.is_file(), "missing_codex_workspace_package")
+    environment = dict(os.environ)
+    if build_scratch is not None:
+        require((rebuild_logs or measurement_ready is not None) and measurement_frame is None,
+                "private_build_requires_offline_measurement")
+        trial_build_environment(environment, Path(os.path.abspath(arguments.out)), build_scratch)
     out = fresh_out(arguments.out)
     # QMP can type into the guest and stop it: only this user reaches the directory. The path stays
     # short, as a Unix socket's has to.
     private = Path(tempfile.mkdtemp(prefix="dawn-", dir=os.environ.get("TMPDIR") or "/tmp"))
     endpoint = private / "qmp.sock"
-    environment = dict(os.environ)
+    logs = None
+    if measurement_ready is not None or rebuild_logs:
+        # A diagnostic must retain its own QEMU outcome even after the
+        # broker releases the guest slot and another run starts.
+        logs = out / "logs"
+        logs.mkdir(mode=0o700)
+        environment["KAGIROI_LOG_DIR"] = str(logs)
     if arguments.release_display_carrier:
         require(not arguments.release, "select release service or full release runtime")
         features=environment.get("ORCHESTRATOROS_FEATURES","").split(",")
@@ -864,7 +1001,7 @@ def run_record(arguments):
             slot_wait=900
             command=[sys.executable,"-I","-S",ROOT/"scripts/kagiroi_guest_slot.py","--wait-secs",str(slot_wait),"--",*command[1:]]
     with (out / "run.log").open("w+b") as log:
-        bootstrap = BootstrapStop(out)
+        bootstrap = BootstrapStop(out, logs)
         flight = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT)
         qmp = None
         try:
@@ -924,7 +1061,7 @@ def run_record(arguments):
                 machine["qemu_sha256"]=hashlib.sha256(executable.read_bytes()).hexdigest()
                 machine["host_model"]=subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
                 (out/"machine.json").write_text(json.dumps(machine,indent=2)+"\n")
-                sync=GuestSync(out) if any(k=="sync" for k,_ in actions) else None
+                sync=GuestSync(out, logs) if any(k=="sync" for k,_ in actions) else None
                 (out/"input-started").touch(exist_ok=False)
                 for kind,value in actions:
                     if kind=="input":
@@ -943,10 +1080,16 @@ def run_record(arguments):
                         sync.wait(qmp,*value)
                     else:
                         time.sleep(value/1000)
+                if measurement_ready is not None:
+                    sample = None
+                    if measurement_frame is not None:
+                        def sample(done):
+                            measurement_frame(done, measurement_pixels(qmp, out))
+                    wait_for_measurement(flight, measurement_ready, deadline - 60, sample=sample)
                 rows=[]
             else:
                 captured = [] if sys.platform == "darwin" else None
-                rows = record(qmp, actions, out, arguments.fps, captured=captured)
+                rows = record(qmp, actions, out, arguments.fps, captured=captured, offline_feedback=offline_feedback)
             (out / "index.json").write_text(json.dumps(
                 {"schema": "kagiroi.dawn_recording.v1", "role": "development_diagnostic",
                  "acceptance_eligible": False, "release_proof": False,
@@ -961,9 +1104,16 @@ def run_record(arguments):
             try:
                 flight.wait(timeout=60)
             except subprocess.TimeoutExpired:
-                flight.terminate()
-                flight.wait()
+                if measurement_ready is None and not rebuild_logs:
+                    flight.terminate()
+                    flight.wait()
+                else:
+                    # A shared-slot wrapper may still be waiting for the
+                    # broker. Keep custody through its own finite timeout.
+                    flight.wait(timeout=max(1, deadline + 60 - time.monotonic()))
             shutil.rmtree(private, ignore_errors=True)
+        if measurement_ready is not None or rebuild_logs:
+            require(flight.returncode == 0, "guest_measurement_flight_failed")
         # Keep the raw frames and the input index for investigation. Do
         # this before either the input-only exit or video conversion.
         log.seek(0)
@@ -977,7 +1127,8 @@ def run_record(arguments):
     return 0
 
 
-def main(argv=None):
+def main(argv=None, *, measurement_ready=None, measurement_frame=None, rebuild_logs=False,
+         build_scratch=None, offline_feedback=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="operation", required=True)
     make = commands.add_parser("record", help="boot the desktop, play a script, record the screen")
@@ -1021,7 +1172,9 @@ def main(argv=None):
     previous = WIDTH, HEIGHT
     try:
         if arguments.operation == "record":
-            return run_record(arguments)
+            return run_record(arguments, measurement_ready=measurement_ready, measurement_frame=measurement_frame,
+                              rebuild_logs=rebuild_logs, build_scratch=build_scratch,
+                              offline_feedback=offline_feedback)
         print(summary(analyze(Path(os.path.abspath(arguments.out)), video=not arguments.no_video)))
         return 0
     except (RecordError, OSError, ValueError, KeyError) as error:

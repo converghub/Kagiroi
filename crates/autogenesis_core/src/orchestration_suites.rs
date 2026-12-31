@@ -8,6 +8,13 @@ pub const DAWN_SECURITY_KEY: &str = "scripts/tests/test_kagiroi_dawn_security_ke
 pub const HOSTSLOT: &str = "scripts/tests/test_kagiroi_hostslot_adapter.py";
 pub const RUNBOOK_COMMANDS: &str = "scripts/tests/test_kagiroi_runbook_command_scan.py";
 
+const LAB_INFER: &str = "tools/kagiroi_resident_client/tests/lab_infer_test.py";
+const LAB_CODEC: &str = "tools/kagiroi_resident_client/tests/lab_codec_test.py";
+const LAB_CHECKS: &str = "tools/kagiroi_resident_client/tests/lab_checks_test.py";
+const LAB_PACK: &str = "tools/kagiroi_resident_client/tests/lab_pack_test.py";
+const LAB_SESSION: &str = "tools/kagiroi_resident_client/tests/lab_session_test.py";
+const GUEST_LAB: &str = "tools/kagiroi_resident_client/tests/guest_lab_test.py";
+
 #[derive(Clone, Copy)]
 pub enum Runner {
     System,
@@ -42,9 +49,12 @@ pub const SUITES: &[(&str, Runner)] = &[
     ("scripts/tests/test_kagiroi_cpp_notes.py", Python3),
     ("scripts/tests/test_kagiroi_s3_swap.py", Python3),
     ("scripts/tests/test_kagiroi_update.py", System),
+    ("scripts/tests/test_kagiroi_assemblium.py", Python3),
+    ("scripts/tests/test_kagiroi_shelf_trial.py", Python3),
     ("scripts/tests/test_kagiroi_kernel_ledger.py", System),
     (RUNBOOK_COMMANDS, System),
     ("apps/live_swap/test_swapd.py", Python3),
+    ("apps/abi_resolver/abi_resolver_test.py", Python3Unittest),
     BROKER_INSTALL,
     ("scripts/tests/kagiroi_storage_lifecycle_test.py", System),
     ("scripts/tests/kagiroi_fixed_task_storage_test.py", System),
@@ -58,8 +68,38 @@ pub const SUITES: &[(&str, Runner)] = &[
     ),
     ("scripts/tests/host_bootstrap_contract_test.py", Python3),
     ("tools/external_ai_probe/tests/probe_server_test.py", System),
+    ("tools/guest_view/test_export.py", Python3),
+    ("tools/guest_view/test_guest_mcp.py", Python3),
+    ("tools/guest_view/test_observer.py", Python3),
+    (
+        "tools/kagiroi_resident_client/tests/hermes_shape_test.py",
+        System,
+    ),
+    (
+        "tools/kagiroi_resident_client/tests/local_ai_setup_test.py",
+        System,
+    ),
     (
         "tools/kagiroi_resident_client/tests/resident_client_test.py",
+        System,
+    ),
+    (
+        "tools/kagiroi_resident_client/tests/guest_learning_test.py",
+        Python3,
+    ),
+    (
+        "tools/kagiroi_resident_client/tests/guest_team_test.py",
+        Python3,
+    ),
+    (LAB_INFER, Python3),
+    (LAB_CODEC, Python3Unittest),
+    (LAB_CHECKS, Python3Unittest),
+    (LAB_PACK, Python3Unittest),
+    (LAB_SESSION, Python3Unittest),
+    (GUEST_LAB, Python3Unittest),
+    ("tools/kagiroi_resident_client/tests/team_test.py", System),
+    (
+        "tools/kagiroi_resident_client/tests/team_model_test.py",
         System,
     ),
     ("tools/kagiroi_resident_relay/tests/relay_test.py", Python3),
@@ -121,10 +161,17 @@ pub fn command_id(command: &str) -> Option<&'static str> {
     name(script(gate)?)
 }
 
-/// Required suite IDs for a known input. Shared inputs need both suites.
-/// Planning and development sampling must use the same mapping.
-pub fn consumers(path: &str) -> Option<(&'static str, Option<&'static str>)> {
-    let pair = |a: &str, b: &str| Some((id(a)?, Some(id(b)?)));
+/// Resolve every reader or keep the full bundle. Planning and development
+/// sampling must agree even when a shared input has more than two readers.
+pub fn consumers(path: &str) -> Option<Vec<&'static str>> {
+    let group = |paths: &[&str]| {
+        paths
+            .iter()
+            .map(|path| id(path))
+            .collect::<Option<Vec<_>>>()
+            .filter(|ids| !ids.is_empty())
+    };
+    let pair = |a: &str, b: &str| group(&[a, b]);
     let suite = match path {
         "scripts/kagiroi_fixed_task_storage.py"
         | "scripts/kagiroi_task_checkpoint.py"
@@ -153,14 +200,65 @@ pub fn consumers(path: &str) -> Option<(&'static str, Option<&'static str>)> {
                 "scripts/tests/test_kagiroi_windows_chrome.py",
             );
         }
+        "scripts/kagiroi_assemblium.py" => {
+            return pair(
+                "scripts/tests/test_kagiroi_assemblium.py",
+                "scripts/tests/test_kagiroi_update.py",
+            );
+        }
+        "scripts/kagiroi_shelf_trial.py" => {
+            return pair("scripts/tests/test_kagiroi_shelf_trial.py", DEV_COMMANDS);
+        }
         "scripts/kagiroi_update.py" => {
             return pair("scripts/tests/test_kagiroi_update.py", DEV_COMMANDS);
         }
         "tools/external_ai_probe/probe_server.py" => {
             "tools/external_ai_probe/tests/probe_server_test.py"
         }
+        "tools/kagiroi_resident_client/local_ai_setup.py" => {
+            "tools/kagiroi_resident_client/tests/local_ai_setup_test.py"
+        }
+        "tools/kagiroi_resident_client/rehearsal_client.py"
+        | "tools/kagiroi_resident_client/tests/hermes_shape_client.py" => {
+            "tools/kagiroi_resident_client/tests/hermes_shape_test.py"
+        }
         "tools/kagiroi_resident_client/resident_client.py" => {
             "tools/kagiroi_resident_client/tests/resident_client_test.py"
+        }
+        "tools/kagiroi_resident_client/team.py" => {
+            return pair(
+                "tools/kagiroi_resident_client/tests/team_test.py",
+                "tools/kagiroi_resident_client/tests/guest_team_test.py",
+            );
+        }
+        "tools/kagiroi_resident_client/guest_learning.py" => {
+            return pair(
+                "tools/kagiroi_resident_client/tests/guest_learning_test.py",
+                "tools/kagiroi_resident_client/tests/guest_team_test.py",
+            );
+        }
+        "tools/kagiroi_resident_client/guest_team.py"
+        | "tools/kagiroi_resident_client/guest_worker.py" => {
+            "tools/kagiroi_resident_client/tests/guest_team_test.py"
+        }
+        "tools/kagiroi_resident_client/lab_infer.c"
+        | "tools/kagiroi_resident_client/lab_weights.py" => {
+            return group(&[LAB_INFER, LAB_PACK, GUEST_LAB]);
+        }
+        "tools/kagiroi_resident_client/lab_codec.py" => {
+            return group(&[LAB_CODEC, LAB_PACK, LAB_SESSION, GUEST_LAB]);
+        }
+        "tools/kagiroi_resident_client/lab_checks.py" => {
+            return group(&[LAB_CHECKS, LAB_SESSION, GUEST_LAB]);
+        }
+        "tools/kagiroi_resident_client/lab_pack.py" => return pair(LAB_PACK, GUEST_LAB),
+        "tools/kagiroi_resident_client/lab_runtime.py"
+        | "tools/kagiroi_resident_client/lab_session.py"
+        | "tools/kagiroi_resident_client/lab_guest.py"
+        | "tools/kagiroi_resident_client/guest_lab.py"
+        | "tools/kagiroi_resident_client/lab_example.json" => return pair(LAB_SESSION, GUEST_LAB),
+        "tools/kagiroi_resident_client/team_model.py" => {
+            "tools/kagiroi_resident_client/tests/team_model_test.py"
         }
         "tools/kagiroi_resident_relay/relay_client.py"
         | "tools/kagiroi_resident_relay/relay_server.py" => {
@@ -195,7 +293,7 @@ pub fn consumers(path: &str) -> Option<(&'static str, Option<&'static str>)> {
         "scripts/kagiroi_admission_install.py" => HOSTSLOT,
         _ => path,
     };
-    Some((id(suite)?, None))
+    Some(vec![id(suite)?])
 }
 
 // Both planners expand the same readers before their own normalization.
@@ -206,15 +304,14 @@ pub fn select<'a>(
     (raw, class, effect): (&'a str, &'a str, &'a str),
 ) -> impl Iterator<Item = (std::borrow::Cow<'a, str>, &'a str, &'a str)> {
     use std::borrow::Cow;
-    let (first, second) = if focus && raw.trim() == "host-gate build-orchestration" {
-        let (first, second) = consumers(path).expect("audited suite");
-        let command = |id| Cow::Owned(format!("host-gate {id}"));
-        (command(first), second.map(command))
-    } else {
-        (Cow::Borrowed(raw), None)
-    };
-    std::iter::once(first)
-        .chain(second)
+    let selected = (focus && raw.trim() == "host-gate build-orchestration")
+        .then(|| consumers(path).expect("audited suite"));
+    let original = selected.is_none().then_some(Cow::Borrowed(raw));
+    selected
+        .into_iter()
+        .flatten()
+        .map(|id| Cow::Owned(format!("host-gate {id}")))
+        .chain(original)
         .map(move |value| (value, class, effect))
 }
 

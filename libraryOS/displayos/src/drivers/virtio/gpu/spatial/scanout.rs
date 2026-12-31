@@ -203,7 +203,7 @@ impl Composition {
         }
         let last = match c.phase {
             Phase::DesktopDraw => self.num_windows == self.inline_windows(),
-            Phase::WindowDraw(index) => index.checked_add(1) == Some(self.num_windows),
+            Phase::WindowDraw(index) => self.window_batch_end(index) == self.num_windows,
             _ => false,
         };
         if last

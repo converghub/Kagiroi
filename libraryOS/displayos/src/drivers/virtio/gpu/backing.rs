@@ -157,6 +157,112 @@ unsafe fn copy_gpu_staging_rows_v1(
     true
 }
 
+// Source and cache pitches may differ and neither row is required to be
+// word-aligned. Reduce whole words, including the alpha byte, then the tail.
+fn same_row(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let (a, tail_a) = a.as_chunks::<8>();
+    let (b, tail_b) = b.as_chunks::<8>();
+    tail_a == tail_b
+        && a.iter().zip(b).fold(0u64, |diff, (x, y)| {
+            diff | (u64::from_ne_bytes(*x) ^ u64::from_ne_bytes(*y))
+        }) == 0
+}
+
+/// Intersect a software damage report with actual changes to the retained
+/// desktop. Windows can invalidate a large area without touching this layer.
+/// Compare whole rows first, then trim unchanged blocks on either edge.
+/// The source is the software mapping, never the device's scanout.
+unsafe fn retained_desktop_damage(
+    (width, height): (u32, u32),
+    (source, source_stride): (usize, u32),
+    (prior, stride): (&[u8], u32),
+    rect: VirtioGpuRect,
+) -> Result<Option<VirtioGpuRect>, virgl_composition::Error> {
+    use virgl_composition::Error;
+    let right = rect.x.checked_add(rect.width).ok_or(Error::Geometry)?;
+    let bottom = rect.y.checked_add(rect.height).ok_or(Error::Geometry)?;
+    if source == 0
+        || rect.width == 0
+        || rect.height == 0
+        || right > width
+        || bottom > height
+        || u64::from(width) * 4 > u64::from(source_stride.min(stride))
+        || (height as usize)
+            .checked_mul(source_stride as usize)
+            .and_then(|bytes| source.checked_add(bytes))
+            .is_none()
+        || u64::from(height) * u64::from(stride) > prior.len() as u64
+    {
+        return Err(Error::Geometry);
+    }
+    let column = rect.x as usize * 4;
+    let bytes = rect.width as usize * 4;
+    let mut changed = None;
+    for y in rect.y..bottom {
+        let start = y as usize * stride as usize + column;
+        let old = &prior[start..start + bytes];
+        let row = unsafe {
+            core::slice::from_raw_parts(
+                (source + y as usize * source_stride as usize + column) as *const u8,
+                bytes,
+            )
+        };
+        if same_row(row, old) {
+            continue;
+        }
+        const BLOCK: usize = 64;
+        let mut blocks = row.chunks(BLOCK).zip(old.chunks(BLOCK));
+        let first = blocks
+            .position(|(new, old)| !same_row(new, old))
+            .ok_or(Error::Geometry)?;
+        let last = blocks
+            .rposition(|(new, old)| !same_row(new, old))
+            .map_or(first, |n| first + 1 + n);
+        let x = rect.x + (first * BLOCK / 4) as u32;
+        let end = rect.x + (bytes.min((last + 1) * BLOCK) / 4) as u32;
+        let span = VirtioGpuRect {
+            x,
+            y,
+            width: end - x,
+            height: 1,
+        };
+        changed = Some(changed.map_or(span, |r| union_rect(r, span)));
+    }
+    Ok(changed)
+}
+
+/// Check equal rows a word at a time. Give the compiler a reduction
+/// over complete texels for long equal rows. OR keeps every differing bit,
+/// including alpha. Most changed runs differ at the first pixel.
+#[inline]
+fn same_texels(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len()
+        && a.first() == b.first()
+        && a.iter().zip(b).fold(0u32, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// The retained flag is valid only for a tile known to have been submitted
+/// at this location. A new placement must upload even identical CPU bytes.
+pub(crate) fn stage_atlas_row(
+    old: &mut [u32],
+    row: &[u32],
+    retained: bool,
+) -> Option<core::ops::Range<usize>> {
+    let mut span = 0..row.len();
+    if retained {
+        if same_texels(old, row) {
+            return None;
+        }
+        span.start = old.iter().zip(row).position(|(a, b)| a != b)?;
+        span.end = 1 + old.iter().zip(row).rposition(|(a, b)| a != b)?;
+    }
+    old[span.clone()].copy_from_slice(&row[span.clone()]);
+    Some(span)
+}
+
 // Both the copy and its subsequent digest must fit the actual attachment.
 // An otherwise valid pitch alone does not establish the last row's extent.
 fn scanout_extent_fits(width: u32, height: u32, pitch: u32, bytes: u32) -> bool {
@@ -338,6 +444,86 @@ impl GpuRuntime {
 #[cfg(test)]
 mod backing_contract_tests {
     use super::*;
+    #[test]
+    fn equal_rows_include_unaligned_edges_alpha_and_the_last_half_word() {
+        let a = [0x23; 137];
+        for len in 0..=130 {
+            let mut b = a;
+            assert!(same_row(&a[1..1 + len], &b[3..3 + len]));
+            for at in 0..len {
+                b[3 + at] ^= 0x80;
+                assert!(!same_row(&a[1..1 + len], &b[3..3 + len]));
+                b[3 + at] ^= 0x80;
+            }
+        }
+        assert!(!same_row(&a[1..], &a[2..]));
+        assert!(!same_texels(&[0, 1, 1], &[0, 2, 2]));
+    }
+
+    #[test]
+    fn atlas_only_reuses_pixels_of_a_submitted_tile_and_copies_both_ends() {
+        let mut tile = [1, 2, 3, 4, 5];
+        assert_eq!(
+            stage_atlas_row(&mut tile, &[1, 2, 3, 4, 5], false),
+            Some(0..5)
+        );
+        assert_eq!(stage_atlas_row(&mut tile, &[1, 2, 3, 4, 5], true), None);
+        assert_eq!(
+            stage_atlas_row(&mut tile, &[1, 6, 3, 7, 5], true),
+            Some(1..4)
+        );
+        assert_eq!(tile, [1, 6, 3, 7, 5]);
+        assert_eq!(
+            stage_atlas_row(&mut tile, &[1, 6, 3, 7, 8], true),
+            Some(4..5)
+        );
+    }
+
+    #[test]
+    fn window_only_damage_keeps_the_desktop_and_trims_real_changes_across_pitches() {
+        let (width, height) = (2560u32, 1440u32);
+        let stride = width * 4;
+        let pitch = stride + 128;
+        let prior = alloc::vec![17u8; (stride * height) as usize];
+        let mut software = alloc::vec![17u8; (pitch * height) as usize];
+        let rect = VirtioGpuRect {
+            x: 10,
+            y: 11,
+            width: 2203,
+            height: 850,
+        };
+        let check = |src: &[u8], damage| unsafe {
+            retained_desktop_damage(
+                (width, height),
+                (src.as_ptr() as usize, pitch),
+                (&prior, stride),
+                damage,
+            )
+        };
+        software[12 * pitch as usize + 3] = 15;
+        assert!(check(&software, rect).unwrap().is_none());
+        software[(12 * pitch + 4 * 26) as usize] = 16;
+        let one = check(&software, rect).unwrap().unwrap();
+        assert_eq!([one.x, one.y, one.width, one.height], [26, 12, 16, 1]);
+        software[(12 * pitch + 4 * 2213 - 1) as usize] = 0;
+        software[(860 * pitch + 4 * 10) as usize] = 18;
+        let many = check(&software, rect).unwrap().unwrap();
+        assert_eq!(
+            [many.x, many.y, many.width, many.height],
+            [10, 12, 2203, 849]
+        );
+        assert!(
+            check(
+                &software,
+                VirtioGpuRect {
+                    x: u32::MAX,
+                    ..rect
+                }
+            )
+            .is_err()
+        );
+        assert!(check(&software, VirtioGpuRect { height, ..rect }).is_err());
+    }
     #[test]
     fn uhd_mapping_is_contiguous_bounded_and_stops_at_first_unknown_result() {
         let layout = GpuDmaBackingLayoutV1::with_resource_pages(3840, 2160, 15360, 18724).unwrap();

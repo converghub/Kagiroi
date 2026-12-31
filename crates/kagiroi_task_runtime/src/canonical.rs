@@ -20,6 +20,9 @@
 //! nothing falls back to host execution of candidate code.
 use crate::TaskError;
 use crate::domain::rejected;
+use autogenesis_core::schema::{
+    CANDIDATE_EXECUTION_NOT_ISOLATABLE, CANDIDATE_EXECUTION_NOT_ISOLATABLE_REASON,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -42,9 +45,14 @@ pub(crate) const BROKER: &str = "out/broker/bin/kagiroi-broker";
 pub(crate) const CONTROLLER: &str = "out/cargo/controller/kagiroi-dev-controller";
 /// Where the Task's cycle writes its record (relative to the lane).
 pub(crate) const CYCLE_DIR: &str = "out/reactor/task-development-cycle";
-pub(crate) const CYCLE_FILE: &str = "out/reactor/task-development-cycle/development-cycle.json";
-pub(crate) const TIMING_FILE: &str =
-    "out/reactor/task-development-cycle/gate-plan/gate-timing-report.json";
+/// The cycle's record, in its artifact directory.
+pub(crate) const CYCLE_RECORD: &str = "development-cycle.json";
+/// Where the cycle a person runs on their own change writes its record.
+pub(crate) const OWN_CYCLE_DIR: &str = "out/reactor/development-cycle-v1";
+pub(crate) const OWN_CYCLE: &str = "scripts/kagiroi_dev_cycle.py";
+pub(crate) const SCRIPT_PREFIX: &str = "scripts/";
+/// Its gate timing report, in the same directory.
+pub(crate) const CYCLE_TIMING: &str = "gate-plan/gate-timing-report.json";
 pub(crate) const CYCLE_SCHEMA: &str = "kagiroi.autogenesis.development_cycle.v1";
 /// The verdict of a cycle that passed every local phase: its native host
 /// execution is never a descendant-lifetime proof, so it stays diagnostic.
@@ -74,24 +82,28 @@ pub(crate) fn planner_available(names: &BTreeSet<String>) -> bool {
     .all(|name| names.contains(*name))
 }
 
+pub(crate) const PLANNER_PREFIXES: &[&str] = &[
+    "xtask/",
+    "tools/kagiroi_dev_controller/",
+    "crates/kagiroi_controller_checks/",
+    "crates/kagiroi_gate_plan_report/",
+    "crates/autogenesis_core/",
+    "crates/kagiroi_task_runtime/",
+    "crates/kagiroi_host_admission/",
+    "tools/kagiroi_broker/",
+];
+
 /// A changed path the cycle reads as its own input (its gate rules or its
 /// code). The candidate must not choose its own gates.
-pub(crate) fn planner_input_changed(changed: &[String]) -> Option<&String> {
-    changed.iter().find(|path| {
-        path.as_str() == IMPACT_MANIFEST
-            || [
-                "xtask/",
-                "tools/kagiroi_dev_controller/",
-                "crates/kagiroi_controller_checks/",
-                "crates/kagiroi_gate_plan_report/",
-                "crates/autogenesis_core/",
-                "crates/kagiroi_task_runtime/",
-                "crates/kagiroi_host_admission/",
-                "tools/kagiroi_broker/",
-            ]
+pub(crate) fn planner_input(path: &str) -> bool {
+    path == IMPACT_MANIFEST
+        || PLANNER_PREFIXES
             .iter()
             .any(|prefix| path.starts_with(prefix))
-    })
+}
+
+pub(crate) fn planner_input_changed(changed: &[String]) -> Option<&String> {
+    changed.iter().find(|path| planner_input(path))
 }
 
 /// The lane's name (the helper accepts `[a-z][a-z0-9]*(-[a-z0-9]+)*`).
@@ -214,13 +226,16 @@ pub(crate) fn account_cargo_bin(configured: &Path) -> Result<PathBuf, TaskError>
 /// its run root) uses this instead of moving its `HOME`.
 pub(crate) fn use_cargo_bin(command: &mut LaneCommand, configured: &Path) -> Result<(), TaskError> {
     let cargo_bin = account_cargo_bin(configured)?;
-    let path = format!("{}:/usr/bin:/bin", text(&cargo_bin)?);
     let entry = command
         .env
         .iter_mut()
         .find(|(key, _)| key == "PATH")
         .ok_or_else(|| rejected("lane_command_path_missing"))?;
-    entry.1 = path;
+    let rest = entry
+        .1
+        .split_once(':')
+        .map_or("/usr/bin:/bin", |(_, rest)| rest);
+    entry.1 = format!("{}:{rest}", text(&cargo_bin)?);
     Ok(())
 }
 
@@ -298,9 +313,10 @@ pub(crate) fn helper_create(
     name: &str,
     commit: &str,
     owner: &str,
+    boots: bool,
     cwd: &Path,
 ) -> Result<LaneCommand, TaskError> {
-    let args = vec![
+    let mut args = vec![
         "-I".into(),
         "-S".into(),
         text(&source.join(HELPER))?,
@@ -316,8 +332,11 @@ pub(crate) fn helper_create(
         owner.into(),
         "--ttl-hours".into(),
         LANE_TTL_HOURS.into(),
-        "--skip-compat-rootfs".into(),
     ];
+    // Only a lane whose OS is booted needs the files it boots with.
+    if !boots {
+        args.push("--skip-compat-rootfs".into());
+    }
     lane_command(PYTHON, &args, cwd)
 }
 
@@ -716,6 +735,36 @@ pub(crate) fn cycle_argv(xtask: &Path, commit: &str) -> Result<Vec<String>, Task
     ])
 }
 
+/// The lane's own cycle as a person runs it on their change: every gate on
+/// the host, then the OS booted (`scripts/kagiroi_dev_cycle.py run`, which
+/// takes the Mac's one VM turn itself). It builds and runs the candidate, so
+/// only the owner's allowed run uses it.
+pub(crate) fn own_cycle(lane: &Path, commit: &str) -> Result<LaneCommand, TaskError> {
+    let args = [
+        "-I",
+        "-S",
+        OWN_CYCLE,
+        "run",
+        "--base",
+        commit,
+        "--ensure-target",
+    ];
+    let mut command = lane_command(PYTHON, &args.map(String::from), lane)?;
+    for (key, value) in &mut command.env {
+        if key == "PATH" {
+            // The emulator is Homebrew's.
+            value.push_str(":/opt/homebrew/bin");
+        }
+    }
+    Ok(command)
+}
+
+/// A changed path the owner's run is judged by: the scripts that run it.
+/// Such a change is for a person to run and read by hand.
+pub(crate) fn own_cycle_input_changed(changed: &[String]) -> bool {
+    changed.iter().any(|path| path.starts_with(SCRIPT_PREFIX))
+}
+
 /// The origin store of every lane under one lanes root (#195 PR2c): a private
 /// directory beside the lanes, never inside one. A producer flight in a lane
 /// opted into it places the origin of its key when it is published, and
@@ -909,7 +958,8 @@ impl GateReceipt {
 
 /// Paths remain inside the cycle. Reuse requires its explicit diagnostic
 /// measurement contract; it can never be read as a fresh execution receipt.
-pub(crate) fn gate_receipts(timing: &[u8]) -> Result<Vec<GateReceipt>, TaskError> {
+pub(crate) fn gate_receipts(timing: &[u8], gates: Gates) -> Result<Vec<GateReceipt>, TaskError> {
+    let cycle_dir = gates.cycle_dir();
     let report: Value = kagiroi_broker::protected_data::unique_json(timing)
         .map_err(|_| rejected("development_cycle_timing_unreadable"))?;
     let measurements = report["measurements"]
@@ -946,15 +996,19 @@ pub(crate) fn gate_receipts(timing: &[u8]) -> Result<Vec<GateReceipt>, TaskError
             }
             _ => return Err(rejected("development_cycle_result_kind_invalid")),
         };
+        // The owner's run asks for no reuse: every gate of it ran.
+        if gates == Gates::Host && kind == GateResultKind::Reuse {
+            return Err(rejected("development_cycle_result_kind_invalid"));
+        }
         let path = reference["path"].as_str().unwrap_or_default();
-        let inside = path.starts_with(&format!("{CYCLE_DIR}/gate-plan/gate-executions/"))
+        let inside = path.starts_with(&format!("{cycle_dir}/gate-plan/gate-executions/"))
             && path.ends_with(".json")
             && !path.split('/').any(|part| part == ".." || part.is_empty());
         if !gate_id_ok(gate_id)
             || !inside
             || receipts.iter().any(|r| r.gate_id == gate_id)
             || (kind == GateResultKind::Reuse
-                && path != format!("{CYCLE_DIR}/gate-plan/gate-executions/{gate_id}.reuse.json"))
+                && path != format!("{cycle_dir}/gate-plan/gate-executions/{gate_id}.reuse.json"))
         {
             return Err(rejected("development_cycle_timing_unreadable"));
         }
@@ -985,6 +1039,27 @@ pub(crate) fn gate_receipts(timing: &[u8]) -> Result<Vec<GateReceipt>, TaskError
     Ok(receipts)
 }
 
+/// Where a cycle's gates had to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gates {
+    /// In the isolated lane, whoever started the verification.
+    Isolated,
+    /// On the host: the run the owner allowed, after reading the change.
+    Host,
+}
+
+impl Gates {
+    pub(crate) fn cycle_dir(self) -> &'static str {
+        match self {
+            Self::Isolated => CYCLE_DIR,
+            Self::Host => OWN_CYCLE_DIR,
+        }
+    }
+}
+
+/// [`CycleGate::execution_kind`] of a gate the isolated lane cannot run.
+pub(crate) const LEFT_OUTSIDE_ISOLATION: &str = "left_outside_isolation";
+
 /// One gate of the cycle as its verdict records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CycleGate {
@@ -1004,6 +1079,102 @@ pub(crate) struct Cycle {
     pub source_generation: String,
     pub phases: Vec<Value>,
     pub gates: Vec<CycleGate>,
+    /// Everything the cycle may run for a Task passed, and the change also
+    /// needs what runs outside the isolation: the OS booted, which
+    /// `--no-live` leaves out, or gates the lane cannot run. Not a pass.
+    pub boot_check_remaining: bool,
+}
+
+/// What a cycle under `--no-live` records when everything it may run for a
+/// Task passed and only what needs the machine is missing: the boot check,
+/// the gates the isolated lane cannot run, or both.
+const BOOT_CHECK_REMAINING: &str = "LIVE_REQUIRED_BUT_NOT_ACCEPTED";
+const GATES_REMAINING: &str = "LOCAL_GATES_NOT_ACCEPTED";
+const LIVE_DISABLED: (&str, &str) = ("typed_blocked", "LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED");
+
+/// What a cycle left for a run outside the isolation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    BootCheck,
+    /// Gates the isolated lane cannot run, with or without the boot check.
+    Gates,
+}
+
+/// Whether the phases that did not pass are exactly those of a cycle that
+/// lacks only that, each with its reason.
+fn only_left(phases: &[Value], reason: &str) -> Option<Left> {
+    let phase = |name: &str| phases.iter().find(|phase| phase["phase"] == name);
+    let is = |name: &str, (status, reason): (&str, &str)| {
+        phase(name)
+            .is_some_and(|phase| phase["status"] == status && phase["blocking_reason"] == reason)
+    };
+    let has = |name: &str, status: &str| phase(name).is_some_and(|phase| phase["status"] == status);
+    if !is(
+        "review_decision",
+        ("blocked", "DEVELOPMENT_CYCLE_PHASES_NOT_ACCEPTED"),
+    ) {
+        return None;
+    }
+    let booted_off = is("live", LIVE_DISABLED);
+    let gates_left = is(
+        "gate_plan",
+        (
+            "blocked",
+            autogenesis_core::gate_plan::GATES_LEFT_OUTSIDE_ISOLATION_REASON,
+        ),
+    );
+    let (left, unpassed) = if reason == BOOT_CHECK_REMAINING && booted_off {
+        (has("gate_plan", "passed").then_some(Left::BootCheck)?, 2)
+    } else if reason == GATES_REMAINING && gates_left {
+        if booted_off {
+            (Left::Gates, 3)
+        } else {
+            (has("live", "not_required").then_some(Left::Gates)?, 2)
+        }
+    } else {
+        return None;
+    };
+    let count = phases
+        .iter()
+        .filter(|phase| !matches!(phase["status"].as_str(), Some("passed" | "not_required")))
+        .count();
+    (count == unpassed).then_some(left)
+}
+
+/// The broker's own record of how a cycle's flight ended, beside the cycle's
+/// records. The broker writes it after the cycle ended, once the lane's
+/// sources, tools and processes were as it needs them, and only then.
+pub(crate) const FLIGHT_END: &str = "broker-process-exit-observation.json";
+const FLIGHT_END_SCHEMA: &str = "kagiroi.build_flight_broker.development_cycle_process_exit.v1";
+/// The broker's exit for any flight it does not accept, whatever the reason.
+pub(crate) const FLIGHT_NOT_ACCEPTED: i32 = 78;
+
+/// Whether the broker's record of the flight's end says that it refused the
+/// flight for nothing but `cycle`'s own verdict: its exit alone does not tell
+/// that from a flight that broke.
+pub(crate) fn refused_for_its_verdict_alone(end: &[u8], cycle: &Cycle) -> bool {
+    let Ok(end) = kagiroi_broker::protected_data::unique_json(end) else {
+        return false;
+    };
+    let follows = [
+        "DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO",
+        "DEVELOPMENT_CYCLE_NOT_ACCEPTED",
+        "DEVELOPMENT_CYCLE_LOCAL_SLO_NOT_ACCEPTED",
+    ];
+    end["schema"] == FLIGHT_END_SCHEMA
+        && end["cycle_id"] == cycle.cycle_id.as_str()
+        && end["source_generation"] == cycle.source_generation.as_str()
+        && end["plan_only"] == false
+        && end["wrapper_exit_code"] == 1
+        && end["child_blocking_reason_preserved"] == true
+        && end["child_blocking_reason"] == cycle.blocking_reason.as_str()
+        && end["blocking_reason"] == cycle.blocking_reason.as_str()
+        && end["failures"].as_array().is_some_and(|failures| {
+            !failures.is_empty()
+                && failures
+                    .iter()
+                    .all(|failure| failure.as_str().is_some_and(|f| follows.contains(&f)))
+        })
 }
 
 /// Reads a cycle's record and its gate verdicts and checks them against this
@@ -1013,12 +1184,37 @@ pub(crate) struct Cycle {
 /// every gate must have freshly run in the isolated lane. The explicit
 /// diagnostic reuse contract permits mixed/all reused results only with a
 /// non-deserializable proof from the strict current/original readers.
+#[cfg(test)]
 pub(crate) fn parse_cycle(
     record: &[u8],
     gates: &[(String, Vec<u8>)],
     base: &str,
     generation: &str,
     reuse: Option<&crate::canonical_reuse::ValidatedReuse>,
+) -> Result<Cycle, TaskError> {
+    let cycle = read_cycle(record, gates, base, generation, reuse, Gates::Isolated)?;
+    if cycle.boot_check_remaining {
+        return Err(boot_check_refusal());
+    }
+    Ok(cycle)
+}
+
+/// The refusal of a cycle that lacks only what runs outside the isolation,
+/// where nothing but a pass will do.
+pub(crate) fn boot_check_refusal() -> TaskError {
+    rejected(format!("development_cycle_blocked:{BOOT_CHECK_REMAINING}"))
+}
+
+/// [`parse_cycle`], which also reads a cycle that lacks only what runs
+/// outside the isolation ([`Cycle::boot_check_remaining`]): the gates it ran
+/// are held to the same terms, and one it left started nothing.
+pub(crate) fn read_cycle(
+    record: &[u8],
+    gates: &[(String, Vec<u8>)],
+    base: &str,
+    generation: &str,
+    reuse: Option<&crate::canonical_reuse::ValidatedReuse>,
+    ran: Gates,
 ) -> Result<Cycle, TaskError> {
     let value: Value =
         serde_json::from_slice(record).map_err(|_| rejected("development_cycle_unreadable"))?;
@@ -1044,8 +1240,27 @@ pub(crate) fn parse_cycle(
         .iter()
         .find(|phase| !matches!(phase["status"].as_str(), Some("passed" | "not_required")));
     let verdict = (field("verdict"), field("status"), field("blocking_reason"));
-    if unpassed.is_some()
-        || (verdict.0.as_str(), verdict.1.as_str(), verdict.2.as_str()) != CYCLE_LOCAL_PASS
+    // The owner's run is the one nothing is left for.
+    let left = match ran {
+        Gates::Isolated => only_left(&phases, &verdict.2),
+        Gates::Host => None,
+    };
+    // The Mac's one VM stayed in use: the OS was not booted, so nothing is
+    // known of the change.
+    if ran == Gates::Host
+        && phases.iter().any(|phase| {
+            phase["phase"] == "live"
+                && phase["blocking_reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.starts_with("SHARED_GUEST_SLOT_"))
+        })
+    {
+        return Err(rejected("boot_check_vm_busy"));
+    }
+    let boot_check_remaining = left.is_some();
+    if !boot_check_remaining
+        && (unpassed.is_some()
+            || (verdict.0.as_str(), verdict.1.as_str(), verdict.2.as_str()) != CYCLE_LOCAL_PASS)
     {
         let reason = if verdict.2.is_empty() || verdict.2 == CYCLE_LOCAL_PASS.2 {
             unpassed
@@ -1092,10 +1307,31 @@ pub(crate) fn parse_cycle(
         if verdict["gate_id"] != gate_id.as_str() {
             return Err(rejected("development_cycle_gate_verdict_unreadable"));
         }
-        if gate.candidate_execution != crate::isolated::SEATBELT_RUST_CARGO {
-            return Err(rejected(format!(
-                "development_cycle_gate_not_isolated:{gate_id}"
-            )));
+        if left == Some(Left::Gates)
+            && gate.candidate_execution == CANDIDATE_EXECUTION_NOT_ISOLATABLE
+            && !gate.accepted
+            && verdict["blocking_reason"] == CANDIDATE_EXECUTION_NOT_ISOLATABLE_REASON
+            && verdict["process_exit_code"].is_null()
+            && verdict["process_exit_success"] == false
+        {
+            checked.push(CycleGate {
+                execution_kind: LEFT_OUTSIDE_ISOLATION,
+                ..gate
+            });
+            continue;
+        }
+        match ran {
+            Gates::Isolated if gate.candidate_execution != crate::isolated::SEATBELT_RUST_CARGO => {
+                return Err(rejected(format!(
+                    "development_cycle_gate_not_isolated:{gate_id}"
+                )));
+            }
+            Gates::Host if gate.candidate_execution != "host" => {
+                return Err(rejected(format!(
+                    "development_cycle_gate_not_on_host:{gate_id}"
+                )));
+            }
+            _ => {}
         }
         if !gate.accepted {
             return Err(rejected(format!(
@@ -1104,8 +1340,15 @@ pub(crate) fn parse_cycle(
         }
         checked.push(gate);
     }
-    if checked.is_empty() {
+    let not_run = checked
+        .iter()
+        .filter(|gate| gate.execution_kind == LEFT_OUTSIDE_ISOLATION)
+        .count();
+    if checked.len() == not_run {
         return Err(rejected("development_cycle_executed_no_isolated_gate"));
+    }
+    if left == Some(Left::Gates) && not_run == 0 {
+        return Err(rejected("development_cycle_left_gate_missing"));
     }
     Ok(Cycle {
         cycle_id: field("cycle_id"),
@@ -1115,6 +1358,7 @@ pub(crate) fn parse_cycle(
         source_generation: generation.to_string(),
         phases,
         gates: checked,
+        boot_check_remaining,
     })
 }
 

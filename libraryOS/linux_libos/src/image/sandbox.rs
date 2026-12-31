@@ -4,6 +4,9 @@ use abi::proc_self as wire;
 
 const NR_SELF: u64 = abi::syscall::SYS_EXO_PROC_SELF_V1 as u64;
 
+const PR_SET_CHILD_SUBREAPER: u64 = 36;
+const PR_GET_CHILD_SUBREAPER: u64 = 37;
+
 pub(super) fn call(nr: u64, args: [u64; 6], child: bool) -> i64 {
     let [a, b, c, _, _, _] = args;
     match linux::operation(nr, a, b) {
@@ -18,6 +21,16 @@ pub(super) fn call(nr: u64, args: [u64; 6], child: bool) -> i64 {
                 state(false, wire::NO_NEW_AUTHORITY_V1, 1)
             }
             linux::PR_SET_NO_NEW_PRIVS if linux::locks_authority(nr, &args) => state(true, 0, 0),
+            PR_SET_CHILD_SUBREAPER => adoption(if b != 0 {
+                wire::ADOPTION_SET_V1
+            } else {
+                wire::ADOPTION_CLEAR_V1
+            })
+            .min(0),
+            PR_GET_CHILD_SUBREAPER => match adoption(wire::ADOPTION_READ_V1) {
+                on @ 0..=1 => super::procself::copy_out(b, &(on as i32).to_le_bytes()),
+                errno => errno,
+            },
             linux::PR_SET_SECCOMP if b == linux::MODE_STRICT => {
                 prepare_install(child);
                 -(abi::errno::EINVAL as i64)
@@ -47,6 +60,11 @@ fn state(lock: bool, mask: u64, on: i64) -> i64 {
     } else {
         i64::from(flags as u64 & mask != 0) * on
     }
+}
+
+/// The own group's mark for taking in orphans.
+fn adoption(request: u64) -> i64 {
+    super::svc6(NR_SELF, wire::OP_ADOPTION_V1, request, 0, 0, 0, 0)
 }
 
 fn available(input: u64) -> i64 {

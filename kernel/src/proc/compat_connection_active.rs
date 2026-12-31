@@ -138,16 +138,18 @@ pub(crate) fn map_client<C: Copy + Eq, P, F: Clone + Send + 'static>(
 
 /// Publish the prepared window, or reuse the connection a concurrent
 /// member opened. Release storage for the surplus window after the lock.
+/// The connection of a group that gave up rights since (`narrowed`) ends.
 pub(crate) fn open_prepared<C: Copy + Eq, P>(
     table: &Mutex<Table<C, P>>,
     caller: &Stamp<C>,
+    narrowed: impl Fn(&C, &C) -> bool,
     prepared: (P, u64),
     unmap: impl FnOnce(u32, u64),
 ) -> Result<u64, isize> {
     let mut prepared = Some(prepared);
     let opened = {
         let mut table = table.lock();
-        match table.own(caller) {
+        match table.own_since(caller, narrowed) {
             Ok(None) => table
                 .open(*caller, || prepared.take().ok_or(-abi::errno::EAGAIN))
                 .map(|opened| opened.id),

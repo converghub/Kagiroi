@@ -194,6 +194,10 @@ class Desktop:
             self.until(lambda: b"post-ack settle 500ms command=storage bootstrap" in
                        (self.out / "run.log").read_bytes(), 120, "the desktop did not come up: see run.log")
             time.sleep(3)
+            # A desktop with a disk starts at its home. The trial counts the
+            # tabs of the one with panels.
+            dawn.type_line(self.qmp, "shell frame bench")
+            time.sleep(1)
         except BaseException:
             self.__exit__(None, None, None)
             raise

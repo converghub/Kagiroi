@@ -1,5 +1,5 @@
 //! Execute the bound-read syscall body with controlled user copies and archive
-//! lookup, and the same file journal admission used by the unpublished builder.
+//! lookup, and the same lazy range admission used by the unpublished builder.
 #[path = "fixtures/source_order.rs"]
 mod source_order;
 use source_order::in_order;
@@ -115,32 +115,106 @@ fn exec_file_journal_accepts_only_disjoint_eligible_immutable_spans() {
         permissions: 5,
     };
     let mut rows = Vec::new();
+    let file = |range| UnpublishedImageRange::File(range, &FILE);
+    assert!(stage_unpublished_range(&mut rows, file(range), |_, _| false, |_, _| false).is_err());
+    assert!(stage_unpublished_range(&mut rows, file(range), |_, _| true, |_, _| true).is_err());
     assert!(
-        stage_unpublished_file_range(&mut rows, &range, &FILE, |_, _| false, |_, _| false).is_err()
-    );
-    assert!(
-        stage_unpublished_file_range(&mut rows, &range, &FILE, |_, _| true, |_, _| true).is_err()
-    );
-    assert!(
-        stage_unpublished_file_range(
+        stage_unpublished_range(
             &mut rows,
-            &abi::rootfs::InitialImageFileRangeV1 {
+            file(abi::rootfs::InitialImageFileRangeV1 {
                 permissions: 7,
                 ..range
-            },
-            &FILE,
+            }),
             |_, _| true,
             |_, _| false
         )
         .is_err()
     );
     assert!(rows.is_empty());
-    stage_unpublished_file_range(&mut rows, &range, &FILE, |_, _| true, |_, _| false).unwrap();
-    assert!(
-        stage_unpublished_file_range(&mut rows, &range, &FILE, |_, _| true, |_, _| false).is_err()
-    );
+    stage_unpublished_range(&mut rows, file(range), |_, _| true, |_, _| false).unwrap();
+    assert!(stage_unpublished_range(&mut rows, file(range), |_, _| true, |_, _| false).is_err());
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].0.file_offset, 4096);
+    let UnpublishedImageRange::File(kept, bytes) = &rows[0] else {
+        panic!("file bytes must retain their exact source");
+    };
+    assert_eq!(kept.file_offset, 4096);
+    assert!(core::ptr::eq(*bytes, &FILE[..]));
+}
+
+#[test]
+fn zero_and_file_spans_share_one_disjoint_bounded_journal() {
+    use abi::errno::{EBUSY, EINVAL};
+    use abi::image_replacement::{MAX_OWN_LAZY_SPANS_V1, OWN_MAP_FD_LAZY_START_V1};
+    const PAGE: u64 = 4096;
+    const BASE: u64 = OWN_MAP_FD_LAZY_START_V1;
+    static FILE: [u8; 4096] = [0x4d; 4096];
+    let file = |target| {
+        UnpublishedImageRange::File(
+            abi::rootfs::InitialImageFileRangeV1 {
+                file_len: FILE.len() as u64,
+                digest: [0; 32],
+                target,
+                len: PAGE,
+                file_offset: 0,
+                permissions: 5,
+            },
+            &FILE,
+        )
+    };
+    let zero = |address, len| UnpublishedImageRange::Zero { address, len };
+    let reserve =
+        |rows: &mut Vec<_>, span| stage_unpublished_range(rows, span, |_, _| true, |_, _| false);
+    let mut rows = Vec::new();
+    for (start, len) in [
+        (BASE, 0),
+        (BASE, 1),
+        (BASE + 1, PAGE),
+        (BASE - PAGE, PAGE),
+        (BASE, u64::MAX - PAGE + 1),
+        (abi::linux_memory::BREAK_BASE_V1, PAGE),
+        (BASE | (1 << 56), PAGE),
+    ] {
+        assert_eq!(reserve(&mut rows, zero(start, len)), Err(EINVAL));
+    }
+    let bytes = 640 * 1024 * 1024;
+    let limit = BASE + bytes;
+    assert_eq!(
+        stage_unpublished_range(&mut rows, zero(BASE, bytes), |_, _| false, |_, _| false),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        stage_unpublished_range(
+            &mut rows,
+            zero(BASE, bytes),
+            |_, _| true,
+            |lo, hi| lo == BASE && hi == limit
+        ),
+        Err(EBUSY)
+    );
+    assert!(rows.is_empty());
+    reserve(&mut rows, zero(BASE, bytes)).unwrap();
+    for page in [BASE, BASE + bytes / 2, limit - PAGE] {
+        assert!(rows[0].overlaps(page, page + PAGE));
+        assert_eq!(reserve(&mut rows, file(page)), Err(EBUSY));
+        assert_eq!(reserve(&mut rows, zero(page, PAGE)), Err(EBUSY));
+    }
+    assert!(!rows[0].overlaps(limit, limit + PAGE));
+    reserve(&mut rows, file(limit)).unwrap();
+    assert_eq!(reserve(&mut rows, zero(limit, PAGE * 2)), Err(EBUSY));
+    assert_eq!(rows.len(), 2);
+    for n in 2..MAX_OWN_LAZY_SPANS_V1 {
+        let start = limit + (n as u64 - 1) * PAGE;
+        let range = if n % 2 == 0 {
+            zero(start, PAGE)
+        } else {
+            file(start)
+        };
+        reserve(&mut rows, range).unwrap();
+    }
+    let extra = limit + MAX_OWN_LAZY_SPANS_V1 as u64 * PAGE;
+    assert_eq!(reserve(&mut rows, file(extra)), Err(EBUSY));
+    assert_eq!(reserve(&mut rows, zero(extra, PAGE)), Err(EBUSY));
+    assert_eq!(rows.len(), MAX_OWN_LAZY_SPANS_V1);
 }
 
 /// Wiring guard: the hardware transport is not executed on the host.

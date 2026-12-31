@@ -211,7 +211,7 @@ pub(crate) fn show() {
         Some(line) => crate::ui::shell_palette::run(line),
         None => crate::ui::shell_feed::notify(
             ShellNoticeKindV1::Info,
-            "見るには、更新の画面の棚から「ファイル」を入れてください",
+            "写しを見るには「ファイル」が要ります。棚から入れられます",
         ),
     }
 }

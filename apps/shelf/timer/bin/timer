@@ -8,7 +8,7 @@ from kagi_gtk import *
 
 NAME = "timer.json"
 TIMES = (1, 3, 5, 10, 25, 60)
-BLUE, GREEN, DIM = "#5b8def", "#5bd6a0", "#2a2c36"
+TONE, DONE = "#87e8be", "#ffd9a0"
 
 
 class Timer:
@@ -39,17 +39,14 @@ def build(window):
     def draw(pen, w, h):
         left, x, y = timer.rest(), w / 2, h / 2
         radius = min(w, h) / 2 - 16
-        color = GREEN if left == 0 else BLUE
-        pen.arc(x, y, radius, 0, 6.2831853, 12, DIM)
         if left > 0:
-            share = left / timer.secs
-            pen.arc(x, y, radius, -1.5707963, -1.5707963 + 6.2831853 * share, 12, color)
-        elif int(time.time() * 2) % 2:
-            pen.arc(x, y, radius, 0, 6.2831853, 12, color)
+            pen.ring(x, y, radius, left / timer.secs, TONE)
+        else:
+            pen.ring(x, y, radius, int(time.time() * 2) % 2, DONE)
         whole = int(left + 0.999)
         pen.text(x, y, f"{whole // 60}:{whole % 60:02}" if left else "おわり", radius * 0.42, "#ececf1", True)
 
-    area = drawing(draw, 260, 260)
+    area = drawing(draw, 220, 220)
     go = button("はじめる", lambda: press(), "main")
 
     def look():
@@ -80,4 +77,4 @@ def build(window):
     return box(area, go, grid([times[:3], times[3:]]), gap=14, css="pad", grow=True)
 
 
-show("timer", "タイマー", build, 340, 480)
+show("timer", "タイマー", build, 340, 460, tone=TONE)

@@ -57,8 +57,10 @@ fn client_panels_stand_under_the_composition_s_panels_in_the_order_they_came() {
         assert!(!cards.is_empty(), "{w}x{h}: the first card fits");
         if cards.len() < 2 {
             // The second is left out only when the column has no room for it.
+            let look = &layout.theme;
+            let second = i32::from(look.gap) + 36 + 60 + i32::from(look.card_pad);
             assert!(
-                cards[0].rect.bottom() + 36 + 60 > layout.side.bottom(),
+                cards[0].rect.bottom() + second > layout.side.bottom(),
                 "{w}x{h}: room for the second card"
             );
             continue;

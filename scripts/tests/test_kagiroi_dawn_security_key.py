@@ -64,6 +64,27 @@ class DawnSecurityKey(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit, msg=text):
                     launcher.parse_args(base + ["--res", text])
 
+    def test_a_browser_that_stands_elsewhere_on_the_default_display_is_looked_for(self):
+        form = [("auth.openai.com/log-in", 420, 60, 640, 76, 1, True),
+                ("email", 500, 300, 560, 316, 2, True), ("continue", 500, 360, 580, 376, 3, True)]
+        def elsewhere(pixels, region, mode):
+            return "nothing of it"
+        self.assertTrue(launcher.official_form_visible(b"", elsewhere, (1280, 720), lambda _: form))
+        self.assertFalse(launcher.official_form_visible(b"", elsewhere, (1280, 720), lambda _: form[1:]))
+        self.assertFalse(launcher.official_form_visible(b"", elsewhere))
+
+    def test_the_home_is_known_by_its_sky_and_by_nothing_moving(self):
+        def picture(colour):
+            return b"P6\n320 200\n255\n" + b"".join(bytes(colour(at)) for at in range(320 * 200))
+        sky = picture(lambda at: (at // 320, at // 640, 255 - at // 320))
+        moved = sky[:-3] + b"\0\0\0"
+        firmware = picture(lambda at: (0, 0, 0) if at % 7 else (255, 255, 255))
+        self.assertTrue(launcher.home_rests([sky, sky, sky]))
+        self.assertFalse(launcher.home_rests([sky, sky]))
+        self.assertFalse(launcher.home_rests([sky, sky, moved]))
+        self.assertFalse(launcher.home_rests([moved, sky, sky]))
+        self.assertFalse(launcher.home_rests([firmware] * 3))
+
     def test_another_display_finds_the_address_bar_wherever_the_browser_stands(self):
         def word(text, left, top, line, light=True):
             return (text, left, top, left + 9 * len(text), top + 16, line, light)

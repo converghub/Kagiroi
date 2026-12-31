@@ -75,3 +75,78 @@ fn aggregate_refuses_missing_unknown_and_duplicate_ids() {
     // Empty-set policy is still the caller's explicit no-op/zero-test contract.
     assert!(result_set([], []).is_ok());
 }
+
+#[test]
+fn the_two_nasm_gates_stay_native_and_only_the_exact_commands_are_left_outside() {
+    for command in [X86_KERNEL_CHECK, "cargo check --workspace"] {
+        assert!(cargo_gate_args(command).is_some());
+        assert!(seatbelt_cargo_args(command).is_none());
+        let extended = format!("{command} --locked");
+        assert!(seatbelt_cargo_args(&extended).is_some());
+    }
+    for command in [
+        X86_KERNEL_CHECK.replace("x86_64", "aarch64"),
+        "cargo test --package kagiroi_kernel --lib --tests".into(),
+        "cargo check --package test_userprog --bin test_userprog --target x86_64-unknown-none"
+            .into(),
+    ] {
+        assert!(seatbelt_cargo_args(&command).is_some());
+        assert_eq!(seatbelt_cargo_args(&command), cargo_gate_args(&command));
+    }
+}
+
+#[test]
+fn xtask_full_suite_and_known_socket_and_git_filters_remain_native() {
+    for command in [
+        crate::gate_plan::FULL_XTASK_TEST_COMMAND,
+        "cargo test -p xtask",
+        "cargo test --package=xtask",
+        "cargo test -pxtask",
+        "cargo test --package xtask qmp",
+        "cargo test --package xtask browser_preview_serves_concurrent_wasm_requests",
+        "cargo test --package xtask autogenesis",
+        "cargo test --package xtask impact_manifest",
+        "cargo test --package xtask cmd::autogenesis::impact::impact_manifest_tests",
+    ] {
+        assert!(cargo_gate_args(command).is_some(), "{command}");
+        assert!(seatbelt_cargo_args(command).is_none(), "{command}");
+    }
+    for command in [
+        "cargo test --package xtask qmp_format",
+        "cargo test --package xtask cmd::autogenesis::development_cycle::failed_archive::tests",
+        "cargo test --package xtask browser_full_boot -- --skip outside_isolation",
+        "cargo test --package xtask browser_proc_ipc",
+        "cargo test --package autogenesis_core gate_plan",
+        crate::gate_plan::ISOLATED_DOC_GOVERNANCE,
+    ] {
+        assert!(seatbelt_cargo_args(command).is_some(), "{command}");
+        assert_eq!(seatbelt_cargo_args(command), cargo_gate_args(command));
+    }
+}
+
+#[test]
+fn the_tests_that_need_the_machine_are_skipped_in_the_lane_and_never_asked_for_there() {
+    let tests = "cargo test --package displayos --tests";
+    assert_eq!(
+        cargo_gate_args(&format!("{tests} -- --skip {OUTSIDE_ISOLATION}")).unwrap(),
+        [
+            "test",
+            "--package",
+            "displayos",
+            "--tests",
+            "--offline",
+            "--locked",
+            "--",
+            "--skip",
+            OUTSIDE_ISOLATION
+        ]
+    );
+    for asked in [
+        format!("{tests} -- {OUTSIDE_ISOLATION}"),
+        format!("{tests} {OUTSIDE_ISOLATION}"),
+        format!("{tests} -- --exact {OUTSIDE_ISOLATION}"),
+        format!("{tests} -- --skip {OUTSIDE_ISOLATION} {OUTSIDE_ISOLATION}"),
+    ] {
+        assert_eq!(cargo_gate_args(&asked), None, "{asked}");
+    }
+}

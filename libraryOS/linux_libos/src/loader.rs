@@ -5,8 +5,8 @@
 //!
 //! The executable is read through [`File`] (bytes at an offset) and the new,
 //! unpublished image is built through [`Image`] (fresh pages with their final
-//! rights, bytes, whole pages of a file by reference). [`plan`] decides
-//! everything and checks every bound before any effect; [`load_segments`]
+//! rights, bytes, whole pages of a file by reference, private zero spans).
+//! [`plan`] checks the layout before any effect; [`load_segments`]
 //! and [`build_stack`] then build the image. What the caller carries over
 //! itself (the libOS image, the vDSO) is placed in ranges [`plan`] checked
 //! against the new image. The rules are Linux's where the libOS answers for
@@ -37,12 +37,15 @@ pub const PERM_R: u32 = 1;
 pub const PERM_W: u32 = 2;
 pub const PERM_X: u32 = 4;
 
-/// Where a position-independent executable starts.
+/// Where a position-independent executable normally starts.
 pub const LOAD_BASE: u64 = 0x3_1000_0000;
 /// Where a position-independent dynamic linker starts (below the executable).
 pub const INTERP_BASE: u64 = 0x3_0000_0000;
 /// An executable ends below the Linux break area.
 pub const LOAD_LIMIT: u64 = 0x3_3000_0000;
+/// Reserve a span only for a MiB or more of complete, private zero pages.
+/// Keep the limited number of spans available for big runs and file mappings.
+const MIN_ZERO_SPAN: u64 = 1 << 20;
 /// The startup stack's top (16-byte aligned below it).
 pub const STACK_TOP: u64 = 0x3_7FFF_EFF0;
 /// A PT_INTERP name, its NUL included.
@@ -131,6 +134,13 @@ pub trait Image {
         _pages: Range<u64>,
         _perm: u32,
     ) -> Result<bool, Errno> {
+        Ok(false)
+    }
+    /// Fresh, private read-write zero pages from `INTERP_BASE` up to
+    /// `LOAD_LIMIT` (exclusive).
+    /// A successful reservation needs no further maps or writes. A target
+    /// without lazy anonymous pages can decline without modifying the image.
+    fn map_zero(&mut self, _pages: Range<u64>) -> Result<bool, Errno> {
         Ok(false)
     }
 }
@@ -440,17 +450,41 @@ impl Placed {
     }
 }
 
-/// The executable's bias: a position-independent one starts at `LOAD_BASE`
-/// and ends below `LOAD_LIMIT`; a fixed one stays where it was linked.
+/// Keep the usual base whenever possible. Only when a PIE would reach the
+/// break area, place it as high as fits below that area. The low end must
+/// stay in the same window, clear of the actual linker (checked by plan).
 fn main_bias(elf: &Elf) -> Result<u64, Errno> {
-    if elf.kind == ET_DYN && LOAD_BASE >= elf.min {
-        let bias = LOAD_BASE - elf.min;
-        if elf.max.saturating_add(bias) >= LOAD_LIMIT {
-            return Err(ENOEXEC);
-        }
+    if elf.kind != ET_DYN || elf.min > LOAD_BASE {
+        return Ok(0);
+    }
+    let bias = LOAD_BASE - elf.min;
+    if elf
+        .max
+        .checked_add(bias)
+        .is_some_and(|end| end < LOAD_LIMIT)
+    {
         return Ok(bias);
     }
-    Ok(0)
+    let mut alignment = PAGE;
+    for i in 0..elf.count {
+        let s = elf.segment(i);
+        if s.kind != PT_LOAD {
+            continue;
+        }
+        let align = u64_at(&elf.table, i * PHDR + 48);
+        if align <= 1 {
+            continue;
+        }
+        if !align.is_power_of_two() || (s.vaddr ^ s.offset) & (align - 1) != 0 {
+            return Err(ENOEXEC);
+        }
+        alignment = alignment.max(align);
+    }
+    let bias = (LOAD_LIMIT - 1).checked_sub(elf.max).ok_or(ENOEXEC)? & !(alignment - 1);
+    if elf.min.checked_add(bias).ok_or(ENOEXEC)? < INTERP_BASE {
+        return Err(ENOEXEC);
+    }
+    Ok(bias)
 }
 
 /// The dynamic linker's bias: position independent, from `INTERP_BASE` to
@@ -734,7 +768,8 @@ fn segment_perm(flags: u32) -> u32 {
 /// that no other segment shares are `which`'s file by reference where the
 /// image takes them so; every other byte of the file is read from `file`
 /// through `bounce` and written (a page's part before its segment is the
-/// file's too, as Linux maps it). Pages past the file bytes are zero.
+/// file's too, as Linux maps it). A run of private read-write pages wholly
+/// past the file bytes can instead be reserved as zero on demand.
 pub fn load_segments(
     image: &mut impl Image,
     which: Which,
@@ -746,6 +781,10 @@ pub fn load_segments(
     if bounce.is_empty() || file.len() != elf.file_len {
         return Err(EIO);
     }
+    // A newly admitted oversized PIE must not fall back to materializing
+    // its large zero runs if a reservation fails or overlaps other segments.
+    let shifted = which == Which::Main && elf.is_dynamic() && placed.extent.start < LOAD_BASE;
+    let mut eager_zero_bytes = 0;
     for i in 0..elf.count {
         let s = elf.segment(i);
         if s.kind != PT_LOAD {
@@ -757,6 +796,13 @@ pub fn load_segments(
         let prefix = address - pages.start;
         let src = s.offset.checked_sub(prefix).ok_or(ENOEXEC)?;
         let bytes = s.filesz + prefix;
+        let zero = address + s.filesz..address + s.memsz;
+        let zero_end = zero.end & !(PAGE - 1);
+        let mut reserve =
+            perm == PERM_R | PERM_W && pages.start >= INTERP_BASE && pages.end <= LOAD_LIMIT;
+        if shifted && !reserve && zero_end.saturating_sub(zero.start) >= MIN_ZERO_SPAN {
+            return Err(ENOEXEC);
+        }
         let mut bound = pages.start..pages.start;
         if perm == PERM_R || perm == PERM_R | PERM_X {
             let mut run = pages.start..pages.start + bytes / PAGE * PAGE;
@@ -780,6 +826,31 @@ pub fn load_segments(
                 page = bound.end;
                 continue;
             }
+            if zero.start <= page && page < zero_end {
+                if reserve && zero_end - page >= MIN_ZERO_SPAN {
+                    let mut end = private_end(elf, i, placed.bias, page..zero_end)?;
+                    let entry_page = placed.entry & !(PAGE - 1);
+                    if (page..end).contains(&entry_page) {
+                        end = entry_page;
+                    }
+                    if end - page >= MIN_ZERO_SPAN {
+                        if image.map_zero(page..end)? {
+                            page = end;
+                            continue;
+                        }
+                        if shifted {
+                            return Err(ENOEXEC);
+                        }
+                        reserve = false;
+                    }
+                }
+                if shifted {
+                    eager_zero_bytes += PAGE;
+                    if eager_zero_bytes >= MIN_ZERO_SPAN {
+                        return Err(ENOEXEC);
+                    }
+                }
+            }
             let mut p = perm;
             // The entry's page is executable (IOOS's rule).
             if placed.entry >= address
@@ -798,20 +869,13 @@ pub fn load_segments(
                 image.write(page + done, &bounce[..n])?;
                 done += n as u64;
             }
-            page += PAGE;
-        }
-        // Past the file bytes a page is zero unless another segment wrote
-        // to it.
-        if s.memsz > s.filesz {
-            let zero = address + s.filesz..address + s.memsz;
-            let mut page = zero.start & !(PAGE - 1);
-            while page < zero.end {
-                let here = zero.start.max(page)..zero.end.min(page + PAGE);
-                if !bound.contains(&page) && shared(elf, i, placed.bias, page..page + PAGE)? {
-                    image.zero(here.start, here.end - here.start)?;
-                }
-                page += PAGE;
+            // A new page is already zero. On a shared page clear only
+            // this segment's tail after copying its file prefix.
+            let here = zero.start.max(page)..zero.end.min(page + PAGE);
+            if !here.is_empty() && shared(elf, i, placed.bias, page..page + PAGE)? {
+                image.zero(here.start, here.end - here.start)?;
             }
+            page += PAGE;
         }
     }
     Ok(())
@@ -819,17 +883,28 @@ pub fn load_segments(
 
 /// Whether a PT_LOAD of `elf` other than `own` maps a page of `run`.
 fn shared(elf: &Elf, own: usize, bias: u64, run: Range<u64>) -> Result<bool, Errno> {
+    let end = run.end;
+    Ok(private_end(elf, own, bias, run)? != end)
+}
+
+/// End of the prefix that no other PT_LOAD maps. A shared page inside
+/// a large zero area splits it into independent reservations on both sides.
+fn private_end(elf: &Elf, own: usize, bias: u64, mut run: Range<u64>) -> Result<u64, Errno> {
     for i in 0..elf.count {
         let s = elf.segment(i);
         if i == own || s.kind != PT_LOAD {
             continue;
         }
         let address = s.vaddr.checked_add(bias).ok_or(ENOEXEC)?;
-        if overlap(&run, &segment_pages(address, s.offset, s.memsz)?) {
-            return Ok(true);
+        let other = segment_pages(address, s.offset, s.memsz)?;
+        if overlap(&run, &other) {
+            run.end = other.start.max(run.start);
+            if run.is_empty() {
+                break;
+            }
         }
     }
-    Ok(false)
+    Ok(run.end)
 }
 
 /// Maps the whole stack and writes the startup image: argc, argv, envp,

@@ -123,6 +123,22 @@ impl Refusal {
         }
     }
 
+    /// The same for a card: what can be done next only when it is not
+    /// something to type.
+    pub(crate) fn told(&self) -> String {
+        let typed = |next: &str| {
+            ["pkg", "update", "ホスト"]
+                .iter()
+                .any(|word| next.contains(word))
+        };
+        match self {
+            Self::Misused => "頼み方が正しくありません".to_string(),
+            Self::Failed(why) => why.trim_end().to_string(),
+            Self::Coded { message, next, .. } if typed(next) => message.clone(),
+            Self::Coded { message, next, .. } => format!("{message}。{next}"),
+        }
+    }
+
     /// One line of JSON (`kagiroi.pkg.error.v1`).
     pub(crate) fn json(&self) -> String {
         let (code, message, next) = match self {

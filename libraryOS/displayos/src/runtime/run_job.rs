@@ -30,7 +30,7 @@
 mod lifecycle;
 
 use super::launch_report::{self, Origin, Phase, Voice};
-use super::launch_report_core::{exit_words, is_crash, refusal_words};
+use super::launch_report_core::{exit_words, fall_words, is_crash, refusal_words};
 use super::panel_asks;
 use super::run_job_core::{
     Frame, Frames, Gate, RunPeer, StopMove, Stopping, Typed, lets_ask, runner_args, runner_args_in,
@@ -1333,7 +1333,9 @@ pub(crate) fn tick(now_ms: u64, out: &mut LateOutput<'_>) {
         .iter()
         .flatten()
         .any(|job| job.deferred_codex.is_none() && job.fd.is_none() && job.end.is_none());
-    let windows = launch_report::windows_run() || super::picture::awaits_saver();
+    let windows = launch_report::windows_run()
+        || super::picture::awaits_saver()
+        || super::files::awaits_keeper();
     if windows && listener.is_none() {
         *listener = listen();
     }
@@ -1386,7 +1388,7 @@ pub(crate) fn tick(now_ms: u64, out: &mut LateOutput<'_>) {
             });
             if let Some(job) = known {
                 job.accept_peer(fd, pid);
-            } else if super::picture::meets(pid, fd) {
+            } else if super::picture::meets(pid, fd) || super::files::meets(pid, fd) {
             } else if launch_report::is_window(pid) {
                 let fall = Fall {
                     fd,
@@ -2127,9 +2129,9 @@ impl Job {
                     crate::ui::shell_feed::notify(
                         crate::ui::shell::ShellNoticeKindV1::Attention,
                         &format!(
-                            "{} が異常終了しました（{}）",
+                            "{} が止まりました（{}）",
                             self.label,
-                            exit_words(status)
+                            fall_words(status, None)
                         ),
                     );
                 }

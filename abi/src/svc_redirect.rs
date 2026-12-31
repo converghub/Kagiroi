@@ -2,7 +2,7 @@
 //! the same execution instead of entering the Kernel's implementation.
 //!
 //! The Kernel saves the interrupted user registers in a frame on the
-//! execution's own stack and enters `handler` with `x0` = frame address and
+//! execution's stack (or its registered work area) and enters `handler` with `x0` = frame address and
 //! `x1` = call number. The handler writes the result into `frame.x[0]` and
 //! resumes through `SVC_REDIRECT_OP_RETURN_V1`. Only NZCV is taken from a
 //! returned frame's PSTATE; the other bits come from the current EL0 entry.
@@ -19,6 +19,10 @@ pub const SVC_REDIRECT_OP_REGISTER_V1: u64 = 1;
 pub const SVC_REDIRECT_OP_RETURN_V1: u64 = 2;
 /// Remove the caller's registration.
 pub const SVC_REDIRECT_OP_CLEAR_V1: u64 = 3;
+/// Set this execution's handler stack. x1 = base, x2 = length in bytes,
+/// x3..x5 zero. A zero pair removes it. The caller supplies the mapping.
+/// Registration, replacement and clone always start without a work area.
+pub const SVC_REDIRECT_OP_STACK_V1: u64 = 4;
 
 pub const SVC_REDIRECT_CONFIG_VERSION_V1: u32 = 1;
 /// Personality numbers a registration can select.
@@ -67,6 +71,50 @@ impl SvcRedirectConfigV1 {
         nr < SVC_REDIRECT_NUMBERS_V1
             && self.mask[nr / 64] & (1 << (nr % 64)) != 0
             && !(svc_address >= self.passthrough_lo && svc_address < self.passthrough_hi)
+    }
+}
+
+/// Optional space for a redirect. Registration grants no mapping or access.
+/// Each actual frame still needs a successful copy to this caller's memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SvcRedirectStackV1 {
+    base: u64,
+    top: u64,
+}
+
+impl SvcRedirectStackV1 {
+    pub const NONE: Self = Self { base: 0, top: 0 };
+
+    pub const fn new(base: u64, len: u64) -> Option<Self> {
+        if base == 0 && len == 0 {
+            return Some(Self::NONE);
+        }
+        let Some(top) = base.checked_add(len) else {
+            return None;
+        };
+        if base == 0
+            || (base | len) & 15 != 0
+            || top >> 56 != 0
+            || len < SVC_REDIRECT_STACK_GUARD_V1 + SVC_REDIRECT_FRAME_BYTES_V1 as u64
+        {
+            return None;
+        }
+        Some(Self { base, top })
+    }
+
+    /// A nested call must grow below the interrupted frame. Never reset
+    /// an active stack, even if the call would exhaust it.
+    pub const fn select(self, sp: u64) -> Option<u64> {
+        if self.top == 0 {
+            return Some(sp);
+        }
+        if sp < self.base || sp > self.top {
+            return Some(self.top);
+        }
+        match svc_redirect_frame_address_v1(sp) {
+            Some(at) if at >= self.base => Some(sp),
+            _ => None,
+        }
     }
 }
 

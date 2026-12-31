@@ -120,30 +120,32 @@ impl<H: HookManager<M, PS>, M: MemoryTrait<PS>, const PS: u64> ExecutionContext<
             let address = self.calculate_memory_address(inst, 1)?;
             self.read_memory_64(address)?
         };
-        if matches!(inst.mnemonic(), Mnemonic::Minsd | Mnemonic::Maxsd) {
+        let b = f64::from_bits(raw);
+        let bits = match inst.mnemonic() {
+            // Quiet a NaN without losing its payload. Masked invalid roots
+            // produce the x86 indefinite value regardless of the host CPU.
+            Mnemonic::Sqrtsd if b.is_nan() => raw | (1_u64 << 51),
+            Mnemonic::Sqrtsd if b < 0.0 => 0xfff8_0000_0000_0000,
+            Mnemonic::Sqrtsd => b.sqrt().to_bits(),
             // The source wins ties (including opposite signed zeroes) and
             // unordered cases. A float min/max operation would lose bits.
-            let b = f64::from_bits(raw);
-            let keep = if inst.mnemonic() == Mnemonic::Minsd {
-                a < b
-            } else {
-                a > b
-            };
-            if !keep {
-                let index = xmm(inst, 0)?;
-                let dst = &mut self.engine.cpu.ymm_regs[index][0];
-                *dst = (*dst & !u128::from(u64::MAX)) | u128::from(raw);
+            Mnemonic::Minsd if a < b => return Ok(()),
+            Mnemonic::Maxsd if a > b => return Ok(()),
+            Mnemonic::Minsd | Mnemonic::Maxsd => raw,
+            _ => {
+                let flags = &mut self.engine.cpu.rflags;
+                flags.remove(Flags::ZF | Flags::PF | Flags::CF | Flags::OF | Flags::SF | Flags::AF);
+                flags.insert(match a.partial_cmp(&b) {
+                    None => Flags::ZF | Flags::PF | Flags::CF,
+                    Some(Ordering::Equal) => Flags::ZF,
+                    Some(Ordering::Greater) => Flags::empty(),
+                    Some(Ordering::Less) => Flags::CF,
+                });
+                return Ok(());
             }
-            return Ok(());
-        }
-        let flags = &mut self.engine.cpu.rflags;
-        flags.remove(Flags::ZF | Flags::PF | Flags::CF | Flags::OF | Flags::SF | Flags::AF);
-        flags.insert(match a.partial_cmp(&f64::from_bits(raw)) {
-            None => Flags::ZF | Flags::PF | Flags::CF,
-            Some(Ordering::Equal) => Flags::ZF,
-            Some(Ordering::Greater) => Flags::empty(),
-            Some(Ordering::Less) => Flags::CF,
-        });
+        };
+        let dst = &mut self.engine.cpu.ymm_regs[xmm(inst, 0)?][0];
+        *dst = (*dst & !u128::from(u64::MAX)) | u128::from(bits);
         Ok(())
     }
 

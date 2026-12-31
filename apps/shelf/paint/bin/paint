@@ -69,8 +69,8 @@ def build(_):
     def swatch(color):
         def draw_one(pen, w, h):
             if pen_now["color"] == color:
-                pen.dot(w / 2, h / 2, 14, "#5b8def")
-                pen.dot(w / 2, h / 2, 12, "#14151a")
+                pen.dot(w / 2, h / 2, 14, "#ffffff")
+                pen.dot(w / 2, h / 2, 12, "#0f1014")
             pen.dot(w / 2, h / 2, 10, color)
         made = drawing(draw_one, 32, 32)
         gtk_widget_set_hexpand(made, 0)
@@ -98,4 +98,4 @@ def build(_):
                 down=False))
 
 
-show("paint", "おえかき", build, 720, 520, ".tools { padding: 10px 14px; }")
+show("paint", "おえかき", build, 720, 520, ".tools { padding: 10px 14px; }", "#e84359")

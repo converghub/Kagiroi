@@ -16,7 +16,7 @@ import time
 # Isolated Python omits the script directory. Keep the standard library first.
 if sys.flags.isolated:
     sys.path.append(str(Path(__file__).resolve().parent))
-from kagiroi_dawn_record import Qmp, RecordError, text_events
+from kagiroi_dawn_record import Qmp, RecordError, text_events, type_line
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "tools" / "dawn_fido_host"
@@ -159,15 +159,17 @@ def prompt_and_form(address, body):
 
 
 def official_form_visible(pixels, read_text, size=DEFAULT_SIZE, read_words=None):
-    if tuple(size) != DEFAULT_SIZE:
-        # Where the browser stands depends on the display and on the shell's
-        # layout, so no fixed region holds its address bar: look for it.
-        return official_form_found(read_words(pixels))
-    # In the 1280x720 Dawn desktop the site-controls glyph ends at x=200.
-    # Text starts at x=214. Keep every address character, including its left edge.
-    address = read_text(pixels, "crop=480:50:205:84", 11)
-    body = read_text(pixels, "crop=848:521:64:149", 11)
-    return prompt_and_form(address, body)
+    if tuple(size) == DEFAULT_SIZE:
+        # Between the panels of the 1280x720 desktop the site-controls glyph
+        # ends at x=200. Text starts at x=214. Keep every address character,
+        # including its left edge.
+        address = read_text(pixels, "crop=480:50:205:84", 11)
+        body = read_text(pixels, "crop=848:521:64:149", 11)
+        if prompt_and_form(address, body):
+            return True
+    # Where the browser stands depends on the display and on the shell's
+    # layout, so no fixed region holds its address bar: look for it.
+    return read_words is not None and official_form_found(read_words(pixels))
 
 
 # Where the page stands relative to the first address character, taken from
@@ -230,6 +232,16 @@ def screen_words(pixels, size):
     return words
 
 
+def home_rests(pictures):
+    """Whether the desktop waits at its home: nothing moves there once it has
+    come up, and no screen before it has as many colours as its sky. The
+    pictures are the last few of the screen, as PPM."""
+    first = pictures[0]
+    start = first.index(b"255\n") + 4
+    colours = {first[at:at + 3] for at in range(start, len(first) - 2, 3 * 997)}
+    return len(pictures) > 2 and len(colours) > 64 and all(one == first for one in pictures)
+
+
 def prepare_guest_login(command, directory, port, timeout, size=DEFAULT_SIZE):
     monitor = directory / "login-qmp"
     frame = directory / "prelogin.ppm"
@@ -264,6 +276,7 @@ def prepare_guest_login(command, directory, port, timeout, size=DEFAULT_SIZE):
                 raise ValueError("private physical guest monitor did not start")
             submitted = False
             ready = False
+            last = []
             deadline = time.monotonic() + min(240, timeout)
             while flight.poll() is None and time.monotonic() < deadline:
                 qmp.command("screendump", filename=str(frame))
@@ -275,10 +288,16 @@ def prepare_guest_login(command, directory, port, timeout, size=DEFAULT_SIZE):
                     time.sleep(.4)
                     continue
                 if not submitted:
+                    last = [*last[-2:], pixels]
                     if "kagi-sh" in "".join(text(pixels,"negate",11).split()):
                         for events in text_events("codex login\n"):
                             qmp.send(events)
                             time.sleep(.035)
+                        submitted = True
+                    elif home_rests(last):
+                        # A desktop with a disk starts at its home; the
+                        # terminal comes with the line.
+                        type_line(qmp, "codex login", gap=.035)
                         submitted = True
                 elif official_form_visible(pixels, text, size, lambda p: screen_words(p, size)):
                     ready = True

@@ -1,0 +1,32 @@
+{
+  "ical": {
+    "args": [
+      "--gregorian",
+      "20200115"
+    ]
+  },
+  "eukleides": {
+    "args": [
+      "-o",
+      "/tmp/input"
+    ],
+    "stdin": "A = point(0,0)\nB = point(1,1)\ndraw\n  A.B\nend\n"
+  },
+  "fig2dev": {},
+  "aspic": {},
+  "bdf2sfd": {
+    "args": [
+      "-f",
+      "Fixture",
+      "-p",
+      "Fixture-Regular",
+      "/tmp/input"
+    ],
+    "stdin": "STARTFONT 2.1\nFONT -misc-kagiroi-medium-r-normal--8-80-75-75-c-80-iso10646-1\nSIZE 8 75 75\nFONTBOUNDINGBOX 8 8 0 0\nSTARTPROPERTIES 5\nFONT_VERSION \"1.0\"\nFONT_ASCENT 8\nFONT_DESCENT 0\nDEFAULT_CHAR 65\nCOPYRIGHT \"Original fixture\"\nENDPROPERTIES\nCHARS 1\nSTARTCHAR A\nENCODING 65\nSWIDTH 1000 0\nDWIDTH 8 0\nBBX 8 8 0 0\nBITMAP\n18\n24\n42\n42\n7E\n42\n42\n00\nENDCHAR\nENDFONT\n"
+  },
+  "scdoc": {},
+  "only": {},
+  "man2html": {},
+  "jdate": {},
+  "wayland-scanner": {}
+}

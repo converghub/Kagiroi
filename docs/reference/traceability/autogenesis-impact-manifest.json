@@ -992,6 +992,30 @@
       "profile": "build-orchestration-development"
     },
     {
+      "rule_id": "desktop-assemblium",
+      "path_root": "scripts/kagiroi_assemblium.py",
+      "match": "exact",
+      "profile": "build-orchestration-development"
+    },
+    {
+      "rule_id": "desktop-assemblium-tests",
+      "path_root": "scripts/tests/test_kagiroi_assemblium.py",
+      "match": "exact",
+      "profile": "build-orchestration-development"
+    },
+    {
+      "rule_id": "desktop-shelf-trial",
+      "path_root": "scripts/kagiroi_shelf_trial.py",
+      "match": "exact",
+      "profile": "build-orchestration-development"
+    },
+    {
+      "rule_id": "desktop-shelf-trial-tests",
+      "path_root": "scripts/tests/test_kagiroi_shelf_trial.py",
+      "match": "exact",
+      "profile": "build-orchestration-development"
+    },
+    {
       "rule_id": "desktop-update-tests",
       "path_root": "scripts/tests/test_kagiroi_update.py",
       "match": "exact",
@@ -3268,6 +3292,12 @@
       "live_evidence_contract": "kagiroi.autogenesis.dev_loop_closeout.v1"
     },
     {
+      "rule_id": "abi-resolver",
+      "path_root": "apps/abi_resolver/",
+      "match": "prefix",
+      "profile": "build-orchestration-development"
+    },
+    {
       "rule_id": "apps-broad",
       "path_root": "apps/",
       "match": "prefix",
@@ -4114,6 +4144,12 @@
     {
       "rule_id": "external-ai-probe",
       "path_root": "tools/external_ai_probe/",
+      "match": "prefix",
+      "profile": "build-orchestration-development"
+    },
+    {
+      "rule_id": "guest-view",
+      "path_root": "tools/guest_view/",
       "match": "prefix",
       "profile": "build-orchestration-development"
     },

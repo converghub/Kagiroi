@@ -162,11 +162,12 @@ def install_cache(root):
     arms = " | ".join("Mnemonic::" + op for op in halves)
     source = source.replace(anchor, f"            {arms} => self.dawn_sse_half(inst),\n" + anchor)
     anchor = "            Mnemonic::Comiss => self.execute_comiss(inst),"
-    fp = ["Comisd", "Ucomisd", "Maxsd", "Minsd", "Movapd", "Movupd", "Movddup", "Movmskps", "Movmskpd"]
+    fp = ["Comisd", "Ucomisd", "Sqrtsd", "Maxsd", "Minsd",
+          "Movapd", "Movupd", "Movddup", "Movmskps", "Movmskpd"]
     if source.count(anchor) != 1 or any("Mnemonic::" + op + " " in source for op in fp):
         raise ValueError("remu64 comparison dispatch changed")
     source = source.replace(anchor, """            Mnemonic::Comisd | Mnemonic::Ucomisd |
-            Mnemonic::Maxsd | Mnemonic::Minsd => self.dawn_scalar_double(inst),
+            Mnemonic::Sqrtsd | Mnemonic::Maxsd | Mnemonic::Minsd => self.dawn_scalar_double(inst),
             Mnemonic::Movapd | Mnemonic::Movupd | Mnemonic::Movddup => self.dawn_movpd(inst),
             Mnemonic::Movmskps | Mnemonic::Movmskpd => self.dawn_movmask(inst),
 """ + anchor)
@@ -219,7 +220,7 @@ def prepare(inputs, out, fetch):
     remu = out / "remu64"
     prefix = f"remu64-{REMU}/"
     license_text, _ = materialize(sources["remu.tar.gz"], prefix + "remu64/", remu, prefix + "LICENSE")
-    notices = [f"remu64 {REMU} with a local decode cache, CPU profile, scalar double comparisons and minima/maxima, packed double and SSE half moves, PSLLDQ, FNINIT, FX state transfer, CBW/CWDE and pre-push indirect calls\n{PINS['remu.tar.gz'][0]}\n{license_text}"]
+    notices = [f"remu64 {REMU} with a local decode cache, CPU profile, scalar double comparisons, square roots and minima/maxima, packed double and SSE half moves, PSLLDQ, FNINIT, FX state transfer, CBW/CWDE and pre-push indirect calls\n{PINS['remu.tar.gz'][0]}\n{license_text}"]
     install_cache(remu)
     (remu / "Cargo.toml").write_text(package("remu64", "0.1.0", "2024") + """
 [dependencies]

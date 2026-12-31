@@ -20,6 +20,8 @@ mod node_secret;
 pub(crate) mod persistent_home;
 pub mod private_workspace;
 mod record_locks;
+#[path = "../../../linux_libos/src/reopen.rs"]
+mod reopen_wire;
 #[cfg(all(
     feature = "resident-images",
     target_arch = "aarch64",

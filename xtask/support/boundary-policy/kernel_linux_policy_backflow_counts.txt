@@ -1483,7 +1483,17 @@ source_edge|kernel/src/proc/arch/aarch64.rs|path|kernel/src/proc/resident_owner_
 # Rollback anchor b3569464c.
 # Clippy errors 2026-12-25: do_syscall_handler_tf is `unsafe`, as its caller already had to promise, and the
 # IOMMU's queue test compares with ==. Only the raw digest moves; edges, macros and callers are the same.
-expanded_source_set|exact_raw_v2|79aa8eb800dfd44dfd8b0fdc582a08156448159a127c70821f2ef298d6cfb2b6
+# Signal wakes 2026-12-28: a signal also puts its waiter on the run queue. Only the raw digest moves.
+# Orphans 2026-12-28: a group can ask for the orphans below it. The new function's cfg, the unit test
+# and its assertions move two builtin counts and the raw digest; backflow edges and callers are the same.
+# Going on alone 2026-12-28: a thread that finished an image goes on as the leader of its group (proc/succession.rs),
+# the maker of a one-way stream may open its other end again (ipc/channel.rs), and a vfork child is announced before it
+# can run (sched/execution_clone_origin_core.rs). The new module's cfgs, matches! and its unit tests move the
+# attribute, derive, function-macro and glob counts; the glob imports are the tests' `use super::*`. No local macro is
+# used in a new place. usermode/context.rs gains the frame a leader takes over: its backflow digest moves, its caller
+# count stays zero.
+# Rollback anchor 9209fb5f9.
+expanded_source_set|exact_raw_v2|a0aa6d167fcce1b1b30f58e35b8eaf6945b2252c2a504380f11d0531ad9175ce
 # S2a final formatting: raw digest only.
 generated_input|gen/kernel_spec_hash.rs|crate_root|709fe25167535e4903e79be0a8fce56ec924985584c5edd3633424accae11c76
 generated_input|gen/kernel_resource_quotas.rs|resource_quotas|8756e884d23f81f3e3cc130b05e8be50a7aba3eade201207d141546e60febbed
@@ -1666,7 +1676,7 @@ generated_transform|kernel/build.rs|generate_spec_codegen|a167254c5b247d308ac64b
 # Cargo metadata 2026-12-25: custom_os, which nothing used, left the workspace, and the manifests gained
 # `repository` and `publish = false`. The 13 records fewer (8070 -> 8057) are all custom_os's; no dependency or
 # version of another package changed.
-cargo_authority|Cargo.toml|e1fceee710fe3a795166aa1e2a84b47c09aac7413ac6e9f672d429abe5bfb62a
+cargo_authority|Cargo.toml|da936244258ff86f1029a8871db5e7fff68a78a7d299f2103c53cd688ec61c53
 # Issue 237 removes the guest packer dependency on object for the two ELF machine constants.
 # #451 Task consultation: one host Task runtime edge to the existing RemoteOps protocol.
 # Offline workspace resolution retains the same 533 packages and feature sets.
@@ -1686,7 +1696,7 @@ cargo_authority|Cargo.toml|e1fceee710fe3a795166aa1e2a84b47c09aac7413ac6e9f672d42
 # Patch updates: ab_glyph, owned_ttf_parser, pin-project-lite, spin.
 # 2026-12-24: the entry of kagiroi_commands is added; those of the four packages above leave, with fslock, serial_test
 # and what only they needed (scc, sdd, serial_test_derive, winapi). No version changes. The Kernel's own set is the same.
-cargo_authority|Cargo.lock|864475fcd044a9002927978fa1ddf21d957166011af216762d16617387500d1d
+cargo_authority|Cargo.lock|10f564e1028d62e7d958cae130f329e4f34c4561a11cf6543d4a2281cbaa1329
 cargo_authority|.cargo/config.toml|c8e2a5df236439293be95cf96b6dfec94fb4f41c9f23b59cd94c9a37f0a7c9ee
 cargo_authority|rust-toolchain.toml|4406239e7c8dbf423b2d50b087bea7d0b2eab5204725cac46cd4b265e4ee733e
 # #237 S2a: the sole manifest delta is the dependency-free aarch64-heap-160m feature.
@@ -1931,7 +1941,13 @@ cargo_authority|kagiroi_test/Cargo.toml|588c72185c1dba2e25bf74b603d7bf9f6fd1a5d7
 # kagiroi_kernel (124), abi (62) and kagiroi_test (99) are identical to the previous lock. The kernel, abi and
 # kagiroi_test manifests, .cargo/config.toml and rust-toolchain.toml are unchanged. The resolved inventory was
 # written by `kagiroi_dev_cycle.py repin`. No policy ceiling or allowlist is changed. Rollback: git revert.
-cargo_metadata|49226d990b6eef8c87888db452e90d69513b01ebb8136e4507330212bd729534
+# Cargo authority review 2026-12-29: libraryOS/displayos/Cargo.toml makes miniz_oxide 0.8.9 a plain dependency. It
+# was both an optional dependency (dawn-virgl) and a dev-dependency; the pictures of packages are PNG files, which
+# every build now reads. The two edges become one (7888 to 7887). Cargo.lock is unchanged, so no package is added or
+# re-versioned and the lockfile closures of kagiroi_kernel, abi and kagiroi_test are the same. The kernel, abi and
+# kagiroi_test manifests, .cargo/config.toml and rust-toolchain.toml are unchanged. The resolved inventory was
+# written by `kagiroi_dev_cycle.py repin`. No policy ceiling or allowlist is changed. Rollback: git revert.
+cargo_metadata|22702160ce441de925b86e6b25f3c0f612e56830cc92428308bf060f0d51e496
 rustc_identity|d610d3d9e295613b90b6cc8b9cb6eda15198dea166f827ea3c690c77227cdd39
 compiler_registry|3a2c38662dd1b08ba07dc520ae5f860bfd2506006f590444ff37d775fa4d5315
 
@@ -1947,11 +1963,11 @@ compiler_registry|3a2c38662dd1b08ba07dc520ae5f860bfd2506006f590444ff37d775fa4d53
 # Other edge projections, owner digests and backflow edges match.
 # Rollback anchor: 3e8af6f.
 # Four cfg(any(test, not(target_arch = "wasm32"))) guards reviewed above.
-actual_edge|builtin_attribute|6640|f670285706e06e814591935ff0310edd097a6244fdfef6443fc9bae2883a5c84
-actual_edge|builtin_derive|3845|ac66f6adba24ea706edd43f1d6f5414bed4ebca85c92409184e1d4136bb3551c
-actual_edge|builtin_function_macro|9981|80061bfda04453df40d7aa0d858948dc042176290ac2158882c7a361ac1bb0ca
+actual_edge|builtin_attribute|6695|36d52f1739fb4211483534e70a92e5bb6229d2e3310c8a4a04281e22abe10ece
+actual_edge|builtin_derive|3881|5a52d963d28359c97809ec80a3f86a90962f75f92e32bdf66564c351cfea752b
+actual_edge|builtin_function_macro|10181|1430d80a988ddf70f3a133bd480387b3b069d036ab0d4eb45ea47a61659014e7
 actual_edge|extern_crate|18|fa6e9331d5ee68aadf1689dec9700944216ba18851980cb4c20c50c7fa07b429
-actual_edge|glob_import|540|c843e80d33584bb938b2921f4ffe4a5a00f153bf7270e2600fd6d2bfa4a22c76
+actual_edge|glob_import|545|2383e458d3fc772bdffaa2ecd941e847a59108640ce358a51539220e1a657706
 actual_edge|local_macro_import|23|8581d06331747e5ae142599acdafeb1f02cefdeef6b4ede53766f93f572300df
 actual_edge|local_macro_reexport|1|fa59e5dfed4ccd6d0a2cea5ac857722075157d7ec1a1f50b7f5f17170960a34a
 actual_edge|macro_use|1|339044a9d427f31c0d7de530f9f274109b722d1d5361fcc29222739dcc45504b
@@ -1998,15 +2014,15 @@ backflow|kernel/src/arch/aarch64/irq.rs|kernel/src/compat|kernel_compat_linux_po
 backflow|kernel/src/arch/aarch64/syscall/entry_resume_alloc_handoff.rs|kernel/src/compat|kernel_compat_linux_policy|2834e80e357937ea90e6bd3fbfe995e0706cf5e09b8468183398ee289d16dd4f|c17bee80b2aab3699e6135bc1f982a8d0c1acfb9b4561d3ef7a50ef00153d705|caller_zero|0
 backflow|kernel/src/arch/aarch64/syscall/proc_stats.rs|kernel/src/compat|kernel_compat_linux_policy|92e0ed6a3f186bd49609f0730750b2351699e3b28eaf5da8d4614d57d169bf8e|dc1fb761673d9c6cea253c4616f6a7a77674505bf2664b97b6e1784e8de5cc3e|no_growth|1
 backflow|kernel/src/arch/aarch64/syscall/stats_cap_iommu.rs|kernel/src/compat|kernel_compat_linux_policy|bbad482ee49389e8228a680a5859dfd9fda3f7242699be3fe003c1b441f0caea|a1b08281d0e422362a213f415002f1aaebe98dbb2a67752f3aa9d9e05c26e1dc|caller_zero|0
-backflow|kernel/src/arch/aarch64/syscall/trap_entry.rs|kernel/src/compat|kernel_compat_linux_policy|ce2bd59320a6d999c1bb85ee9235ff67cb4e3cf8de364017a79170e7a92ea4b6|e7438de19bdde222cce50d5595145cad708a3d64d8c3131d4e0c8ef61afed5d4|caller_zero|0
+backflow|kernel/src/arch/aarch64/syscall/trap_entry.rs|kernel/src/compat|kernel_compat_linux_policy|760a6c27fc4139edc74e6ddef7918256a6fae0e115afced9a76e3de385d5e39c|dbbbb55d5773f086435d8913b6b3c17073398e4c85e3ae1fc4ecc72bea977f60|caller_zero|0
 backflow|kernel/src/arch/aarch64/syscall/wait_memcpy_reclaim.rs|kernel/src/compat|kernel_compat_linux_policy|7d2c9284c6ce02d029b8166e3528ee7c006d34a04cdcf745d21eabc177243670|e8a587d85ed25cb0e8dd0acd2cb59c576586fa622b04696cab80533035f45900|caller_zero|0
-backflow|kernel/src/arch/aarch64/usermode/context.rs|kernel/src/compat|kernel_compat_linux_policy|cbc79112af2c80d226644f971cb3be61c64376ff1c6595883923872207afef51|bf5222fcacb30dd3148172eaedb61514d6b13e09cbd793411c8dae1d74c8262d|caller_zero|0
+backflow|kernel/src/arch/aarch64/usermode/context.rs|kernel/src/compat|kernel_compat_linux_policy|5dcadda05efb03cdbc6de40d62ff78de3c480c441009811694bc1548d6f09b6a|e055f040183134ef963f5d750e1000c1fb72e895a1fe73dbc15b952394541977|caller_zero|0
 backflow|kernel/src/arch/x86_64/syscall/handlers/linux_forward.rs|kernel/src/compat|kernel_compat_linux_policy|a7c6b8322f621b2e532336df4576ebc70caf89ed6d519d60c35b5e197750cf9f|209f899548e07ad72a0d189d3964d36a27da60386b87a2d4e7b6791ce66690a9|caller_zero|0
 backflow|kernel/src/arch/x86_64/syscall/handlers/process_handoff.rs|kernel/src/compat|kernel_compat_linux_policy|7dae9b69b456c7beec8b541bf740237c23d7608608a21035cff60ec0dae867f6|54013a640643f8e6140c39eb17394c5f2d46da2f0441f1ff9e9add5b4f2d0cee|caller_zero|0
 backflow|kernel/src/arch/x86_64/syscall/handlers/user_copy_dma.rs|kernel/src/compat|kernel_compat_linux_policy|cd238a1690d0751b008f3495b1eb72c9525df655111ed1c27ed0bc22d39c7fcd|6b2b4a9ed9eaf0c130466c67d2f7c7cabc7787d4de1a113612c60f92e2021ebc|no_growth|1
 backflow|kernel/src/arch/x86_64/syscall/handlers/wait_kill_alloc.rs|kernel/src/compat|kernel_compat_linux_policy|b3573054b65342f0d680676fc02d4f80223a63ea623d6ad18d3ff1d17f77442e|9e6540e682ee408324b87c9c4390b54f0aad1c48213c302ecaa193680c549f19|caller_zero|0
 backflow|kernel/src/sched/arch/aarch64.rs|kernel/src/compat|kernel_compat_linux_policy|f136c36f70326fc90c87dae7c9ce8547cce57628baecb8e4bdcb75e885529e9d|3fdce937e87ca48b4f5d508bb413fbe9f47b69d60439ad5c23c474eea4f0be7a|caller_zero|0
-backflow|kernel/src/sched/waitset.rs|kernel/src/compat|kernel_compat_linux_policy|7cce05cec4dd6bdbab402b16dc4e7b7f002e6136c85c89d5b24603b2d1e85f28|9f2815ac8dcb58a4148d1915142790d86222a60411c554f7cd7f2017083ffdeb|caller_zero|0
+backflow|kernel/src/sched/waitset.rs|kernel/src/compat|kernel_compat_linux_policy|89701ac3efb339abfa24813d7b60da0a2377c2fc2ec03fa6f8968f5dfa1f69dc|76af1f36afcba0f8498bcd24add7036c997f6d0731ac49648bcf9aa6b855d69c|caller_zero|0
 
 # External procedural/declarative macro origins and exact call sites.
 external_bare|arch/x86_64/entry.rs|entry_point|bootloader_api::entry_point|1

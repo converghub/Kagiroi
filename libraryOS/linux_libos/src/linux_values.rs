@@ -7,18 +7,17 @@
 //!   (`scripts/build_compat_rootfs.py`).
 //! - `gettimeofday`: the libOS's `CLOCK_REALTIME` (stage M, `clock.rs`; the
 //!   epoch is the Kernel's), converted to microseconds; the timezone is zero.
-//! - Resource limits other than `RLIMIT_DATA`: reported constants. The
-//!   descriptor limit is `NOFILE_LIMIT` and every other limit is unlimited;
-//!   this personality enforces none of them, and a request to change one is
-//!   accepted and has no effect. `RLIMIT_DATA` is the Kernel's ceiling on
-//!   private memory (stage M): the libOS reads and sets its pair
-//!   (`abi::proc_self::OP_DATA_LIMIT_V1`) and answers the calls.
+//! - RLIMIT_NOFILE uses the caller's descriptor allocation bounds. The
+//!   initial soft limit fits a select set. The hard ceiling preserves
+//!   the wider range available to poll users. A launch profile can only
+//!   narrow the inherited limits. RLIMIT_DATA uses the private-memory
+//!   ceiling. Other limits report the unbounded pair.
 //! - Scheduler calls (stage C1): `sched_yield` is the CPU's yield hint and a
 //!   round trip through the Kernel, as the Kernel's call was;
-//!   `sched_setaffinity`, `sched_setattr` and `sched_getattr` change nothing
-//!   and report one normal policy. The personality has no per-task policy, so
-//!   the answers are those the Kernel gave. `sched_getaffinity` reports the
-//!   scheduler's CPU mask of the caller (stage C1b, the Kernel's own-resource
+//!   `sched_setattr` and `sched_getattr` change nothing and report one
+//!   normal policy. `sched_setaffinity` selects online CPUs from the
+//!   caller's own allocation. `getcpu` samples the running CPU.
+//!   `sched_getaffinity` reports the effective mask (the own-resource
 //!   facts, 675) in one word, and `sysinfo` the uptime and the frame
 //!   allocator's pages in `struct sysinfo`; the Kernel keeps the facts and no
 //!   Linux layout.
@@ -33,7 +32,8 @@
 //!   the sample is refused. Children,
 //!   system time, memory and the event counters are zero: the personality
 //!   keeps none of them. A runtime (Bun's `process.cpuUsage()`) ends the
-//!   whole program on ENOSYS here.
+//!   whole program on ENOSYS here. `times` is the same CPU time in clock
+//!   ticks and returns those since the counter's zero.
 //! - `rseq`, `set_robust_list` and `get_robust_list` (stage C1): the
 //!   registrations are only recorded (`thread_registry`); nothing walks a
 //!   robust list or restarts a sequence. The CPU an rseq area reports is
@@ -42,8 +42,25 @@
 pub const RLIMIT_DATA: u64 = 2;
 pub const RLIMIT_NOFILE: u64 = 7;
 pub const RLIM_INFINITY: u64 = u64::MAX;
-/// The descriptor limit the personality reports (soft and hard).
+/// Unprofiled upper ceiling, retained for applications that raise the soft limit.
 pub const NOFILE_LIMIT: u64 = 1 << 20;
+/// One Linux fd_set. The initial soft limit fits a single set.
+pub const SELECT_MAX: usize = 1024;
+
+pub const fn initial_descriptors() -> [u64; 2] {
+    [SELECT_MAX as u64, rlimit(RLIMIT_NOFILE)[1]]
+}
+
+/// Applying a launch profile may lower the inherited pair, never increase it.
+pub fn narrow_descriptors(old: [u64; 2], profile: [u64; 2]) -> [u64; 2] {
+    [old[0].min(profile[0]), old[1].min(profile[1])]
+}
+
+/// Reapplying a launch ceiling must preserve a soft limit explicitly
+/// raised within that ceiling, including across a change of image.
+pub fn descriptor_transition(old: [u64; 2], profile: [u64; 2]) -> Option<[u64; 2]> {
+    (old[1] > profile[1]).then(|| narrow_descriptors(old, profile))
+}
 
 /// `getrusage` who: the calling process, its waited-for children, the
 /// calling thread.
@@ -193,8 +210,8 @@ pub const fn utsname() -> [u8; UTSNAME_BYTES] {
     out
 }
 
-/// The (soft, hard) limit reported for `resource` (any number other than
-/// `RLIMIT_DATA`, whose pair is the Kernel's fact).
+/// The personality's static upper bounds. Live descriptor and data
+/// limits are read from their owners.
 pub const fn rlimit(resource: u64) -> [u64; 2] {
     if resource == RLIMIT_NOFILE {
         [NOFILE_LIMIT; 2]
@@ -262,11 +279,48 @@ pub const STATFS: [u8; STATFS_BYTES] = {
 /// Bytes of the CPU mask `sched_setaffinity` reads at most (one word).
 pub const AFFINITY_BYTES: usize = 8;
 
-/// Whether `sched_setaffinity` accepts `mask` (its first `AFFINITY_BYTES`).
-/// The Kernel accepted a mask only with CPU 0 in it, and applied none; Linux
-/// accepts any mask meeting an online CPU.
-pub const fn affinity_accepted(mask: u64) -> bool {
-    mask & 1 != 0
+/// The output buffer must accommodate at least one complete word.
+pub const fn affinity_output_size(size: u32) -> bool {
+    size >= AFFINITY_BYTES as u32 && size.is_multiple_of(AFFINITY_BYTES as u32)
+}
+
+/// `posix_fadvise` of an open description: a FIFO has no pages to advise
+/// (ESPIPE), then the length and the advice are checked (EINVAL). Advice
+/// changes no byte and no answer, so a valid one is accepted and kept
+/// nowhere.
+pub const fn file_advice(fifo: bool, len: i64, advice: u32) -> i64 {
+    const NOREUSE: u32 = 5;
+    const ESPIPE: i64 = 29;
+    if fifo {
+        -ESPIPE
+    } else if len < 0 || advice > NOREUSE {
+        -(abi::errno::EINVAL as i64)
+    } else {
+        0
+    }
+}
+
+/// Nanoseconds of one `clock_t` (USER_HZ is 100 on every Linux).
+const TICK_NS: u64 = 10_000_000;
+
+pub const fn clock_ticks(ns: u64) -> u64 {
+    ns / TICK_NS
+}
+
+/// Bytes of `struct tms`.
+pub const TMS_BYTES: usize = 32;
+
+/// The `struct tms` for `cpu_ns` nanoseconds of CPU time: user time, as in
+/// `rusage`, and zero for the system time and the children.
+pub const fn tms(cpu_ns: u64) -> [u8; TMS_BYTES] {
+    let mut out = [0u8; TMS_BYTES];
+    let ticks = clock_ticks(cpu_ns).to_le_bytes();
+    let mut i = 0;
+    while i < ticks.len() {
+        out[i] = ticks[i];
+        i += 1;
+    }
+    out
 }
 
 /// Bytes of `struct sysinfo` (AArch64).
@@ -476,7 +530,30 @@ mod tests {
     }
 
     #[test]
-    fn limits_other_than_data_are_reported_constants() {
+    fn descriptor_launch_never_reopens_an_inherited_limit() {
+        assert_eq!(initial_descriptors(), [1024, 1 << 20]);
+        let launch = [1024, 4096];
+        assert_eq!(
+            descriptor_transition(initial_descriptors(), launch),
+            Some(launch)
+        );
+        assert_eq!(descriptor_transition([2048, 4096], launch), None);
+        assert_eq!(descriptor_transition([77, 101], launch), None);
+        assert_eq!(descriptor_transition([0, 0], launch), None);
+        for old in [[0, 0], [77, 101], [90, 9000], initial_descriptors()] {
+            for profile in [[256, 256], [1024, 4096], [1 << 20, 1 << 20]] {
+                let new = narrow_descriptors(old, profile);
+                assert!(limit_valid(new));
+                for i in 0..2 {
+                    assert_eq!(new[i], old[i].min(profile[i]));
+                }
+                assert_eq!(new, narrow_descriptors(new, profile));
+            }
+        }
+    }
+
+    #[test]
+    fn the_static_limits_bound_the_initial_request() {
         assert_eq!(rlimit(RLIMIT_NOFILE), [1_048_576, 1_048_576]);
         for resource in (0..=16).chain([99, u64::MAX]) {
             if resource == RLIMIT_DATA || resource == RLIMIT_NOFILE {
@@ -539,9 +616,53 @@ mod tests {
     }
 
     #[test]
+    fn affinity_output_requires_whole_words() {
+        for size in [0, 1, 7, 9, 127, u32::MAX] {
+            assert!(!affinity_output_size(size));
+        }
+        for size in [8, 16, 128, 4096] {
+            assert!(affinity_output_size(size));
+        }
+    }
+
+    #[test]
+    fn a_mask_is_accepted_for_any_online_cpu_it_names() {
+        let affinity_accepted =
+            |mask, online| abi::proc_self::cpu_selection_v1(mask, u64::MAX, online).is_some();
+        for cpu in 0..64 {
+            let mask = 1u64 << cpu;
+            assert_eq!(affinity_accepted(mask, 0b1111), cpu < 4);
+            assert!(affinity_accepted(mask | 1, 0b1111));
+        }
+        assert!(affinity_accepted(u64::MAX, 1) && affinity_accepted(0xe, 0xf));
+        assert!(!affinity_accepted(0, u64::MAX) && !affinity_accepted(0xe, 1));
+    }
+
+    #[test]
+    fn file_advice_is_checked_in_the_order_of_linux() {
+        let (espipe, einval) = (-29, -22);
+        for advice in 0..=5 {
+            assert_eq!(file_advice(false, 0, advice), 0);
+            assert_eq!(file_advice(false, i64::MAX, advice), 0);
+            assert_eq!(file_advice(false, -1, advice), einval);
+            assert_eq!(file_advice(true, -1, advice), espipe);
+        }
+        assert_eq!(file_advice(false, 0, 6), einval);
+        assert_eq!(file_advice(false, 0, u32::MAX), einval);
+        assert_eq!(file_advice(true, 0, 6), espipe);
+    }
+
+    #[test]
+    fn process_times_are_whole_ticks_of_user_time() {
+        assert_eq!(tms(0), [0; TMS_BYTES]);
+        assert_eq!(tms(9_999_999), [0; TMS_BYTES]);
+        let bytes = tms(1_239_999_999);
+        assert_eq!(u64::from_le_bytes(bytes[..8].try_into().unwrap()), 123);
+        assert!(bytes[8..].iter().all(|&b| b == 0), "system and children");
+    }
+
+    #[test]
     fn scheduler_answers_keep_the_former_kernel_ones() {
-        assert!(affinity_accepted(1) && affinity_accepted(0xf) && affinity_accepted(u64::MAX));
-        assert!(!affinity_accepted(0) && !affinity_accepted(2) && !affinity_accepted(0xe));
         let attr = sched_attr();
         assert_eq!(u32::from_le_bytes(attr[..4].try_into().unwrap()), 56);
         assert!(attr[4..].iter().all(|&b| b == 0), "SCHED_NORMAL, nice 0");

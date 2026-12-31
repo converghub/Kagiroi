@@ -122,6 +122,17 @@ impl Fixture {
         self.ask(connection, Op::Open, flags, 0o600, directory, name, b"", 0)
     }
 
+    fn reopen(&mut self, connection: u64, held: i64, flags: u32) -> Answer {
+        assert!(held > 0);
+        let frame = reopen_wire::frame(held as u64, flags);
+        let issued = &mut self.issued;
+        self.files
+            .name((connection, 0), &frame, |reference, token, inode, flags| {
+                issued.push((reference, token, inode, flags));
+                0
+            })
+    }
+
     /// The inode of a name's stat (`st_ino`), or the errno.
     fn inode(&mut self, name: &[u8], flags: u32) -> Result<u64, i64> {
         let answer = self.ask(CONNECTION, Op::StatAt, flags, 0, 0, name, b"", 128);
@@ -141,6 +152,17 @@ impl Fixture {
     }
 
     fn transfer(&mut self, op: Op, token: u64, input: &[u8], read: usize) -> (i64, Vec<u8>) {
+        self.transfer_with_flags(op, token, input, read, 1)
+    }
+
+    fn transfer_with_flags(
+        &mut self,
+        op: Op,
+        token: u64,
+        input: &[u8],
+        read: usize,
+        flags: u32,
+    ) -> (i64, Vec<u8>) {
         let header = WorkspaceRequestHeader {
             version: wire::VERSION,
             operation: op as u16,
@@ -149,7 +171,7 @@ impl Fixture {
             request_id: 1,
             handle: token,
             offset: 0,
-            flags: 1,
+            flags,
             first_len: 0,
             second_len: 0,
             input_len: input.len() as u32,
@@ -174,6 +196,83 @@ impl Fixture {
             .unwrap();
         (value, out)
     }
+}
+
+#[test]
+fn reopening_a_held_file_keeps_its_object_and_starts_an_independent_cursor() {
+    let mut f = Fixture::new();
+    let name = b"tmp/reopen";
+    let held = f.open(CONNECTION, 0, name, O_CREAT | O_RDWR).result;
+    let original = f.token_of(held);
+    let inode = f.inode(name, 0).unwrap();
+    assert_eq!(f.transfer(Op::Write, original, b"abc", 0).0, 3);
+    let read = |f: &mut Fixture, file| f.transfer_with_flags(Op::Read, file, b"", 1, 0);
+    assert_eq!(read(&mut f, original), (1, vec![b'a']));
+    assert_eq!(
+        f.ask(CONNECTION, Op::Unlink, 0, 0, 0, name, b"", 0).result,
+        0
+    );
+    assert!(f.open(CONNECTION, 0, name, O_CREAT | O_RDWR).result > 0);
+    assert_ne!(f.inode(name, 0), Ok(inode));
+
+    let reopened = f.reopen(CONNECTION, held, abi::proc_self::O_CLOEXEC);
+    let fresh = f.token_of(reopened.result);
+    assert_ne!(held, reopened.result);
+    assert_ne!(original, fresh);
+    assert_eq!(f.issued.last().unwrap().2, inode);
+    assert_eq!(
+        f.issued.last().unwrap().3,
+        abi::proc_self::O_LARGEFILE | abi::proc_self::O_CLOEXEC
+    );
+    assert_eq!(read(&mut f, fresh), (1, vec![b'a']));
+    assert_eq!(read(&mut f, original), (1, vec![b'b']));
+    assert_eq!(read(&mut f, fresh), (1, vec![b'b']));
+}
+
+#[test]
+fn reopening_a_held_file_requires_a_current_readable_reference_and_read_permission() {
+    let mut f = Fixture::new();
+    let name = b"tmp/reopen";
+    let write = f.open(CONNECTION, 0, name, O_CREAT | 1).result;
+    let read = f.open(CONNECTION, 0, name, O_RDONLY).result;
+    let path = f.open(CONNECTION, 0, name, abi::boot_view::O_PATH).result;
+    let dir = f.open(CONNECTION, 0, b"tmp", O_DIRECTORY).result;
+    let confined = OTHER + 1;
+    f.confined(confined, abi::withheld::HOME_WRITE);
+    let readable = f.open(confined, 0, name, O_RDONLY).result;
+    assert!(f.reopen(confined, readable, O_RDONLY).result > 0);
+    let restricted = confined + 1;
+    f.confined(restricted, abi::withheld::HOME);
+    let limited = f.open(restricted, 0, name, O_RDONLY).result;
+    let before = f.files.mount.open_descriptions();
+    for (connection, reference, flags) in [
+        (OTHER, read, O_RDONLY),
+        (CONNECTION, write, O_RDONLY),
+        (CONNECTION, path, O_RDONLY),
+        (CONNECTION, dir, O_RDONLY),
+        (CONNECTION, read, O_RDWR),
+    ] {
+        assert!(f.reopen(connection, reference, flags).result < 0);
+    }
+    assert_eq!(
+        f.reopen(restricted, limited, O_RDONLY).result,
+        -(abi::errno::EACCES as i64)
+    );
+    assert_eq!(
+        f.ask(CONNECTION, Op::Chmod, 0o200, 0, read as u64, b"", b"", 0)
+            .result,
+        0
+    );
+    assert_eq!(
+        f.reopen(CONNECTION, read, O_RDONLY).result,
+        -(abi::errno::EACCES as i64)
+    );
+    f.files.direct.release_reference(CONNECTION, read as u64);
+    assert_eq!(
+        f.reopen(CONNECTION, read, O_RDONLY).result,
+        -(abi::errno::EBADF as i64)
+    );
+    assert_eq!(f.files.mount.open_descriptions(), before);
 }
 
 #[test]
@@ -1146,6 +1245,28 @@ fn ordinary_groups_keep_their_home_on_the_disk() {
     assert_eq!(f.inode(b"home", 0), Ok(on_disk));
     let made = f.ask(CONNECTION, Op::Mkdir, 0, 0o755, 0, b"home/dawn", b"", 0);
     assert_eq!(made.result, 0);
+    // The mount's own root is there, and is no entry of the mount.
+    use crate::server::vfs_mount::EXDEV;
+    use abi::errno as e;
+    const REMOVE_DIRECTORY: u32 = 0x200;
+    for (op, flags, first, second, answer) in [
+        (Op::Mkdir, 0, &b"home"[..], &b""[..], -e::EEXIST),
+        (Op::Mkfifo, 0, b"home", b"", -e::EEXIST),
+        (Op::SymlinkAt, 0, b"home", b"/tmp", -e::EEXIST),
+        (Op::Link, 0, b"home", b"home/again", -e::EPERM),
+        (Op::Unlink, 0, b"home", b"", -e::EISDIR),
+        (Op::Unlink, REMOVE_DIRECTORY, b"home", b"", -e::EBUSY),
+        (Op::Unlink, REMOVE_DIRECTORY, b"home/", b"", -e::EBUSY),
+        (Op::Unlink, REMOVE_DIRECTORY, b"home/.", b"", -e::EINVAL),
+        (Op::Rename, 0, b"home", b"home", 0),
+        (Op::Rename, 1, b"home", b"home", -e::EEXIST),
+        (Op::Rename, 0, b"home", b"home/dawn/in", -EXDEV),
+        (Op::Rename, 0, b"home/dawn", b"home", -EXDEV),
+    ] {
+        let asked = f.ask(CONNECTION, op, flags, 0o755, 0, first, second, 0);
+        assert_eq!(asked.result, answer as i64, "{op:?} {flags}");
+    }
+    assert_eq!(f.inode(b"home", 0), Ok(on_disk));
     let opened = f.open(CONNECTION, 0, b"home/dawn/memo", O_CREAT | O_RDWR);
     assert!(opened.result > 0, "{}", opened.result);
     let token = f.token_of(opened.result);

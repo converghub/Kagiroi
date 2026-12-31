@@ -38,9 +38,9 @@
 //! and the Kernel keeps its name. fchdir of a directory of the mount changes
 //! to the name the server gives it. execve of a script of the mount runs its
 //! interpreter, as Linux reads the `#!` line; of a link that leaves the
-//! mount, its target. mmap of a description of the mount is a private copy
-//! of its bytes, as the boot filesystem's in-memory files were; its record
-//! locks are the process's alone.
+//! mount, its target. A shared mapping can borrow the mount's pages.
+//! Process record locks go through the description's server (direct.rs),
+//! where all owners can observe conflicting ranges.
 //!
 //! Stage 5c-1: a process with a private workspace asks its names the same
 //! way on its workspace connection (the Kernel says which kind a process
@@ -49,8 +49,8 @@
 //! writes in the connection's page); a name there that does not exist is
 //! the workspace's answer, never the boot filesystem's, and one the server
 //! finds below no route this process may use (`RESULT_LOWER_V1`) is the
-//! ordinary call's. The workspace's descriptions keep the Kernel's mmap and
-//! record locks, and its exec.
+//! ordinary call's. The workspace's descriptions keep the Kernel's mmap
+//! and its exec.
 //!
 //! mknodat of a FIFO and truncate of a name are one request too, for either
 //! kind of process; a FIFO's openers meet by themselves (`fifo.rs`).
@@ -59,7 +59,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use abi::channel::KEY_SECRET_BYTES_V1;
 use abi::compat_connection::{self as ring, FilesNameRequestV1};
 use abi::linux_workspace::WorkspaceOperation as Op;
-use linux_libos::files_name;
+use linux_libos::files_name::{self, IssuedFile};
 
 use super::{direct, eventfd, fdvalues, svc6};
 
@@ -92,7 +92,6 @@ const NR_FACCESSAT2: u64 = 439;
 const NR_SELF: u64 = abi::syscall::SYS_EXO_COMPAT_CONNECTION_SELF_V1 as u64;
 const NR_PROC_SELF: u64 = abi::syscall::SYS_EXO_PROC_SELF_V1 as u64;
 
-const EPERM: i64 = 1;
 const ENOENT: i64 = 2;
 const EIO: i64 = 5;
 const EAGAIN: i64 = 11;
@@ -108,7 +107,6 @@ const EOPNOTSUPP: i64 = 95;
 const ESTALE: i64 = 116;
 
 const AT_FDCWD: u64 = -100i64 as u64;
-const NR_PWRITE64: u64 = 68;
 const LOWER: i64 = ring::RESULT_LOWER_V1;
 /// What the server tells a program it lets meet others at a node.
 pub(super) type Secret = [u8; KEY_SECRET_BYTES_V1];
@@ -138,10 +136,6 @@ const MAP_ANONYMOUS: u64 = 0x20;
 const PROT_READ: u64 = 1;
 const PROT_WRITE: u64 = 2;
 const RENAME_NOREPLACE: u64 = 1;
-/// fcntl record-lock commands (and the open-description ones).
-const LOCKS: [u64; 6] = [5, 6, 7, 36, 37, 38];
-const F_GETLK: [u64; 2] = [5, 36];
-const F_UNLCK: u16 = 2;
 
 /// Names this long or longer are the ordinary call's.
 const NAME: usize = 1024;
@@ -170,6 +164,19 @@ static UMASK_LEARNED: AtomicU32 = AtomicU32::new(0);
 static KIND: AtomicU64 = AtomicU64::new(0);
 const NO_KIND: u64 = u64::MAX;
 
+/// Check the calling task's admission without opening a connection.
+fn probe_kind() -> i64 {
+    svc6(
+        NR_SELF,
+        ring::SELF_OP_OPEN_FILES_V1,
+        0,
+        0,
+        ring::FILES_PROBE_V1,
+        0,
+        0,
+    )
+}
+
 /// The kind of this process's names (zero: none now).
 fn kind() -> u64 {
     if eventfd::filtered() {
@@ -187,17 +194,7 @@ fn kind() -> u64 {
     let rc = files_name::name_scope(
         cached,
         super::bootfs::no_workspace_scope,
-        || {
-            svc6(
-                NR_SELF,
-                ring::SELF_OP_OPEN_FILES_V1,
-                0,
-                0,
-                ring::FILES_PROBE_V1,
-                0,
-                0,
-            )
-        },
+        probe_kind,
         // Publish the change of kind only after retiring the cached pair.
         // connection() must get a new ID and window for the first name.
         || STATE.store(UNKNOWN, Ordering::Release),
@@ -383,7 +380,7 @@ fn workspace_routes(base: u64) -> Option<Routes> {
         b"",
         b"",
         ring::ROUTES_BYTES_V1 as u32,
-        |result, window| {
+        |result, window, _| {
             if result > 0 && result as usize <= table.len() {
                 table[..result as usize].copy_from_slice(&window[..result as usize]);
                 result as usize
@@ -654,12 +651,12 @@ fn socket_name(path: &[u8]) -> Option<(u64, &[u8])> {
 /// The reference of descriptor `fd` when it is a description of the mount
 /// (a process without a files connection holds none).
 fn directory_of(fd: u64) -> Option<u64> {
-    // A vfork child's number is its own view of the parent's.
-    let fd = match super::clone::child() {
-        Some(view) => view.resolve(fd)?,
-        None => fd,
-    };
-    if fd >= eventfd::MAX_NUMBER as u64 || !direct::maybe_bound(fd) {
+    // A vfork child can replace the original number after duplicating it,
+    // or open a directory that has no corresponding number in the parent.
+    if super::clone::child().is_some() {
+        return direct::child_reference(fd, connection()?);
+    }
+    if !direct::maybe_bound(fd) {
         return None;
     }
     connection()?;
@@ -684,7 +681,7 @@ fn ask<R>(
     first: &[u8],
     second: &[u8],
     output_limit: u32,
-    mut answer: impl FnMut(i64, &[u8]) -> R,
+    mut answer: impl FnMut(i64, &[u8], (u64, u64)) -> R,
     failed: impl Fn(i64) -> R,
 ) -> Option<R> {
     let request = FilesNameRequestV1 {
@@ -699,10 +696,13 @@ fn ask<R>(
         reserved: 0,
     };
     let mut answered = None;
-    let asked = ask_server(&request, first, second, &mut |result, window| {
-        answered = Some(answer(result, window));
+    let asked = ask_server(&request, first, second, &mut |result, window, issuer| {
+        answered = Some(answer(result, window, issuer));
     })?;
-    answered.or_else(|| Some(failed(asked.err().unwrap_or(-EIO))))
+    match asked {
+        Ok(()) => answered.or_else(|| Some(failed(-EIO))),
+        Err(errno) => Some(failed(errno)),
+    }
 }
 
 /// `ask`, whatever the answer becomes. `None`: the ordinary call's; `Err`:
@@ -711,7 +711,7 @@ fn ask_server(
     request: &FilesNameRequestV1,
     first: &[u8],
     second: &[u8],
-    answer: &mut dyn FnMut(i64, &[u8]),
+    answer: &mut dyn FnMut(i64, &[u8], (u64, u64)),
 ) -> Option<Result<(), i64>> {
     let fill = |window: &mut [u8]| {
         let head = request.to_bytes();
@@ -721,28 +721,15 @@ fn ask_server(
         window[head.len() + first.len()..end].copy_from_slice(second);
         end
     };
-    for attempt in 0..2 {
-        let (connection, base) = connection()?;
-        match direct::ring_name(connection, base, &fill, answer) {
-            Ok(()) => return Some(Ok(())),
-            // A vfork child changes nothing of its group's connection: a
-            // refusal leaves the call to the Kernel.
-            Err(_) if super::clone::child().is_some() => return None,
-            // The connection ended (an exec of another thread, a changed
-            // stamp): open one again, once.
-            Err(rc) if rc == -ESTALE && attempt == 0 => {
-                STATE.store(UNKNOWN, Ordering::Release);
-            }
-            // The Kernel no longer admits this process's names on a
-            // connection (a changed root, a filter): the ordinary calls.
-            Err(rc) if rc == -EPERM => {
-                give_up();
-                return None;
-            }
-            Err(rc) => return Some(Err(if rc == -ESTALE { -EIO } else { rc })),
-        }
-    }
-    Some(Err(-EIO))
+    files_name::request_name(
+        connection,
+        |id, base, reply| direct::ring_name(id, base, &fill, reply),
+        answer,
+        || super::clone::child().map(|_| KIND.load(Ordering::Acquire)),
+        probe_kind,
+        || STATE.store(UNKNOWN, Ordering::Release),
+        give_up,
+    )
 }
 
 /// A result word as the call's answer: the server's refusal is EIO.
@@ -752,6 +739,37 @@ fn errno_of(result: i64) -> i64 {
     } else {
         result
     }
+}
+
+/// Reopen a readable shared file by its current binding. Never replay a
+/// held reference on a new connection, even if a submission fails.
+pub(super) fn reopen_file(fd: u64, flags: u32) -> Option<i64> {
+    if !shared() || flags & !(abi::proc_self::O_LARGEFILE | O_CLOEXEC) != 0 {
+        return None;
+    }
+    let issuer @ (id, base) = connection()?;
+    // A fork child may not have used this descriptor yet. Adopt it first,
+    // then compare to the binding on this exact connection before sending.
+    let expected = direct::reference(fd)?;
+    let reference = direct::child_reference(fd, issuer)?;
+    if reference != expected {
+        return None;
+    }
+    let frame = linux_libos::reopen::frame(reference, flags);
+    let fill = |window: &mut [u8]| {
+        window[..frame.len()].copy_from_slice(&frame);
+        frame.len()
+    };
+    let mut issued = Err(-EIO);
+    let answer = &mut |value, _: &[u8]| issued = IssuedFile::from_reply(issuer, value);
+    if let Err(failure) = direct::ring_name(id, base, &fill, answer) {
+        return Some(failure.errno());
+    }
+    Some(match issued {
+        Ok(file) => bind_file(file, flags & O_CLOEXEC != 0, true),
+        Err(errno) if ring::is_errno_v1(errno) => errno,
+        Err(_) => -EIO,
+    })
 }
 
 /// The server resolves a held reference only on its issuing connection.
@@ -772,8 +790,8 @@ pub(super) fn sync_mapped(file: linux_libos::file_sync::Binding) -> i64 {
     };
     let mut ret = -EIO;
     let answer = &mut |value, _: &[u8]| ret = errno_of(value);
-    if let Err(rc) = direct::ring_name(connection, base, &fill, answer) {
-        ret = rc;
+    if let Err(failure) = direct::ring_name(connection, base, &fill, answer) {
+        ret = failure.errno();
     }
     if (-4095..=0).contains(&ret) {
         ret
@@ -832,7 +850,7 @@ fn plain(
         first,
         second,
         0,
-        |r, _| errno_of(r),
+        |r, _, _| errno_of(r),
         |e| e,
     )
 }
@@ -870,7 +888,7 @@ fn stat_of(name: &mut Name, flags: u32) -> Option<Result<[u8; 128], i64>> {
         0,
         b"",
         128,
-        |result, window| {
+        |result, window, _| {
             if result == 128 {
                 let mut st = [0u8; 128];
                 st.copy_from_slice(&window[..128]);
@@ -913,7 +931,7 @@ fn touches_upper(base: u64, path: &[u8]) -> bool {
             b"tmp",
             b"",
             128,
-            |r, _| r,
+            |r, _, _| r,
             |e| e,
         );
         generation = word(ring::WORD_CHANGED_V1).load(Ordering::Acquire);
@@ -939,7 +957,7 @@ fn ask_name<R>(
     mode: u64,
     second: &[u8],
     output_limit: u32,
-    mut answer: impl FnMut(i64, &[u8]) -> R,
+    mut answer: impl FnMut(i64, &[u8], (u64, u64)) -> R,
     failed: impl Fn(i64) -> R,
 ) -> Option<R> {
     let mut below = [0u8; NAME];
@@ -953,7 +971,7 @@ fn ask_name<R>(
         name.relative(),
         second,
         output_limit,
-        |result, window| {
+        |result, window, issuer| {
             if result == LOWER
                 && over
                 && let Some(n) = window.iter().take(NAME).position(|b| *b == 0)
@@ -963,7 +981,7 @@ fn ask_name<R>(
                 below[..n].copy_from_slice(&window[..n]);
                 below_len = n;
             }
-            answer(result, window)
+            answer(result, window, issuer)
         },
         failed,
     )?;
@@ -1035,7 +1053,7 @@ fn absolute_of_directory(name: &mut Name) -> bool {
         b"",
         b"",
         NAME as u32,
-        |result, window| {
+        |result, window, _| {
             if result > 1 && result as usize <= NAME && window[result as usize - 1] == 0 {
                 path[..result as usize].copy_from_slice(&window[..result as usize]);
                 result as usize - 1
@@ -1174,40 +1192,52 @@ fn copy_up(name: &mut Name, follow: bool) -> Result<(), i64> {
     Ok(())
 }
 
+/// The Kernel consumes an issued reference on its original connection.
+/// Temporary copy-up descriptors and a child's numbers stay out of the
+/// parent's cache.
+fn bind_file(file: IssuedFile, cloexec: bool, cache: bool) -> i64 {
+    let flags = if cloexec { ring::BIND_CLOEXEC_V1 } else { 0 };
+    file.bind(
+        cache,
+        |id, reference| {
+            svc6(
+                NR_SELF,
+                ring::SELF_OP_BIND_FILE_V1,
+                id,
+                reference,
+                flags,
+                0,
+                0,
+            )
+        },
+        direct::bound,
+    )
+}
+
 /// The bytes of the lower file `index` into a new file of the upper layer
 /// at `relative`, with `mode`.
 fn copy_up_bytes(index: u32, relative: &[u8], mode: u64) -> i64 {
     const CHUNK: u64 = 64 << 10;
-    let Some((connection, base)) = connection() else {
-        return -EIO;
-    };
     let source = bootfs::open_index(index);
     if source < 0 {
         return source;
     }
-    let reference = plain(
-        Op::Open,
+    let issued = ask(
+        Op::Open as u32,
         O_WRONLY | O_CREAT | O_EXCL,
         mode,
         (0, 0),
         relative,
         b"",
-    )
-    .unwrap_or(-EIO);
-    let mut ret = reference;
-    if reference >= 0 {
-        let fd = svc6(
-            NR_SELF,
-            ring::SELF_OP_BIND_FILE_V1,
-            connection,
-            reference as u64,
-            ring::BIND_CLOEXEC_V1,
-            0,
-            0,
-        );
+        0,
+        |result, _, issuer| IssuedFile::from_reply(issuer, result),
+        Err,
+    );
+    let mut ret = -EIO;
+    if let Some(Ok(file)) = issued {
+        let fd = bind_file(file, true, false);
         ret = fd;
         if fd >= 0 {
-            direct::bound(fd, reference as u64, base);
             let buffer = super::memory::own_map(
                 CHUNK,
                 PROT_READ | PROT_WRITE,
@@ -1233,16 +1263,13 @@ fn copy_up_bytes(index: u32, relative: &[u8], mode: u64) -> i64 {
                 }
                 let mut done = 0;
                 while done < read as u64 {
-                    let wrote = direct::call(
-                        NR_PWRITE64,
+                    let wrote = direct::copy_up_write(
+                        file,
                         fd as u64,
                         buffer as u64 + done,
                         read as u64 - done,
                         offset + done,
-                        0,
-                        true,
-                    )
-                    .unwrap_or(-EIO);
+                    );
                     if wrote <= 0 {
                         ret = if wrote < 0 { wrote } else { -EIO };
                         break;
@@ -1257,6 +1284,10 @@ fn copy_up_bytes(index: u32, relative: &[u8], mode: u64) -> i64 {
             direct::forget(fd as u64);
             svc6(NR_CLOSE, fd as u64, 0, 0, 0, 0, 0);
         }
+    } else if let Some(Err(errno)) = issued
+        && ring::is_errno_v1(errno)
+    {
+        ret = errno;
     }
     svc6(NR_CLOSE, source as u64, 0, 0, 0, 0, 0);
     ret
@@ -1288,7 +1319,7 @@ fn truncate(name: &mut Name, length: u64) -> Option<i64> {
         low,
         b"",
         0,
-        |r, _| errno_of(r),
+        |r, _, _| errno_of(r),
         |e| e,
     )?;
     if ret != LOWER || !name.over_lower {
@@ -1403,7 +1434,7 @@ pub(super) fn socket_node(bind: bool, path: &[u8]) -> Option<Result<Secret, i64>
             name,
             b"",
             0,
-            |result, window| {
+            |result, window, _| {
                 if result == 0 {
                     secret.copy_from_slice(&window[..KEY_SECRET_BYTES_V1]);
                 }
@@ -1518,7 +1549,7 @@ fn own_path_call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Option<i64>
                 0,
                 b"",
                 0,
-                |r, _| errno_of(r),
+                |r, _, _| errno_of(r),
                 |e| e,
             )?;
             lower(&mut name, ret, nr, c, d, e)
@@ -1537,7 +1568,7 @@ fn own_path_call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Option<i64>
                 0,
                 b"",
                 limit,
-                |result, window| {
+                |result, window, _| {
                     if result >= 0 && result as usize <= limit as usize {
                         let n = result as usize;
                         match copy_out(c, &window[..n]) {
@@ -1900,6 +1931,7 @@ fn root_name(dirfd: u64, at: u64, buf: &mut [u8; ABSOLUTE]) -> Option<Name<'_>> 
 /// descriptor of the Kernel's table. In the overlay, a write of a lower
 /// file copies it up first, and a read of one is the lower layer's.
 fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
+    // The dispatch normalized name-only flags before choosing this mount.
     let writes = flags & (O_CREAT | O_TRUNC) != 0 || flags & 3 != 0;
     let mut asked = flags;
     let mut buf = [0; ABSOLUTE];
@@ -1911,7 +1943,7 @@ fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
         // its listing includes the upper layer (`os.listdir("/")`).
         None => {
             let root = root_name(dirfd, at, &mut buf)?;
-            if flags & O_PATH == 0 && writes {
+            if writes {
                 return Some(if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL {
                     -EEXIST
                 } else if flags & O_TMPFILE == O_TMPFILE {
@@ -1920,7 +1952,9 @@ fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
                     -EISDIR
                 });
             }
-            asked |= O_DIRECTORY;
+            if flags & O_PATH == 0 {
+                asked |= O_DIRECTORY;
+            }
             root
         }
     };
@@ -1931,20 +1965,12 @@ fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
             return Some(-EOPNOTSUPP);
         }
         asked &= !O_IGNORED;
-        if asked & O_PATH != 0 {
-            // A descriptor that only names the file: read-only here.
-            asked &= O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-            if name.relative().is_empty() {
-                asked |= O_PATH;
-            }
-        }
     }
     let mode = if asked & O_CREAT != 0 {
         creation_mode(mode)
     } else {
         0
     };
-    let (connection, base) = connection()?;
     let mut fact = if name.over_lower && asked & O_CREAT != 0 {
         new_fact(&name)
     } else {
@@ -1952,24 +1978,35 @@ fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
     };
     let mut copied = false;
     let mut secret = [0; KEY_SECRET_BYTES_V1];
-    let reference = loop {
-        let reference = ask_name(
-            &mut name,
-            Op::Open as u32,
-            asked,
-            mode | fact,
-            b"",
-            0,
-            |result, window| {
-                if result == ring::RESULT_FIFO_V1 {
-                    secret.copy_from_slice(&window[..KEY_SECRET_BYTES_V1]);
-                }
-                errno_of(result)
-            },
-            |e| e,
-        )?;
-        if reference != LOWER || !name.over_lower || copied {
-            break reference;
+    let result = loop {
+        let result = files_name::checked_open(!writes && !copied, |limit| {
+            let issued = ask_name(
+                &mut name,
+                Op::Open as u32,
+                asked,
+                mode | fact,
+                b"",
+                limit,
+                |result, window, issuer| {
+                    if result == ring::RESULT_FIFO_V1 {
+                        secret.copy_from_slice(&window[..KEY_SECRET_BYTES_V1]);
+                    }
+                    IssuedFile::from_reply(issuer, result)
+                },
+                Err,
+            )?;
+            Some(match issued {
+                // A vfork child records the descriptor in its own view.
+                Ok(file) => bind_file(
+                    file,
+                    asked & O_CLOEXEC != 0,
+                    super::clone::child().is_none(),
+                ),
+                Err(result) => result,
+            })
+        })?;
+        if result != LOWER || !name.over_lower || copied {
+            break result;
         }
         // A read of the lower layer's name, or any open of a name a link
         // of the upper layer leads out of the overlay (`/dev/null`).
@@ -2009,41 +2046,23 @@ fn open(dirfd: u64, at: u64, flags: u32, mode: u64) -> Option<i64> {
             Below::Unknown => return Some(-EROFS),
         }
     };
-    if reference == ring::RESULT_FIFO_V1 {
+    if result == ring::RESULT_FIFO_V1 {
         return Some(super::fifo::open(
             &secret,
             u64::from(asked),
             super::clone::child().is_none(),
         ));
     }
-    if reference < 0 {
-        return if name.over_lower && reference == LOWER {
+    if result < 0 {
+        return if name.over_lower && result == LOWER {
             Some(-ENOENT)
         } else if asked & O_CREAT == 0 {
-            lower(&mut name, reference, NR_OPENAT, u64::from(flags), mode, 0)
+            lower(&mut name, result, NR_OPENAT, u64::from(flags), mode, 0)
         } else {
-            not_mine(reference)
+            not_mine(result)
         };
     }
-    let cloexec = if asked & O_CLOEXEC != 0 {
-        ring::BIND_CLOEXEC_V1
-    } else {
-        0
-    };
-    let fd = svc6(
-        NR_SELF,
-        ring::SELF_OP_BIND_FILE_V1,
-        connection,
-        reference as u64,
-        cloexec,
-        0,
-        0,
-    );
-    // A vfork child's descriptor is recorded in its view (`child_path_call`).
-    if fd >= 0 && super::clone::child().is_none() {
-        direct::bound(fd, reference as u64, base);
-    }
-    Some(fd)
+    Some(result)
 }
 
 /// chdir: a directory of the mount, or a stat of the Kernel's; the Kernel
@@ -2106,7 +2125,7 @@ pub(super) fn fchdir(fd: u64) -> Option<i64> {
         b"",
         b"",
         NAME as u32,
-        |result, window| {
+        |result, window, _| {
             if result > 1 && result as usize <= NAME && window[result as usize - 1] == 0 {
                 path[..result as usize].copy_from_slice(&window[..result as usize]);
                 0
@@ -2198,8 +2217,7 @@ pub(super) fn outside(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<i64> {
 }
 
 /// mmap of a description of the mount: its pages when shared, else a private
-/// copy of its bytes. fcntl
-/// record locks on one: the process's alone. fchmod of one: its mode.
+/// copy of its bytes. fchmod of one: its mode.
 /// `None`: not one.
 pub(super) fn fd_call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Option<i64> {
     match nr {
@@ -2219,8 +2237,8 @@ pub(super) fn fd_call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -
             mine_fd(a)?;
             direct::call(nr, a, b, 0, 0, 0, true).filter(|answer| *answer != -EOPNOTSUPP)
         }
-        // A workspace's descriptions keep the Kernel's mmap and record locks.
-        NR_MMAP | NR_FCNTL if kind() != ring::FILES_KIND_SHARED_V1 => None,
+        // A workspace's descriptions keep the Kernel's mmap.
+        NR_MMAP if kind() != ring::FILES_KIND_SHARED_V1 => None,
         NR_MMAP if d & MAP_ANONYMOUS == 0 && (e as i64) >= 0 => {
             mine_fd(e)?;
             if d & (MAP_SHARED | MAP_PRIVATE) == 0 || f & 0xfff != 0 || b == 0 {
@@ -2251,28 +2269,19 @@ pub(super) fn fd_call(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -
             if at < 0 {
                 return Some(at);
             }
-            let mut done = 0;
-            while done < b {
-                let read =
-                    direct::call(NR_PREAD64, e, at as u64 + done, b - done, f + done, 0, true)
-                        .unwrap_or(-EIO);
-                if read <= 0 {
-                    break;
-                }
-                done += read as u64;
-            }
-            if c != PROT_READ | PROT_WRITE {
-                svc6(NR_MPROTECT, at as u64, b, c, 0, 0, 0);
-            }
-            Some(at)
-        }
-        NR_FCNTL if LOCKS.contains(&b) => {
-            mine_fd(a)?;
-            if F_GETLK.contains(&b) {
-                Some(copy_out(c, &F_UNLCK.to_le_bytes()))
-            } else {
-                Some(0)
-            }
+            Some(linux_libos::file_sync::finish_copy(
+                at as u64,
+                b,
+                f,
+                |dst, len, from| direct::call(NR_PREAD64, e, dst, len, from, 0, true),
+                |start, len| {
+                    if c == PROT_READ | PROT_WRITE {
+                        return 0;
+                    }
+                    svc6(NR_MPROTECT, start, len, c, 0, 0, 0)
+                },
+                super::memory::own_unmap,
+            ))
         }
         _ => None,
     }

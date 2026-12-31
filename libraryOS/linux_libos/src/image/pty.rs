@@ -25,8 +25,9 @@
 //! other ioctl goes to the socket. fork copies
 //! the table; exec hands numbers over in the eventfd note (`PTY_ENTRY`);
 //! SCM_RIGHTS passes the socket alone, so the receiver sees a socket, not a
-//! terminal; fstat reports the socket, as the Kernel's pair did (isatty is
-//! TCGETS in glibc and TIOCGWINSZ in musl). A vfork child reads the table
+//! terminal; fstat reports a character device (`descriptor::fstat`), by
+//! which glibc buffers a program's output by line (isatty is TCGETS in glibc
+//! and TIOCGWINSZ in musl). A vfork child reads the table
 //! through its own view (`clone.rs`) and changes nothing in it.
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
@@ -126,6 +127,15 @@ fn unlock() {
     LOCK.store(0, Ordering::Release);
 }
 
+/// An exec that ends the other threads holds the terminals meanwhile.
+pub(super) fn hold() {
+    lock();
+}
+
+pub(super) fn free() {
+    unlock();
+}
+
 fn is_error(ret: i64) -> bool {
     (-4095..0).contains(&ret)
 }
@@ -174,6 +184,18 @@ pub(super) fn end_at(fd: u64) -> Option<End> {
     })
 }
 
+/// The end `fd` is in the caller's own table: a vfork child's, or this
+/// process's.
+pub(super) fn visible(fd: u64) -> Option<End> {
+    if !any() {
+        return None;
+    }
+    match super::clone::child() {
+        Some(view) => view.resolve(fd).and_then(end_at),
+        None => end_at(fd),
+    }
+}
+
 pub(super) fn any() -> bool {
     COUNT.load(Ordering::Acquire) != 0
 }
@@ -188,7 +210,6 @@ pub(super) fn owns(nr: u64, a: u64, b: u64) -> bool {
         NR_IOCTL => terminal::is_terminal_request(b) && end_at(a).is_some(),
         eventfd::NR_CLOSE | eventfd::NR_DUP => end_at(a).is_some(),
         eventfd::NR_FCNTL => (b == F_DUPFD || b == F_DUPFD_CLOEXEC) && end_at(a).is_some(),
-        eventfd::NR_DUP3 => end_at(a).is_some() || end_at(b).is_some(),
         _ => false,
     }
 }
@@ -462,40 +483,17 @@ pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64
                 _ => new,
             }
         }
-        eventfd::NR_DUP3 => dup3(a, b, c, d, judged),
         _ => svc6(nr, a, b, c, d, 0, 0),
     }
 }
 
-fn dup3(old: u64, new: u64, flags: u64, d: u64, judged: bool) -> i64 {
-    let Some(source) = end_at(old) else {
-        // Another number replaces a terminal number.
-        let ret = if super::random::owns(eventfd::NR_DUP3, old, new) {
-            super::random::call(eventfd::NR_DUP3, old, new, flags, d, judged)
-        } else if eventfd::owns(eventfd::NR_DUP3, old, new, flags) {
-            eventfd::call(eventfd::NR_DUP3, old, new, flags)
-        } else {
-            let ret = svc6(eventfd::NR_DUP3, old, new, flags, 0, 0, 0);
-            if !is_error(ret) {
-                super::epoll::copy_number(old, new);
-            }
-            ret
-        };
-        if !is_error(ret) {
-            forget(new);
-        }
-        return ret;
-    };
-    eventfd::make_room(new);
-    let ret = svc6(eventfd::NR_DUP3, old, new, flags, 0, 0, 0);
-    if is_error(ret) {
-        return ret;
-    }
-    eventfd::forget_number(new);
-    super::random::forget(new);
-    super::epoll::forget_number(new);
+/// The target was replaced. Its source was checked to fit the number table.
+pub(super) fn replaced(old: u64, new: u64) {
+    let source = end_at(old);
     forget(new);
-    copy_end(new as i64, source)
+    if let Some(end) = source {
+        copy_end(new as i64, end);
+    }
 }
 
 fn store_words<const N: usize, const B: usize>(words: &[AtomicU32; N], bytes: &[u8; B]) {

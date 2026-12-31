@@ -9,6 +9,7 @@ use admission::managed::{
     self, Completion, ExecutionClass, FeedbackKind, Owner, Phase, Terminal, Work,
 };
 use admission::{AdmissionError, TaskOwner, Verdict, Waiter, WaiterVerdict};
+use kagiroi_broker::devcycle::snapshot;
 use kagiroi_broker::{host_admission as bridge, protected_data as data};
 use kagiroi_host_admission as admission;
 use serde_json::{Value, json};
@@ -407,7 +408,13 @@ pub(super) fn check_entry(run: &mut Run<'_>, lane: &Path) -> Result<(), TaskErro
     Ok(())
 }
 
-fn scan(root: &Path, dir: &Path, depth: usize, paths: &mut Vec<PathBuf>) -> Result<(), TaskError> {
+fn scan(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    paths: &mut Vec<PathBuf>,
+    nodes: &mut Option<usize>,
+) -> Result<(), TaskError> {
     if depth > 4 || paths.len() > MAX_RECORDS {
         return Err(rejected("task_admission_record_budget"));
     }
@@ -418,17 +425,34 @@ fn scan(root: &Path, dir: &Path, depth: usize, paths: &mut Vec<PathBuf>) -> Resu
     };
     let mut visited = 0;
     for entry in entries {
-        visited += 1;
-        if visited > 512 {
-            return Err(rejected("task_admission_directory_budget"));
-        }
         let entry = entry?;
         let kind = entry.file_type()?;
         if kind.is_symlink() {
             return Err(rejected("task_admission_record_symlink"));
         }
+        // A successful live cycle also journals every snapshot node in
+        // <flight>/<epoch.nonce>. Count those regular files separately,
+        // bounded across the entire traversal. Never skip a directory,
+        // a link, or anything in the host-admission- namespace.
+        if depth == 2
+            && kind.is_file()
+            && let Some(left) = nodes.as_mut()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(snapshot::is_preparation_node_name)
+        {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| rejected("task_admission_snapshot_node_budget"))?;
+            continue;
+        }
+        visited += 1;
+        if visited > 512 {
+            return Err(rejected("task_admission_directory_budget"));
+        }
         if kind.is_dir() {
-            scan(root, &entry.path(), depth + 1, paths)?;
+            scan(root, &entry.path(), depth + 1, paths, nodes)?;
         } else if entry
             .file_name()
             .to_str()
@@ -458,6 +482,7 @@ fn capture(
         &lane.join("out/run/build-broker/owner-artifacts-v2"),
         0,
         &mut paths,
+        &mut (step == "cycle").then_some(snapshot::MAX_PREPARATION_NODES),
     )?;
     paths.sort();
     if paths.len() > MAX_RECORDS {
@@ -516,11 +541,18 @@ pub(super) fn broker_step(
         if let Some(bin) = &run.lane_cargo_bin {
             c::use_cargo_bin(&mut command, bin)?;
         }
+        let receipt = run.dir.join(format!("{step}.supervisor.json"));
+        if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && step == "cycle"
+            && super::outside_isolation(run)
+        {
+            return crate::cargo_domain::owner_boot_command(command, &receipt, run.deadline);
+        }
         crate::cargo_domain::tree_supervised_command(
             command.argv,
             &command.cwd,
             command.env,
-            &run.dir.join(format!("{step}.supervisor.json")),
+            &receipt,
             run.deadline,
             c::lane_limits(&[]),
         )
@@ -738,5 +770,77 @@ pub(super) fn finish_entry_install(
     match recorded {
         Err(_) if ended && run.cancelled() => Ok(()),
         recorded => recorded,
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_live_journal_has_its_own_bound_without_hiding_any_admission_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let owner = root.join("flight/owner");
+        fs::create_dir_all(&owner).unwrap();
+        let record = owner.join("host-admission-root.v1.json");
+        fs::write(&record, []).unwrap();
+        // A measured DisplayOS boot published 546 of these beside its records.
+        for id in 0..546 {
+            fs::write(
+                owner.join(format!("snapshot-preparation-node-{id:064x}.json")),
+                [],
+            )
+            .unwrap();
+        }
+        let read = |mut budget| {
+            let mut paths = Vec::new();
+            scan(root, root, 0, &mut paths, &mut budget)?;
+            Ok::<_, TaskError>((paths, budget))
+        };
+        assert_eq!(
+            read(Some(546)).unwrap(),
+            (
+                vec![PathBuf::from("flight/owner/host-admission-root.v1.json")],
+                Some(0)
+            )
+        );
+        let rejects = |budget, reason| {
+            assert!(matches!(read(budget), Err(TaskError::Rejected(r)) if r==reason))
+        };
+        rejects(None, "task_admission_directory_budget");
+        rejects(Some(545), "task_admission_snapshot_node_budget");
+        for id in 0..511 {
+            fs::write(owner.join(format!("unrelated-{id}")), []).unwrap();
+        }
+        assert!(read(Some(546)).is_ok());
+        fs::write(
+            owner.join("snapshot-preparation-node-NOT_A_DIGEST.json"),
+            [],
+        )
+        .unwrap();
+        rejects(Some(546), "task_admission_directory_budget");
+    }
+
+    #[test]
+    fn a_journal_name_never_hides_a_link_or_a_subdirectory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let owner = root.join("flight/owner");
+        let nested = owner.join(format!("snapshot-preparation-node-{:064x}.json", 0));
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("host-admission-start.v1.json"), []).unwrap();
+        let mut paths = Vec::new();
+        scan(root, root, 0, &mut paths, &mut Some(0)).unwrap();
+        assert_eq!(paths.len(), 1);
+        symlink(
+            &nested,
+            owner.join(format!("snapshot-preparation-node-{:064x}.json", 1)),
+        )
+        .unwrap();
+        assert!(
+            matches!(scan(root,root,0,&mut Vec::new(),&mut Some(1)),Err(TaskError::Rejected(r)) if r=="task_admission_record_symlink")
+        );
     }
 }

@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "canonical_admission.rs"]
 mod admission;
+#[path = "canonical_failure.rs"]
+mod failure;
 
 /// Broker scope of the cycle flight and of the build (the lane is its own
 /// checkout).
@@ -54,6 +56,12 @@ const GATE_LANE_SCHEMA: &str = "kagiroi.isolated_candidate_lane.v1";
 pub(super) struct Outcome {
     pub record: Value,
     pub passed: bool,
+    /// Not passed, and what runs outside the isolation (the boot check, the
+    /// gates the lane cannot run) is all that is missing.
+    pub boot_check_remaining: bool,
+    /// The run the owner allowed: its gates used the host's own Cargo home,
+    /// not the area this Task prepared.
+    pub outside_isolation: bool,
 }
 
 /// Runs a lane command under the process-tree supervisor: its descendants
@@ -333,6 +341,7 @@ fn lane_work(
             name,
             subject.commit,
             owner,
+            outside_isolation(run),
             task_dir,
         )?,
         &[],
@@ -1424,6 +1433,9 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
         admission::finish_entry_install(run, store, claim, published, &reason)?;
     }
     entry?;
+    if outside_isolation(run) {
+        return own_cycle(run, subject, lane);
+    }
     // The exact producer command the broker seals (PrebuiltXtaskProducerV1):
     // base code, before the candidate exists in the lane. Only the flight
     // that will build takes the host RAM stage (#195 PR2c on #211).
@@ -1534,25 +1546,7 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
         None => None,
     };
 
-    // The candidate enters the lane only as data: the recorded diff, applied
-    // to the index and the working tree without attribute conversion.
-    write_raw_attributes(&lane.join(".git"))?;
-    run.git(
-        "lane-apply",
-        lane,
-        &["apply", "--index", "--", subject.patch],
-    )?;
-    let tree = lane_tree(run, lane, subject, "lane")?;
-    let queried = lane_step(
-        run,
-        "lane-generation",
-        c::broker_query(lane, &["--print-source-generation".into()])?,
-        &[],
-    )?;
-    if queried.exit_code != Some(0) {
-        return Err(rejected("lane_source_generation_unreadable"));
-    }
-    let generation = c::broker_source_generation(&queried.stdout)?;
+    let (tree, generation) = apply_candidate(run, subject, lane)?;
     let reuse_capture = if run.gate_reuse.is_some() {
         let lease = run
             .storage
@@ -1642,6 +1636,7 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
             &cycled,
             run.store,
             reuse_capture.as_ref(),
+            c::Gates::Isolated,
         )
     })?;
     // The cycle's files are saved: a seed claim close that failed stops the
@@ -1712,7 +1707,12 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
         .iter()
         .filter(|g| g.execution_kind == "fresh_execution")
         .count();
-    let reused_count = cycle.gates.len() - fresh_count;
+    let left_count = cycle
+        .gates
+        .iter()
+        .filter(|g| g.execution_kind == c::LEFT_OUTSIDE_ISOLATION)
+        .count();
+    let reused_count = cycle.gates.len() - fresh_count - left_count;
     let gate_execution = if reused_count == 0 {
         json!({"candidate_execution":"seatbelt_rust_cargo","workspace":"private copy of the lane's index tree without git, broker, lease or evidence"})
     } else {
@@ -1739,6 +1739,7 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
                 "cycle_id": cycle.cycle_id, "verdict": cycle.verdict, "status": cycle.status,
                 "blocking_reason": cycle.blocking_reason, "source_generation": cycle.source_generation,
                 "phases": cycle.phases, "exit_code": cycled.exit_code,
+                "boot_check_remaining": cycle.boot_check_remaining,
             },
             "gates": gates,
             "host_ram": {"xtask_producer_build": build_ram, "development_cycle": cycle_ram},
@@ -1748,7 +1749,103 @@ fn in_lane(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outc
             "reflected_tree": subject.verified_tree,
             "acceptance_eligible": false, "release_proof": false,
         }),
+        passed: !cycle.boot_check_remaining,
+        boot_check_remaining: cycle.boot_check_remaining,
+        outside_isolation: false,
+    })
+}
+
+/// Whether this run is the one the owner allowed after reading the change.
+fn outside_isolation(run: &Run<'_>) -> bool {
+    run.local
+        .as_ref()
+        .and_then(|local| local.lane.as_ref())
+        .is_some_and(|lane| lane.outside_isolation)
+}
+
+/// The candidate enters the lane only as data: the recorded diff, applied to
+/// the index and the working tree without attribute conversion. Returns the
+/// lane's tree, checked against the verified one, and its generation.
+fn apply_candidate(
+    run: &mut Run<'_>,
+    subject: &Subject<'_>,
+    lane: &Path,
+) -> Result<(String, String), TaskError> {
+    write_raw_attributes(&lane.join(".git"))?;
+    run.git(
+        "lane-apply",
+        lane,
+        &["apply", "--index", "--", subject.patch],
+    )?;
+    let tree = lane_tree(run, lane, subject, "lane")?;
+    let queried = lane_step(
+        run,
+        "lane-generation",
+        c::broker_query(lane, &["--print-source-generation".into()])?,
+        &[],
+    )?;
+    if queried.exit_code != Some(0) {
+        return Err(rejected("lane_source_generation_unreadable"));
+    }
+    Ok((tree, c::broker_source_generation(&queried.stdout)?))
+}
+
+/// The run the owner allowed: the cycle a person runs on their own change, in
+/// the lane, with the candidate built and run on this Mac and the OS booted.
+/// Every gate has to pass here, those the isolated lane ran before included.
+fn own_cycle(run: &mut Run<'_>, subject: &Subject<'_>, lane: &Path) -> Result<Outcome, TaskError> {
+    let (tree, generation) = apply_candidate(run, subject, lane)?;
+    let (cycle_ram, cycled) =
+        admission::broker_step(run, "cycle", lane, c::own_cycle(lane, subject.commit)?);
+    let cycled = cycled?;
+    let collected = recorded_step(run, "cycle-record", || {
+        collect_and_check(
+            &run.dir,
+            lane,
+            subject,
+            &generation,
+            &cycled,
+            run.store,
+            None,
+            c::Gates::Host,
+        )
+    })?;
+    let cycle = collected.cycle;
+    lane_tree(run, lane, subject, "lane-after")?;
+    let gates: Vec<Value> = cycle
+        .gates
+        .iter()
+        .zip(collected.gate_refs.iter())
+        .map(|(gate, verdict)| {
+            json!({
+                "gate_id": gate.gate_id, "candidate_execution": gate.candidate_execution,
+                "acceptance_eligible": gate.accepted, "verdict": verdict,
+                "execution_kind": gate.execution_kind, "obligation_satisfied": gate.obligation_satisfied,
+            })
+        })
+        .collect();
+    Ok(Outcome {
+        record: json!({
+            "schema": c::RECORD_SCHEMA, "profile": "kagiroi_development_cycle",
+            "scope": "development_cycle_v1_owner_allowed_host_execution",
+            "development_cycle_v1": true,
+            "lane": {"helper": c::HELPER, "git_tree": tree, "source_generation": generation, "tree_after_cycle": tree},
+            "cycle": {
+                "artifact": collected.record_ref, "gate_timing_report": collected.timing_ref,
+                "cycle_id": cycle.cycle_id, "verdict": cycle.verdict, "status": cycle.status,
+                "blocking_reason": cycle.blocking_reason, "source_generation": cycle.source_generation,
+                "phases": cycle.phases, "exit_code": cycled.exit_code,
+                "boot_check_remaining": false,
+            },
+            "gates": gates,
+            "host_ram": {"development_cycle": cycle_ram},
+            "gate_execution": {"candidate_execution": "host", "workspace": "the lane"},
+            "reflected_tree": subject.verified_tree,
+            "acceptance_eligible": false, "release_proof": false,
+        }),
         passed: true,
+        boot_check_remaining: false,
+        outside_isolation: true,
     })
 }
 
@@ -1881,6 +1978,7 @@ fn collect_and_check(
     cycled: &CommandReceipt,
     store: &crate::FileTaskStore,
     capture: Option<&reuse::CandidateCapture>,
+    ran: c::Gates,
 ) -> (Value, Result<Collected, TaskError>) {
     let mut receipt = json!({
         "schema": c::RECORD_SCHEMA, "lane_source_generation": generation,
@@ -1888,7 +1986,8 @@ fn collect_and_check(
     });
     let mut artifacts: Vec<ArtifactRefV1> = Vec::new();
     let result = (|| {
-        let record_path = lane.join(c::CYCLE_FILE);
+        let cycle_dir = lane.join(ran.cycle_dir());
+        let record_path = cycle_dir.join(c::CYCLE_RECORD);
         if !record_path.is_file() {
             return Err(rejected(format!(
                 "development_cycle_record_missing:{}",
@@ -1898,7 +1997,16 @@ fn collect_and_check(
         let record = regular(&record_path, MAX_RECORD_BYTES)?;
         let record_ref = save(dir, "development-cycle.json", &record)?;
         artifacts.push(record_ref.clone());
-        let timing_path = lane.join(c::TIMING_FILE);
+        // What the boot check asked for and what each part of it answered.
+        let live_path = cycle_dir.join("live/development-cycle-live-requirements.json");
+        let live = if ran == c::Gates::Host && live_path.is_file() {
+            let live = regular(&live_path, MAX_RECORD_BYTES)?;
+            artifacts.push(save(dir, "boot-check.json", &live)?);
+            Some(live)
+        } else {
+            None
+        };
+        let timing_path = cycle_dir.join(c::CYCLE_TIMING);
         let timing = if timing_path.is_file() {
             Some(regular(&timing_path, MAX_RECORD_BYTES)?)
         } else {
@@ -1915,7 +2023,7 @@ fn collect_and_check(
         let mut gates: Vec<(String, Vec<u8>)> = Vec::new();
         let mut gate_refs = Vec::new();
         if let Some(bytes) = &timing {
-            let receipts = c::gate_receipts(bytes)?;
+            let receipts = c::gate_receipts(bytes, ran)?;
             if receipts.len() > MAX_GATES {
                 return Err(rejected("development_cycle_gate_count_exceeded"));
             }
@@ -1935,19 +2043,66 @@ fn collect_and_check(
             }
         }
         let validated_reuse = match &timing {
-            Some(timing) => {
+            Some(timing) if ran == c::Gates::Isolated => {
                 reuse::validate_results(capture, lane, &record, timing, &gates, generation)?
             }
-            None => None,
+            // `gate_receipts` refused any reused result of the owner's run.
+            _ => None,
         };
-        let cycle = c::parse_cycle(
+        let cycle = match c::read_cycle(
             &record,
             &gates,
             subject.commit,
             generation,
             validated_reuse.as_ref(),
-        )?;
-        if cycled.exit_code != Some(0) {
+            ran,
+        ) {
+            Err(TaskError::Rejected(reason))
+                if reason.split(':').next() == Some("development_cycle_blocked") =>
+            {
+                let value = kagiroi_broker::protected_data::unique_json(&record)
+                    .map_err(|_| rejected("development_cycle_unreadable"))?;
+                let target = live
+                    .as_deref()
+                    .and_then(|bytes| failure::start_refused(lane, &value, bytes, &gates));
+                let report = failure::report(&value, &gates, &cycled.stderr, target.as_ref());
+                // Extra diagnostics cannot overrule the actual cycle verdict,
+                // including if storage for them was unavailable.
+                let mut keep = |name: &str, data: Value| match save(
+                    dir,
+                    name,
+                    &serde_json::to_vec(&data).unwrap(),
+                ) {
+                    Ok(item) => artifacts.push(item),
+                    Err(_) => receipt["diagnostic_save_failed"] = json!(true),
+                };
+                keep("cycle-failure.json", report);
+                if ran == c::Gates::Host {
+                    keep(
+                        "owner-output.json",
+                        failure::owner_output(&cycled.stderr, target.as_ref()),
+                    );
+                }
+                return Err(if target.is_some() {
+                    rejected("boot_target_unavailable")
+                } else {
+                    rejected(reason)
+                });
+            }
+            result => result?,
+        };
+        // The broker accepts no flight whose cycle did not pass. One that left
+        // only what the isolation cannot run is told apart by its record.
+        let end_path = cycle_dir.join(c::FLIGHT_END);
+        let left = cycle.boot_check_remaining
+            && cycled.exit_code == Some(c::FLIGHT_NOT_ACCEPTED)
+            && end_path.is_file()
+            && {
+                let end = regular(&end_path, MAX_RECORD_BYTES)?;
+                artifacts.push(save(dir, "flight-end.json", &end)?);
+                c::refused_for_its_verdict_alone(&end, &cycle)
+            };
+        if cycled.exit_code != Some(0) && !left {
             return Err(rejected(format!(
                 "development_cycle_broker_refused:{}",
                 cycled
@@ -1956,6 +2111,11 @@ fn collect_and_check(
             )));
         }
         let (original_summary, pending_original) = match &timing {
+            // Only a cycle that passed is an original to reuse from.
+            _ if cycle.boot_check_remaining => (
+                json!({"requested":capture.is_some(),"original_recorded":false,"reason":"boot_check_remaining"}),
+                None,
+            ),
             Some(timing) => reuse::prepare_original(
                 capture,
                 store,
@@ -1991,7 +2151,11 @@ fn collect_and_check(
     receipt["artifacts"] = json!(artifacts);
     match &result {
         Ok(collected) => {
-            receipt["outcome"] = json!("passed");
+            receipt["outcome"] = json!(if collected.cycle.boot_check_remaining {
+                "boot_check_remaining"
+            } else {
+                "passed"
+            });
             receipt["cycle_id"] = json!(collected.cycle.cycle_id);
             receipt["gates"] = json!(collected.cycle.gates.len());
         }

@@ -1513,6 +1513,10 @@ end tell"#,
     let mut child = one_shot_qemu_command
         .spawn()
         .context("QEMU (aarch64) の起動に失敗しました")?;
+    #[cfg(target_os = "macos")]
+    if run_opts.desktop && use_gui && !run_opts.requires_exact_load() {
+        child.keep_desktop_active();
+    }
     let mut qemu_child_resumed = !run_opts.requires_exact_load();
     let mut strict_process_identity = None;
     if run_opts.requires_exact_load() {

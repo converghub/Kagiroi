@@ -103,7 +103,11 @@ mod native {
         made
     }
 
-    pub(crate) fn dispatch(request: WorkspaceRequest<'_>, out: &mut [u8]) -> Result<i64, isize> {
+    pub(crate) fn dispatch(
+        request: WorkspaceRequest<'_>,
+        out: &mut [u8],
+        progress: bool,
+    ) -> Result<i64, isize> {
         let mut state = STATE.lock();
         let scope = request.header.workspace;
         if state.mount.is_none() {
@@ -117,7 +121,7 @@ mod native {
         }
         let mount = state.mount.as_mut().ok_or(-abi::errno::EIO)?;
         mount.change_workspace(scope)?;
-        mount.dispatch(request, out)
+        mount.dispatch_name(request, out, progress)
     }
 
     /// A direct request on a bound store description (stage 5b-5): the same

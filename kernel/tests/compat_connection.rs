@@ -591,6 +591,61 @@ fn a_workspace_grant_activates_only_the_exact_full_pid_namespace_and_generation(
     assert!(ever_attached());
 }
 
+/// 12-31: a program that gave up rights and went on in the same image got no
+/// connection any more, so its names were looked up in the boot image: `/home`
+/// was there and empty.
+#[test]
+fn a_group_that_gives_up_rights_goes_on_with_another_connection() {
+    // The credentials of these stamps stand for what their group gave up.
+    let gave_up = |then: &u32, now: &u32| then & !now == 0;
+    let mut table = Table::new();
+    let all = Stamp {
+        creds: 0,
+        ..stamp(4201)
+    };
+    let less = Stamp { creds: 0b10, ..all };
+    let first = table.open(all, pages(1)).unwrap();
+    assert_eq!(table.own_since(&all, gave_up), Ok(Some(first.id)));
+    // The first answers it no more, and it may open the next.
+    assert_eq!(table.admit(first.id, &less).err(), Some(-ESTALE));
+    assert_eq!(table.own(&less), Err(-ESTALE));
+    assert_eq!(table.own_since(&less, gave_up), Ok(None));
+    let second = table.open(less, pages(2)).unwrap();
+    assert!(second.created && second.id != first.id);
+    assert_eq!(table.own_since(&less, gave_up), Ok(Some(second.id)));
+    assert!(table.admit(second.id, &less).is_ok());
+    // The server collects the first, whose window is its own to unmap.
+    let mut events = [EventV1::default(); MAX_EVENTS];
+    let (_, ended) = table.poll(all.server, &mut events);
+    let ended: Vec<_> = ended.iter().map(|entry| entry.id).collect();
+    assert_eq!(ended, [first.id]);
+    // Nothing given up comes back, and nothing else may have changed.
+    let more = Stamp {
+        creds: 0b110,
+        ..less
+    };
+    for other in [
+        all,
+        Stamp {
+            creds: 0b100,
+            ..less
+        },
+        Stamp { root: 1, ..more },
+        Stamp { epoch: 1, ..more },
+        Stamp { scope: 1, ..more },
+        Stamp { server: 1, ..more },
+    ] {
+        assert_eq!(table.own_since(&other, gave_up), Err(-ESTALE), "{other:?}");
+    }
+    assert_eq!(table.own_since(&more, gave_up), Ok(None));
+    // Another group has none of it.
+    let elsewhere = Stamp {
+        creds: 0b110,
+        ..stamp(4202)
+    };
+    assert_eq!(table.own_since(&elsewhere, gave_up), Ok(None));
+}
+
 #[test]
 fn only_an_equal_stamp_is_admitted_and_a_changed_identity_ends_the_connection() {
     let mut table = Table::<u32, u32>::new();
@@ -1305,6 +1360,85 @@ fn the_kernel_projects_no_call_and_a_workspace_group_writes_only_on_its_connecti
     );
 }
 
+#[test]
+fn name_only_boot_handles_are_checked_before_data_or_mapping_effects() {
+    in_order(
+        "proc/descriptor_io.rs",
+        "fn transfer_captured<T: Tables>(",
+        &[
+            "fds.get(fd).cloned()",
+            "if !permitted || entry.name_only() { return Err(-abi::errno::EBADF);",
+            "file.read(buf, count, offset)",
+        ],
+    );
+    in_order(
+        "proc/resident_descriptors.rs",
+        "fn capture_directory(",
+        &[
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "entry.directory()",
+        ],
+    );
+    in_order(
+        "storage/boot_open.rs",
+        "fn pinned(",
+        &[
+            "fds.get(fd)",
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "descriptions::pinned_file(&entry.kind)",
+        ],
+    );
+    in_order(
+        "memory/descriptor_mapping.rs",
+        "fn map_fixed(",
+        &[
+            "let entry = held(fd)",
+            "if entry.name_only() { return Err(check(Site::AdapterFd, EBADF));",
+            "map_boot_file(",
+        ],
+    );
+}
+
+#[test]
+fn name_only_file_offers_keep_their_restriction_through_binding_and_mapping() {
+    use file_offers::{FileOffer, FileOffers, OfferDomain};
+    let offers = sync::Mutex::new(FileOffers::new());
+    let row = FileOffer {
+        connection: 2,
+        reference: 3,
+        token: 4,
+        inode: 5,
+        flags: abi::boot_view::O_PATH | abi::boot_view::O_NOFOLLOW,
+    };
+    for domain in [OfferDomain::Files, OfferDomain::Workspace] {
+        offers.lock().issue(row, domain, 9, || Ok(())).unwrap();
+        let claim = FileOffers::claim(&offers, 2, 3, 9, || Ok(())).unwrap();
+        assert_eq!(claim.offer().flags, row.flags);
+        drop(claim);
+        assert_eq!(offers.lock().take_returned(domain, 9), Some(row.token));
+    }
+    in_order(
+        "proc/resident_connections.rs",
+        "fn bind_file(",
+        &[
+            "claim_file(kind, &caller, scope, id, reference)?",
+            "const KEPT: u32 =",
+            "abi::boot_view::O_PATH",
+            "issued.flags & KEPT | cloexec",
+        ],
+    );
+    in_order(
+        "proc/resident_connections.rs",
+        "fn map_shared(",
+        &[
+            "if file.scope != scope { return Err(-abi::errno::ESTALE);",
+            "if entry.name_only() { return Err(-abi::errno::EBADF);",
+            "let access = entry.flags & abi::linux_descriptor::ACCESS;",
+            "file_window::lend(",
+        ],
+    );
+}
+
 /// The Kernel lends a shared backing's pages only to a holder of a workspace
 /// description of the file the bound server made the backing for, in the
 /// caller's live workspace and within the description's access mode.
@@ -1467,7 +1601,7 @@ fn a_socket_is_issued_by_networkos_bound_once_by_its_group_and_rung_by_the_kerne
             "judged(pid)?;",
             "network_stamp(pid)?",
             "socket_lending::bind_socket(",
-            "fds.alloc(FdEntry {",
+            "fds.alloc(FdEntry::fresh(FdKind::Bell { bell, end }, cloexec))",
         ],
     );
     in_order(

@@ -157,7 +157,7 @@ pub(in super::super) fn pressed(n: usize, since_ms: u64, hold_ms: Option<u64>) -
 /// Rows of the shell's table of keys (`keys.rs`): the keys and what they do.
 pub(in super::super) const ROWS: [(&[&[&str]], &str); 3] = [
     (&[&["Ctrl", "P"]], "探して実行"),
-    (&[&["Alt", "Tab"]], "次の窓"),
+    (&[&["Alt", "Tab"]], "窓を切り替える"),
     (
         &[&["Ctrl", "Z"], &["Ctrl", "Shift", "Z"]],
         "取り消し・やり直し",

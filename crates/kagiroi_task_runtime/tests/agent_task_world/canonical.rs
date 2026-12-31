@@ -212,7 +212,24 @@ record = {"schema": "kagiroi.autogenesis.development_cycle.v1", "cycle_id": "sta
           "blocking_reason": "NATIVE_EXECUTION_NOT_DESCENDANT_LIFETIME_PROOF",
           "source_generation": generation, "final_source_generation": generation, "phases": phases,
           "acceptance_eligible": False, "release_proof": False}
+# Everything passed but the OS boot check, which `--no-live` leaves out.
+if config.get("boot"):
+    for phase in phases:
+        if phase["phase"] == "live":
+            phase.update(status="typed_blocked", blocking_reason="LIVE_REQUIRED_BUT_EXPLICITLY_DISABLED")
+        elif phase["phase"] == "review_decision":
+            phase.update(status="blocked", blocking_reason="DEVELOPMENT_CYCLE_PHASES_NOT_ACCEPTED")
+    record.update(verdict="blocked", status="blocked", blocking_reason="LIVE_REQUIRED_BUT_NOT_ACCEPTED")
 json.dump(record, open(out + "/development-cycle.json", "w"))
+# The broker's record of the flight's end, written after the cycle's exit; it
+# passes the cycle's own reason on, or says what else was wrong.
+if "flight" in config:
+    json.dump({"schema": "kagiroi.build_flight_broker.development_cycle_process_exit.v1",
+               "cycle_id": record["cycle_id"], "source_generation": generation, "plan_only": False,
+               "wrapper_exit_code": 1, "child_blocking_reason": record["blocking_reason"],
+               "child_blocking_reason_preserved": True, "blocking_reason": record["blocking_reason"],
+               "failures": config["flight"]},
+              open(out + "/broker-process-exit-observation.json", "w"))
 sys.exit(config.get("exit", 0))
 "#;
 const CYCLE_OK: &str = "{}\n";
@@ -572,6 +589,26 @@ pub(crate) fn canonical_cycle_stops_with_typed_reasons(world: &World) {
             r#"{"lane_record":"other-vendor"}"#,
             "none",
             "canonical_gate_lane_dependency_area_differs",
+        ),
+        // Only the OS boot check is missing: an agent Task stops as before,
+        // once the lane has been checked like any other cycle's.
+        (
+            "boot-check",
+            r#"{"boot":true,"exit":78,"flight":["DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO","DEVELOPMENT_CYCLE_NOT_ACCEPTED"]}"#,
+            "none",
+            "development_cycle_blocked:LIVE_REQUIRED_BUT_NOT_ACCEPTED",
+        ),
+        (
+            "boot-check-mutate",
+            r#"{"boot":true,"exit":78,"flight":["DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO"],"mutate":true}"#,
+            "none",
+            "lane-after_working_tree_differs_from_index",
+        ),
+        (
+            "boot-check-refused",
+            r#"{"boot":true,"exit":78,"flight":["DEVELOPMENT_CYCLE_PROCESS_EXIT_NONZERO","DEVELOPMENT_CYCLE_TERMINAL_EVENT_INVALID"]}"#,
+            "none",
+            "development_cycle_broker_refused:78",
         ),
     ] {
         let (repository, commit) =

@@ -1,8 +1,8 @@
 //! Process facts for the libOS's `/proc` (stages 5d-1 and 5d-2,
 //! `abi::proc_self`, native 674): the Kernel answers for the caller, and of
 //! another process only whether the caller sees it with its ids and what it
-//! published; it interprets no name or byte it is given, and installs
-//! read-only descriptors only. The Kernel adapter's checks are verified in
+//! published. It creates read-only content and may retain the existing
+//! direction of a held byte stream. The adapter's checks are verified in
 //! its sources. Host only: no guest progress is established.
 
 #![feature(allocator_api)]
@@ -20,12 +20,14 @@ fn every_operation_acts_on_the_caller_alone_and_refuses_unused_registers() {
             "crate::proc::is_reserved_pid(*pid)",
             "wire::OP_GROUP_V1 if a[3] | a[4] | a[5] == 0 => TASKS.group(pid,",
             "wire::OP_REOPEN_MEMORY_V1 if a[3] | a[4] | a[5] == 0 =>",
+            "wire::OP_REOPEN_STREAM_V1 if a[3] | a[4] | a[5] == 0 =>",
             "_ => Err(-abi::errno::EINVAL)",
         ],
     );
     for operation in [
         "wire::OP_REGIONS_V1 if a[4] | a[5] == 0 => regions(",
         "wire::OP_PUBLISH_V1 if a[3] | a[4] | a[5] == 0 => TASKS.publish(pid,",
+        "wire::OP_IMAGE_RECORD_V1 if a[4] | a[5] == 0 => image_record(pid, a[1], a[2], a[3])",
         "wire::OP_DATA_LIMIT_V1 if a[3] | a[4] | a[5] == 0 => { crate::memory::data_ceiling::set_data_limit(pid, a[1], a[2])",
         "wire::OP_CREATE_USER_DOMAIN_V1 if a[1] | a[2] | a[3] | a[4] | a[5] == 0 => { TASKS.create_user_domain(pid)",
     ] {
@@ -43,6 +45,323 @@ fn every_operation_acts_on_the_caller_alone_and_refuses_unused_registers() {
     assert_eq!(
         abi::native_scope::native_class_v1(abi::syscall::SYS_EXO_PROC_SELF_V1),
         abi::native_scope::NATIVE_CLASS_SELF_V1
+    );
+}
+
+#[test]
+fn cpu_selection_and_observation_are_checked_self_operations() {
+    in_order(
+        "sched/reservation.rs",
+        "pub fn update(owner_pid:",
+        &[
+            "if slot.owner_pid.load(Ordering::Acquire) != owner_pid",
+            "super::config::guard_reservation(",
+            "apply_spec(slot, spec, now)",
+        ],
+    );
+    in_order(
+        "sched/reservation.rs",
+        "pub fn attach(owner_pid:",
+        &[
+            "super::config::guard_reservation(",
+            "slot.attached_pid.compare_exchange(",
+        ],
+    );
+    in_order(
+        "proc/view_output.rs",
+        "fn select_cpus(",
+        &[
+            "call_filter_active::admit_call(pid, &wire::SELECT_CPUS_LINUX_CALLS_V1, None)?;",
+            "crate::sched::config::select_cpus(pid, requested)",
+        ],
+    );
+    in_order(
+        "proc/view_output.rs",
+        "fn running_cpu(pid: u32)",
+        &[
+            "call_filter_active::admit_call(pid, &wire::RUNNING_CPU_LINUX_CALLS_V1, None)?;",
+            "crate::sched::arch::current_core_id()",
+        ],
+    );
+    in_order(
+        "proc/view_output.rs",
+        "pub(crate) fn syscall(",
+        &[
+            "crate::proc::is_reserved_pid(*pid)",
+            "wire::OP_SELECT_CPUS_V1 if a[2] | a[3] | a[4] | a[5] == 0 => select_cpus(pid, a[1])",
+            "wire::OP_RUNNING_CPU_V1 if a[1] | a[2] | a[3] | a[4] | a[5] == 0 => running_cpu(pid)",
+        ],
+    );
+    in_order(
+        "proc/clone_child.rs",
+        "pub(crate) fn inherit_resources(",
+        &[
+            "mask & EXECUTION_CLONE_RESOURCE_INHERIT_SCHED_CONFIG_V1 != 0",
+            "crate::sched::config::prepare_affinity_transfer(pid, child_pid).ok_or(-EBUSY)?.commit()",
+        ],
+    );
+    in_order(
+        "arch/aarch64/usermode/context.rs",
+        "pub(crate) fn retirement_safe_point_before_exception_return(",
+        &[
+            "before_linux_user_return(",
+            "selection_excludes_core(current, core)",
+            "|| !save_user_context(current, tf)",
+            "crate::sched::arch::wake_pid_with_outcome(current)",
+            "WakePublicationV1::Rejected(_)",
+            "park_core_with_saved_context(core); return;",
+        ],
+    );
+}
+
+/// Taking in orphans is a word of the caller's own group about itself: a
+/// filter may refuse it, a new group starts without it, and an ending group
+/// looks it up in its own domain only.
+#[test]
+fn a_group_asks_for_orphans_only_for_itself_and_passes_the_mark_to_no_clone() {
+    in_order(
+        "proc/view_output.rs",
+        "fn adoption(pid: u32",
+        &[
+            "wire::adoption_v1(request).ok_or(-abi::errno::EINVAL)?",
+            "admit_call(pid, &wire::ADOPTION_LINUX_CALLS_V1, None)?",
+            "TASKS.adoption(pid, request)",
+        ],
+    );
+    in_order(
+        "proc/task_resources.rs",
+        "pub(crate) fn clone_child(",
+        &["child.adopts = false;", "child.bind_child("],
+    );
+    in_order(
+        "proc/task_resources.rs",
+        "pub(crate) fn adopt_after_exit<",
+        &[
+            "if init == Some(pid)",
+            "child_completion::adopter(pid, parent, init, states.len()",
+            "group.pid_ns.domain_id() == domain",
+            "Some((group.proc_image.ppid, same, group.adopts))",
+            "child.proc_image.ppid = adopter",
+            "child_completion::adopt_children(pid, adopter)",
+        ],
+    );
+}
+
+#[test]
+fn one_opaque_record_follows_only_the_committed_successor_and_not_a_clone() {
+    in_order(
+        "proc/view_output.rs",
+        "fn image_record(",
+        &[
+            "wire::image_record_args_v1(op, address, length)",
+            "io_copy::capture_input(NR, address, length as usize)?",
+            "core::mem::replace(&mut state.proc_image.outgoing, next)",
+            "states.get(&pid).ok_or(-ESRCH)?.proc_image.arrived.clone()",
+            "if bytes.len() > length as usize",
+            "io_copy::write_current(NR, address, &bytes)?",
+            "Arc::ptr_eq(r, &bytes)",
+            "*record = None",
+        ],
+    );
+    in_order(
+        "proc/task_resources.rs",
+        "pub(crate) fn clone_child(",
+        &[
+            "child.proc_image.outgoing = None",
+            "child.proc_image.arrived = None",
+            "child.proc_image.tgid = child_group",
+        ],
+    );
+    in_order(
+        "proc/task_resources.rs",
+        "pub(crate) fn prepare_exchange<A>(",
+        &[
+            "let states = image_prepare_guard(&self.rows)?",
+            "admit(state)?",
+            "outgoing: None",
+            "arrived: state.proc_image.outgoing.clone()",
+            "next: Some((image, maps, attachment))",
+        ],
+    );
+    in_order(
+        "proc/task_resources.rs",
+        "pub(crate) fn commit_after_selector<T>(",
+        &[
+            "assert!(self.materialized)",
+            "self.next.take()",
+            "self.states.get_mut(&self.pid)",
+            "state.replace_proc_image(next_image)",
+        ],
+    );
+}
+
+#[test]
+fn allocation_bounds_are_checked_and_exchanged_under_the_callers_table_lock() {
+    in_order(
+        "proc/view_output.rs",
+        "pub(crate) fn syscall(",
+        &[
+            "wire::OP_DESCRIPTOR_BOUNDS_V1 if a[4] | a[5] == 0 =>",
+            "descriptor_bounds(pid, a[1], a[2], a[3])",
+            "_ => Err(-abi::errno::EINVAL)",
+        ],
+    );
+    in_order(
+        "proc/view_output.rs",
+        "fn descriptor_bounds(",
+        &[
+            "op == wire::BOUNDS_READ_V1 && current | maximum == 0",
+            "wire::descriptor_bounds_word_v1(current, maximum).is_none()",
+            "vfork_parent_of_v1(pid).is_some()",
+            "workspace_runtime::scope_is_stale(pid)",
+            "TASKS.with_self_effect(pid, None, |state|",
+            "directory_context::confined(state)",
+            "let mut table = state.fds.lock()",
+            "(Some(old), wire::BOUNDS_INIT_V1) => return result(old)",
+            "(None, _) => return Err(-abi::errno::ENOENT)",
+            "table.set_bounds(requested)?",
+            "result(previous)",
+        ],
+    );
+    in_order(
+        "proc/resident_descriptors.rs",
+        "pub(crate) fn copy_form(",
+        &[
+            "self.get(fd).ok_or(-abi::errno::EBADF)?",
+            "floor.is_some_and(|n| !self.allows_number(n))",
+            "return Err(-abi::errno::EINVAL)",
+            ".copy_lowest(fd, floor, mark)",
+            ".ok_or(-abi::errno::EMFILE)?",
+        ],
+    );
+    in_order(
+        "ipc/channel_io.rs",
+        "pub(crate) fn deliver<S: Clone, const FIRST: i32>(",
+        &[
+            "if objects.len() > room { answer.flags |= wire::RECV_DROPPED_V1",
+            "let requested = objects.len()",
+            "let table = publish(&mut self, objects)",
+            "if self.published.len() < requested { answer.flags |= wire::RECV_DROPPED_V1",
+            "self.report(&table, info, answer)",
+        ],
+    );
+}
+
+#[test]
+fn new_opens_keep_independent_state_but_aliases_use_the_captured_description() {
+    in_order(
+        "proc/resident_descriptors.rs",
+        "pub(crate) fn fresh(",
+        &[
+            "flags: flags & !abi::linux_descriptor::WRITABLE",
+            "shared: Arc::new(OpenState",
+            "AtomicU32::new(flags & abi::linux_descriptor::WRITABLE)",
+            "position: crate::storage::read_cursor::ReadCursor::new()",
+        ],
+    );
+    in_order(
+        "proc/descriptor_io.rs",
+        "pub(crate) fn apply(",
+        &[
+            "entry.word() & !form::MARK",
+            "entry.set_marked(mark)",
+            "entry.set_word(bits)",
+        ],
+    );
+    in_order(
+        "proc/descriptor_io.rs",
+        "pub(crate) fn transfer_captured<T: Tables>(",
+        &[
+            "fds.get(fd).cloned()",
+            "let append = entry.word() & abi::linux_descriptor::APPEND",
+            "shared_object_io::write(obj, &entry.shared.position",
+            "shared_object_io::read(obj, &entry.shared.position",
+        ],
+    );
+    in_order(
+        "ipc/resident_channel.rs",
+        "fn capture(",
+        &[
+            "table.lock().get(fd).cloned()",
+            "entry.word() & !(O_CLOEXEC",
+            "entry = FdEntry::fresh(FdKind::WorkspaceSync",
+            "subject.can_send(carrier, namespace, &entry)",
+        ],
+    );
+    in_order(
+        "ipc/resident_channel.rs",
+        "pub(crate) fn end_with_flags(",
+        &[
+            "table.get(fd)",
+            "FdKind::Channel { channel, end }",
+            "entry.word()",
+        ],
+    );
+    in_order(
+        "arch/aarch64/fido_device.rs",
+        "pub(crate) fn held(",
+        &["table.get(fd)?", "FdKind::FidoRaw", "entry.word()"],
+    );
+    in_order(
+        "arch/aarch64/fido_events.rs",
+        "fn open_events<S: Subjects>(",
+        &[
+            "flags & !wire::EVENTS_CLOEXEC_V1",
+            "S::with_fds(pid",
+            "fds.alloc(FdEntry::fresh(FdKind::Bell",
+        ],
+    );
+    in_order(
+        "cap/domain_objects.rs",
+        "fn install_domain_object(",
+        &[
+            "FdKind::UserMapping",
+            "self.fds.lock().alloc(FdEntry::fresh(kind, flags))",
+        ],
+    );
+    in_order(
+        "sched/wait_request.rs",
+        "fn bell_create(",
+        &[
+            "FdEntry::fresh(FdKind::Bell",
+            "entry(bell::End::First, O_RDONLY)",
+            "entry(bell::End::Second, O_WRONLY)",
+            "fds.install_pair(entries",
+        ],
+    );
+}
+
+#[test]
+fn implicit_number_floor_changes_only_for_a_live_private_table_and_resets_on_exec() {
+    in_order(
+        "proc/view_output.rs",
+        "pub(crate) fn syscall(",
+        &[
+            "wire::OP_DESCRIPTOR_FLOOR_V1 if a[2] | a[3] | a[4] | a[5] == 0 =>",
+            "descriptor_floor(pid, a[1])",
+            "_ => Err(-abi::errno::EINVAL)",
+        ],
+    );
+    in_order(
+        "proc/view_output.rs",
+        "fn descriptor_floor(",
+        &[
+            "vfork_parent_of_v1(pid).is_some()",
+            "workspace_runtime::scope_is_stale(pid)",
+            "TASKS.with_self_effect(pid, None, |state|",
+            "directory_context::confined(state)",
+            "Arc::strong_count(&state.fds) != 1",
+            "state.fds.lock().set_floor(bound)",
+        ],
+    );
+    in_order(
+        "proc/resident_descriptors.rs",
+        "pub(crate) fn commit(&mut self, fds:",
+        &[
+            "let mut table = fds.lock()",
+            "table.detach_prepared(",
+            "table.restore_floor()",
+        ],
     );
 }
 
@@ -94,6 +413,57 @@ fn namespace_objects_require_a_live_scope_and_judgments_follow_the_actual_operat
             "state.user_ns.attenuate(",
             "write_current(SELF_NR, record, &raw)?",
         ],
+    );
+}
+
+#[test]
+fn reopening_a_stream_retains_a_live_direction_and_allocates_fresh_status() {
+    in_order(
+        "proc/view_output.rs",
+        "fn reopen_stream(",
+        &[
+            "wire::reopen_stream_v1(number, word)",
+            "vfork_parent_of_v1(pid)",
+            "scope_is_stale(pid)",
+            "TASKS.with_self_effect(pid, None, |state|",
+            "directory_context::confined(state)",
+            "credential_custody::changed(pid)",
+            "let domain = state.pid_ns.domain_id();",
+            "state.fds.lock().reopen_stream(fd, request, domain)",
+        ],
+    );
+    in_order(
+        "proc/resident_descriptors.rs",
+        "pub(crate) fn reopen_stream(",
+        &[
+            "self.is_companion(fd)",
+            "self.get(fd).ok_or(-abi::errno::ENOENT)?",
+            "channel_end(entry).ok_or(refused)?",
+            "channel.byte_stream(end).ok_or(refused)?",
+            "channel.is_named(end)",
+            "channel.is_named(end.peer())",
+            "channel.reopened(end, domain, |receives, sends|",
+            "request.serves(entry.flags, receives, sends)",
+            "ok_or(-abi::errno::EACCES)?",
+            "channel: channel.clone(), end,",
+            "self.alloc(FdEntry::fresh(kind, request.word()))",
+        ],
+    );
+    // Only an unrestricted maker of a byte stream leaves its domain on it.
+    in_order(
+        "ipc/resident_channel.rs",
+        "fn maker_domain(",
+        &[
+            "credential_custody::changed(pid)",
+            "return None;",
+            "!directory_context::confined(state)",
+            "state.pid_ns.domain_id()",
+        ],
+    );
+    in_order(
+        "ipc/resident_channel.rs",
+        "pub(crate) fn create(",
+        &["if records == 0 { maker_domain(pid) } else { None }"],
     );
 }
 

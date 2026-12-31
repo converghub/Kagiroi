@@ -17,7 +17,7 @@ use super::super::{
 
 /// How a switch shows at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in super::super) struct Knob {
+pub(in super::super::super) struct Knob {
     /// Where the knob stands: 0.0 off, 1.0 on; past either end on a spring.
     pub at: f32,
     /// How far the pointer's touch has come, and how far the knob is held
@@ -30,7 +30,7 @@ pub(in super::super) struct Knob {
 }
 
 /// How large a switch's track is.
-pub(in super::super) fn track(th: &ShellThemeV1) -> (i32, i32) {
+pub(in super::super::super) fn track(th: &ShellThemeV1) -> (i32, i32) {
     (scaled(th, 34), scaled(th, 20))
 }
 
@@ -39,7 +39,7 @@ pub(in super::super) fn track(th: &ShellThemeV1) -> (i32, i32) {
 const TRAVEL_PX: f32 = 14.0;
 
 /// A switch's track in `r` and its knob as `knob` says, on `ground`.
-pub(in super::super) fn draw_switch(
+pub(in super::super::super) fn draw_switch(
     surface: &mut Surface<'_>,
     r: ShellRect,
     knob: Knob,
@@ -351,7 +351,7 @@ fn press(tried: &ShellPartsTryV1, control: u8, now_ms: u64) -> Option<ShellParts
     Some(tried.valued(to, now_ms).with_spring(spring))
 }
 
-pub(in super::super) const PART: PartV1 = PartV1 {
+pub(in super::super::super) const PART: PartV1 = PartV1 {
     id: "switch",
     group: ShellPartGroupV1::Base,
     name: "入・切のつまみ",

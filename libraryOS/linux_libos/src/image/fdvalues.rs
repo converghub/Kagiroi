@@ -1,5 +1,5 @@
-//! statfs, fstatfs and FIONBIO (stage M, small items; rules in
-//! `linux_libos::linux_values`).
+//! statfs, fstatfs, FIONBIO (stage M, small items) and posix_fadvise (rules
+//! in `linux_libos::linux_values`).
 //!
 //! statfs and fstatfs: a caller whose credentials were changed (the
 //! own-process facts, `ids.rs`) asks the Kernel first, whose permission table
@@ -18,12 +18,17 @@
 //! dispatch: a libOS object (an eventfd, a SEQPACKET end) changes its own
 //! mode, a Kernel descriptor follows F_SETFL's own rules. The flag is the
 //! caller's int (a fault is the caller's; a null one is EFAULT).
+//!
+//! posix_fadvise asks what the number is through this dispatch's own fstat,
+//! so an object of the libOS is no FIFO even where a pipe carries it.
 use linux_libos::linux_values as rules;
 
 use super::svc6;
 
 pub(super) const NR_STATFS: u64 = 43;
 pub(super) const NR_FSTATFS: u64 = 44;
+pub(super) const NR_FADVISE64: u64 = 223;
+const NR_FSTAT: u64 = 80;
 const NR_IOCTL: u64 = 29;
 const NR_OPENAT: u64 = 56;
 const NR_CLOSE: u64 = 57;
@@ -41,20 +46,37 @@ const EFAULT: i64 = 14;
 const ENOSYS: i64 = 38;
 /// The lowest address a flag may start at; below it is EFAULT.
 const FIRST_PAGE: u64 = 0x1000;
-/// Bytes of a `struct stat` (the name check's own output).
+/// Bytes of a `struct stat` (the name check's own output). `st_mode` is the
+/// 32-bit word at 16.
 const STAT_BYTES: usize = 128;
+const S_IFMT: u32 = 0o170000;
+const S_IFIFO: u32 = 0o010000;
 
 /// Whether the call is answered here (ioctl(fd, request, arg)).
 pub(super) fn owns(nr: u64, b: u64) -> bool {
-    nr == NR_STATFS || nr == NR_FSTATFS || (nr == NR_IOCTL && b == FIONBIO)
+    matches!(nr, NR_STATFS | NR_FSTATFS | NR_FADVISE64) || (nr == NR_IOCTL && b == FIONBIO)
 }
 
-pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, judged: bool) -> i64 {
-    if nr == NR_IOCTL {
-        fionbio(a, c, judged)
-    } else {
-        statfs(nr, a, b, judged)
+pub(super) fn call(nr: u64, a: u64, b: u64, c: u64, d: u64, judged: bool) -> i64 {
+    match nr {
+        NR_IOCTL => fionbio(a, c, judged),
+        NR_FADVISE64 => advise(a, c as i64, d as u32, judged),
+        _ => statfs(nr, a, b, judged),
     }
+}
+
+fn advise(fd: u64, len: i64, advice: u32, judged: bool) -> i64 {
+    // An O_PATH descriptor has a stat but no content to advise about.
+    if super::descriptor::path_only(fd) {
+        return -EBADF;
+    }
+    let mut st = [0u8; STAT_BYTES];
+    let ret = super::dispatch(NR_FSTAT, fd, (&raw mut st) as u64, 0, 0, 0, 0, judged);
+    if ret < 0 {
+        return ret;
+    }
+    let mode = u32::from_le_bytes([st[16], st[17], st[18], st[19]]);
+    rules::file_advice(mode & S_IFMT == S_IFIFO, len, advice)
 }
 
 /// The class of the caller's descriptor `fd` (`abi::proc_self`), or `None`
@@ -170,6 +192,9 @@ pub(super) fn flush(nr: u64, fd: u64, offset: u64, len: u64, flags: u64, judged:
         && ((offset as i64) < 0 || (len as i64) < 0 || flags & !SYNC_FILE_RANGE_FLAGS != 0)
     {
         return -EINVAL;
+    }
+    if super::descriptor::path_only(fd) {
+        return -EBADF;
     }
     let class = class_of(fd);
     if kernel_first(class) {

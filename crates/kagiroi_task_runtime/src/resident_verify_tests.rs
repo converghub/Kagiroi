@@ -1040,6 +1040,71 @@ fn validates_waiting_for_their_fix_count_toward_the_candidate_limit() {
     );
 }
 
+/// Contract 10: waiting for its start costs an accepted run none of its own
+/// time, and has an end; a validate's first start waits, like an execute's,
+/// for a generation it fits in, and records nothing until then.
+#[test]
+fn a_waiting_run_keeps_its_time_and_a_validate_waits_for_a_generation_it_fits_in() {
+    let world = world();
+    let store = &world.store;
+    let (id, who) = writer_task(store, "waiting-runs");
+    write(store, &id, &who, "w", write_input("src/lib.rs", "one\n")).unwrap();
+    let execute = accept_execute(store, &id, &who, "waiting-execute");
+    let validate = accept_validate(store, &id, &who, "waiting-validate");
+    let task = store.load(&id).unwrap();
+    for (operation, budget) in [
+        (&execute, 60_000),
+        (
+            &validate,
+            validate_budget_ms(VerificationProfileV1::RustCargoTest),
+        ),
+    ] {
+        assert_eq!(run_accepted_at_unix_ms(&task, operation), Some(NOW));
+        let after = |waited: u64| run_allowance(&task, operation, NOW + waited).unwrap();
+        assert_eq!(after(0), budget);
+        // Ten minutes and the whole hour the contract gives the wait.
+        for waited in [600_000, 3_600_000] {
+            assert_eq!(after(waited), budget, "the wait took its time");
+        }
+        assert_eq!(after(RUN_WAIT_MS + budget - 1_000), 1_000);
+        let ended = |waited: u64| {
+            let state = task.external.as_ref().unwrap();
+            let entry = state.operation(operation).unwrap();
+            let accepted = accepted_event(&task, entry).unwrap();
+            run::clock_hold(&task, state, entry, accepted, NOW + waited)
+        };
+        assert_eq!(ended(RUN_WAIT_MS + budget - 1), None);
+        assert_eq!(
+            ended(RUN_WAIT_MS + budget),
+            Some("deadline_passed_before_start")
+        );
+    }
+
+    // Its time fits this generation, the margin after it does not.
+    let budget = validate_budget_ms(VerificationProfileV1::RustCargoTest);
+    let short = RunnerConfig {
+        generation_ends_at_unix_ms: Some(now_unix_ms() + budget),
+        ..config()
+    };
+    let outcome = crate::runner::dispatch_resident_operation_with_stop(
+        store,
+        &id,
+        &validate,
+        &short,
+        &std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    assert!(
+        matches!(
+            outcome,
+            Ok(crate::runner::DispatchOutcome::NotStarted(
+                crate::runner::NotStarted::GenerationLifetime
+            ))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(store.load(&id).unwrap(), task, "nothing was recorded");
+}
+
 #[test]
 fn a_v4_task_needs_steps_for_one_verification_of_its_profile() {
     let mut short = v4_request("short-steps");
@@ -1048,3 +1113,7 @@ fn a_v4_task_needs_steps_for_one_verification_of_its_profile() {
     short.budget.max_steps = crate::runner::AGENT_STEPS;
     assert!(validate_request(&short).is_ok());
 }
+
+#[cfg(target_os = "macos")]
+#[path = "resident_boot_check_tests.rs"]
+mod boot_check;

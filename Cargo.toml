@@ -249,16 +249,16 @@ debug = 2
 [profile.dev.package.abi]
 opt-level = 2
 
-# The Linux libOS image runs inside the Linux calls it serves in every
-# execution; it is small, so keep it optimized in both development profiles.
+# Code, zero-filled state and call trampolines must fit the same 1 MiB
+# mapping as the release image. Optimize for size in development as well.
 [profile.dev.package.linux_libos]
-opt-level = 2
+opt-level = "s"
 debug-assertions = false
 overflow-checks = false
 debug = 0
 
 [profile.dev-fast.package.linux_libos]
-opt-level = 2
+opt-level = "s"
 debug-assertions = false
 overflow-checks = false
 debug = 0

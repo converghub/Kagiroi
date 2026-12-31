@@ -164,15 +164,14 @@ impl Reopen {
             }
         }
         let more = names.len().saturating_sub(3);
-        let named = names[..names.len() - more].join("、");
+        let told = &names[..names.len() - more];
+        let named = told.join("、");
+        let quoted: String = told.iter().map(|name| format!("「{name}」")).collect();
         let (text, names) = match (names.len(), more) {
             (0, _) => return None,
-            (_, 0) => (
-                format!("再起動の前に開いていた {named} を、もう一度開けます"),
-                named,
-            ),
+            (_, 0) => (format!("前回開いていた{quoted}を開き直せます"), named),
             _ => (
-                format!("再起動の前に開いていた {named} と、ほか {more} 個を、もう一度開けます"),
+                format!("前回開いていた{quoted}と、ほか {more} つを開き直せます"),
                 format!("{named} ほか {more}"),
             ),
         };
@@ -227,12 +226,14 @@ pub enum Seen {
     },
 }
 
-/// A line for a terminal, and whether it is worth a notice in the bar.
+/// A line for a terminal, and what a card tells of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Said {
     pub origin: Origin,
     pub text: String,
-    pub notice: bool,
+    /// The same in the words of whoever only opened it, when they have to
+    /// know.
+    pub card: Option<String>,
     /// How a program ended that can be opened again.
     pub end: Option<WindowEnd>,
 }
@@ -250,16 +251,16 @@ pub fn refusal_words(status: u32, reason: u32) -> &'static str {
     use abi::spawn::*;
     match (status, reason) {
         (SPAWN_RESP_STATUS_TIMEOUT, _) => "待っても返事がありませんでした",
-        (_, SPAWN_REASON_BAD_REQUEST) => "頼み方が正しくありません",
-        (_, SPAWN_REASON_BAD_IMAGE) => "このシステムが起動できるプログラムではありません",
-        (_, SPAWN_REASON_BAD_INTEGRITY) => "ファイルを読めないか、記録と違う中身です",
-        (_, SPAWN_REASON_POLICY_DENY) => "起動の決まりで許されていません",
-        (_, SPAWN_REASON_INTERNAL) => "システムがプロセスを作れませんでした",
+        (_, SPAWN_REASON_BAD_REQUEST) => "開き方の指定が正しくありません",
+        (_, SPAWN_REASON_BAD_IMAGE) => "ここで動く形のプログラムではありません",
+        (_, SPAWN_REASON_BAD_INTEGRITY) => "ファイルを読めないか、中身が記録と違います",
+        (_, SPAWN_REASON_POLICY_DENY) => "開くことが許されていないプログラムです",
+        (_, SPAWN_REASON_INTERNAL) => "システムがプログラムを用意できませんでした",
         (_, SPAWN_REASON_RESOURCE_EXHAUSTED) => {
             "動いているプログラムが多すぎます。どれかを閉じてからもう一度どうぞ"
         }
         (SPAWN_RESP_STATUS_DENIED, _) => "理由なしに断られました",
-        (SPAWN_RESP_STATUS_INVALID, _) => "頼み方が正しくありません",
+        (SPAWN_RESP_STATUS_INVALID, _) => "開き方の指定が正しくありません",
         _ => "理由の分からない失敗です",
     }
 }
@@ -395,6 +396,28 @@ impl Launches {
             .any(|launch| launch.again.is_some() && matches!(launch.phase, Phase::Running { .. }))
     }
 
+    /// The programs with a window that wait for their answer or run: the
+    /// launch, what it is called, the line that opens it again, and whether
+    /// it runs already.
+    pub fn opened(&self) -> Vec<(u64, String, String, bool)> {
+        self.kept
+            .iter()
+            .filter_map(|launch| {
+                let runs = match launch.phase {
+                    Phase::Waiting { .. } => false,
+                    Phase::Running { .. } => true,
+                    _ => return None,
+                };
+                Some((
+                    launch.trace_id,
+                    launch.label.clone(),
+                    launch.again.clone()?,
+                    runs,
+                ))
+            })
+            .collect()
+    }
+
     /// The lines that open those of `programs` whose windows are open, each
     /// once. What the person typed behind one is not in them: these go to
     /// the disk, and it may be what must not.
@@ -477,12 +500,12 @@ impl Launches {
         let Phase::Waiting { overdue } = &mut launch.phase else {
             return None;
         };
-        let (text, notice) = match seen {
+        let (text, card) = match seen {
             Seen::Overdue { .. } => {
                 if core::mem::replace(overdue, true) {
                     return None;
                 }
-                (format!("{} はまだ起動しています", launch.label), false)
+                (format!("{} はまだ起動しています", launch.label), None)
             }
             Seen::Response {
                 status: abi::spawn::SPAWN_RESP_STATUS_OK,
@@ -493,7 +516,7 @@ impl Launches {
                     pid,
                     next_poll_ms: now_ms.saturating_add(POLL_MS),
                 };
-                (format!("{} を始めました（pid {pid}）", launch.label), false)
+                (format!("{} を始めました（pid {pid}）", launch.label), None)
             }
             // A service can be ready without a process of its own.
             Seen::Response {
@@ -504,24 +527,21 @@ impl Launches {
                     pid: 0,
                     status: None,
                 };
-                (format!("{} は使えます", launch.label), false)
+                (format!("{} は使えます", launch.label), None)
             }
             Seen::Response { status, reason, .. } => {
                 launch.phase = Phase::Refused { status, reason };
+                let (label, why) = (&launch.label, refusal_words(status, reason));
                 (
-                    format!(
-                        "{} を起動できません: {}",
-                        launch.label,
-                        refusal_words(status, reason)
-                    ),
-                    true,
+                    format!("{label} を起動できません: {why}"),
+                    Some(format!("{label} を開けませんでした（{why}）")),
                 )
             }
         };
         (launch.voice == Voice::Lines).then_some(Said {
             origin: launch.origin,
             text,
-            notice,
+            card,
             end: None,
         })
     }
@@ -579,7 +599,10 @@ impl Launches {
                 let _ = said.push(Said {
                     origin: launch.origin,
                     text,
-                    notice: status.is_some_and(is_crash),
+                    card: status.filter(|status| is_crash(*status)).map(|status| {
+                        let why = fall_words(status, launch.last_words.as_deref());
+                        format!("{} が止まりました（{why}）", launch.label)
+                    }),
                     end: status
                         .filter(|_| launch.again.is_some())
                         .map(|status| WindowEnd {

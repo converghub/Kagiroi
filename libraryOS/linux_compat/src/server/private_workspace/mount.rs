@@ -788,13 +788,72 @@ impl WorkspaceMount {
     /// The access mode an open description `token` was opened with (stage
     /// 5b-2: the rights an adopted reference gets).
     pub(crate) fn access_mode(&self, token: u64) -> Result<u32, isize> {
-        Ok(self.descriptions[self.index(token)?].flags & O_ACCMODE)
+        Ok(self.descriptions[self.index(token)?].flags & (O_ACCMODE | O_PATH))
     }
     fn index(&self, token: u64) -> Result<usize, isize> {
         self.descriptions
             .iter()
             .position(|v| v.token == token)
             .ok_or(-EBADF)
+    }
+
+    fn reserve_description(&mut self) -> Result<(u64, u64), isize> {
+        if self.descriptions.len() >= self.max_open {
+            return Err(-EMFILE);
+        }
+        let token = self.next;
+        let next = token
+            .checked_add(1)
+            .filter(|n| *n < abi::linux_workspace::FIFO_DESCRIPTION)
+            .ok_or(-ENOSPC)?;
+        self.descriptions.try_reserve(1).map_err(|_| -ENOMEM)?;
+        Ok((token, next))
+    }
+
+    /// Open the same file object with its own position, including after
+    /// unlink or rename. A fresh name lookup could select a different object.
+    pub(in crate::server) fn reopen_reader(
+        &mut self,
+        base: u64,
+        flags: u32,
+    ) -> Result<(u64, u64), isize> {
+        // A write-only restriction cannot prohibit an independent read.
+        // An unlinked handle alone cannot prove which path is still visible.
+        use abi::withheld::{HOME_WRITE, SYSTEM_WRITE, TMP_WRITE, WORK_WRITE};
+        let writes = HOME_WRITE | SYSTEM_WRITE | TMP_WRITE | WORK_WRITE;
+        if !self.files || self.overlay.withheld & !writes != 0 {
+            return Err(-EACCES);
+        }
+        if flags & !(O_LARGEFILE | O_CLOEXEC) != 0 {
+            return Err(-EINVAL);
+        }
+        let held = &self.descriptions[self.index(base)?];
+        if held.copying_lower || !matches!(held.flags & (O_ACCMODE | O_PATH), 0 | 2) {
+            return Err(-EBADF);
+        }
+        if held.object.0.special != SpecialFile::Regular
+            || !matches!(held.object.0.object, Object::File { .. })
+        {
+            return Err(-ENOENT);
+        }
+        if held.object.0.mode.load(Ordering::Relaxed) & 0o400 == 0 {
+            return Err(-EACCES);
+        }
+        let object = held.object.clone();
+        let inode = object.0.number;
+        let at = held.at.clone();
+        let (token, next) = self.reserve_description()?;
+        self.descriptions.push(Description {
+            token,
+            object,
+            flags,
+            position: 0,
+            lower: None,
+            copying_lower: false,
+            at,
+        });
+        self.next = next;
+        Ok((token, inode))
     }
 
     fn open(
@@ -805,6 +864,7 @@ impl WorkspaceMount {
         mode: u32,
         freeze: bool,
     ) -> Result<i64, isize> {
+        let path_only = crate::server::custody::path_open(flags)?;
         let allowed = O_ACCMODE
             | O_CREAT
             | O_EXCL
@@ -816,31 +876,22 @@ impl WorkspaceMount {
             | O_NOFOLLOW
             | O_LARGEFILE
             | O_NONBLOCK
-            | if self.files && path.is_empty() {
-                O_PATH
-            } else {
-                0
-            };
+            | O_PATH;
         let access = flags & O_ACCMODE;
         if flags & !allowed != 0 || access == 3 || (flags & O_TRUNC != 0 && access == 0) {
             return Err(-EINVAL);
         }
-        if self.descriptions.len() >= self.max_open {
-            return Err(-EMFILE);
-        }
-        let token = self.next;
-        let next = token
-            .checked_add(1)
-            .filter(|n| *n < abi::linux_workspace::FIFO_DESCRIPTION)
-            .ok_or(-ENOSPC)?;
-        self.descriptions.try_reserve(1).map_err(|_| -ENOMEM)?;
+        let (token, next) = self.reserve_description()?;
         if path.is_empty() {
             // A handle to the directory itself (the mount root when `base` is
             // zero). The libOS opens the overlay root this way so a getdents
             // merges the upper layer's entries with the lower one's; without
-            // it the root lists only the boot archive. Read-only directory
-            // only: creation and truncation need a name.
-            if flags & O_DIRECTORY == 0 || access != 0 || flags & (O_CREAT | O_TRUNC) != 0 {
+            // it the root lists only the boot archive. A path handle also
+            // identifies this directory without requiring O_DIRECTORY.
+            if (!path_only && flags & O_DIRECTORY == 0)
+                || access != 0
+                || flags & (O_CREAT | O_TRUNC) != 0
+            {
                 return Err(-EINVAL);
             }
             let object = if base == 0 {
@@ -868,6 +919,7 @@ impl WorkspaceMount {
         let mut made = false;
         let mut object = match self.component(&directory, &leaf) {
             Ok(_) if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL => return Err(-EEXIST),
+            Ok(file) if path_only => file,
             Ok(file) if matches!(file.0.special, SpecialFile::Symlink(_)) => return Err(-ELOOP),
             Ok(file) => {
                 if matches!(file.0.special, SpecialFile::Regular | SpecialFile::Opaque) {
@@ -915,10 +967,10 @@ impl WorkspaceMount {
         if flags & O_DIRECTORY != 0 {
             self.fs.directory(&object)?;
         }
-        if object.0.special == SpecialFile::Socket {
+        if !path_only && object.0.special == SpecialFile::Socket {
             return Err(-ENXIO);
         }
-        let token = if object.0.special == SpecialFile::Fifo {
+        let token = if !path_only && object.0.special == SpecialFile::Fifo {
             let rights = [4, 2, 6][access as usize];
             if (object.0.mode.load(Ordering::Relaxed) >> 6) & rights != rights {
                 return Err(-EACCES);
@@ -972,7 +1024,7 @@ impl WorkspaceMount {
             return Err(-EXDEV);
         }
         let desc = &self.descriptions[self.index(header.handle)?];
-        if desc.flags & O_ACCMODE == 1 {
+        if desc.flags & O_PATH != 0 || desc.flags & O_ACCMODE == 1 {
             return Err(-EBADF);
         }
         let offset = usize::try_from(header.offset).map_err(|_| -EINVAL)?;
@@ -992,6 +1044,12 @@ impl WorkspaceMount {
         }
         if out.len() != h.output_limit as usize {
             return Err(-EINVAL);
+        }
+        if h.handle != 0
+            && self.descriptions[self.index(h.handle)?].flags & O_PATH != 0
+            && let Some(result) = crate::server::custody::path_operation(&request)
+        {
+            return result;
         }
         *may_repeat = self.repeat_queries
             && request.operation != Op::Sync
@@ -1213,7 +1271,11 @@ impl WorkspaceMount {
             Op::SyncMapped => {
                 for token in request.input.chunks_exact(8) {
                     let handle = u64::from_le_bytes(token.try_into().map_err(|_| -EINVAL)?);
-                    let object = &self.descriptions[self.index(handle)?].object;
+                    let description = &self.descriptions[self.index(handle)?];
+                    if description.flags & O_PATH != 0 {
+                        return Err(-EBADF);
+                    }
+                    let object = &description.object;
                     self.fs
                         .change(object, |_, _, data| data.sync_shared_pages())?;
                 }
@@ -1456,10 +1518,15 @@ impl WorkspaceMount {
                 self.tell_at(IN_MODIFY, &file, at.as_ref());
                 Ok(0)
             }
-            Op::ReadlinkAt => {
-                let (directory, name) = self.walk(h.directory, request.first, false)?;
-                self.admit_asking(&directory, &name)?;
-                let link = self.component(&directory, &name)?;
+            Op::Readlink | Op::ReadlinkAt => {
+                let link = if request.operation == Op::Readlink {
+                    // An empty name selects the retained link, even after unlink.
+                    self.descriptions[self.index(h.handle)?].object.clone()
+                } else {
+                    let (directory, name) = self.walk(h.directory, request.first, false)?;
+                    self.admit_asking(&directory, &name)?;
+                    self.component(&directory, &name)?
+                };
                 let SpecialFile::Symlink(target) = &link.0.special else {
                     return Err(-EINVAL);
                 };
@@ -1617,9 +1684,6 @@ impl WorkspaceMount {
             Op::List => {
                 let i = self.index(h.handle)?;
                 let desc = &self.descriptions[i];
-                if desc.flags & O_PATH != 0 {
-                    return Err(-EBADF);
-                }
                 self.fs.directory(&desc.object)?;
                 let start = desc.position;
                 let mut used = 0;
@@ -1721,7 +1785,7 @@ impl WorkspaceMount {
                 self.open(h.directory, request.first, 0, 0, true)
             }
             // The Kernel sends these only for a read-only route.
-            Op::Statfs | Op::Readlink | Op::AccessDescription => Err(-abi::errno::EOPNOTSUPP),
+            Op::Statfs | Op::AccessDescription => Err(-abi::errno::EOPNOTSUPP),
         }
     }
 }
@@ -1764,6 +1828,121 @@ mod tests {
         };
         let data = [names.0, names.1, input].concat();
         fs.dispatch(header.parse(&data).ok_or(-EINVAL)?, out)
+    }
+
+    #[test]
+    fn path_handles_keep_the_root_flags_and_the_original_link() {
+        let identity = WorkspaceIdentity {
+            root_pid: 4103,
+            fs_namespace: 17,
+            generation: 31,
+        };
+        let mut fs = WorkspaceMount::files(identity, 32, 1 << 14, 8).unwrap();
+        // The names ring represents the overlay root by its empty suffix.
+        assert_eq!(fs.open(0, b"", 0, 0, false), Err(-EINVAL));
+        for flags in [O_PATH, O_PATH | O_DIRECTORY] {
+            let root = fs.open(0, b"", flags, 0, false).unwrap() as u64;
+            assert_eq!(fs.descriptions[fs.index(root).unwrap()].flags, flags);
+        }
+        let link = b"tmp/link".as_slice();
+        let empty = (b"".as_slice(), b"".as_slice());
+        fs.overlay_facts(ring::FILES_MODE_NEW_V1);
+        call(&mut fs, Op::SymlinkAt, 0, (link, b"left"), b"", &mut [], 0).unwrap();
+        fs.overlay_facts(0);
+        let held = fs.open(0, link, O_PATH | O_NOFOLLOW, 0, false).unwrap() as u64;
+        call(&mut fs, Op::Unlink, 0, (link, b""), b"", &mut [], 0).unwrap();
+        fs.overlay_facts(ring::FILES_MODE_NEW_V1);
+        call(&mut fs, Op::SymlinkAt, 0, (link, b"right"), b"", &mut [], 0).unwrap();
+        fs.overlay_facts(0);
+        let mut out = [b'?'; 6];
+        assert_eq!(
+            call(&mut fs, Op::Readlink, held, empty, b"", &mut out[..2], 0),
+            Ok(2)
+        );
+        assert_eq!(&out, b"le????");
+        assert_eq!(
+            call(&mut fs, Op::Readlink, held, empty, b"", &mut out, 0),
+            Ok(4)
+        );
+        assert_eq!(&out, b"left??");
+        assert_eq!(
+            call(&mut fs, Op::ReadlinkAt, 0, (link, b""), b"", &mut out, 0),
+            Ok(5)
+        );
+        assert_eq!(&out, b"right?");
+    }
+
+    #[test]
+    fn path_descriptions_identify_the_inode_without_opening_its_data() {
+        let identity = WorkspaceIdentity {
+            root_pid: 4103,
+            fs_namespace: 17,
+            generation: 31,
+        };
+        let mut fs = WorkspaceMount::files(identity, 32, 1 << 14, 8).unwrap();
+        let name = (b"note".as_slice(), b"".as_slice());
+        let empty = (b"".as_slice(), b"".as_slice());
+        // The caller has checked the lower layer before creating this name.
+        fs.overlay_facts(ring::FILES_MODE_NEW_V1);
+        let writer = call(&mut fs, Op::Open, 0, name, b"", &mut [], O_CREAT | 2).unwrap() as u64;
+        fs.overlay_facts(0);
+        assert_eq!(
+            call(&mut fs, Op::Write, writer, empty, b"abc", &mut [], 0),
+            Ok(3)
+        );
+        for extra in [O_TRUNC, O_CREAT, O_APPEND, 1, 2] {
+            assert_eq!(
+                call(&mut fs, Op::Open, 0, name, b"", &mut [], O_PATH | extra),
+                Err(-EINVAL)
+            );
+        }
+        let path =
+            call(&mut fs, Op::Open, 0, name, b"", &mut [], O_PATH | O_CLOEXEC).unwrap() as u64;
+        assert_eq!(fs.access_mode(path), Ok(O_PATH));
+        let mut guard = [0xa5; 8];
+        for op in [
+            Op::Read,
+            Op::List,
+            Op::MapReadSnapshot,
+            Op::RecordLockOrigin,
+        ] {
+            assert_eq!(
+                call(&mut fs, op, path, empty, b"", &mut guard, 0),
+                Err(-EBADF),
+                "{op:?}"
+            );
+            assert_eq!(guard, [0xa5; 8]);
+        }
+        for op in [Op::Seek, Op::Sync, Op::Truncate, Op::Chmod] {
+            assert_eq!(
+                call(&mut fs, op, path, empty, b"", &mut [], 0),
+                Err(-EBADF),
+                "{op:?}"
+            );
+        }
+        let mut stat = [0; 128];
+        assert_eq!(
+            call(&mut fs, Op::Stat, path, empty, b"", &mut stat, 0),
+            Ok(128)
+        );
+        assert_eq!(&stat[48..56], &3u64.to_le_bytes());
+        assert_eq!(
+            call(
+                &mut fs,
+                Op::Sync,
+                path,
+                empty,
+                b"",
+                &mut [],
+                abi::linux_workspace::SYNC_ON_CLOSE
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            call(&mut fs, Op::Close, path, empty, b"", &mut [], 0),
+            Ok(0)
+        );
+        assert_eq!(fs.access_mode(path), Err(-EBADF));
     }
 
     #[test]

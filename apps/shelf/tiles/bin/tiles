@@ -8,7 +8,6 @@ from kagi_gtk import *
 from slide import SIZE, moved, start, stuck, with_new
 
 NAME = "tiles.json"
-GROUND, PLACE = "#1d1f28", "#282a36"
 COLORS = ("#3a4256", "#3f5a86", "#3f78b8", "#3496b8", "#2fa88a", "#5fb04e", "#c0a22c", "#e08a2f", "#e0603f",
           "#d9468a", "#a85be0")
 
@@ -18,21 +17,21 @@ def build(window):
     score = label(css="soft")
 
     def draw(pen, w, h):
-        side = min(w, h) - 8
-        left, top, gap = (w - side) / 2, (h - side) / 2, side * 0.024
-        cell = (side - gap * (SIZE + 1)) / SIZE
-        pen.tile(left, top, side, side, 14, GROUND)
+        side = min(w, h)
+        left, top, gap = (w - side) / 2, (h - side) / 2, 10
+        cell = (side - gap * (SIZE - 1)) / SIZE
         for at, value in enumerate(game["board"]):
-            x = left + gap + at % SIZE * (cell + gap)
-            y = top + gap + at // SIZE * (cell + gap)
+            x = left + at % SIZE * (cell + gap)
+            y = top + at // SIZE * (cell + gap)
             if not value:
-                pen.tile(x, y, cell, cell, 9, PLACE)
+                pen.tile(x, y, cell, cell, 12, "#ffffff", 0.05)
                 continue
-            pen.tile(x, y, cell, cell, 9, COLORS[min(value.bit_length() - 2, len(COLORS) - 1)])
+            color = COLORS[min(value.bit_length() - 2, len(COLORS) - 1)]
+            pen.tile(x, y, cell, cell, 12, color)
             size = cell * (0.42 if value < 100 else 0.34 if value < 1000 else 0.27)
             pen.text(x + cell / 2, y + cell / 2, str(value), size, "#ffffff", True)
         if stuck(game["board"]):
-            pen.tile(left, top, side, side, 14, "#14151a", 0.78)
+            pen.tile(left, top, side, side, 12, "#0f1014", 0.78)
             pen.text(w / 2, h / 2, "動かせません", side * 0.09, "#ffffff", True)
 
     area = drawing(draw, 360, 360)
@@ -76,4 +75,4 @@ def build(window):
     return box(area, css="pad", grow=True), box(score, button("はじめから", again), down=False, gap=12)
 
 
-show("tiles", "2048", build, 460, 540)
+show("tiles", "2048", build, 460, 490, tone="#5882e8")

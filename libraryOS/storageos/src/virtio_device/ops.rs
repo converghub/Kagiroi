@@ -881,6 +881,27 @@ impl StorageInitAttemptV1 {
     }
 }
 
+fn storage_queue_layouts(
+    owned_ram: bool,
+    build_volume: bool,
+    bound: bool,
+    home_record: &[Capability],
+) -> (StorageQueueLayoutV1, Option<StorageQueueLayoutV1>) {
+    use StorageQueueLayoutV1::*;
+    if owned_ram && build_volume {
+        (BulkBuildVolume, Some(BuildVolume))
+    } else if owned_ram
+        && bound
+        && abi::storage::store_pages::split_home_record(home_record)
+            .1
+            .is_some()
+    {
+        (PackageStore, Some(Standard))
+    } else {
+        (Standard, None)
+    }
+}
+
 impl VirtioRuntime {
     fn queue_owner(&self) -> Result<&StorageDeviceQueueOwnerV1> {
         self.queue_owner.as_ref().ok_or(Error::PermissionDenied)
@@ -985,29 +1006,28 @@ impl VirtioRuntime {
             let acquire = |layout: StorageQueueLayoutV1| unsafe {
                 lease_boot_dma_role(boot_info, layout.role())
             };
-            let (layout, dma_lease) = if cfg!(feature = "self-host-image-volume")
-                && boot_info.has_abi_feature(abi::version::EXO_ABI_FEATURE_ALLOC_UNMAPPED_RAM_V1)
-            {
-                let wide = StorageQueueLayoutV1::BulkBuildVolume;
-                match acquire(wide) {
-                    Ok(lease) => (wide, lease),
-                    // A previous initialisation may already own the smaller layout.
-                    // The second acquisition requires that exact arena and role.
-                    Err(
-                        libos_common::dma::DmaArenaError::QueueCapacityUnavailable
-                        | libos_common::dma::DmaArenaError::StaleProvenance,
-                    ) => {
-                        let small = StorageQueueLayoutV1::BuildVolume;
-                        (small, acquire(small).map_err(|_| Error::PermissionDenied)?)
-                    }
-                    Err(_) => return Err(Error::PermissionDenied),
+            #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+            let record = unsafe { boot_info.home_page_caps() };
+            #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
+            let record = &[];
+            let (preferred, fallback) = storage_queue_layouts(
+                boot_info.has_abi_feature(abi::version::EXO_ABI_FEATURE_ALLOC_UNMAPPED_RAM_V1),
+                cfg!(feature = "self-host-image-volume"),
+                ctx.bound.is_some(),
+                record,
+            );
+            let (layout, dma_lease) = match acquire(preferred) {
+                Ok(lease) => (preferred, lease),
+                // A previous initialisation may already own the smaller layout.
+                // The second acquisition requires that exact arena and role.
+                Err(
+                    libos_common::dma::DmaArenaError::QueueCapacityUnavailable
+                    | libos_common::dma::DmaArenaError::StaleProvenance,
+                ) => {
+                    let small = fallback.ok_or(Error::PermissionDenied)?;
+                    (small, acquire(small).map_err(|_| Error::PermissionDenied)?)
                 }
-            } else {
-                let normal = StorageQueueLayoutV1::Standard;
-                (
-                    normal,
-                    acquire(normal).map_err(|_| Error::PermissionDenied)?,
-                )
+                Err(_) => return Err(Error::PermissionDenied),
             };
             let dma_lease = if let Some(bound) = ctx.bound {
                 dma_lease.with_iommu_binding(bound.entry().binding)?
@@ -1246,7 +1266,7 @@ impl VirtioRuntime {
         let total_bytes = (block_count as usize)
             .checked_mul(VIRTIO_BLK_SECTOR_SIZE)
             .ok_or(Error::InvalidArgument)?;
-        if !source.fits(total_bytes) || total_bytes > self.queue()?.scratch_len {
+        if !source.fits(total_bytes) || block_count > self.queue()?.max_read_blocks() {
             return Err(Error::InvalidArgument);
         }
         if total_bytes > u32::MAX as usize {
@@ -2394,8 +2414,38 @@ mod contract_tests {
     use super::*;
 
     #[test]
+    fn package_queue_selection_requires_owned_ram_bound_endpoint_and_complete_store_record() {
+        use StorageQueueLayoutV1::*;
+        let count = abi::storage::store_pages::HOME_RECORD_PAGES;
+        let caps = vec![Capability::default(); count + 1];
+        let record = &caps[..count];
+        assert_eq!(
+            storage_queue_layouts(true, false, true, record),
+            (PackageStore, Some(Standard))
+        );
+        assert_eq!(
+            storage_queue_layouts(true, true, true, record),
+            (BulkBuildVolume, Some(BuildVolume))
+        );
+        assert_eq!(
+            storage_queue_layouts(true, true, false, &[]),
+            (BulkBuildVolume, Some(BuildVolume))
+        );
+        for candidate in [
+            storage_queue_layouts(false, true, true, record),
+            storage_queue_layouts(false, false, true, record),
+            storage_queue_layouts(true, false, false, record),
+            storage_queue_layouts(true, false, true, &[]),
+            storage_queue_layouts(true, false, true, &caps[..count - 1]),
+            storage_queue_layouts(true, false, true, &caps),
+        ] {
+            assert_eq!(candidate, (Standard, None));
+        }
+    }
+
+    #[test]
     fn cache_runs_cover_the_same_pages_and_stop_on_failure() {
-        for data_len in [20, 512, 3584, 4096, 65536] {
+        for data_len in [20, 512, 3584, 4096, 65536, 262144, 541 * 512] {
             let ranges = [(0, 16), (512, data_len), (512 + data_len, 1)];
             let mut expected = Vec::new();
             for &(start, len) in &ranges {
