@@ -80,6 +80,8 @@ virglrenderer と ANGLE の本文は、パッチを当てるコミットにあ�
 | [Browser86](https://github.com/SamG-Coder/Browser86)、[QuickJS](https://bellard.org/quickjs/)、[stb_truetype](https://github.com/nothings/stb)、[DOS フォント](https://github.com/hurss/fonts) | [Windows 互換ランナー](scripts/kagiroi_windows_guest.py) | MIT。stb_truetype は MIT とパブリックドメインから MIT を選んでいます。告知はアプリの束に入れます。 |
 | [MD4C](https://github.com/mity/md4c) 0.6.0 | [Windows 用コマンドの例](scripts/kagiroi_windows_web_tool.py) | MIT |
 | Jw_cad 10.03.8 | [取得処理](apps/jwcad/prepare.py) | 独自の利用条件。配布元、利用条件へのリンク、ハッシュは [source.json](apps/jwcad/source.json) にあります。[展開処理](apps/jwcad/inno.py)は Inno 形式と x86 フィルターについて russellbanks/inno v0.7.6（[MIT](apps/jwcad/licenses/inno-MIT)）を参照しています。 |
+| [Assemblium](https://github.com/abedelez/assemblium) 0.10.1 | [保存済みの HTML を読む棚のアプリ](scripts/kagiroi_assemblium.py) | MIT。告知はアプリの束に入れます。 |
+| [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) と [Qwen2.5-Coder-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct) の重み | [OS の中で2つの言語モデルを動かす実験](tools/kagiroi_resident_client/lab_pack.py) | どちらも Apache-2.0。使う人が用意します。 |
 | Debian bookworm のパッケージ | [互換ルートファイルシステム](scripts/build_compat_rootfs.py)、[ブラウザの追加](scripts/kagiroi_debian_browser.py) | パッケージごとの `copyright` に従います。 |
 | Google Chrome と Chromium | [Linux 版](scripts/kagiroi_debian_browser.py)、[Windows 版](scripts/kagiroi_windows_chrome.py) | Google Chrome は独自の利用条件です。使う人が Google の条件に同意して取得します。 |
 | [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) 0.3.319 と環境別のパッケージ | [Claude の補助プロセス](crates/kagiroi_task_runtime/claude_sidecar/package-lock.json) | オープンソースではありません。使う人が Anthropic の利用条件に同意して取得します。 |

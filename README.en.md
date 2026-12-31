@@ -4,11 +4,13 @@
 
 Kagiroi is an experimental operating system written in Rust. The goal is a kernel that only protects and isolates resources, while services and libraries outside the kernel decide how the screen, files, networking and Linux applications work. This kind of design is called an exokernel.
 
-Kagiroi has not reached that goal. Today the kernel is about 320,000 lines long, tests and comments included, and still contains a USB input driver, signals, futexes, process creation and exit, namespaces and a default scheduling policy, among other things. [A table in the architecture document](docs/architecture/as-is/architecture.md#a162-いまカーネルにあるもの) (Japanese) lists what is there and which parts are to move out.
+Kagiroi has not reached that goal. Today the kernel is about 330,000 lines long, tests and comments included, and still contains a USB input driver, signals, futexes, process creation and exit, namespaces and a default scheduling policy, among other things. [A table in the architecture document](docs/architecture/as-is/architecture.md#a162-いまカーネルにあるもの) (Japanese) lists what is there and which parts are to move out.
 
 The desktop is called Dawn. It has nothing to do with Dawn, the WebGPU implementation.
 
-![The Kagiroi desktop: commands in a terminal on the left, a calendar application on the right, launch items and the window list at the far right](docs/images/dawn-desktop.png)
+![The Kagiroi desktop: a Files window with folders, photos and documents over a home screen with a clock and the sun setting over the sea, drawn in points of light, and a dock for opening applications below](docs/images/dawn-desktop.png)
+
+The desktop opens on a home screen whose sky and sea change with the time of day. Open applications from the dock at the bottom, or start typing to search applications, files and settings.
 
 Press `F4` on the desktop to see running services as a 3D city. This screenshot shows the Corridor of Memories (press `2`), rendered with GPU acceleration in QEMU.
 
@@ -23,6 +25,7 @@ Checked in December 2026 by booting the Arm64 build in QEMU, a program that runs
 - Booting to the desktop
 - Replacing a small test program with a new version while the OS keeps running, then switching back
 - Saving a file and reading it back after a reboot
+- Copying, moving and searching the files under `/home` in the Files window, and putting back what was thrown away
 - Using QEMU's snapshots to put the virtual machine back to the moment before it boots, with the kernel loaded, and booting the OS again from there
 
 Without booting the OS, you can try packaging and restoring a file, and a small demo that runs in the browser. On an Apple Silicon Mac, the desktop was also built as a [version that runs in the browser](web/dawn-wasm/README.md) (Japanese), and its display, input and saved notes were checked. Linux applications and updating parts of the OS without a reboot are still in progress.
@@ -134,7 +137,7 @@ python3 dev.py desktop
 
 The first command downloads about 0.1 GB of Debian packages and builds a boot archive of about 0.3 GB. The second builds the OS and starts it in a QEMU window. The first time, the window opens after about 4.5 minutes on an M4 Max, and `out/` grows to about 17 GB. The virtual machine uses about 2 GB of the Mac's memory. Files you save are kept in `out/desktop/disk.img`.
 
-The clock starts in UTC. To change it, type for example `shell clock +01:00` in the terminal of the desktop, then `shell save` to keep it.
+The first time it starts, a short guide asks where you are, which keyboard you have and how the desktop should look. The clock shows the time of the place you choose. You can change all of this later in Settings (設定) in the dock.
 
 The desktop closes by itself 4 hours after you start the command, build time included. To use it longer, give the time in seconds, for example `python3 dev.py desktop --timeout-secs 28800`.
 
