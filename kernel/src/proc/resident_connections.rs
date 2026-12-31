@@ -41,6 +41,13 @@ pub(crate) struct Subject {
     withheld: u32,
 }
 
+impl Subject {
+    /// Whether this is `then` after it gave up more, or as much.
+    fn narrows(&self, then: &Self) -> bool {
+        self.creds == then.creds && then.withheld & !self.withheld == 0
+    }
+}
+
 pub(crate) type Caller = Stamp<Subject>;
 
 static TABLE: Mutex<Table<Subject, Pages>> = Mutex::new(Table::within(1, FILES_FIRST_ID));
@@ -407,6 +414,7 @@ pub(crate) fn open_own(
     connection_runtime::open_prepared(
         table(kind),
         caller,
+        |then, now| now.narrows(then),
         allocate(caller.server, scope, kind, &maps)?,
         |server, address| unmap_server_window(server, address, &maps),
     )

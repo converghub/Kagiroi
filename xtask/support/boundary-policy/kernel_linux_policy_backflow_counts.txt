@@ -1493,7 +1493,7 @@ source_edge|kernel/src/proc/arch/aarch64.rs|path|kernel/src/proc/resident_owner_
 # used in a new place. usermode/context.rs gains the frame a leader takes over: its backflow digest moves, its caller
 # count stays zero.
 # Rollback anchor 9209fb5f9.
-expanded_source_set|exact_raw_v2|31c21e7e4d400473a3cc8ca2dfdcc73803d8994fa4ed228d7e9128e00b36156e
+expanded_source_set|exact_raw_v2|a0aa6d167fcce1b1b30f58e35b8eaf6945b2252c2a504380f11d0531ad9175ce
 # S2a final formatting: raw digest only.
 generated_input|gen/kernel_spec_hash.rs|crate_root|709fe25167535e4903e79be0a8fce56ec924985584c5edd3633424accae11c76
 generated_input|gen/kernel_resource_quotas.rs|resource_quotas|8756e884d23f81f3e3cc130b05e8be50a7aba3eade201207d141546e60febbed

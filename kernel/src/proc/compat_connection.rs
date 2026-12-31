@@ -251,6 +251,27 @@ impl<C: Copy + PartialEq, P> Table<C, P> {
         }
     }
 
+    /// As `own`, for a caller that opens a connection when its group has none.
+    /// One that differs from the caller in nothing but what the group gave up
+    /// since (`narrowed`: then, now) is `None` too, and `open` ends it.
+    pub fn own_since(
+        &self,
+        caller: &Stamp<C>,
+        narrowed: impl Fn(&C, &C) -> bool,
+    ) -> Result<Option<u64>, isize> {
+        let gave_up = self.entries.iter().any(|entry| {
+            let now = Stamp {
+                creds: caller.creds,
+                ..entry.stamp
+            };
+            entry.live
+                && now == *caller
+                && entry.stamp != *caller
+                && narrowed(&entry.stamp.creds, &caller.creds)
+        });
+        if gave_up { Ok(None) } else { self.own(caller) }
+    }
+
     pub fn image_build_window(&self, leader: u32) -> Option<&Entry<C, P>> {
         self.entries.iter().find(|entry| {
             entry.live && entry.stamp.leader == leader && entry.stamp.image_build_origin.is_some()

@@ -591,6 +591,61 @@ fn a_workspace_grant_activates_only_the_exact_full_pid_namespace_and_generation(
     assert!(ever_attached());
 }
 
+/// 12-31: a program that gave up rights and went on in the same image got no
+/// connection any more, so its names were looked up in the boot image: `/home`
+/// was there and empty.
+#[test]
+fn a_group_that_gives_up_rights_goes_on_with_another_connection() {
+    // The credentials of these stamps stand for what their group gave up.
+    let gave_up = |then: &u32, now: &u32| then & !now == 0;
+    let mut table = Table::new();
+    let all = Stamp {
+        creds: 0,
+        ..stamp(4201)
+    };
+    let less = Stamp { creds: 0b10, ..all };
+    let first = table.open(all, pages(1)).unwrap();
+    assert_eq!(table.own_since(&all, gave_up), Ok(Some(first.id)));
+    // The first answers it no more, and it may open the next.
+    assert_eq!(table.admit(first.id, &less).err(), Some(-ESTALE));
+    assert_eq!(table.own(&less), Err(-ESTALE));
+    assert_eq!(table.own_since(&less, gave_up), Ok(None));
+    let second = table.open(less, pages(2)).unwrap();
+    assert!(second.created && second.id != first.id);
+    assert_eq!(table.own_since(&less, gave_up), Ok(Some(second.id)));
+    assert!(table.admit(second.id, &less).is_ok());
+    // The server collects the first, whose window is its own to unmap.
+    let mut events = [EventV1::default(); MAX_EVENTS];
+    let (_, ended) = table.poll(all.server, &mut events);
+    let ended: Vec<_> = ended.iter().map(|entry| entry.id).collect();
+    assert_eq!(ended, [first.id]);
+    // Nothing given up comes back, and nothing else may have changed.
+    let more = Stamp {
+        creds: 0b110,
+        ..less
+    };
+    for other in [
+        all,
+        Stamp {
+            creds: 0b100,
+            ..less
+        },
+        Stamp { root: 1, ..more },
+        Stamp { epoch: 1, ..more },
+        Stamp { scope: 1, ..more },
+        Stamp { server: 1, ..more },
+    ] {
+        assert_eq!(table.own_since(&other, gave_up), Err(-ESTALE), "{other:?}");
+    }
+    assert_eq!(table.own_since(&more, gave_up), Ok(None));
+    // Another group has none of it.
+    let elsewhere = Stamp {
+        creds: 0b110,
+        ..stamp(4202)
+    };
+    assert_eq!(table.own_since(&elsewhere, gave_up), Ok(None));
+}
+
 #[test]
 fn only_an_equal_stamp_is_admitted_and_a_changed_identity_ends_the_connection() {
     let mut table = Table::<u32, u32>::new();

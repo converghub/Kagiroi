@@ -803,14 +803,22 @@ categories:
       # policy_function: "path_only"
       # test_file: "kernel/tests/compat_connection.rs"
       # test_name: "name_only_file_offers_keep_their_restriction_through_binding_and_mapping"
+      # Prior ownership evidence for kernel/src/proc/resident_connections.rs
+      # responsibility: isolation
+      # source_sha256: "a0fc8b2430a6bb1ad43dbb9b0f8065fe045963de6db9e7f1cb71e2f93d3b87df"
+      # kernel_fact: "A ring is withdrawn for the exact execution that ends or gives up what it was waiting for. A name-only reference cannot borrow shared pages even when another holder mapped the same scoped backing."
+      # policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
+      # policy_function: "alone"
+      # test_file: "kernel/tests/signal_upcall.rs"
+      # test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
       - path: "kernel/src/proc/resident_connections.rs"
         responsibility: isolation
-        source_sha256: "a0fc8b2430a6bb1ad43dbb9b0f8065fe045963de6db9e7f1cb71e2f93d3b87df"
-        kernel_fact: "A ring is withdrawn for the exact execution that ends or gives up what it was waiting for. A name-only reference cannot borrow shared pages even when another holder mapped the same scoped backing."
-        policy_owner: "libraryOS/linux_libos/src/image/exec.rs"
-        policy_function: "alone"
-        test_file: "kernel/tests/signal_upcall.rs"
-        test_name: "a_leader_goes_on_as_the_thread_that_finished_an_image"
+        source_sha256: "bf335d3b4d0fbcbb7f99bfe64aa90e117115c8b59a49248ab11a1031fb2c8a57"
+        kernel_fact: "A connection answers only the stamp it was opened with, and only the Kernel holds the word of what a group gave up. When the group opens one, its own that differs in nothing but more given up since ends, and the next carries what is left: nothing given up comes back. A ring is withdrawn for the exact execution that ends or gives up what it was waiting for. A name-only reference cannot borrow shared pages even when another holder mapped the same scoped backing."
+        policy_owner: "libraryOS/linux_libos/src/files_name.rs"
+        policy_function: "request_name"
+        test_file: "kernel/tests/compat_connection.rs"
+        test_name: "a_group_that_gives_up_rights_goes_on_with_another_connection"
       # Prior ownership evidence for kernel/src/proc/resident_descriptors.rs
       # responsibility: resource_multiplexing
       # source_sha256: "af065d95b437fc75a240da3ee27835484fddea5c43bf16d0775fab8eb26b4fff"
@@ -1180,6 +1188,10 @@ categories:
       # when storage for its cleanup owner cannot be reserved.
       # Kernel regressions: each_slot_keeps_its_own_ring_and_waiter and
       # an_image_build_connection_coexists_with_files_and_only_answers_its_exact_waiter.
+      # kernel/src/proc/compat_connection.rs sha256=c5ed43c58252a941790b4f8b0c718590b6b7c6d69cb895341064b4393204fb79
+      # A group that gave up rights leaves the connection it had: own_since finds
+      # it by everything else of its stamp, and open ends it.
+      # Kernel regression: a_group_that_gives_up_rights_goes_on_with_another_connection.
       - path: "kernel/src/compat/linux/pipe_fd_lifecycle.rs"
         responsibility: retirement
         kernel_fact: "The native descriptor table owns allocation, replacement and batch detachment. Descriptor retirement owns reference counts and final endpoint notification. Linux supplies its descriptor-number floor, close-on-exec selection, and ABI packing."
@@ -1546,6 +1558,8 @@ categories:
       # Parent-scoped terminal record selection and successful-copy-first consumption. Policy linux_libos/src/image/wait.rs::wait4. Regression wait_dispatch_return.rs::child_exit_records_are_taken_once_by_the_parent_and_armed_before_the_recheck.
       # kernel/src/proc/compat_connection_active.rs sha256=28478aef659263c40fb13b33e7a96d6295e6059eb5aa5efba6cc6fae0b865c0f
       # Exact connection stamp, map preparation, reply-before-adoption and token binding. Policy linux_compat/src/server/direct_read.rs::admit. Regression compat_connection.rs::the_glue_checks_the_bound_server_descriptor_and_current_filter.
+      # kernel/src/proc/compat_connection_active.rs sha256=9cb34de99094021d57301f7b8018e3fe763a68ed92bcd58babb09d49cc3cc7cf
+      # What a caller gave up since ends the connection it had before it opens the next. Policy linux_libos/src/files_name.rs::request_name. Regression compat_connection.rs::a_group_that_gives_up_rights_goes_on_with_another_connection.
       # kernel/src/proc/descriptor_table.rs sha256=fa627ec2430d0a3a9d52c93bfe96dadc1b54b9032d059b05a0b37ea269fbc4e0
       # Retained endpoint publication and retirement outside the table lock. Policy linux_libos/src/image/named.rs. Regression bell.rs::the_name_adapter_scopes_restricted_callers_and_releases_entries_with_their_owner.
       # kernel/src/proc/own_image_custody.rs sha256=f76746a7e4800ce4b7df7857015ce62d19fb6e582e0cac091b2c2c2cbf1c6f45
